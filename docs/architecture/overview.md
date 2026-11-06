@@ -10,7 +10,8 @@ approve → implement → verify → rebase/re-verify → draft PR (L12). Each t
 one T3 Code thread with its own worktree (L08); tick sends one message per
 stage. Everything runs inside the `factory` container (L10). A T3 scheduled
 watchdog calls `tick` and escalates; alerts go to Telegram (L11). Full design:
-`docs/design/v0.md`.
+`docs/design/v0.md`. Diagrams (components, state machine, sequences,
+operator flow): `docs/architecture/workflow.md`.
 
 ## Stack
 
