@@ -31,10 +31,10 @@ code-factory is built by hand with gsd until its own loop works, then it process
 **Plans**: 4 plans
 
 Plans:
-- [ ] 01-01-PLAN.md — Tracer init -> add -> status --json through cli/operations/store/models; typed model validation (wave 1, checkpoints: package legitimacy, RED commit policy)
-- [ ] 01-02-PLAN.md — Pure lifecycle transition table + dispatch decision; import-linter contracts ARCH-01/02 (wave 2)
+- [ ] 01-01-PLAN.md — Tracer init -> add -> status --json through cli/operations/store/models; typed model validation (wave 1)
+- [ ] 01-02-PLAN.md — Pure lifecycle transition table + dispatch decision; exact lifecycle import allowlist test + import-linter contracts ARCH-01/02 (wave 2)
 - [ ] 01-03-PLAN.md — Crash-safe store: atomic writes, journal, tick lock, per-task load errors; complete init/add/status (wave 2)
-- [ ] 01-04-PLAN.md — approve/reject/hold/resume/cancel, show, status <id>, tick --dry-run, JSON logs; docs + L16-L23 (wave 3)
+- [ ] 01-04-PLAN.md — approve/reject/hold/resume/cancel, show, status <id>, tick --dry-run, JSON logs; docs + L16 M1 gap resolutions (wave 3)
 
 ### Phase 2: Clients
 **Goal**: Every external tool the conveyor needs (git, T3, GitHub, Telegram) sits behind a typed client that the rest of the code can fake, with vendor shapes and secrets contained inside the client
