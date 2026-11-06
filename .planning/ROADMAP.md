@@ -28,12 +28,12 @@ code-factory is built by hand with gsd until its own loop works, then it process
   3. A malformed `task.yaml` shows up as an explicit error for that task in `status` while other tasks still load, an interrupted write leaves the previous `task.yaml` intact, and a second `.tick.lock` holder is refused
   4. `tick --dry-run` prints, per task, what would be dispatched or why not (max_running, per-stage caps, WIP cap, feature-before-debt, priority order) and leaves the task store byte-identical
   5. The v0 section 6 lifecycle policy is executable: one named table test per transition row, `make verify` passes, and the import-linter contract holds that `lifecycle` imports only `models`
-**Plans**: 1/4 plans executed
+**Plans**: 3/4 plans executed
 
 Plans:
 - [x] 01-01-PLAN.md — Tracer init -> add -> status --json through cli/operations/store/models; typed model validation (wave 1)
-- [ ] 01-02-PLAN.md — Pure lifecycle transition table + dispatch decision; exact lifecycle import allowlist test + import-linter contracts ARCH-01/02 (wave 2)
-- [ ] 01-03-PLAN.md — Crash-safe store: atomic writes, journal, tick lock, per-task load errors; complete init/add/status (wave 2)
+- [x] 01-02-PLAN.md — Pure lifecycle transition table + dispatch decision; exact lifecycle import allowlist test + import-linter contracts ARCH-01/02 (wave 2)
+- [x] 01-03-PLAN.md — Crash-safe store: atomic writes, journal, tick lock, per-task load errors; complete init/add/status (wave 2)
 - [ ] 01-04-PLAN.md — approve/reject/hold/resume/cancel, show, status <id>, tick --dry-run, JSON logs; docs + L16 M1 gap resolutions (wave 3)
 
 ### Phase 2: Clients
@@ -88,7 +88,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Store and Lifecycle | 1/4 | In Progress | - |
+| 1. Store and Lifecycle | 3/4 | In Progress | - |
 | 2. Clients | 0/TBD | Not started | - |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |

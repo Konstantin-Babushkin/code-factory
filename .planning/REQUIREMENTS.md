@@ -17,18 +17,18 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 ### Task Store (Phase 1)
 
 - [x] **STORE-01**: Each task lives in its own directory `<tasks_dir>/T-NNNN-<slug>/` holding `task.yaml` and `brief.md`; YAML is read with `safe_load` and written with `safe_dump` (L03, L13, L15)
-- [ ] **STORE-02**: Every `task.yaml` write is atomic (temp file + rename); an interrupted write leaves the previous file intact
-- [ ] **STORE-03**: Each state change appends exactly one entry to the task's append-only `journal.jsonl`; transition history is not duplicated in `task.yaml` (L11)
-- [ ] **STORE-04**: `<tasks_dir>/.tick.lock` is an exclusive flock; a second holder is refused and returns without acting
-- [ ] **STORE-05**: A malformed `task.yaml` surfaces as an explicit per-task load error (never defaulted, never fatal to other tasks) and is visible in `status`
+- [x] **STORE-02**: Every `task.yaml` write is atomic (temp file + rename); an interrupted write leaves the previous file intact
+- [x] **STORE-03**: Each state change appends exactly one entry to the task's append-only `journal.jsonl`; transition history is not duplicated in `task.yaml` (L11)
+- [x] **STORE-04**: `<tasks_dir>/.tick.lock` is an exclusive flock; a second holder is refused and returns without acting
+- [x] **STORE-05**: A malformed `task.yaml` surfaces as an explicit per-task load error (never defaulted, never fatal to other tasks) and is visible in `status`
 
 ### Lifecycle (Phase 1)
 
-- [ ] **LIFE-01**: `transition(task, event)` is a pure function implementing every row of the v0 §6 transition table (gate human/auto with ambiguity threshold, retry-or-fail, hold/resume) plus the operator exits from the §6 states table (answer, retry, cancel); no I/O
-- [ ] **LIFE-02**: An event not valid for the task's current state raises a typed error; there is no silent no-op and no invented transition
-- [ ] **LIFE-03**: Table tests have one named case per transition row, reading like the requirement (e.g. "awaiting_review + reject with notes -> implementing")
-- [ ] **LIFE-04**: The dispatch decision orders eligible tasks by (feature before debt, priority with 1 highest, created_at) and returns a reason for every task dispatched or skipped
-- [ ] **LIFE-05**: The dispatch decision enforces `max_running`, per-stage caps, and the WIP cap (L05): no `approved` task is dispatched to `implementing` while the `awaiting_review` count is at or above `wip_review_cap`
+- [x] **LIFE-01**: `transition(task, event)` is a pure function implementing every row of the v0 §6 transition table (gate human/auto with ambiguity threshold, retry-or-fail, hold/resume) plus the operator exits from the §6 states table (answer, retry, cancel); no I/O
+- [x] **LIFE-02**: An event not valid for the task's current state raises a typed error; there is no silent no-op and no invented transition
+- [x] **LIFE-03**: Table tests have one named case per transition row, reading like the requirement (e.g. "awaiting_review + reject with notes -> implementing")
+- [x] **LIFE-04**: The dispatch decision orders eligible tasks by (feature before debt, priority with 1 highest, created_at) and returns a reason for every task dispatched or skipped
+- [x] **LIFE-05**: The dispatch decision enforces `max_running`, per-stage caps, and the WIP cap (L05): no `approved` task is dispatched to `implementing` while the `awaiting_review` count is at or above `wip_review_cap`
 
 ### Operator CLI (Phases 1 and 3)
 
@@ -47,8 +47,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Architecture Contracts (Phases 1 and 2)
 
-- [ ] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib)
-- [ ] **ARCH-02**: Phase 1 modules make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract
+- [x] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib)
+- [x] **ARCH-02**: Phase 1 modules make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract
 - [ ] **ARCH-03**: An import-linter contract enforces that `clients/*` never import `lifecycle`, `tick`, or each other (Phase 2)
 
 ### Observability (Phases 1 and 3)
@@ -143,15 +143,15 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | MODEL-03 | Phase 1 | Complete |
 | MODEL-04 | Phase 1 | Complete |
 | STORE-01 | Phase 1 | Complete |
-| STORE-02 | Phase 1 | Pending |
-| STORE-03 | Phase 1 | Pending |
-| STORE-04 | Phase 1 | Pending |
-| STORE-05 | Phase 1 | Pending |
-| LIFE-01 | Phase 1 | Pending |
-| LIFE-02 | Phase 1 | Pending |
-| LIFE-03 | Phase 1 | Pending |
-| LIFE-04 | Phase 1 | Pending |
-| LIFE-05 | Phase 1 | Pending |
+| STORE-02 | Phase 1 | Complete |
+| STORE-03 | Phase 1 | Complete |
+| STORE-04 | Phase 1 | Complete |
+| STORE-05 | Phase 1 | Complete |
+| LIFE-01 | Phase 1 | Complete |
+| LIFE-02 | Phase 1 | Complete |
+| LIFE-03 | Phase 1 | Complete |
+| LIFE-04 | Phase 1 | Complete |
+| LIFE-05 | Phase 1 | Complete |
 | OPS-01 | Phase 1 | Complete |
 | OPS-02 | Phase 1 | Complete |
 | OPS-03 | Phase 1 | Complete |
@@ -162,8 +162,8 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OPS-08 | Phase 1 | Pending |
 | OPS-09 | Phase 1 | Pending |
 | OPS-10 | Phase 1 | Pending |
-| ARCH-01 | Phase 1 | Pending |
-| ARCH-02 | Phase 1 | Pending |
+| ARCH-01 | Phase 1 | Complete |
+| ARCH-02 | Phase 1 | Complete |
 | OBS-01 | Phase 1 | Pending |
 | CLIENT-01 | Phase 2 | Pending |
 | CLIENT-02 | Phase 2 | Pending |

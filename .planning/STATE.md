@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Store and Lifecycle
 status: executing
-stopped_at: Completed 01-01-PLAN.md
+stopped_at: Completed 01-02-PLAN.md and 01-03-PLAN.md
 last_updated: "2026-11-06T05:55:03.688Z"
 last_activity: 2026-11-06
-last_activity_desc: Completed plan 01-01 (tracer and model validation)
+last_activity_desc: Completed wave 2 (01-02 lifecycle, 01-03 store)
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 3
 ---
 
 # Project State
@@ -28,17 +28,17 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 1 of 5 (Store and Lifecycle)
-Plan: 1 of 4 in current phase
-Status: Executing (wave 1 done; 01-02 and 01-03 next)
-Last activity: 2026-11-06 — Completed 01-01 (init/add/status tracer, model validation)
+Plan: 3 of 4 in current phase
+Status: Executing (waves 1-2 done; 01-04 next)
+Last activity: 2026-11-06 — Completed 01-02 (pure lifecycle + dispatch) and 01-03 (store hardening)
 
-Progress: [██░░░░░░░░] 5%
+Progress: [██░░░░░░░░] 15%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 1
+- Total plans completed: 3
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -65,6 +65,7 @@ Locked decisions L01-L15 live in PROJECT.md `<decisions>` block and `docs/archit
 - [Roadmap]: 5 phases map 1:1 to design v0 section 14 (M1-M5), overriding `coarse` granularity
 - [L15]: pydantic v2 + pyyaml approved as runtime deps; dev adds types-PyYAML and pydantic mypy plugin
 - [Ingest]: v0 and workflow.md mutual reference is benign; v0 wins
+- [Phase 1]: [01-02] A-1 implemented as failed + retry -> queued (why-comment cites workflow.md)
 - [Phase 1]: [01-01] D-01,D-02,D-04,D-06,D-07,D-08 implemented as confirmed; design v0 sections 5/9/10 updated
 
 ### Pending Todos
