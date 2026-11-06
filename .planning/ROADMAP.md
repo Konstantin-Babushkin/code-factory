@@ -44,7 +44,7 @@ Plans:
   1. The git client rebases a branch onto `base_ref`, commits leftovers as `chore(cf): stage leftovers`, pushes and cleans up worktree and branch, verified against real temp git repos, with clean and conflict outcomes returned as typed results
   2. The T3, GitHub and Telegram clients return typed models (`ThreadState` idle/busy/waiting_for_answer/failed, draft-PR create and PR state, alert sent) and each ships a fake with the same interface; no CLI flag or JSON shape appears outside its client module
   3. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
-  4. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` (in the container), `gh` on a throwaway repo, and Telegram
+  4. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke deferred by the operator, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
 **Plans**: TBD
 
 ### Phase 3: Full Tick

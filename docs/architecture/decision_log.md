@@ -139,3 +139,11 @@ Gaps found when ingesting the design for Phase 1, closed as follows:
 
 Reason: closes M1 gaps found at ingest. Operator decision (Phase 1 plan
 review, 2026-11-06).
+
+## L17 — `init` creates the T3 project (O10)
+
+`code-factory init` registers the target checkout as a T3 project
+(`t3 project add <checkout>`); the operator does not do it by hand.
+
+Reason: one setup step instead of two, and the conveyor can't start a task
+thread without the project. Operator decision (2026-11-06).
