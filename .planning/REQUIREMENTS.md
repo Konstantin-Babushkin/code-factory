@@ -48,7 +48,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 ### Architecture Contracts (Phases 1 and 2)
 
 - [x] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib)
-- [x] **ARCH-02**: Phase 1 modules make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract
+- [x] **ARCH-02**: The pure core and store (`models`, `lifecycle`, `task_store`) make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract (re-scoped in Phase 2, P2-D08; external calls live in `clients/*`)
 - [ ] **ARCH-03**: An import-linter contract enforces that `clients/*` never import `lifecycle`, `tick`, or each other (Phase 2)
 
 ### Observability (Phases 1 and 3)
