@@ -45,7 +45,15 @@ Plans:
   2. The T3, GitHub and Telegram clients return typed models (`ThreadState` idle/busy/waiting_for_answer/failed, draft-PR create and PR state, alert sent) and each ships a fake with the same interface; no CLI flag or JSON shape appears outside its client module
   3. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   4. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke deferred by the operator, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
-**Plans**: TBD
+**Plans**: 1/6 plans executed
+
+Plans:
+- [x] 02-01-PLAN.md — process runner, redaction, ARCH-03 contracts, smoke marker (wave 1)
+- [ ] 02-02-PLAN.md — git client against real temp repos (wave 2)
+- [ ] 02-03-PLAN.md — T3 client, ThreadState mapping, operator-run smoke (wave 2)
+- [ ] 02-04-PLAN.md — GitHub and Telegram clients (wave 2)
+- [ ] 02-05-PLAN.md — fakes, init --checkout with T3 project, T3Config change (wave 3)
+- [ ] 02-06-PLAN.md — L18 and design docs, debt items (wave 3)
 
 ### Phase 3: Full Tick
 **Goal**: `code-factory tick` drives a task from `queued` to a draft PR in `awaiting_review`, recovering from crashes, stalls, bad reports and exhausted budgets without double-dispatching or losing a result
@@ -89,7 +97,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Store and Lifecycle | 4/4 | Complete | 2026-11-06 |
-| 2. Clients | 0/TBD | Not started | - |
+| 2. Clients | 1/6 | In Progress | - |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

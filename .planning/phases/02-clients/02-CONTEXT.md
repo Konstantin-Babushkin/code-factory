@@ -2,7 +2,7 @@
 
 **Gathered:** 2026-11-06
 **Status:** Ready for planning
-**Source:** design `docs/design/v0.md` §3, §4, §8, §9, §11-§13 (approved), decisions L01-L17 (locked), operator answers 2026-11-06, real CLI probes listed under Evidence. No discuss-phase interview: design is locked. P2-D01..P2-D10 close Phase 2 gaps; they are PROPOSED defaults the operator confirms at plan review, then they are logged as one `## L18 — M2 gap resolutions` entry in the last plan.
+**Source:** design `docs/design/v0.md` §3, §4, §8, §9, §11-§13 (approved), decisions L01-L17 (locked), operator answers 2026-11-06, real CLI probes listed under Evidence. No discuss-phase interview: design is locked. P2-D01..P2-D10 close Phase 2 gaps; operator-confirmed at plan review (2026-11-06, together with A3 and the token wiring deferral), then they are logged as one `## L18 — M2 gap resolutions` entry in the last plan.
 
 <domain>
 ## Phase Boundary
@@ -23,7 +23,7 @@ Out of scope (Phase 3+): tick wiring, reconcile, leases, backoff, budgets, repor
 - Operator 2026-11-06: no live gh smoke and no live Telegram smoke in Phase 2; clients, fakes and redaction tests ship now, live runs are debt with a trigger.
 - No new dependencies: subprocess (git, t3, gh) and `urllib.request` (Telegram) from stdlib.
 
-### Gap resolutions (PROPOSED, confirm at plan review)
+### Gap resolutions (confirmed by the operator 2026-11-06)
 - **P2-D01 Project reference:** `init --target <repo_url> --checkout <path>`; `--checkout` required from Phase 2. `init` calls `T3Client.ensure_project(checkout)` (`t3 project add <checkout>`); `ProjectAlreadyExistsError` on stderr = success (idempotent). No `project_id` is stored: `t3 thread start` resolves a project from any path inside it (verified in the t3 0.1.7 source, `resolveProject`). `T3Config.project_id` is removed; `T3Config` keeps `provider`/`model` (optional). Order: ensure the project first, then write `factory.yaml`; any T3 failure → nothing written, exit 1. v0 §9 and §10 updated in the same change.
 - **P2-D02 Client shape:** one class per client in `clients/{git,t3,github,telegram}.py`, built at the composition boundary (`cli.py`) with explicit argv prefix (`("t3",)`, `("git",)`, `("gh",)`), timeout and env. T3, GitHub and Telegram each have a `typing.Protocol` (two implementations: real + fake). Git has no fake and no protocol: tested against real temp repos (CLIENT-01).
 - **P2-D03 Fakes location:** `tests/fakes.py` (prod code holds no test doubles; Phase 3 e2e tests import them from there). Fakes are in-memory, scriptable (queue of `ThreadState`s, PR states) and record calls as typed values, not mocks.
