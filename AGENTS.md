@@ -44,7 +44,7 @@ reply. Predicting that tests pass is not the same as running them.
 Surface to the human and wait for a decision when:
 
 - An architectural claim isn't in the decision log.
-- A locked decision (Lxx) looks wrong — propose superseding it, don't just
+- A locked decision (Lxx) looks wrong — propose changing it, don't just
   ignore it.
 - A library/API/CLI behavior is unverified after a real check.
 - Evidence conflicts (doc vs code vs prior decision vs what the human said).
@@ -57,6 +57,8 @@ Ask format: the trigger, 2-3 options, your recommendation, then wait.
 ## Decisions
 
 - `docs/architecture/decision_log.md` is the single source of locked decisions.
+- `docs/architecture/ideal_decisions.md` holds target decisions that are not in the MVP
+  (I01...); promote one into the decision log when its trigger fires.
 - New non-trivial choice: give 2-3 options + tradeoffs + a recommendation, let
   the human pick, then log it as a new `Lxx`. Don't re-litigate logged decisions.
 - Ground claims in evidence: a cited decision, a file you read, a command you
