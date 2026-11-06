@@ -14,6 +14,7 @@ Severity (grep-able `Severity:` field):
 ## Active
 - [must] [Stale gsd-core installs on the operator machine](active/2026-11-06-stale-gsd-installs.md)
 - [must] [Codex verifier deferred; verify stage uses Claude only](active/2026-11-06-codex-verifier-deferred.md)
+- [blocker] [`gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim](active/2026-11-06-gsd-tools-path-shadow.md)
 
 ## Resolved
 - (none yet)
