@@ -87,3 +87,31 @@ name = "App does not import tests"
 type = "forbidden"
 source_modules = ["code_factory"]
 forbidden_modules = ["tests"]
+
+[[tool.importlinter.contracts]]
+name = "lifecycle imports no code_factory module but models (ARCH-01)"
+type = "forbidden"
+source_modules = ["code_factory.lifecycle"]
+forbidden_modules = ["code_factory.cli", "code_factory.operations", "code_factory.task_store"]
+
+[[tool.importlinter.contracts]]
+name = "phase-1 core makes no subprocess or network calls (ARCH-02)"
+type = "forbidden"
+source_modules = [
+    "code_factory.models",
+    "code_factory.lifecycle",
+    "code_factory.task_store",
+    "code_factory.operations",
+    "code_factory.cli",
+]
+forbidden_modules = [
+    "subprocess",
+    "multiprocessing",
+    "socket",
+    "ssl",
+    "http",
+    "urllib",
+    "smtplib",
+    "ftplib",
+    "asyncio",
+]
