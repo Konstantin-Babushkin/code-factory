@@ -1,0 +1,181 @@
+import logging
+import time
+from pathlib import Path
+
+import pytest
+from stubs import make_stub, stub_env, write_script
+
+from code_factory.process import (
+    MAX_DETAIL_CHARS,
+    ProcessResult,
+    ProcessStartError,
+    ProcessTimeoutError,
+    failure_detail,
+    redact,
+    run,
+)
+
+LOGGER_NAME = "code_factory.process"
+
+
+def result_with(stdout: str = "", stderr: str = "") -> ProcessResult:
+    return ProcessResult(returncode=1, stdout=stdout, stderr=stderr, duration_seconds=0.0)
+
+
+def test_run_returns_output_and_nonzero_exit_without_raising(tmp_path: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "tool", stdout="out", stderr="err", exit_code=3)
+
+    result = run([str(stub.script)], cwd=None, env=stub_env(), timeout=5)
+
+    assert (result.returncode, result.stdout, result.stderr) == (3, "out", "err")
+    assert result.duration_seconds >= 0
+
+
+def test_run_passes_argv_cwd_and_stdin_text(tmp_path: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "tool")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    run(
+        [str(stub.script), "a", "b c"],
+        cwd=work,
+        env=stub_env(),
+        timeout=5,
+        stdin_text="hello\nworld",
+    )
+
+    assert stub.argv() == ["a", "b c"]
+    assert stub.cwd() == work.resolve()
+    assert stub.stdin() == "hello\nworld"
+
+
+def test_run_without_stdin_text_closes_stdin(tmp_path: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "tool")
+
+    run([str(stub.script)], cwd=None, env=stub_env(), timeout=5)
+
+    assert stub.stdin() == ""
+
+
+def test_run_does_not_inherit_the_parent_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CF_LEAK", "x")
+    script = write_script((tmp_path / "tool"), 'printf "[$CF_LEAK]"')
+
+    result = run([str(script)], cwd=None, env=stub_env(), timeout=5)
+
+    assert result.stdout == "[]"
+
+
+def test_run_passes_the_given_env(tmp_path: Path) -> None:
+    script = write_script(tmp_path / "tool", 'printf "[$CF_KEEP]"')
+
+    result = run([str(script)], cwd=None, env={**stub_env(), "CF_KEEP": "1"}, timeout=5)
+
+    assert result.stdout == "[1]"
+
+
+def test_run_timeout_kills_child_and_raises(tmp_path: Path) -> None:
+    script = write_script(tmp_path / "tool", "exec sleep 30")
+    started = time.monotonic()
+
+    with pytest.raises(ProcessTimeoutError) as raised:
+        run([str(script), "--token=SECRET-ARG"], cwd=None, env=stub_env(), timeout=0.3)
+
+    assert time.monotonic() - started < 5
+    assert "tool" in str(raised.value)
+    assert "0.3" in str(raised.value)
+    assert "SECRET-ARG" not in str(raised.value)
+
+
+def test_run_missing_binary_raises_start_error(tmp_path: Path) -> None:
+    with pytest.raises(ProcessStartError) as raised:
+        run([str(tmp_path / "nope"), "--token=SECRET-ARG"], cwd=None, env=stub_env(), timeout=5)
+
+    assert "nope" in str(raised.value)
+    assert "SECRET-ARG" not in str(raised.value)
+
+
+def test_run_tolerates_non_utf8_output(tmp_path: Path) -> None:
+    script = write_script(tmp_path / "tool", "printf '\\377'")
+
+    result = run([str(script)], cwd=None, env=stub_env(), timeout=5)
+
+    assert isinstance(result.stdout, str)
+
+
+def test_run_logs_program_exit_code_and_duration_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = make_stub(
+        tmp_path / "bin", "tool", stdout="SECRET-OUT", stderr="SECRET-ERR", exit_code=3
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        run(
+            [str(stub.script), "--token=SECRET-ARG"],
+            cwd=None,
+            env=stub_env(),
+            timeout=5,
+            stdin_text="SECRET-STDIN",
+        )
+
+    records = [r for r in caplog.records if r.name == LOGGER_NAME]
+    assert [r.getMessage() for r in records] == ["process finished"]
+    assert records[0].__dict__["command"] == "tool"
+    assert records[0].__dict__["exit_code"] == 3
+    assert isinstance(records[0].__dict__["duration_ms"], int)
+    for record in records:
+        assert "SECRET" not in str(vars(record))
+
+
+def test_timeout_and_start_failure_log_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = write_script(tmp_path / "tool", "exec sleep 30")
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        with pytest.raises(ProcessTimeoutError):
+            run([str(script)], cwd=None, env=stub_env(), timeout=0.2)
+        with pytest.raises(ProcessStartError):
+            run([str(tmp_path / "nope")], cwd=None, env=stub_env(), timeout=5)
+
+    by_message = {r.getMessage(): r for r in caplog.records if r.name == LOGGER_NAME}
+    assert by_message["process timed out"].levelno == logging.WARNING
+    assert by_message["process timed out"].__dict__["command"] == "tool"
+    assert by_message["process failed to start"].levelno == logging.WARNING
+    assert by_message["process failed to start"].__dict__["command"] == "nope"
+
+
+def test_redact_replaces_every_occurrence_of_every_secret() -> None:
+    assert redact("a SECRET1 b SECRET2 SECRET1", ["SECRET1", "SECRET2"]) == "a *** b *** ***"
+
+
+def test_redact_ignores_empty_secrets() -> None:
+    assert redact("text", [""]) == "text"
+
+
+def test_redact_handles_a_secret_that_contains_another() -> None:
+    assert redact("abcdef", ["abc", "abcdef"]) == "***"
+
+
+def test_failure_detail_prefers_stderr_then_stdout_then_a_placeholder() -> None:
+    assert failure_detail(result_with(stdout="note", stderr="boom"), []) == "boom"
+    assert failure_detail(result_with(stdout="note"), []) == "note"
+    assert failure_detail(result_with(), []) == "no output"
+
+
+def test_failure_detail_redacts_before_clipping() -> None:
+    stderr = "a" * (MAX_DETAIL_CHARS - 3) + "SECRETVALUE"
+
+    detail = failure_detail(result_with(stderr=stderr), ["SECRETVALUE"])
+
+    assert "SECR" not in detail
+    assert "SEC" not in detail
+
+
+def test_failure_detail_clips_long_output() -> None:
+    detail = failure_detail(result_with(stderr="x" * 5000), [])
+
+    assert len(detail) <= MAX_DETAIL_CHARS

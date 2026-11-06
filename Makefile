@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login
+.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login
 
 install:
 	uv sync
@@ -27,6 +27,9 @@ check-markers: ## fail on fake-done markers in shipped code
 fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
+
+smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
+	uv run pytest -m smoke
 
 # --- Factory container (L10) ---
 

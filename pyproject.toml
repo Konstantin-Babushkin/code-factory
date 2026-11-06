@@ -70,7 +70,8 @@ init_forbid_extra = true
 init_typed = true
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers --strict-config"
+addopts = "--strict-markers --strict-config -m 'not smoke'"
+markers = ["smoke: operator-run, needs the factory container, costs an agent run"]
 testpaths = ["tests"]
 xfail_strict = true
 filterwarnings = ["error"]
@@ -95,14 +96,12 @@ source_modules = ["code_factory.lifecycle"]
 forbidden_modules = ["code_factory.cli", "code_factory.operations", "code_factory.task_store"]
 
 [[tool.importlinter.contracts]]
-name = "phase-1 core makes no subprocess or network calls (ARCH-02)"
+name = "pure core and store make no subprocess or network calls (ARCH-02)"
 type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
     "code_factory.task_store",
-    "code_factory.operations",
-    "code_factory.cli",
 ]
 forbidden_modules = [
     "subprocess",
@@ -115,3 +114,25 @@ forbidden_modules = [
     "ftplib",
     "asyncio",
 ]
+
+[[tool.importlinter.contracts]]
+name = "clients are independent of each other (ARCH-03)"
+type = "independence"
+modules = ["code_factory.clients.*"]
+
+[[tool.importlinter.contracts]]
+name = "clients import no app layer (ARCH-03)"
+type = "forbidden"
+source_modules = ["code_factory.clients.*"]
+forbidden_modules = [
+    "code_factory.lifecycle",
+    "code_factory.tick",
+    "code_factory.operations",
+    "code_factory.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "models and lifecycle import neither clients nor process (ARCH-03)"
+type = "forbidden"
+source_modules = ["code_factory.models", "code_factory.lifecycle"]
+forbidden_modules = ["code_factory.clients", "code_factory.process"]
