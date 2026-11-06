@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt install hooks worktree.bootstrap worktree.new worktree.land
+.PHONY: verify test lint typecheck lint-imports check-markers fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login
 
 install:
 	uv sync
@@ -27,6 +27,33 @@ check-markers: ## fail on fake-done markers in shipped code
 fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
+
+# --- Factory container (L10) ---
+
+FACTORY_COMPOSE := docker compose -f infra/factory/compose.yaml
+
+factory.build:
+	$(FACTORY_COMPOSE) build
+
+factory.up:
+	@test -s infra/factory/secrets/gh_token || { echo "missing infra/factory/secrets/gh_token"; exit 1; }
+	@test -s infra/factory/secrets/claude_token || { echo "missing infra/factory/secrets/claude_token (claude setup-token)"; exit 1; }
+	$(FACTORY_COMPOSE) up -d
+
+factory.down:
+	$(FACTORY_COMPOSE) down
+
+factory.logs:
+	$(FACTORY_COMPOSE) logs -f factory
+
+factory.shell:
+	$(FACTORY_COMPOSE) exec factory bash
+
+factory.pair: ## one-time pairing code for linking the container into host T3
+	$(FACTORY_COMPOSE) exec factory t3 pair --ttl 10m --label host-desktop
+
+factory.codex-login: ## one-time ChatGPT device login for Codex inside the container
+	$(FACTORY_COMPOSE) exec factory codex login --device-auth
 
 # --- Worktrees: isolated, parallel agent work ---
 

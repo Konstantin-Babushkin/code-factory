@@ -13,6 +13,7 @@ Severity (grep-able `Severity:` field):
 
 ## Active
 - [must] [Stale gsd-core installs on the operator machine](active/2026-11-06-stale-gsd-installs.md)
+- [must] [Codex verifier deferred; verify stage uses Claude only](active/2026-11-06-codex-verifier-deferred.md)
 
 ## Resolved
 - (none yet)

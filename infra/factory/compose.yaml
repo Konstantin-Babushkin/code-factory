@@ -1,0 +1,37 @@
+name: code-factory
+
+services:
+  factory:
+    build:
+      context: ../..
+      dockerfile: infra/factory/Dockerfile
+    image: code-factory/factory:dev
+    container_name: factory
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7331:7331"
+    environment:
+      FACTORY_GIT_NAME: code-factory
+      FACTORY_GIT_EMAIL: code-factory@localhost
+    secrets:
+      - gh_token
+      - claude_token
+    volumes:
+      - factory-data:/factory
+      - t3-home:/home/factory/.t3
+      - codex-state:/home/factory/.codex-state
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+secrets:
+  gh_token:
+    file: ./secrets/gh_token
+  claude_token:
+    file: ./secrets/claude_token
+
+volumes:
+  factory-data:
+  t3-home:
+  codex-state:
