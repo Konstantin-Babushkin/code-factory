@@ -1,7 +1,8 @@
 # `gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim
 
 Severity: blocker
-Status: active
+Status: resolved
+Resolved in: host action 2026-11-06, `pnpm remove -g @opengsd/get-shit-done-redux` (operator approved); `command -v gsd-tools` now finds nothing, shims fall back to ~/.claude/gsd-core
 Date: 2026-11-06
 Source: M1 planning session (gsd-ingest-docs bootstrap)
 Related files:
