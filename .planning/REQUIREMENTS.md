@@ -35,13 +35,13 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **OPS-01**: `init --target <repo_url>` creates the task store directory with a valid `factory.yaml` for the target; re-running does not overwrite an existing config
 - [x] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given
 - [x] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11)
-- [ ] **OPS-04**: `show <id>` prints the task record, brief, journal history, and any spec, verdict, PR and cost already recorded
-- [ ] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved`
-- [ ] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong)
-- [ ] **OPS-07**: `hold <id>` moves any non-terminal task to `held`, remembering its state; `resume <id>` returns it to that state
-- [ ] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
-- [ ] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing
-- [ ] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
+- [x] **OPS-04**: `show <id>` prints the task record, brief, journal history, and any spec, verdict, PR and cost already recorded
+- [x] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved`
+- [x] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong)
+- [x] **OPS-07**: `hold <id>` moves any non-terminal task to `held`, remembering its state; `resume <id>` returns it to that state
+- [x] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
+- [x] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing
+- [x] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
 - [ ] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
 - [ ] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
 
@@ -53,7 +53,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Observability (Phases 1 and 3)
 
-- [ ] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
+- [x] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
 - [ ] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
 
 ### Clients (Phase 2)
@@ -155,16 +155,16 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OPS-01 | Phase 1 | Complete |
 | OPS-02 | Phase 1 | Complete |
 | OPS-03 | Phase 1 | Complete |
-| OPS-04 | Phase 1 | Pending |
-| OPS-05 | Phase 1 | Pending |
-| OPS-06 | Phase 1 | Pending |
-| OPS-07 | Phase 1 | Pending |
-| OPS-08 | Phase 1 | Pending |
-| OPS-09 | Phase 1 | Pending |
-| OPS-10 | Phase 1 | Pending |
+| OPS-04 | Phase 1 | Complete |
+| OPS-05 | Phase 1 | Complete |
+| OPS-06 | Phase 1 | Complete |
+| OPS-07 | Phase 1 | Complete |
+| OPS-08 | Phase 1 | Complete |
+| OPS-09 | Phase 1 | Complete |
+| OPS-10 | Phase 1 | Complete |
 | ARCH-01 | Phase 1 | Complete |
 | ARCH-02 | Phase 1 | Complete |
-| OBS-01 | Phase 1 | Pending |
+| OBS-01 | Phase 1 | Complete |
 | CLIENT-01 | Phase 2 | Pending |
 | CLIENT-02 | Phase 2 | Pending |
 | CLIENT-03 | Phase 2 | Pending |
