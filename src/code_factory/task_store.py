@@ -1,7 +1,10 @@
+import fcntl
 import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,8 +17,13 @@ CONFIG_FILE = "factory.yaml"
 TASK_FILE = "task.yaml"
 BRIEF_FILE = "brief.md"
 JOURNAL_FILE = "journal.jsonl"
+SPEC_FILE = "spec.md"
+RUNS_DIR = "runs"
+VERDICT_FILE = "verdict.json"
+LOCK_FILE = ".tick.lock"
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
+TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
 
 
 class StoreError(Exception):
@@ -35,10 +43,36 @@ class ConfigError(StoreError):
         self.detail = detail
 
 
+class LockHeldError(StoreError):
+    def __init__(self, lock_path: Path) -> None:
+        super().__init__(f"{lock_path} is held by another process; nothing was done")
+        self.lock_path = lock_path
+
+
+class TaskNotFoundError(StoreError):
+    def __init__(self, task_id: str) -> None:
+        super().__init__(f"no task with id {task_id!r}")
+        self.task_id = task_id
+
+
+class TaskUnreadableError(StoreError):
+    def __init__(self, path: Path, detail: str) -> None:
+        super().__init__(f"{path}: {detail}")
+        self.path = path
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class TaskLoadError:
     path: Path
     message: str
+
+
+@dataclass(frozen=True)
+class TaskArtifacts:
+    brief: str
+    spec: str | None
+    verdict: str | None
 
 
 @dataclass(frozen=True)
@@ -81,6 +115,39 @@ def append_journal_line(journal: Path, entry: JournalEntry) -> None:
         os.fsync(handle.fileno())
 
 
+def read_task(task_dir: Path) -> Task:
+    try:
+        raw: object = yaml.safe_load((task_dir / TASK_FILE).read_text(encoding="utf-8"))
+        task = Task.model_validate(raw)
+    except OSError as error:
+        raise TaskUnreadableError(task_dir, f"cannot read {TASK_FILE}: {error.strerror}") from error
+    except yaml.YAMLError as error:
+        raise TaskUnreadableError(task_dir, f"{TASK_FILE} is not valid YAML: {error}") from error
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+            for problem in error.errors()
+        )
+        raise TaskUnreadableError(task_dir, f"{TASK_FILE} is invalid: {problems}") from error
+    if not task_dir.name.startswith(f"{task.id}-"):
+        raise TaskUnreadableError(task_dir, f"task id {task.id} does not match its directory")
+    return task
+
+
+def read_optional_text(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def read_latest_verdict(runs_dir: Path) -> str | None:
+    if not runs_dir.is_dir():
+        return None
+    for run_dir in sorted(runs_dir.iterdir(), reverse=True):
+        verdict = read_optional_text(run_dir / VERDICT_FILE)
+        if verdict is not None:
+            return verdict
+    return None
+
+
 class TaskStore:
     def __init__(self, tasks_dir: Path) -> None:
         self.tasks_dir = tasks_dir
@@ -94,7 +161,21 @@ class TaskStore:
         if self.config_path.exists():
             raise ConfigExistsError(self.config_path)
         write_text_atomic(self.config_path, dump_yaml(config))
+        (self.tasks_dir / LOCK_FILE).touch()
         return self.config_path
+
+    @contextmanager
+    def tick_lock(self) -> Iterator[None]:
+        lock_path = self.tasks_dir / LOCK_FILE
+        with lock_path.open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise LockHeldError(lock_path) from error
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def load_config(self) -> FactoryConfig:
         path = self.config_path
@@ -131,11 +212,57 @@ class TaskStore:
             raise
         return task_dir
 
+    def save_transition(self, task: Task, entry: JournalEntry) -> None:
+        task_dir = self._task_dir(task.id)
+        write_text_atomic(task_dir / TASK_FILE, dump_yaml(task))
+        # ponytail: task.yaml is written before its journal line, so a crash in between
+        # loses one journal line, never task state (D-08); ceiling = reconcile in a later phase.
+        append_journal_line(task_dir / JOURNAL_FILE, entry)
+
+    def append_brief_notes(self, task_id: str, heading: str, notes: str) -> None:
+        brief = self._task_dir(task_id) / BRIEF_FILE
+        with brief.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n{heading}\n\n{notes}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def read_journal(self, task_id: str) -> list[JournalEntry]:
+        lines = (self._task_dir(task_id) / JOURNAL_FILE).read_text(encoding="utf-8").splitlines()
+        return [JournalEntry.model_validate_json(line) for line in lines]
+
+    def _task_dir(self, task_id: str) -> Path:
+        if not TASK_ID_PATTERN.fullmatch(task_id):
+            raise TaskNotFoundError(task_id)
+        matches = [
+            entry
+            for entry in sorted(self.tasks_dir.iterdir())
+            if entry.is_dir() and entry.name.startswith(f"{task_id}-")
+        ]
+        if not matches:
+            raise TaskNotFoundError(task_id)
+        if len(matches) > 1:
+            raise TaskUnreadableError(self.tasks_dir, f"several directories for {task_id}")
+        return matches[0]
+
+    def load_task(self, task_id: str) -> Task:
+        return read_task(self._task_dir(task_id))
+
+    def read_artifacts(self, task_id: str) -> TaskArtifacts:
+        task_dir = self._task_dir(task_id)
+        return TaskArtifacts(
+            brief=(task_dir / BRIEF_FILE).read_text(encoding="utf-8"),
+            spec=read_optional_text(task_dir / SPEC_FILE),
+            verdict=read_latest_verdict(task_dir / RUNS_DIR),
+        )
+
     def load_tasks(self) -> LoadedTasks:
         tasks: list[Task] = []
+        errors: list[TaskLoadError] = []
         for entry in sorted(self.tasks_dir.iterdir()):
             if not (TASK_DIR_PATTERN.match(entry.name) and entry.is_dir()):
                 continue
-            raw: object = yaml.safe_load((entry / TASK_FILE).read_text(encoding="utf-8"))
-            tasks.append(Task.model_validate(raw))
-        return LoadedTasks(tasks=tasks, errors=[])
+            try:
+                tasks.append(read_task(entry))
+            except TaskUnreadableError as error:
+                errors.append(TaskLoadError(path=entry, message=error.detail))
+        return LoadedTasks(tasks=tasks, errors=errors)

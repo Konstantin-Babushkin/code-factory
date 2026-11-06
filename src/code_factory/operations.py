@@ -63,21 +63,23 @@ class Operations:
     ) -> Task:
         config = self.store.load_config()
         created_at = self.now()
-        task = Task(
-            id=self.store.next_task_id(),
-            slug=slug_from_title(title),
-            title=title,
-            kind=TaskKind.FEATURE,
-            priority=priority,
-            gate=gate or config.gate_default,
-            state=TaskState.QUEUED,
-            created_at=created_at,
-            base_ref=config.target.base_ref,
-        )
+        slug = slug_from_title(title)
         entry = JournalEntry(
             at=created_at, from_state=None, to_state=TaskState.QUEUED, reason="created"
         )
-        self.store.create_task(task, brief if brief is not None else f"# {title}\n", entry)
+        with self.store.tick_lock():
+            task = Task(
+                id=self.store.next_task_id(),
+                slug=slug,
+                title=title,
+                kind=TaskKind.FEATURE,
+                priority=priority,
+                gate=gate or config.gate_default,
+                state=TaskState.QUEUED,
+                created_at=created_at,
+                base_ref=config.target.base_ref,
+            )
+            self.store.create_task(task, brief if brief is not None else f"# {title}\n", entry)
         return task
 
     def status(self) -> StatusReport:

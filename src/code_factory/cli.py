@@ -6,13 +6,26 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from code_factory.operations import InvalidInputError, Operations, StatusReport
+from code_factory.models import Gate
+from code_factory.operations import (
+    DEFAULT_PRIORITY,
+    InvalidInputError,
+    Operations,
+    StatusReport,
+)
 from code_factory.task_store import StoreError, TaskStore
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise ValueError(text)
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     add = commands.add_parser("add", help="queue a new task")
     add.add_argument("title")
+    add.add_argument("--brief", type=Path, help="file with the task brief")
+    add.add_argument("--priority", type=positive_int, default=DEFAULT_PRIORITY, help="1 is highest")
+    add.add_argument("--gate", type=Gate, choices=list(Gate), help="default: gate_default")
 
     status = commands.add_parser("status", help="list tasks")
     status.add_argument("--json", action="store_true", dest="as_json")
@@ -45,7 +61,14 @@ def handle_init(operations: Operations, args: argparse.Namespace) -> int:
 
 
 def handle_add(operations: Operations, args: argparse.Namespace) -> int:
-    task = operations.add(args.title)
+    brief: str | None = None
+    if args.brief is not None:
+        try:
+            brief = args.brief.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            print(f"code-factory: cannot read brief {args.brief}: {error}", file=sys.stderr)
+            return EXIT_OPERATION_ERROR
+    task = operations.add(args.title, brief=brief, priority=args.priority, gate=args.gate)
     print(f"{task.id} {task.state} {task.title}")
     return EXIT_OK
 
