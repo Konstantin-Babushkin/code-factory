@@ -1,0 +1,213 @@
+# Requirements: code-factory
+
+**Defined:** 2026-11-06
+**Core Value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
+
+Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no PRDs were ingested. Section references (`v0 §N`) point to the design doc. M0 (container) is already shipped and is not a requirement here.
+
+## v1 Requirements
+
+### Models (Phase 1)
+
+- [ ] **MODEL-01**: `Task` is a pydantic v2 model carrying every v0 §5 `task.yaml` field (id, slug, kind, priority, gate, state, attempt, stage_attempts, branch, worktree, base_ref, base_sha, verified_base_sha, thread_id, pr_url, run lease, last_error, cost_usd); malformed input is rejected with an explicit validation error (L15)
+- [ ] **MODEL-02**: Task states cover all 13 v0 §6 states (queued, aligning, awaiting_approval, approved, implementing, verifying, rebasing, awaiting_review, blocked, failed, held, done, cancelled); a task in `held` or `blocked` records the state it returns to
+- [ ] **MODEL-03**: `FactoryConfig` models the v0 §9 `factory.yaml` (target, caps, timeouts, backoff, budgets, gate defaults); invalid or missing config fails loudly with nothing changed; `wip_review_cap` outside 5-10 is rejected (L05)
+- [ ] **MODEL-04**: `JournalEntry` model records timestamp, from-state, to-state, reason and run id
+
+### Task Store (Phase 1)
+
+- [ ] **STORE-01**: Each task lives in its own directory `<tasks_dir>/T-NNNN-<slug>/` holding `task.yaml` and `brief.md`; YAML is read with `safe_load` and written with `safe_dump` (L03, L13, L15)
+- [ ] **STORE-02**: Every `task.yaml` write is atomic (temp file + rename); an interrupted write leaves the previous file intact
+- [ ] **STORE-03**: Each state change appends exactly one entry to the task's append-only `journal.jsonl`; transition history is not duplicated in `task.yaml` (L11)
+- [ ] **STORE-04**: `<tasks_dir>/.tick.lock` is an exclusive flock; a second holder is refused and returns without acting
+- [ ] **STORE-05**: A malformed `task.yaml` surfaces as an explicit per-task load error (never defaulted, never fatal to other tasks) and is visible in `status`
+
+### Lifecycle (Phase 1)
+
+- [ ] **LIFE-01**: `transition(task, event)` is a pure function implementing every row of the v0 §6 transition table (gate human/auto with ambiguity threshold, retry-or-fail, hold/resume) plus the operator exits from the §6 states table (answer, retry, cancel); no I/O
+- [ ] **LIFE-02**: An event not valid for the task's current state raises a typed error; there is no silent no-op and no invented transition
+- [ ] **LIFE-03**: Table tests have one named case per transition row, reading like the requirement (e.g. "awaiting_review + reject with notes -> implementing")
+- [ ] **LIFE-04**: The dispatch decision orders eligible tasks by (feature before debt, priority with 1 highest, created_at) and returns a reason for every task dispatched or skipped
+- [ ] **LIFE-05**: The dispatch decision enforces `max_running`, per-stage caps, and the WIP cap (L05): no `approved` task is dispatched to `implementing` while the `awaiting_review` count is at or above `wip_review_cap`
+
+### Operator CLI (Phases 1 and 3)
+
+- [ ] **OPS-01**: `init --target <repo_url>` creates the task store directory with a valid `factory.yaml` for the target; re-running does not overwrite an existing config
+- [ ] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given
+- [ ] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11)
+- [ ] **OPS-04**: `show <id>` prints the task record, brief, journal history, and any spec, verdict, PR and cost already recorded
+- [ ] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved`
+- [ ] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong)
+- [ ] **OPS-07**: `hold <id>` moves any non-terminal task to `held`, remembering its state; `resume <id>` returns it to that state
+- [ ] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
+- [ ] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing
+- [ ] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
+- [ ] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
+- [ ] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
+
+### Architecture Contracts (Phases 1 and 2)
+
+- [ ] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib)
+- [ ] **ARCH-02**: Phase 1 modules make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract
+- [ ] **ARCH-03**: An import-linter contract enforces that `clients/*` never import `lifecycle`, `tick`, or each other (Phase 2)
+
+### Observability (Phases 1 and 3)
+
+- [ ] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
+- [ ] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
+
+### Clients (Phase 2)
+
+- [ ] **CLIENT-01**: `clients/git.py` rebases onto `base_ref` (clean or conflict outcome), commits leftovers as `chore(cf): stage leftovers`, pushes `cf/<task>`, and removes worktree and branch after merge; results are typed; tested against real git repos in temp dirs
+- [ ] **CLIENT-02**: `clients/t3.py` hides `t3 thread start/send/show` flags and JSON and returns a typed `ThreadState` (idle, busy, waiting_for_answer, failed; last activity; last message); thread start takes worktree and branch
+- [ ] **CLIENT-03**: `clients/github.py` creates a draft PR (body from `review.md`) and reads PR state (open, merged, closed, changes requested) as a typed result
+- [ ] **CLIENT-04**: `clients/telegram.py` sends an alert to the configured chat; the bot token comes from a container secret, never from `factory.yaml`
+- [ ] **CLIENT-05**: Vendor and CLI shapes stop at the client: each client returns its own typed models, owns timeouts, env, output parsing and log redaction, and raises typed errors; t3, github and telegram ship fakes implementing the same interface for tests
+- [ ] **SEC-01**: Tokens (claude/codex auth, GitHub, Telegram) are never written to the task store, rendered prompts or logs; redaction is tested at each client (L10)
+
+### Tick Engine (Phase 3)
+
+- [ ] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
+- [ ] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
+- [ ] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone
+- [ ] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
+- [ ] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
+- [ ] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
+- [ ] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
+- [ ] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
+- [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend
+- [ ] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected
+
+### Reports and Prompts (Phase 3)
+
+- [ ] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
+- [ ] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
+- [ ] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
+
+### Stages (Phase 3)
+
+- [ ] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
+- [ ] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
+- [ ] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
+- [ ] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12)
+
+### End-to-End Proof (Phase 3)
+
+- [ ] **E2E-01**: A scripted end-to-end test with a fake T3 client drives one task from `queued` to `awaiting_review`
+- [ ] **E2E-02**: One real run in the `factory` container takes a trivial task to a draft PR (opt-in smoke)
+
+### Alerts and Watchdog (Phase 4)
+
+- [ ] **ALERT-01**: Telegram alerts fire for awaiting_approval, awaiting_review (with PR link), blocked (with question), failed (with last_error), budget breach and global pause, deduped by task+state across ticks (L11)
+- [ ] **ALERT-02**: `tick` writes `last_tick_at`; an alert fires when it is older than 3x the schedule interval
+- [ ] **WATCH-01**: A watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`, diagnoses stuck or failed tasks and escalates; it never edits task files (L07)
+
+### Debt Feeder (Phase 4)
+
+- [ ] **DEBT-01**: With no eligible feature task and the feeder enabled, one `debt` task is created from the target backlog (`debt_feeder.source_glob`), gated per `debt_feeder.gate`
+- [ ] **DEBT-02**: The feeder is idempotent: the same backlog item never yields two tasks
+
+### Dogfood (Phase 5)
+
+- [ ] **DOG-01**: The runner executes from a pinned install, not from the working tree it is modifying (L06)
+- [ ] **DOG-02**: code-factory is configured as its own target (`verify_command: make verify`); its backlog (queued tasks and tech-debt items) is the work source
+- [ ] **DOG-03**: Unattended run: tasks reach `awaiting_review` with a draft PR, each having passed `make verify` and a cross-model verdict; operator input is limited to approvals, answers, and PR review and merge
+
+## v2 Requirements
+
+Acknowledged in the design, deferred. Not in the roadmap.
+
+- **TG-01**: Operator drives approve, reject, answer and hold from a Telegram bot through the shared `operations.py` layer (v0 §13 "future Telegram bot")
+- **HB-01**: External heartbeat so a downed container raises an alert (v0 §11 states no external heartbeat was chosen)
+- **VER-01**: Verifier provider and model configurable per task kind (v0 §8)
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Server, web UI, database | Dev-only CLI; status is a command, watching is in T3 (L02) |
+| Auto-merge to base branch | Operator merges; code-factory never does (L12) |
+| Multi-repo or multi-operator coordination | v0 targets one repo and one operator |
+| Custom agent runtime | Agents run in T3 threads (L08); gsd-core handles per-task workflow |
+| Metrics stack | Logs, `status --json`, journal and Telegram are the baseline (L11) |
+| Agents on the operator's host | Container only (L10) |
+| LLM-driven transitions, agent-written task state | Deterministic tick, single writer (L03, L07) |
+| `gsd-spec-phase` for align, dependence on gsd internals | Own prompt + schema (L09) |
+
+## Traceability
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| MODEL-01 | Phase 1 | Pending |
+| MODEL-02 | Phase 1 | Pending |
+| MODEL-03 | Phase 1 | Pending |
+| MODEL-04 | Phase 1 | Pending |
+| STORE-01 | Phase 1 | Pending |
+| STORE-02 | Phase 1 | Pending |
+| STORE-03 | Phase 1 | Pending |
+| STORE-04 | Phase 1 | Pending |
+| STORE-05 | Phase 1 | Pending |
+| LIFE-01 | Phase 1 | Pending |
+| LIFE-02 | Phase 1 | Pending |
+| LIFE-03 | Phase 1 | Pending |
+| LIFE-04 | Phase 1 | Pending |
+| LIFE-05 | Phase 1 | Pending |
+| OPS-01 | Phase 1 | Pending |
+| OPS-02 | Phase 1 | Pending |
+| OPS-03 | Phase 1 | Pending |
+| OPS-04 | Phase 1 | Pending |
+| OPS-05 | Phase 1 | Pending |
+| OPS-06 | Phase 1 | Pending |
+| OPS-07 | Phase 1 | Pending |
+| OPS-08 | Phase 1 | Pending |
+| OPS-09 | Phase 1 | Pending |
+| OPS-10 | Phase 1 | Pending |
+| ARCH-01 | Phase 1 | Pending |
+| ARCH-02 | Phase 1 | Pending |
+| OBS-01 | Phase 1 | Pending |
+| CLIENT-01 | Phase 2 | Pending |
+| CLIENT-02 | Phase 2 | Pending |
+| CLIENT-03 | Phase 2 | Pending |
+| CLIENT-04 | Phase 2 | Pending |
+| CLIENT-05 | Phase 2 | Pending |
+| ARCH-03 | Phase 2 | Pending |
+| SEC-01 | Phase 2 | Pending |
+| TICK-01 | Phase 3 | Pending |
+| TICK-02 | Phase 3 | Pending |
+| TICK-03 | Phase 3 | Pending |
+| TICK-04 | Phase 3 | Pending |
+| TICK-05 | Phase 3 | Pending |
+| TICK-06 | Phase 3 | Pending |
+| TICK-07 | Phase 3 | Pending |
+| TICK-08 | Phase 3 | Pending |
+| TICK-09 | Phase 3 | Pending |
+| TICK-10 | Phase 3 | Pending |
+| REPORT-01 | Phase 3 | Pending |
+| REPORT-02 | Phase 3 | Pending |
+| PROMPT-01 | Phase 3 | Pending |
+| STAGE-01 | Phase 3 | Pending |
+| STAGE-02 | Phase 3 | Pending |
+| STAGE-03 | Phase 3 | Pending |
+| STAGE-04 | Phase 3 | Pending |
+| OPS-11 | Phase 3 | Pending |
+| OPS-12 | Phase 3 | Pending |
+| OBS-02 | Phase 3 | Pending |
+| E2E-01 | Phase 3 | Pending |
+| E2E-02 | Phase 3 | Pending |
+| ALERT-01 | Phase 4 | Pending |
+| ALERT-02 | Phase 4 | Pending |
+| WATCH-01 | Phase 4 | Pending |
+| DEBT-01 | Phase 4 | Pending |
+| DEBT-02 | Phase 4 | Pending |
+| DOG-01 | Phase 5 | Pending |
+| DOG-02 | Phase 5 | Pending |
+| DOG-03 | Phase 5 | Pending |
+
+**Coverage:**
+- v1 requirements: 64 total (Phase 1: 27, Phase 2: 7, Phase 3: 22, Phase 4: 5, Phase 5: 3)
+- Mapped to phases: 64
+- Unmapped: 0 ✓
+
+---
+*Requirements defined: 2026-11-06*
+*Last updated: 2026-11-06 after roadmap creation*

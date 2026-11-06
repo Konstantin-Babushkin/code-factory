@@ -1,0 +1,13 @@
+{
+  "source_path": "/home/kb/Documents/workspace/mad_devs/code-factory/docs/architecture/decision_log.md",
+  "type": "ADR",
+  "confidence": "high",
+  "manifest_override": true,
+  "title": "Decision log",
+  "summary": "Log of locked architectural decisions L01-L14 covering stack, task store, alignment gate, container, monitoring, review and prompt templating.",
+  "scope": ["code-factory", "Python 3.14 + uv", "file-based task store", "tick runner", "T3 thread", "Docker container", "alignment gate", "WIP cap", "Telegram alerts", "draft PR review", "string.Template prompts"],
+  "cross_refs": [],
+  "locked": true,
+  "precedence": 0,
+  "notes": "Manifest-declared ADR; operator stated L01-L14 are all accepted and locked. Single file bundles multiple decisions, each with a Reason line. File has no explicit Status field. Filename-hash suffix not computed because no shell tool was available; file named decision-log-nohash.json."
+}

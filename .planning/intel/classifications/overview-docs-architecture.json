@@ -1,0 +1,13 @@
+{
+  "source_path": "/home/kb/Documents/workspace/mad_devs/code-factory/docs/architecture/overview.md",
+  "type": "DOC",
+  "confidence": "high",
+  "manifest_override": true,
+  "title": "Architecture overview",
+  "summary": "One-page map of the code-factory task conveyor: stack, runtime, and sources of truth for task state, artifacts, code, and agent conversation.",
+  "scope": ["code-factory CLI", "tick", "T3 Code thread", "factory container", "task.yaml", "journal.jsonl", "GitHub draft PRs", "Telegram alerts"],
+  "cross_refs": ["docs/design/v0.md", "docs/architecture/workflow.md", "decision_log.md"],
+  "locked": false,
+  "precedence": 3,
+  "notes": ""
+}

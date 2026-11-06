@@ -1,0 +1,13 @@
+{
+  "source_path": "/home/kb/Documents/workspace/mad_devs/code-factory/docs/CODING_VALUES.md",
+  "type": "DOC",
+  "confidence": "high",
+  "manifest_override": true,
+  "title": "code-factory — Coding Values",
+  "summary": "Project coding standard: values, coupling, state, failure handling, external clients, testing, logging, and dependency rules that agents and reviewers apply to code.",
+  "scope": ["coding standard", "Python 3.14 + uv", "task state files", "external process clients", "failure handling", "testing", "logging", "dependencies"],
+  "cross_refs": ["AGENTS.md", "docs/architecture/decision_log.md", "docs/tech_debt/active/"],
+  "locked": false,
+  "precedence": 3,
+  "notes": "Type set by manifest (DOC, precedence 3); manifest note says project coding standard (constraints), owner-approved. Source has no ADR/PRD/SPEC structure. Output filename lacks the SHA-256 path hash because no shell tool was available to compute it."
+}

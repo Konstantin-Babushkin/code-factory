@@ -105,3 +105,12 @@ Backup = volume snapshot. Reason: operator decision (2026-11-06).
 Stage prompts are `string.Template` files rendered with `substitute()` (fails on
 unknown variables). No loops or conditionals in templates; logic stays in code.
 Reason: no new dependency. Operator decision (2026-11-06).
+
+## L15 — Runtime dependencies: pydantic + pyyaml
+
+Task files, config, journal entries and agent outputs are pydantic v2 models;
+YAML files are read with `yaml.safe_load` and written with `yaml.safe_dump`.
+Dev-only additions: `types-PyYAML` and the pydantic mypy plugin for mypy strict.
+Reason: stdlib has no YAML parser, and hand-written validation of nested task
+and config shapes (enums, datetimes, leases) is more code and more bugs than a
+schema library. Operator decision (2026-11-06).

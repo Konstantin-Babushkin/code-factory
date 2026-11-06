@@ -1,0 +1,13 @@
+{
+  "source_path": "/home/kb/Documents/workspace/mad_devs/code-factory/docs/architecture/workflow.md",
+  "type": "SPEC",
+  "confidence": "high",
+  "manifest_override": true,
+  "title": "Workflow diagrams",
+  "summary": "Mermaid diagrams of code-factory components, deployment, and the task state machine, derived from docs/design/v0.md, which wins on conflict.",
+  "scope": ["code-factory tick", "task state machine", "factory container", "T3 thread", "verifier", "worktrees", "draft PRs", "Telegram alerts"],
+  "cross_refs": ["docs/design/v0.md", "decision_log.md"],
+  "locked": false,
+  "precedence": 2,
+  "notes": ""
+}

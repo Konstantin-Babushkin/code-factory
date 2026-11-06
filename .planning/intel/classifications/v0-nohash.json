@@ -1,0 +1,13 @@
+{
+  "source_path": "/home/kb/Documents/workspace/mad_devs/code-factory/docs/design/v0.md",
+  "type": "SPEC",
+  "confidence": "high",
+  "manifest_override": true,
+  "title": "code-factory — design v0",
+  "summary": "Design for a task conveyor where AI agent roles align, implement, and verify software tasks in worktrees, with operator approval gates and tech-debt fallback.",
+  "scope": ["task conveyor", "operator", "aligner", "implementer", "verifier", "watchdog", "T3 Code threads", "git worktrees", "gsd-core", "Codex verifier", "Telegram alerts", "GitHub draft PRs", "factory container"],
+  "cross_refs": ["docs/architecture/decision_log.md", "docs/architecture/workflow.md"],
+  "locked": false,
+  "precedence": 1,
+  "notes": "Type set by manifest. Doc status is DRAFT; only items citing an Lxx id from decision_log.md are locked. Section 15 lists open/resolved spike questions."
+}
