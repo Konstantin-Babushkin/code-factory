@@ -114,3 +114,28 @@ Dev-only additions: `types-PyYAML` and the pydantic mypy plugin for mypy strict.
 Reason: stdlib has no YAML parser, and hand-written validation of nested task
 and config shapes (enums, datetimes, leases) is more code and more bugs than a
 schema library. Operator decision (2026-11-06).
+
+## L16 — M1 gap resolutions
+
+Gaps found when ingesting the design for Phase 1, closed as follows:
+
+- D-01: optional `factory.yaml` key `stage_caps` per stage; a missing stage
+  means only `max_running` applies.
+- D-02: task store from `--tasks-dir`, else env `CODE_FACTORY_TASKS_DIR`; no
+  implicit default path.
+- D-03: `reject` from `awaiting_review` goes to `implementing`, with
+  `--respec` to `queued`; from `awaiting_approval` to `queued`; notes are
+  appended to `brief.md`.
+- D-04: `Task.resume_state` is set on entering `held`/`blocked` and cleared on
+  leaving; `hold` is refused on `held` and `blocked`.
+- D-05: `cancel` is allowed from any non-terminal state (terminal = `done`,
+  `cancelled`).
+- D-06: `FactoryConfig` requires only `target`; every other section is
+  optional until a later phase uses it.
+- D-07: `Task` gains `title` and `created_at`; ids are `T-NNNN` (max + 1);
+  slug is lowercase ascii, non-alphanumeric runs become `-`, max 40 chars.
+- D-08: `task.yaml` is written atomically before its `journal.jsonl` line, so
+  a crash loses at most one journal line, never task state.
+
+Reason: closes M1 gaps found at ingest. Operator decision (Phase 1 plan
+review, 2026-11-06).

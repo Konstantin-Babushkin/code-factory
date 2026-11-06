@@ -22,7 +22,22 @@ See decision_log.md for why.
 
 ## Main pieces
 
-TBD as we build. Proposed in `docs/design/v0.md` §Modules.
+Built so far (M1), all under `src/code_factory/`:
+
+- `__init__`: console entry point.
+- `cli`: argparse, dependency building, output, JSON log setup.
+- `operations`: typed operator commands (init, add, status, show, approve,
+  reject, hold, resume, cancel, tick --dry-run); the layer a future Telegram
+  bot shares.
+- `lifecycle`: pure transition and dispatch policy; imports only `models`
+  (enforced by import-linter).
+- `task_store`: task dirs, atomic writes, journal, tick lock; written only
+  through runner commands (L03).
+- `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl`.
+
+Write path: `cli` -> `operations` -> `lifecycle.transition` -> atomic
+`task.yaml` -> one `journal.jsonl` line. Rest of the proposed layout:
+`docs/design/v0.md` §Modules.
 
 ## Source of truth
 

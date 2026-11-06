@@ -1,8 +1,13 @@
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
+
+from code_factory import cli
 from code_factory.models import (
     FactoryConfig,
     Gate,
+    JournalEntry,
     RunLease,
     Stage,
     TargetConfig,
@@ -10,8 +15,11 @@ from code_factory.models import (
     TaskKind,
     TaskState,
 )
+from code_factory.operations import Operations
+from code_factory.task_store import TaskStore
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
+REPO_URL = "git@github.com:o/r.git"
 
 
 def make_task(
@@ -64,3 +72,31 @@ def make_config(
         max_attempts_per_stage=max_attempts_per_stage,
         gate_default=gate_default,
     )
+
+
+def init_store(root: Path) -> TaskStore:
+    store = TaskStore(root)
+    Operations(store, now=lambda: FIXED_NOW).init(REPO_URL)
+    return store
+
+
+def seed_task(store: TaskStore, task: Task, brief: str = "brief") -> None:
+    entry = JournalEntry(at=FIXED_NOW, from_state=None, to_state=task.state, reason="seeded")
+    store.create_task(task, brief, entry)
+
+
+def snapshot_store(root: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    try:
+        code = cli.main(list(argv))
+    except SystemExit as usage_exit:
+        code = int(usage_exit.code or 0)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
