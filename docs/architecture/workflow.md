@@ -85,12 +85,17 @@ stateDiagram-v2
     failed --> queued: operator retry
 
     queued --> cancelled: operator cancel
+
+    implementing --> held: operator hold
+    held --> implementing: operator resume
     done --> [*]
     cancelled --> [*]
 ```
 
 Running states (`aligning`, `implementing`, `verifying`) retry on crash or
 stall with backoff before reaching `failed`; those self-loops are omitted.
+`held` can be entered from any non-terminal state (operator `hold`) and returns
+to that state on `resume`; only the `implementing` edge is drawn.
 
 ## 3. One task, end to end (happy path)
 
