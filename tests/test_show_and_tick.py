@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -222,3 +223,36 @@ def test_tick_dry_run_logs_each_decision(
     assert held["decision"] == "skip"
     assert held["reason"] == "held"
     assert held["attempt"] == 0
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected"),
+    [
+        pytest.param(
+            lambda d: (d / "journal.jsonl").write_text("{not json\n", encoding="utf-8"),
+            "journal.jsonl",
+            id="corrupt journal line -> clear error",
+        ),
+        pytest.param(
+            lambda d: (d / "brief.md").unlink(),
+            "brief.md",
+            id="missing brief -> clear error",
+        ),
+    ],
+)
+def test_show_reports_unreadable_task_files_without_traceback(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    damage: Callable[[Path], object],
+    expected: str,
+) -> None:
+    store = store_with(tmp_path, make_task(TaskState.QUEUED))
+    damage(task_dir_of(store, "T-0001"))
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, err = run_cli(capsys, *base_args(store), "show", "T-0001")
+
+    assert code == 1
+    assert err.startswith("code-factory: ")
+    assert expected in err
+    assert snapshot_store(store.tasks_dir) == before

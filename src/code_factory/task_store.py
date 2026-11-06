@@ -134,8 +134,27 @@ def read_task(task_dir: Path) -> Task:
     return task
 
 
+def read_task_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise TaskUnreadableError(path, f"cannot read: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise TaskUnreadableError(path, "not valid UTF-8") from error
+
+
 def read_optional_text(path: Path) -> str | None:
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+    return read_task_file(path) if path.is_file() else None
+
+
+def parse_journal(path: Path, text: str) -> list[JournalEntry]:
+    entries: list[JournalEntry] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        try:
+            entries.append(JournalEntry.model_validate_json(line))
+        except ValidationError as error:
+            raise TaskUnreadableError(path, f"line {number} is not a journal entry") from error
+    return entries
 
 
 def read_latest_verdict(runs_dir: Path) -> str | None:
@@ -227,8 +246,8 @@ class TaskStore:
             os.fsync(handle.fileno())
 
     def read_journal(self, task_id: str) -> list[JournalEntry]:
-        lines = (self._task_dir(task_id) / JOURNAL_FILE).read_text(encoding="utf-8").splitlines()
-        return [JournalEntry.model_validate_json(line) for line in lines]
+        journal = self._task_dir(task_id) / JOURNAL_FILE
+        return parse_journal(journal, read_task_file(journal))
 
     def _task_dir(self, task_id: str) -> Path:
         if not TASK_ID_PATTERN.fullmatch(task_id):
@@ -250,7 +269,7 @@ class TaskStore:
     def read_artifacts(self, task_id: str) -> TaskArtifacts:
         task_dir = self._task_dir(task_id)
         return TaskArtifacts(
-            brief=(task_dir / BRIEF_FILE).read_text(encoding="utf-8"),
+            brief=read_task_file(task_dir / BRIEF_FILE),
             spec=read_optional_text(task_dir / SPEC_FILE),
             verdict=read_latest_verdict(task_dir / RUNS_DIR),
         )
