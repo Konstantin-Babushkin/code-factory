@@ -20,7 +20,15 @@ make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
 
-## Link into the host T3 desktop
+## Watch container threads in the host T3 UI
+
+Settings → Environments → **Add environment**, paste the pairing URL from
+`docker exec factory t3 pair --ttl 10m --label desktop-ui` with the container
+IP replaced by `127.0.0.1:7331`. Container projects and task threads then show
+in the sidebar (environment badge). This is separate from "Linked
+environments" below, which only grants host agents access.
+
+## Link into the host T3 desktop (agent access)
 
 Both sides need Settings → Labs → Linked environments. The container side is
 set by the entrypoint; the host side by hand.
