@@ -5,16 +5,19 @@ One-page map of the system. Grows as the project does.
 ## What it is
 
 A dev-only CLI that runs a task conveyor over a target git repo. The operator
-adds tasks; a deterministic `tick` advances each task through align → approve →
-implement → verify → rebase/re-verify → human review, launching headless agent
-CLIs in per-task git worktrees. A scheduled watchdog agent (T3 Code scheduled
-task) calls `tick` and escalates anomalies. Full design: `docs/design/v0.md`.
+adds tasks; a deterministic `tick` (L07) advances each task through align →
+approve → implement → verify → rebase/re-verify → draft PR (L12). Each task is
+one T3 Code thread with its own worktree (L08); tick sends one message per
+stage. Everything runs inside the `factory` container (L10). A T3 scheduled
+watchdog calls `tick` and escalates; alerts go to Telegram (L11). Full design:
+`docs/design/v0.md`.
 
 ## Stack
 
-CLI: Python 3.14 + uv (L01). Agents: Claude Code (`claude -p`) and Codex
-(`codex exec`) via their CLIs. Per-task workflow engine: gsd-core inside the
-agent session. Scheduler/UI: T3 Code. See decision_log.md for why.
+CLI: Python 3.14 + uv (L01). Runtime: Docker container `factory` running
+`t3 serve`, Claude Code, Codex, gsd-core (pinned) (L10). Agents: T3 threads,
+Claude implements, Codex verifies. Review: GitHub draft PRs. Alerts: Telegram.
+See decision_log.md for why.
 
 ## Main pieces
 
@@ -22,8 +25,12 @@ TBD as we build. Proposed in `docs/design/v0.md` §Modules.
 
 ## Source of truth
 
-- Task state: `<tasks_dir>/<task-id>/task.yaml`, written only by the runner (L03).
-- Stage outputs: artifact files next to it (`spec.md`, `verdict.json`, ...),
-  written by agents.
-- Code: the target repo's git history; per-task branches in worktrees.
+- Task state: `/factory/tasks/<repo>/<task-id>/task.yaml` (volume outside the
+  target repo, L13), written only by the runner (L03). Transition history:
+  `journal.jsonl` next to it.
+- Stage outputs: artifacts next to it (`spec.md`, `verdict.json`, ...),
+  submitted by agents via `code-factory report` and validated.
+- Code: the target repo's git history; per-task `cf/<task>` branches; review
+  state: the GitHub PR.
+- Live agent conversation: the task's T3 thread (observability, not state).
 - gsd `.planning/` inside a worktree is gsd's own state, read-only to the runner.

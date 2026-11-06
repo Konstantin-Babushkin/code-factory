@@ -19,8 +19,10 @@ Global requirements: `docs/requirements/`. How the human drives this: `docs/HOW_
 
 ## Stack
 
-Python 3.14 + uv. Dev-only CLI tool, no server, no database. Task state lives in
-files. Agents are driven through their CLIs (`claude -p`, `codex exec`).
+Python 3.14 + uv. Dev-only CLI tool, no database. Task state lives in files.
+Runs inside the `factory` Docker container with `t3 serve`; each task is a T3
+Code thread driven by `code-factory tick` via the `t3` CLI. Review via GitHub
+draft PRs, alerts via Telegram.
 
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).

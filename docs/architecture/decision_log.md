@@ -41,3 +41,67 @@ decision (2026-11-06); limits stale branches and review rot.
 v0 is built by hand (gsd); once the loop works, code-factory processes its own
 backlog. The runner executes from a pinned install, not from the working tree it
 is modifying. Reason: operator decision (2026-11-06).
+
+## L07 — Deterministic tick, LLM watchdog
+
+`code-factory tick` is plain Python and owns every task state transition. A
+watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`,
+diagnoses stuck/failed tasks and escalates; it never edits task files. Any
+scheduler (cron, systemd) can call `tick`. Reason: an LLM driving transitions is
+nondeterministic, spends tokens every tick and can invent a transition; Gas Town
+moved its patrols into code for the same reason. Operator decision (2026-11-06).
+
+## L08 — One task = one T3 thread; tick sends stages
+
+Each task runs in its own T3 Code thread with its own worktree
+(`t3 thread start --worktree --branch --json`). Tick drives the thread one
+message per stage (`t3 thread send`) and polls it (`t3 thread show --json`).
+The thread's agent may delegate inside the stage (e.g. verify → Codex via
+delegate_task). Stage results come back through `code-factory report`, which
+validates them and lets the runner write state (L03). Reason: every task is
+watchable live in T3; transitions stay in code (L07). Operator decision
+(2026-11-06).
+
+## L09 — Spec format: own prompt + schema
+
+The align stage uses a code-factory prompt template and a validated spec schema
+(goal, non-goals, acceptance checks as commands, open questions), not
+`gsd-spec-phase`. gsd is used inside the implement stage only. Reason: no
+per-task gsd roadmap scaffolding, no coupling to gsd internals. Operator
+decision (2026-11-06).
+
+## L10 — Container from day one
+
+Agents never run on the operator's host. One Docker image `factory` runs
+`t3 serve` + claude + codex + gsd-core (pinned) + git + uv + code-factory,
+linked into the operator's T3 as an environment. Worktrees, task store and agent
+sessions live only inside it; secrets are passed in explicitly. Reason: agents
+run unattended with bypass permissions; a worktree isolates git, not the machine.
+Operator decision (2026-11-06): no saving on infra and monitoring.
+
+## L11 — Monitoring baseline: structured logs + status + Telegram alerts
+
+Structured JSON logs (task, stage, attempt, thread id, cost), `status --json`,
+an append-only transition journal per task, and Telegram bot alerts on
+`blocked`, `failed`, `awaiting_approval`, `awaiting_review`, budget breach, and
+tick silence. No metrics stack in v0. Reason: operator decision (2026-11-06).
+
+## L12 — Final review via draft PR on GitHub
+
+When a task reaches `awaiting_review`, the runner pushes `cf/<task>` and opens a
+draft PR carrying the spec, verifier verdict, verify output and cost. The target
+repo's CI is an extra gate. The operator merges; code-factory never merges.
+Reason: review from any device, CI as a second gate. Operator decision
+(2026-11-06).
+
+## L13 — Task store lives outside the target repo
+
+Default task store: a container volume, e.g. `/factory/tasks/<repo>/`. Task
+history never enters the target repo's git; agents cannot commit it by accident.
+Backup = volume snapshot. Reason: operator decision (2026-11-06).
+
+## L14 — Prompt templates use stdlib `string.Template`
+
+Stage prompts are `string.Template` files rendered with `substitute()` (fails on
+unknown variables). No loops or conditionals in templates; logic stays in code.
+Reason: no new dependency. Operator decision (2026-11-06).
