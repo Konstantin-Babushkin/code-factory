@@ -1,0 +1,18 @@
+# Tech debt index
+
+Known-bad code, missing tests, brittle paths, risky shortcuts. One file per item
+in `active/`; move to `resolved/` (don't delete) when fixed, in the same commit
+as the fix.
+
+Severity (grep-able `Severity:` field):
+- blocker = data corruption, silent partial success, source-of-truth violation,
+            paid-API drain risk. Fix before shipping.
+- must    = correctness/maintainability hygiene, or deferred work with a named
+            trigger.
+- nice    = cosmetic, speculative, honor-system.
+
+## Active
+- [must] [Stale gsd-core installs on the operator machine](active/2026-11-06-stale-gsd-installs.md)
+
+## Resolved
+- (none yet)

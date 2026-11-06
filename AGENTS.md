@@ -1,0 +1,131 @@
+# code-factory — AGENTS.md
+
+Standing brief for every AI agent working in this repo. Read it first. All
+agents (Claude Code, Codex, Cursor, ...) read this one file; `CLAUDE.md` is a
+symlink to it.
+
+Keep this file short. It is loaded on every interaction. Project detail lives in
+`docs/` and is read on demand.
+
+## What we're building
+
+A task conveyor for software engineering work: a senior engineer queues tasks,
+AI agents of different roles align on the spec, implement in git worktrees,
+verify with a different model, and hand finished work back for human review —
+24/7, falling back to tech debt when the queue is empty.
+
+Design: `docs/design/v0.md`. System map: `docs/architecture/overview.md`.
+Global requirements: `docs/requirements/`. How the human drives this: `docs/HOW_TO_DEVELOP.md`.
+
+## Stack
+
+Python 3.14 + uv. Dev-only CLI tool, no server, no database. Task state lives in
+files. Agents are driven through their CLIs (`claude -p`, `codex exec`).
+
+Why this stack and every other locked choice: `docs/architecture/decision_log.md`
+(cite decisions by id, e.g. L01).
+
+## How to verify (the gate)
+
+Nothing is "done", "fixed", or "working" until checks pass. The one command:
+
+```
+make verify
+```
+
+`verify` = ruff lint + format check + mypy strict + import-linter + fake-done
+marker scan + pytest. State the command you ran and the result line in your
+reply. Predicting that tests pass is not the same as running them.
+
+## Stop and ask first
+
+Surface to the human and wait for a decision when:
+
+- An architectural claim isn't in the decision log.
+- A locked decision (Lxx) looks wrong — propose superseding it, don't just
+  ignore it.
+- A library/API/CLI behavior is unverified after a real check.
+- Evidence conflicts (doc vs code vs prior decision vs what the human said).
+- A destructive operation is involved (`git reset --hard`, force push, `rm -rf`,
+  deleting branches/worktrees, overwriting uncommitted work).
+- A choice trades stability for speed — pick stability and surface it.
+
+Ask format: the trigger, 2-3 options, your recommendation, then wait.
+
+## Decisions
+
+- `docs/architecture/decision_log.md` is the single source of locked decisions.
+- New non-trivial choice: give 2-3 options + tradeoffs + a recommendation, let
+  the human pick, then log it as a new `Lxx`. Don't re-litigate logged decisions.
+- Ground claims in evidence: a cited decision, a file you read, a command you
+  ran, docs you fetched, or the human's confirmation. Flag guesses as
+  `ASSUMPTION:` and surface them before acting.
+
+## Keep it simple, keep it small
+
+- Simplest solution that actually works. Three similar lines beat a premature
+  abstraction. Don't add speculative features or flexibility nobody asked for.
+- Default to surgical edits. Don't refactor or rename adjacent code unless asked;
+  note the tangent and raise it after.
+- One concern per commit. Commits are semantic checkpoints — one logical unit of
+  work, not micro-commits.
+
+## Project invariants
+
+- The runner (`code-factory tick` and operator commands) is the only writer of
+  task state (`task.yaml`). Agents write only their stage artifacts.
+- Lifecycle rules are pure functions with table tests; I/O (git, subprocess,
+  files) lives behind intent-named boundaries.
+- Agent CLI flags and output formats stop at their client module; the rest of
+  the code sees typed results.
+- Every stage run is replay-safe: re-running `tick` after a crash must not
+  double-dispatch or lose a result.
+
+## Finishing work properly
+
+New behavior ships with its tests, a log line on the important decision
+branches, and a rollback path on anything touching git or task state — in the
+same change, not as a follow-up. Don't leave `TODO`, `pass`, or unreachable
+branches as if they were finished.
+
+## Capturing ideas and debt (don't lose them)
+
+Non-blocking work survives in files, not just in a reply. One file per item,
+`YYYY-MM-DD-short-slug.md`, from `docs/<dir>/TEMPLATE.md`; add a row to that
+dir's `INDEX.md` in the same commit.
+
+- Good idea that isn't for now → `docs/ideas/`.
+- Known-bad code, missing test, risky shortcut, deferred fix → `docs/tech_debt/active/`.
+  Tag `Severity:` — **blocker** (corruption / silent partial success /
+  source-of-truth / paid-API drain) | **must** (correctness/maintainability, or
+  deferred with a named trigger) | **nice**.
+- Blocker → fix it now or stop and ask; never just file it and move on.
+- On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
+  `docs/tech_debt/resolved/`, move the INDEX row — in the same commit as the fix.
+- Before your final reply, state whether you filed any item and its path.
+
+## Tools and skills
+
+- Reuse the project's command surface (`Makefile`) instead of ad-hoc shell.
+- Planning and execution: gsd skill suite (`gsd-plan-phase`, `gsd-execute-phase`, ...).
+- User-facing text (explanations, reviews): caveman — terse, no filler.
+- Commit messages: Conventional Commits, normal prose — NOT caveman.
+- Writing code: ponytail — simplest thing that works, no speculative abstractions.
+- Project-specific skills live in `.ai_skills/` (see its `README.md`). When a
+  project workflow repeats, add a skill there (use `skill-creator`) instead of
+  re-deriving it each session.
+- Parallel work: `make worktree.new SLUG=<slug>` / `make worktree.land SLUG=<slug> MSG="..."`.
+
+## Code style
+
+Full coding standard: `docs/CODING_VALUES.md` — read it before writing code.
+The essentials:
+
+- Explicit types at every boundary; mypy strict, no `Any`, no `dict[str, Any]`.
+  Pydantic (or dataclasses) for task files and agent outputs.
+- No docstrings or comments except a non-obvious *why*.
+- One operation per function, one concern per module. Decide and act in
+  separate functions.
+- Positive boolean names (`is_approved`), never negated.
+- Bounded retries with attempt count + last error persisted on the task; no
+  infinite loops, no silent fallbacks.
