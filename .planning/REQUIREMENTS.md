@@ -9,14 +9,14 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Models (Phase 1)
 
-- [ ] **MODEL-01**: `Task` is a pydantic v2 model carrying every v0 §5 `task.yaml` field (id, slug, kind, priority, gate, state, attempt, stage_attempts, branch, worktree, base_ref, base_sha, verified_base_sha, thread_id, pr_url, run lease, last_error, cost_usd); malformed input is rejected with an explicit validation error (L15)
-- [ ] **MODEL-02**: Task states cover all 13 v0 §6 states (queued, aligning, awaiting_approval, approved, implementing, verifying, rebasing, awaiting_review, blocked, failed, held, done, cancelled); a task in `held` or `blocked` records the state it returns to
-- [ ] **MODEL-03**: `FactoryConfig` models the v0 §9 `factory.yaml` (target, caps, timeouts, backoff, budgets, gate defaults); invalid or missing config fails loudly with nothing changed; `wip_review_cap` outside 5-10 is rejected (L05)
-- [ ] **MODEL-04**: `JournalEntry` model records timestamp, from-state, to-state, reason and run id
+- [x] **MODEL-01**: `Task` is a pydantic v2 model carrying every v0 §5 `task.yaml` field (id, slug, kind, priority, gate, state, attempt, stage_attempts, branch, worktree, base_ref, base_sha, verified_base_sha, thread_id, pr_url, run lease, last_error, cost_usd); malformed input is rejected with an explicit validation error (L15)
+- [x] **MODEL-02**: Task states cover all 13 v0 §6 states (queued, aligning, awaiting_approval, approved, implementing, verifying, rebasing, awaiting_review, blocked, failed, held, done, cancelled); a task in `held` or `blocked` records the state it returns to
+- [x] **MODEL-03**: `FactoryConfig` models the v0 §9 `factory.yaml` (target, caps, timeouts, backoff, budgets, gate defaults); invalid or missing config fails loudly with nothing changed; `wip_review_cap` outside 5-10 is rejected (L05)
+- [x] **MODEL-04**: `JournalEntry` model records timestamp, from-state, to-state, reason and run id
 
 ### Task Store (Phase 1)
 
-- [ ] **STORE-01**: Each task lives in its own directory `<tasks_dir>/T-NNNN-<slug>/` holding `task.yaml` and `brief.md`; YAML is read with `safe_load` and written with `safe_dump` (L03, L13, L15)
+- [x] **STORE-01**: Each task lives in its own directory `<tasks_dir>/T-NNNN-<slug>/` holding `task.yaml` and `brief.md`; YAML is read with `safe_load` and written with `safe_dump` (L03, L13, L15)
 - [ ] **STORE-02**: Every `task.yaml` write is atomic (temp file + rename); an interrupted write leaves the previous file intact
 - [ ] **STORE-03**: Each state change appends exactly one entry to the task's append-only `journal.jsonl`; transition history is not duplicated in `task.yaml` (L11)
 - [ ] **STORE-04**: `<tasks_dir>/.tick.lock` is an exclusive flock; a second holder is refused and returns without acting
@@ -32,9 +32,9 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Operator CLI (Phases 1 and 3)
 
-- [ ] **OPS-01**: `init --target <repo_url>` creates the task store directory with a valid `factory.yaml` for the target; re-running does not overwrite an existing config
-- [ ] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given
-- [ ] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11)
+- [x] **OPS-01**: `init --target <repo_url>` creates the task store directory with a valid `factory.yaml` for the target; re-running does not overwrite an existing config
+- [x] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given
+- [x] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11)
 - [ ] **OPS-04**: `show <id>` prints the task record, brief, journal history, and any spec, verdict, PR and cost already recorded
 - [ ] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved`
 - [ ] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong)
@@ -138,11 +138,11 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| MODEL-01 | Phase 1 | Pending |
-| MODEL-02 | Phase 1 | Pending |
-| MODEL-03 | Phase 1 | Pending |
-| MODEL-04 | Phase 1 | Pending |
-| STORE-01 | Phase 1 | Pending |
+| MODEL-01 | Phase 1 | Complete |
+| MODEL-02 | Phase 1 | Complete |
+| MODEL-03 | Phase 1 | Complete |
+| MODEL-04 | Phase 1 | Complete |
+| STORE-01 | Phase 1 | Complete |
 | STORE-02 | Phase 1 | Pending |
 | STORE-03 | Phase 1 | Pending |
 | STORE-04 | Phase 1 | Pending |
@@ -152,9 +152,9 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | LIFE-03 | Phase 1 | Pending |
 | LIFE-04 | Phase 1 | Pending |
 | LIFE-05 | Phase 1 | Pending |
-| OPS-01 | Phase 1 | Pending |
-| OPS-02 | Phase 1 | Pending |
-| OPS-03 | Phase 1 | Pending |
+| OPS-01 | Phase 1 | Complete |
+| OPS-02 | Phase 1 | Complete |
+| OPS-03 | Phase 1 | Complete |
 | OPS-04 | Phase 1 | Pending |
 | OPS-05 | Phase 1 | Pending |
 | OPS-06 | Phase 1 | Pending |
@@ -204,6 +204,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | DOG-03 | Phase 5 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 64 total (Phase 1: 27, Phase 2: 7, Phase 3: 22, Phase 4: 5, Phase 5: 3)
 - Mapped to phases: 64
 - Unmapped: 0 ✓

@@ -7,7 +7,10 @@ authors = [
     { name = "Konstantin Babushkin", email = "konstantin.b@maddevs.io" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.3",
+    "pyyaml>=6.0.3",
+]
 
 [project.scripts]
 code-factory = "code_factory:main"
@@ -24,6 +27,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.4",
+    "types-pyyaml>=6.0.12.20261103",
 ]
 
 [tool.ruff]
@@ -59,6 +63,11 @@ disallow_any_explicit = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]
 files = ["src", "tests"]
 exclude = ["^\\.claude/worktrees/"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers --strict-config"
