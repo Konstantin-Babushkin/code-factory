@@ -15,6 +15,18 @@ fi
 
 mkdir -p "$CODEX_HOME"
 
+# The host T3 desktop links this server as an environment; both sides must enable it (Labs).
+python3 - <<'EOF'
+import json
+import pathlib
+
+settings_path = pathlib.Path.home() / ".t3/userdata/settings.json"
+settings_path.parent.mkdir(parents=True, exist_ok=True)
+settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+settings["linkedEnvironmentsEnabled"] = True
+settings_path.write_text(json.dumps(settings, indent=2))
+EOF
+
 git config --global user.name "${FACTORY_GIT_NAME:-code-factory}"
 git config --global user.email "${FACTORY_GIT_EMAIL:-code-factory@localhost}"
 
