@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 2
-current_phase_name: Clients
-status: executing
-stopped_at: Completed 02-01-PLAN.md
-last_updated: "2026-11-06T05:55:03.688Z"
-last_activity: 2026-11-06
-last_activity_desc: Completed 02-01 (process runner, redaction, contracts)
+current_phase: 1
+current_phase_name: Lifecycle Rewrite
+status: not_started
+stopped_at: Roadmap rewritten to the L20 build order
+last_updated: "2026-11-07T00:00:00.000Z"
+last_activity: 2026-11-07
+last_activity_desc: Roadmap rewritten to L20; state reset to Phase 1
 progress:
   total_phases: 5
-  completed_phases: 1
-  total_plans: 10
-  completed_plans: 5
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
 ---
 
 # Project State
@@ -23,46 +23,27 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-06)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 2 - Clients (M2)
+**Current focus:** Phase 1 - Lifecycle Rewrite (L18, L20)
 
 ## Current Position
 
-Phase: 2 of 5 (Clients)
-Plan: 1 of 6 in current phase
-Status: Executing (wave 1 done; 02-02, 02-03, 02-04 next)
-Last activity: 2026-11-06 — Completed 02-01 (process runner, redaction, ARCH-03 contracts)
+Phase: 1 of 5 (Lifecycle Rewrite)
+Plan: none (not discussed or planned)
+Status: Not started. Next: /gsd-discuss-phase 1
+Last activity: 2026-11-07 — Roadmap rewritten to the L20 build order
 
-Progress: [██░░░░░░░░] 20%
+Progress: [░░░░░░░░░░] 0%
 
-## Performance Metrics
-
-**Velocity:**
-
-- Total plans completed: 5
-- Average duration: - min
-- Total execution time: 0.0 hours
-
-**By Phase:**
-
-| Phase | Plans | Total | Avg/Plan |
-|-------|-------|-------|----------|
-| - | - | - | - |
-
-*Updated after each plan completion*
-**Per-Plan Metrics:**
-
-| Plan | Duration | Tasks | Files |
-|------|----------|-------|-------|
-| Phase 1 P01 | 8min | 2 tasks | 12 files |
+Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
 ## Accumulated Context
 
 ### Decisions
 
-Locked decisions L01-L15 live in PROJECT.md `<decisions>` block and `docs/architecture/decision_log.md`.
+Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md `<decisions>` block may lag).
 
-- [Roadmap]: M0 (container) shipped pre-roadmap, recorded as Validated; Phase 1 = M1
-- [Roadmap]: 5 phases map 1:1 to design v0 section 14 (M1-M5), overriding `coarse` granularity
+- [Roadmap]: M0 (container) shipped pre-roadmap, recorded as Validated
+- [Roadmap]: 5 phases follow the L20 build order (lifecycle rewrite, clients, full tick, watchdog/alerts/debt feeder, dogfood); old M1-M5 mapping and old Phase 2 plans dropped
 - [L15]: pydantic v2 + pyyaml approved as runtime deps; dev adds types-PyYAML and pydantic mypy plugin
 - [Ingest]: v0 and workflow.md mutual reference is benign; v0 wins
 - [L16]: D-01..D-08 M1 gap resolutions logged
@@ -78,7 +59,7 @@ None yet.
 
 Open design gaps (Phase 1 gaps closed by L16):
 
-- [Phase 3] `retry` target: M1 implements failed + retry -> queued (A-1, from workflow.md); confirm or log as Lxx when Phase 3 wires retry.
+- [Phase 3] `retry` target: old M1 implements failed + retry -> queued (A-1, from workflow.md); confirm or log as Lxx when Phase 3 wires retry.
 - [Phase 3] Running task with attempts left is never re-dispatched (tech debt `2026-11-06-run-failed-redispatch-gap`).
 - [Phase 3/5] O9 deferred: Codex login skipped; interim verifier is a fresh Claude session on a different model (tech debt `2026-11-06-codex-verifier-deferred`). `gsd_version` pin vs stale installs: tech debt `2026-11-06-stale-gsd-installs`.
 
@@ -92,6 +73,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-06
-Stopped at: Completed 02-01-PLAN.md
+Last session: 2026-11-07
+Stopped at: Roadmap rewritten to the L20 build order
 Resume file: None

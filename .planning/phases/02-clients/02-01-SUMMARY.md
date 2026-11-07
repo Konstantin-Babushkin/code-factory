@@ -4,7 +4,7 @@ plan: 01
 subsystem: infra
 tags: [subprocess, redaction, import-linter, pytest-markers]
 requires:
-  - phase: 01-store-and-lifecycle
+  - phase: 01-lifecycle-rewrite
     provides: pure core, import-linter setup, test helper style
 provides:
   - process.run with explicit env, cwd, mandatory timeout and one safe log line per call

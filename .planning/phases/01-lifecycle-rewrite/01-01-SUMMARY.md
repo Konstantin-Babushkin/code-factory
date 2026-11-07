@@ -1,5 +1,5 @@
 ---
-phase: 01-store-and-lifecycle
+phase: 01-lifecycle-rewrite
 plan: 01
 subsystem: store
 tags: [pydantic, pyyaml, argparse, task-store, tracer]

@@ -71,6 +71,6 @@ Out of scope (Phase 3+): tick wiring, reconcile, leases, backoff, budgets, repor
 - `AGENTS.md`, `docs/CODING_VALUES.md`.
 - `docs/design/v0.md` §3 (spikes), §4, §8 (runner owns git topology, T3 client), §9 (config), §10 (CLI), §11 (failure, alerts), §12 (security), §13 (modules), §15 (O7, O10).
 - `docs/architecture/decision_log.md` L01-L17.
-- `.planning/phases/01-store-and-lifecycle/01-0*-SUMMARY.md` (existing seams and patterns).
+- `.planning/phases/01-lifecycle-rewrite/01-0*-SUMMARY.md` (existing seams and patterns).
 - `src/code_factory/{models,operations,cli,task_store}.py`, `pyproject.toml` (import-linter contracts ARCH-01/02).
 </canonical_refs>

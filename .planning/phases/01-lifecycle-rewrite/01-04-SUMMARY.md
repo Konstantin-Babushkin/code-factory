@@ -1,5 +1,5 @@
 ---
-phase: 01-store-and-lifecycle
+phase: 01-lifecycle-rewrite
 plan: 04
 subsystem: operations
 tags: [cli, operator-commands, json-logs, dry-run, decision-log]

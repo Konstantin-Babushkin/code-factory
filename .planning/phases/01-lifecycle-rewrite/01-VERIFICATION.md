@@ -1,5 +1,5 @@
 ---
-phase: 01-store-and-lifecycle
+phase: 01-lifecycle-rewrite
 verified: 2026-11-06T08:30:00Z
 status: passed
 score: 5/5 roadmap success criteria verified; 27/27 requirements satisfied in code

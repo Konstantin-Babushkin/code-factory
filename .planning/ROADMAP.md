@@ -8,7 +8,7 @@ Scope authority is `decision_log.md` L01-L20. Out of the MVP: `ideal_decisions.m
 
 ## Baseline: old M1 (shipped 2026-11-06, pre-L18)
 
-Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file task store, pure lifecycle and dispatch policy on the fixed 13-state enums, operator CLI, `tick --dry-run`) was verified `passed` against the old scope (`phases/01-store-and-lifecycle/01-VERIFICATION.md`: 663 tests, 3 import contracts kept). Its done status does not carry over: its lifecycle is exactly what L18 deletes (`Stage` / `TaskState` StrEnums in `models.py`, per-stage events in `lifecycle.py`, 498 table-test cases keyed to the old states). What stays valid and is reused as-is by Phase 1 below: the task store (atomic `task.yaml`, journal, `.tick.lock`, per-task load errors), config loading, the CLI shell and the operator command plumbing. What is rewritten: everything that names a stage or a state.
+Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file task store, pure lifecycle and dispatch policy on the fixed 13-state enums, operator CLI, `tick --dry-run`) was verified `passed` against the old scope (`phases/01-lifecycle-rewrite/01-VERIFICATION.md`: 663 tests, 3 import contracts kept). Its done status does not carry over: its lifecycle is exactly what L18 deletes (`Stage` / `TaskState` StrEnums in `models.py`, per-stage events in `lifecycle.py`, 498 table-test cases keyed to the old states). What stays valid and is reused as-is by Phase 1 below: the task store (atomic `task.yaml`, journal, `.tick.lock`, per-task load errors), config loading, the CLI shell and the operator command plumbing. What is rewritten: everything that names a stage or a state.
 
 ## Phases
 
@@ -36,7 +36,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
   4. `produces.fields` yaml specs build typed report models (`pydantic.create_model`; types `str|int|float|bool|enum|list[str]|path`), every artifact inherits `outcome`, and built-in `verify_log` / `rebase_result` schemas exist
   5. `code-factory lifecycle dump` prints the default pipeline and `lifecycle check` validates an override (a `lifecycle:` list fully replaces the default, no merging) with a nonzero exit and the offending stage on failure
   6. Operator commands, `status --json` and `tick --dry-run` still work against the new state shape; WIP cap and alert hooks read "waiting at a human gate of kind X" from the pipeline, and no module outside `lifecycle.py` names a stage or state (import-linter or AST test enforces it)
-**Plans**: TBD (old plans in `phases/01-store-and-lifecycle/` are the record of the superseded baseline)
+**Plans**: TBD (old plans in `phases/01-lifecycle-rewrite/` are the record of the superseded baseline)
 
 ### Phase 2: Clients
 **Goal**: Every external tool the conveyor needs (git, T3, GitHub, Telegram) sits behind a typed client with a fake of the same interface, with vendor shapes and secrets contained inside the client
@@ -49,7 +49,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
   3. Each client ships a fake with the same interface; no CLI flag, JSON shape or vendor type appears outside its client module
   4. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   5. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke stay deferred, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
-**Plans**: TBD. Previous plans DISCARDED (see below).
+**Plans**: TBD. Previous plans discarded and deleted (see below).
 
 ### Phase 3: Full Tick
 **Goal**: `code-factory tick` drives a task through the configured pipeline to a draft PR at the final human gate, using two-phase stage executors and a persisted lease so a crash, stall or bad report never double-dispatches or loses a result
@@ -93,12 +93,9 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 
 ## Discarded: Phase 2 plans (old scope)
 
-The user's instruction is that plans are redone from the L20 scope. These files are DISCARDED and must not be executed or used as the plan for the new Phase 2:
+Plans are redone from the L20 scope. The six old plans (`02-01-PLAN.md` to `02-06-PLAN.md`) were deleted on operator instruction; they stay in git history.
 
-- `.planning/phases/02-clients/02-01-PLAN.md` (already executed; see below), `02-02-PLAN.md`, `02-03-PLAN.md`, `02-04-PLAN.md`, `02-05-PLAN.md`, `02-06-PLAN.md`
-- `.planning/phases/02-clients/02-CONTEXT.md` is not a plan but records P2-D01..P2-D10 decided for the old scope; treat it as input to the new discuss step, not as locked
-
-Not moved or deleted; disposition is pending the operator's answer.
+Kept in `.planning/phases/02-clients/`: `02-01-SUMMARY.md` (record of the executed old 02-01) and `02-CONTEXT.md`. The context records P2-D01..P2-D10 decided for the old scope; treat it as input to the new discuss step, not as locked.
 
 What already landed from old 02-01 and stays on `main` (commits 037bf05, c1ae5d5, 93e3b71): `process.run` with explicit env and mandatory timeout, secret redaction, `tests/stubs.py`, six import-linter contracts (ARCH-03 added, ARCH-02 re-scoped), the `smoke` marker and `make smoke`. The new Phase 2 plan starts from this code, not from scratch. Phase 1 may need to adjust the ARCH-01 / ARCH-02 contracts it touches.
 

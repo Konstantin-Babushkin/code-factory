@@ -1,5 +1,5 @@
 ---
-phase: 01-store-and-lifecycle
+phase: 01-lifecycle-rewrite
 plan: 02
 subsystem: lifecycle
 tags: [lifecycle, dispatch, import-linter, ast, tdd]

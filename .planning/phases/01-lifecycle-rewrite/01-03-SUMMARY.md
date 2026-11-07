@@ -1,5 +1,5 @@
 ---
-phase: 01-store-and-lifecycle
+phase: 01-lifecycle-rewrite
 plan: 03
 subsystem: store
 tags: [atomic-write, journal, flock, load-errors, cli]
