@@ -18,6 +18,7 @@ Severity (grep-able `Severity:` field):
 - [must] [Crashed run with attempts left is never re-dispatched](active/2026-11-06-run-failed-redispatch-gap.md)
 - [must] [Live gh and Telegram smoke runs deferred](active/2026-11-06-gh-telegram-live-smoke-deferred.md)
 - [nice] [Task store crash windows: journal line and reject notes](active/2026-11-06-task-store-crash-windows.md)
+- [must] [`make verify` fails on unformatted Python fences in planning markdown](active/2026-11-07-ruff-formats-planning-markdown.md)
 
 ## Resolved
 - [blocker] [`gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim](resolved/2026-11-06-gsd-tools-path-shadow.md)
