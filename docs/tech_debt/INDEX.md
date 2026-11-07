@@ -12,6 +12,7 @@ Severity (grep-able `Severity:` field):
 - nice    = cosmetic, speculative, honor-system.
 
 ## Active
+- [must] [Design v0 and workflow.md still describe the old fixed lifecycle](active/2026-11-07-design-docs-old-lifecycle.md)
 - [must] [Stale gsd-core installs on the operator machine](active/2026-11-06-stale-gsd-installs.md)
 - [must] [Codex verifier deferred; verify stage uses Claude only](active/2026-11-06-codex-verifier-deferred.md)
 - [must] [Crashed run with attempts left is never re-dispatched](active/2026-11-06-run-failed-redispatch-gap.md)
