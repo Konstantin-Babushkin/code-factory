@@ -28,7 +28,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 **Goal**: The task lifecycle is data. A yaml stage pipeline (shipped default, or a full `lifecycle:` override in `factory.yaml`) is loaded and validated, task state is `(stage, status)`, and the pure lifecycle interpreter routes a generic `StageDone(outcome)`, with no stage or state name hard-coded outside the pipeline file and `lifecycle.py`
 **Depends on**: Nothing (old M1 core is the starting point; M0 container already complete)
 **Decisions**: L18, L20, L04, L05, L14, L15, L16 (D-01 `stage_caps`, D-03 `on_reject`, D-04/D-05 re-expressed on `(stage, status)`)
-**Requirements**: To be re-mapped at discuss/plan; REQUIREMENTS.md still maps the old scope
+**Requirements**: PIPE-01, PIPE-02, PIPE-03, PIPE-04, PIPE-05, PIPE-06 (REQUIREMENTS.md re-mapped by plan 01-01)
 **Success Criteria** (what must be TRUE):
   1. `Stage` and `TaskState` enums are gone; `Task` carries `(stage, status)` with stage ids defined by the pipeline; `stage_attempts`, `stage_caps` and `stage_timeout_minutes` key on pipeline stage names; `make verify` passes
   2. `lifecycle.py` stays pure and interprets any valid pipeline through one `StageDone(outcome)` event (`ok|fail|needs_human|questions`) plus operator events; every transition has a named table test, rewritten from the old cases (the old 498-case matrix is not carried over blindly)
@@ -36,7 +36,14 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
   4. `produces.fields` yaml specs build typed report models (`pydantic.create_model`; types `str|int|float|bool|enum|list[str]|path`), every artifact inherits `outcome`, and built-in `verify_log` / `rebase_result` schemas exist
   5. `code-factory lifecycle dump` prints the default pipeline and `lifecycle check` validates an override (a `lifecycle:` list fully replaces the default, no merging) with a nonzero exit and the offending stage on failure
   6. Operator commands, `status --json` and `tick --dry-run` still work against the new state shape; WIP cap and alert hooks read "waiting at a human gate of kind X" from the pipeline, and no module outside `lifecycle.py` names a stage or state (import-linter or AST test enforces it)
-**Plans**: TBD (old plans in `phases/01-lifecycle-rewrite/` are the record of the superseded baseline)
+**Plans**: 5 plans (superseded baseline plans are kept in `phases/01-lifecycle-rewrite/baseline-m1/`)
+
+Plans:
+- [ ] 01-01-PLAN.md — L22 decision checkpoint, spec models, default pipeline + prompts, `lifecycle dump|check`, REQUIREMENTS re-map (wave 1)
+- [ ] 01-02-PLAN.md — switch models, lifecycle operator events, dispatch, store pinning, operations and CLI to `(stage, status)` (wave 2)
+- [ ] 01-03-PLAN.md — typed report models from `produces.fields` and every L18 load-time pipeline rule (wave 2)
+- [ ] 01-04-PLAN.md — `StageDone(outcome)` interpreter, runner events, answer/retry, config stage-key checks (wave 3)
+- [ ] 01-05-PLAN.md — AST guard that only lifecycle names stages/statuses, docs rewrite, docs debt resolved (wave 3)
 
 ### Phase 2: Clients
 **Goal**: Every external tool the conveyor needs (git, T3, GitHub, Telegram) sits behind a typed client with a fake of the same interface, with vendor shapes and secrets contained inside the client
@@ -118,7 +125,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Lifecycle Rewrite | 0/TBD | Not started (old M1 baseline shipped, does not satisfy L18) | - |
+| 1. Lifecycle Rewrite | 0/5 | Planned (old M1 baseline shipped, does not satisfy L18) | - |
 | 2. Clients | 0/TBD | Not started (old plans discarded; old 02-01 code on main) | - |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
