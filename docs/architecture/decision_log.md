@@ -325,3 +325,27 @@ Existing `.planning` plans are redone from this scope.
 Reason: the lifecycle rewrite is the one expensive commitment; doing it before
 tick and the watchdog exist costs once instead of three times. Operator decision
 (2026-11-06).
+
+## L21 — Phase 1 lifecycle-rewrite simplifications
+
+Closes four gaps in L18 found at the Phase 1 discussion:
+
+- **Statuses are a fixed set in code**, not declared in yaml: `queued`,
+  `running`, `waiting`, `blocked`, `failed`, `held`, `done`, `cancelled`. Stage
+  ids exist only in the pipeline yaml; status names exist only in
+  `lifecycle.py`. A task carries `(stage, status)`.
+- **Outcome routing is one fixed rule**, no per-stage routing tables: `ok`
+  advances to the next stage; `fail` goes to the stage's `on_fail` target, or
+  retries the same stage until `max_attempts_per_stage`, then `failed`;
+  `needs_human` and `questions` go to `blocked`.
+- **The pipeline is pinned per task.** A copy of the resolved pipeline is written
+  into the task directory at creation; later edits to `factory.yaml` or the
+  shipped default do not change tasks in flight. Existing `task.yaml` files with
+  the old `state:` field are not migrated; they fail to load (no task has run
+  outside tests yet, ASSUMPTION: unverified).
+- **The stage `gate:` in the pipeline is the only gate source.** `Task.gate`,
+  `gate_default`, `add --gate` and `debt_feeder.gate` are removed. Debt tasks run
+  the same pipeline; a different gate for them needs a different pipeline.
+
+Reason: simplest, least-coupled option for each gap. Operator decision
+(2026-11-07).
