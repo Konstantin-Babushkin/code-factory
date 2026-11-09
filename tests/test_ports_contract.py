@@ -1,19 +1,40 @@
 import json
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fakes import FakeAgentIDE, SentMessage, StartedThread
+from fakes import (
+    CreatedPr,
+    FakeAgentIDE,
+    FakeCodeHost,
+    FakeNotifier,
+    SentMessage,
+    StartedThread,
+)
+from http_stub import Reply, serve
 from stubs import Route, make_dispatch_stub, stub_env
 
+from code_factory.clients.github import GitHubClient
 from code_factory.clients.t3 import T3Client
-from code_factory.models import ThreadSpec, ThreadState, ThreadStatus
-from code_factory.ports import AgentIDE, ThreadBranchTaken, ThreadNotFound
+from code_factory.clients.telegram import TelegramClient
+from code_factory.models import PrRef, PrState, ThreadSpec, ThreadState, ThreadStatus
+from code_factory.ports import (
+    AgentIDE,
+    CodeHost,
+    CodeHostError,
+    Notifier,
+    NotifierError,
+    PrAlreadyExists,
+    ThreadBranchTaken,
+    ThreadNotFound,
+)
 
 T3_FIXTURES = Path(__file__).parent / "fixtures" / "t3"
+GH_FIXTURES = Path(__file__).parent / "fixtures" / "gh"
 CHECKOUT = Path("/factory/repos/spike")
 BRANCH = "cf/T-0001"
 SPEC = ThreadSpec(f"{BRANCH} discuss", "main", BRANCH)
@@ -157,3 +178,206 @@ def test_fakes_implement_the_ports_and_record_what_they_were_asked() -> None:
     assert ide.started == [StartedThread(CHECKOUT, "go", SPEC)]
     assert ide.sent == [SentMessage(shown.thread_id, "continue")]
     assert started.thread_id in ide.states
+
+
+PROXY_VARIABLES = (
+    "http_proxy",
+    "HTTP_PROXY",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+)
+OPEN_PR_URL = "https://github.com/o/r/pull/7"
+CLOSED_PR_URL = "https://github.com/o/r/pull/6"
+UNKNOWN_PR_URL = "https://github.com/o/r/pull/99"
+VIEW_FIXTURES = {
+    PrState.OPEN: "pr_view_open_draft.json",
+    PrState.MERGED: "pr_view_merged.json",
+    PrState.CLOSED: "pr_view_closed.json",
+    PrState.CHANGES_REQUESTED: "pr_view_changes_requested.json",
+}
+
+
+def gh_fixture(name: str) -> str:
+    return (GH_FIXTURES / name).read_text(encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class KnownPr:
+    url: str
+    state: PrState
+
+
+@dataclass(frozen=True)
+class HostWorld:
+    head_pr: KnownPr | None = None
+    other_prs: tuple[KnownPr, ...] = ()
+
+
+HostBuilder = Callable[[HostWorld], CodeHost]
+
+
+def fake_host(world: HostWorld) -> FakeCodeHost:
+    host = FakeCodeHost()
+    known = [world.head_pr, *world.other_prs] if world.head_pr else list(world.other_prs)
+    for pr in known:
+        host.states[pr.url] = deque([pr.state])
+    if world.head_pr is not None:
+        host.prs[BRANCH] = PrRef(url=world.head_pr.url)
+    return host
+
+
+@pytest.fixture(params=["fake", "gh-stub"])
+def build_host(request: pytest.FixtureRequest, tmp_path: Path) -> HostBuilder:
+    if request.param == "fake":
+        return fake_host
+
+    def build(world: HostWorld) -> CodeHost:
+        is_head_open = world.head_pr is not None and world.head_pr.state in (
+            PrState.OPEN,
+            PrState.CHANGES_REQUESTED,
+        )
+        listed = [{"url": world.head_pr.url}] if world.head_pr else []
+        create = (
+            Route("pr create *", stderr=gh_fixture("err_pr_exists.txt"), exit_code=1)
+            if is_head_open
+            else Route("pr create *", stdout=gh_fixture("pr_create_ok.txt"))
+        )
+        views = [
+            Route(f"pr view {pr.url} *", stdout=gh_fixture(VIEW_FIXTURES[pr.state]))
+            for pr in ([world.head_pr] if world.head_pr else []) + list(world.other_prs)
+        ]
+        routes = [
+            Route("pr list *", stdout=json.dumps(listed)),
+            create,
+            *views,
+            Route("pr view *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
+        ]
+        stub = make_dispatch_stub(tmp_path / "bin", "gh", routes)
+        return GitHubClient(
+            (str(stub.script),), checkout=tmp_path, env=stub_env(), timeout_seconds=5
+        )
+
+    return build
+
+
+def create_pr(host: CodeHost) -> PrRef:
+    return host.create_draft_pr(base="main", head=BRANCH, title=f"{BRANCH} x", body="b")
+
+
+def test_a_head_without_a_pr_has_none_and_a_draft_pr_can_be_created(
+    build_host: HostBuilder,
+) -> None:
+    host = build_host(HostWorld())
+
+    assert host.find_pr(BRANCH) is None
+    assert create_pr(host).url != ""
+
+
+def test_an_open_pr_is_found_and_blocks_a_second_one(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    assert host.find_pr(BRANCH) == PrRef(url=OPEN_PR_URL)
+    with pytest.raises(PrAlreadyExists) as exists:
+        create_pr(host)
+
+    assert exists.value.url == OPEN_PR_URL
+
+
+def test_a_closed_pr_does_not_block_a_new_one(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld(head_pr=KnownPr(CLOSED_PR_URL, PrState.CLOSED)))
+
+    assert create_pr(host).url != CLOSED_PR_URL
+
+
+@pytest.mark.parametrize("state", list(PrState))
+def test_pr_state_reports_each_scripted_state(build_host: HostBuilder, state: PrState) -> None:
+    host = build_host(HostWorld(other_prs=(KnownPr(OPEN_PR_URL, state),)))
+
+    assert host.pr_state(OPEN_PR_URL) == state
+
+
+def test_the_state_of_an_unknown_pr_is_an_error(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld())
+
+    with pytest.raises(CodeHostError):
+        host.pr_state(UNKNOWN_PR_URL)
+
+
+def test_code_host_fake_implements_the_port_and_records_creations() -> None:
+    host: CodeHost = FakeCodeHost()
+    assert isinstance(host, FakeCodeHost)
+
+    created = create_pr(host)
+
+    assert host.created == [CreatedPr("main", BRANCH, f"{BRANCH} x", "b")]
+    assert host.find_pr(BRANCH) == created
+    assert host.pr_state(created.url) == PrState.OPEN
+
+
+@dataclass(frozen=True)
+class NotifierCase:
+    notifier: Notifier
+    delivered: Callable[[], list[str]]
+
+
+NotifierBuilder = Callable[[bool], NotifierCase]
+
+
+@pytest.fixture(params=["fake", "telegram-http"])
+def build_notifier(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[NotifierBuilder]:
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    with ExitStack() as stack:
+
+        def build_fake(is_rejected: bool) -> NotifierCase:
+            fake = FakeNotifier(error=NotifierError("rejected") if is_rejected else None)
+            return NotifierCase(fake, lambda: fake.sent)
+
+        def build_real(is_rejected: bool) -> NotifierCase:
+            reply = (
+                Reply(status=401, body='{"ok": false, "description": "Unauthorized"}')
+                if is_rejected
+                else Reply()
+            )
+            server = stack.enter_context(serve([reply]))
+            client = TelegramClient(
+                token="123456:TOKEN",
+                destination="-1001234",
+                timeout_seconds=2,
+                base_url=server.base_url,
+            )
+            return NotifierCase(
+                client, lambda: [json.loads(item.body)["text"] for item in server.requests]
+            )
+
+        yield build_fake if request.param == "fake" else build_real
+
+
+def test_a_message_is_delivered_exactly_once(build_notifier: NotifierBuilder) -> None:
+    case = build_notifier(False)
+
+    case.notifier.send("task T-0001 waiting")
+
+    assert case.delivered() == ["task T-0001 waiting"]
+
+
+def test_a_rejected_message_is_an_error_and_is_not_delivered(
+    build_notifier: NotifierBuilder,
+) -> None:
+    case = build_notifier(True)
+
+    with pytest.raises(NotifierError):
+        case.notifier.send("task T-0001 waiting")
+
+
+def test_notifier_fake_implements_the_port() -> None:
+    notifier: Notifier = FakeNotifier()
+    assert isinstance(notifier, FakeNotifier)
+
+    notifier.send("hello")
+
+    assert notifier.sent == ["hello"]
