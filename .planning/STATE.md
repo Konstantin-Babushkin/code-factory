@@ -3,17 +3,17 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 current_phase: 02
-current_phase_name: Clients
+current_phase_name: clients
 status: executing
-stopped_at: Phase 2 context updated
-last_updated: "2026-11-09T02:57:42.046Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-11-09T03:24:02.231Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 2
   completed_phases: 1
   total_plans: 11
-  completed_plans: 5
+  completed_plans: 6
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-06)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 01 — lifecycle-rewrite
+**Current focus:** Phase 02 — clients
 
 ## Current Position
 
-Phase: 02 — Clients
-Plan: Not started
+Phase: 02 (clients) — EXECUTING
+Plan: 2 of 7
 Status: Ready to execute
-Last activity: 2026-11-09 — Phase 01 complete, transitioned to Phase 02
+Last activity: 2026-11-09 — Phase 02 execution started
 
-Progress: [██████████] 100%
+Progress: [██████░░░░] 55%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -53,6 +53,8 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: Phase 01-02: reject/approve leave stage_attempts and attempt untouched (L22: only failed runs count)
 - [Phase ?]: Phase 01-02: WIP-capped stage = stage after last gated stage before publish_pr, else first stage
 - [Phase ?]: [Phase 01-03] gate_field checked only for stages whose field specs passed, so one bad spec gives one problem
+- [Phase ?]: 02-02: ThreadStatus stays in core models.py; status guard exempts only its members (L22 amendment, plan 02-07 records in L23)
+- [Phase ?]: 02-02: ruff N818 ignored project-wide; planned port errors lack Error suffix
 
 ### Pending Todos
 
@@ -76,9 +78,9 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T01:42:55.092Z
-Stopped at: Phase 2 context updated
-Resume file: .planning/phases/02-clients/02-CONTEXT.md
+Last session: 2026-11-09T03:24:02.215Z
+Stopped at: Completed 02-02-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -89,3 +91,4 @@ Resume file: .planning/phases/02-clients/02-CONTEXT.md
 | Phase 01 P03 | 35min | 3 tasks | 9 files |
 | Phase 01 P04 | 45min | 3 tasks | 7 files |
 | Phase 01 P05 | 25min | 2 tasks | 8 files |
+| Phase 02 P02 | 30min | 3 tasks | 18 files |

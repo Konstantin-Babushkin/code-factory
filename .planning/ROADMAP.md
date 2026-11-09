@@ -64,12 +64,12 @@ Plans:
   4. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   5. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke stay deferred, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
 
-**Plans**: 6 plans (02-02..02-07; executed old plan 02-01 stays, see `02-01-SUMMARY.md`)
+**Plans**: 1/6 plans executed (02-02..02-07; executed old plan 02-01 stays, see `02-01-SUMMARY.md`)
 
 Plans:
 **Wave 1**
 
-- [ ] 02-02-PLAN.md — tracer `init --checkout` through the real T3Client; core result types, ports, config fields, import guards, redaction plumbing (wave 1)
+- [x] 02-02-PLAN.md — tracer `init --checkout` through the real T3Client; core result types, ports, config fields, import guards, redaction plumbing (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -162,7 +162,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
-| 2. Clients | 0/6 | Planned (old 02-01 code on main) | - |
+| 2. Clients | 1/6 | In Progress|  |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
