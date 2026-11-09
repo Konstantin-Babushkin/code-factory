@@ -67,7 +67,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Clients (Phase 2)
 
-- [ ] **CLIENT-01**: `clients/git.py` rebases onto `base_ref` (clean or conflict outcome; a conflict leaves the rebase in progress, with `continue_rebase` / `abort_rebase` / `rebase_in_progress`), commits leftovers with a caller-supplied message (`chore(cf): stage leftovers`), pushes `cf/<task>` with `--force-with-lease`, and removes worktree and branch after a merged PR; results are typed; tested against real git repos in temp dirs
+- [x] **CLIENT-01**: `clients/git.py` rebases onto `base_ref` (clean or conflict outcome; a conflict leaves the rebase in progress, with `continue_rebase` / `abort_rebase` / `rebase_in_progress`), commits leftovers with a caller-supplied message (`chore(cf): stage leftovers`), pushes `cf/<task>` with `--force-with-lease`, and removes worktree and branch after a merged PR; results are typed; tested against real git repos in temp dirs
 - [x] **CLIENT-02**: `clients/t3.py` hides `t3 thread start/send/show` flags and JSON and returns a typed `ThreadState` (idle, busy, waiting_for_answer, failed; last activity; last message); thread start takes worktree and branch, `find_thread(branch)` supports replay-safe start, and `send` returns the run id
 - [x] **CLIENT-03**: `clients/github.py` creates a draft PR (body from a file the `publish_pr` executor renders from the consumed artifacts, L18), finds an existing PR for a branch, and reads PR state (open, merged, closed, changes requested) as a typed result
 - [x] **CLIENT-04**: `clients/telegram.py` sends an alert to the configured chat; the bot token comes from a container secret, never from `factory.yaml`
@@ -180,7 +180,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | ARCH-01 | Baseline | Kept |
 | ARCH-02 | Baseline, Phase 2 | Kept (re-scoped P2-D08; `ports` added by plan 02-02) |
 | OBS-01 | Baseline | Kept |
-| CLIENT-01 | Phase 2 | Pending |
+| CLIENT-01 | Phase 2 | Complete |
 | CLIENT-02 | Phase 2 | Complete |
 | CLIENT-03 | Phase 2 | Complete |
 | CLIENT-04 | Phase 2 | Complete |
