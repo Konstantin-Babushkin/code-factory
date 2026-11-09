@@ -83,10 +83,13 @@ class PublishExecutor:
         return created
 
 
-def _log_extra(ctx: StageContext, branch: str | None, pr_url: str | None) -> dict[str, str | None]:
+def _log_extra(
+    ctx: StageContext, branch: str | None, pr_url: str | None
+) -> dict[str, str | int | None]:
     return {
         "task_id": ctx.task.id,
         "stage": ctx.stage.name,
+        "attempt": ctx.task.attempt,
         "run_id": ctx.run.id,
         "branch": branch,
         "pr_url": pr_url,

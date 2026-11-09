@@ -155,6 +155,7 @@ def _log_extra(ctx: StageContext, thread_id: str | None, count: int) -> dict[str
     return {
         "task_id": ctx.task.id,
         "stage": ctx.stage.name,
+        "attempt": ctx.task.attempt,
         "run_id": ctx.run.id,
         "thread_id": thread_id,
         "count": count,

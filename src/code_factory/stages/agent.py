@@ -149,10 +149,11 @@ class AgentExecutor:
 
     def _log_extra(
         self, ctx: StageContext, thread_id: str | None, agent_run_id: str | None
-    ) -> dict[str, str | None]:
+    ) -> dict[str, str | int | None]:
         return {
             "task_id": ctx.task.id,
             "stage": ctx.stage.name,
+            "attempt": ctx.task.attempt,
             "run_id": ctx.run.id,
             "thread_id": thread_id,
             "agent_run_id": agent_run_id,
@@ -284,7 +285,12 @@ class AgentExecutor:
     def cancel(self, ctx: StageContext) -> None:
         logger.warning(
             "agent ide has no interrupt",
-            extra={"task_id": ctx.task.id, "stage": ctx.stage.name, "run_id": ctx.run.id},
+            extra={
+                "task_id": ctx.task.id,
+                "stage": ctx.stage.name,
+                "attempt": ctx.task.attempt,
+                "run_id": ctx.run.id,
+            },
         )
         if ctx.stage.verifier and ctx.run.session is not None:
             self._release_session(ctx, ctx.run.session, ctx.run.session.worktree)

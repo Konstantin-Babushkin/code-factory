@@ -168,10 +168,11 @@ def _read_pid(pid_file: Path) -> int | None:
         return None
 
 
-def _log_extra(ctx: StageContext) -> dict[str, str]:
+def _log_extra(ctx: StageContext) -> dict[str, str | int]:
     return {
         "task_id": ctx.task.id,
         "stage": ctx.stage.name,
+        "attempt": ctx.task.attempt,
         "run_id": ctx.run.id,
         "run_dir": str(ctx.run_dir),
     }

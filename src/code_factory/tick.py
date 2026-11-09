@@ -200,6 +200,12 @@ def event_cost(event: lifecycle.Event) -> float | None:
             return None
 
 
+def thread_of(task: Task, lease: RunLease | None) -> str | None:
+    if lease is not None and lease.session is not None:
+        return lease.session.thread_id
+    return task.thread_id
+
+
 def pr_reason(event: lifecycle.Event) -> str:
     match event:
         case lifecycle.Approve():
@@ -294,6 +300,7 @@ class Tick:
                     "stage": decision.stage,
                     "reason": decision.reason.value,
                     "attempt": task.attempt,
+                    "run_id": task.run.id if task.run else None,
                 },
             )
             pipeline = loaded.pipelines[task.id]
@@ -341,7 +348,12 @@ class Tick:
         )
         logger.warning(
             "task budget reached",
-            extra={"task_id": task.id, "cost_usd": round(task.cost_usd + run_cost, 6)},
+            extra={
+                "task_id": task.id,
+                "stage": task.stage,
+                "attempt": task.attempt,
+                "cost_usd": round(task.cost_usd + run_cost, 6),
+            },
         )
         failed = self._apply(task, pipeline, event, REASON_TASK_BUDGET)
         return [self._applied(failed, event)]
@@ -369,7 +381,12 @@ class Tick:
     ) -> list[AppliedEvent]:
         checkout, pr_url = config.target.checkout, task.pr_url
         assert pr_url is not None, "a task at the pr gate has a pr url"
-        extra = {"task_id": task.id, "pr_url": pr_url}
+        extra = {
+            "task_id": task.id,
+            "stage": task.stage,
+            "attempt": task.attempt,
+            "pr_url": pr_url,
+        }
         if checkout is None:
             logger.warning(
                 "pr state not checked", extra={**extra, "reason": "target.checkout is not set"}
@@ -396,7 +413,12 @@ class Tick:
         return [self._applied(committed, event)]
 
     def _clean_up(self, task: Task, checkout: Path) -> bool:
-        extra = {"task_id": task.id, "branch": task.branch}
+        extra = {
+            "task_id": task.id,
+            "stage": task.stage,
+            "attempt": task.attempt,
+            "branch": task.branch,
+        }
         if task.worktree is None or task.branch is None:
             logger.warning("cleanup skipped: worktree or branch unknown", extra=extra)
             return True
@@ -408,7 +430,7 @@ class Tick:
         logger.info("worktree and branch removed", extra=extra)
         logger.info(
             "thread not archived: t3 0.1.7 has no thread archive",
-            extra={"task_id": task.id, "thread_id": task.thread_id},
+            extra={**extra, "thread_id": task.thread_id},
         )
         return True
 
@@ -505,7 +527,12 @@ class Tick:
             self.store.remove_empty_run_dir(task.id, run_dir_name)
             logger.warning(
                 "ide unavailable; dispatch retried next tick",
-                extra={"task_id": task.id, "stage": stage.name, "reason": str(error)},
+                extra={
+                    "task_id": task.id,
+                    "stage": stage.name,
+                    "attempt": task.attempt,
+                    "reason": str(error),
+                },
             )
             return None
         lease = lease.model_copy(update={"baseline_run_id": intent.baseline_run_id})
@@ -517,7 +544,12 @@ class Tick:
     def _log_cannot_start(self, task: Task, stage: StageSpec, error: Exception) -> None:
         logger.warning(
             "stage cannot start",
-            extra={"task_id": task.id, "stage": stage.name, "reason": str(error)},
+            extra={
+                "task_id": task.id,
+                "stage": stage.name,
+                "attempt": task.attempt,
+                "reason": str(error),
+            },
         )
 
     def _render(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
@@ -626,8 +658,7 @@ class Tick:
                     "stage dispatched",
                     extra={
                         **self._log_extra(ctx),
-                        "attempt": ctx.task.attempt,
-                        "thread_id": facts.thread_id,
+                        "thread_id": facts.thread_id or thread_of(ctx.task, sent),
                         "agent_run_id": sent.agent_run_id,
                     },
                 )
@@ -744,6 +775,8 @@ class Tick:
             "task transition",
             extra={
                 "task_id": new.id,
+                "stage": task.stage,
+                "thread_id": thread_of(new if new.thread_id else task, lease),
                 "from_stage": task.stage,
                 "from_status": task.status.value,
                 "to_stage": new.stage,
@@ -771,8 +804,13 @@ class Tick:
             logger.info("run progress saved", extra=self._log_extra_of(task, run.id))
         return progressed
 
-    def _log_extra(self, ctx: StageContext) -> dict[str, str | None]:
-        return {"task_id": ctx.task.id, "stage": ctx.stage.name, "run_id": ctx.run.id}
+    def _log_extra(self, ctx: StageContext) -> dict[str, str | int | None]:
+        return {
+            "task_id": ctx.task.id,
+            "stage": ctx.stage.name,
+            "attempt": ctx.task.attempt,
+            "run_id": ctx.run.id,
+        }
 
-    def _log_extra_of(self, task: Task, run_id: str) -> dict[str, str | None]:
-        return {"task_id": task.id, "stage": task.stage, "run_id": run_id}
+    def _log_extra_of(self, task: Task, run_id: str) -> dict[str, str | int | None]:
+        return {"task_id": task.id, "stage": task.stage, "attempt": task.attempt, "run_id": run_id}
