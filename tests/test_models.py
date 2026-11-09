@@ -439,3 +439,13 @@ def test_run_facts_start_empty() -> None:
         "base_sha": None,
         "pr_url": None,
     }
+
+
+def test_task_backoff_end_defaults_to_none_and_must_be_timezone_aware() -> None:
+    assert Task.model_validate(valid_task_data()).not_before is None
+
+    aware = Task.model_validate(task_data_with(not_before="2026-11-06T10:01:00Z"))
+    assert aware.not_before == datetime(2026, 11, 6, 10, 1, tzinfo=UTC)
+
+    with pytest.raises(ValidationError):
+        Task.model_validate(task_data_with(not_before="2026-11-06T10:01:00"))

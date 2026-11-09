@@ -140,6 +140,7 @@ class Task(FrozenModel):
     run: RunLease | None = None
     last_error: str | None = None
     cost_usd: float = Field(default=0.0, ge=0)
+    not_before: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def check_resume_status(self) -> Self:

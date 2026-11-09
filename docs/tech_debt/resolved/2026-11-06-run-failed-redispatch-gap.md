@@ -1,7 +1,8 @@
 # Crashed run with attempts left is never re-dispatched
 
 Severity: must
-Status: active
+Status: resolved
+Resolved in: plan 03-02 commit "feat(03-02): route failed runs to queued with a backoff end"
 Date: 2026-11-06
 Source: review of plan 01-02 before landing wave 2
 Related files:
@@ -24,3 +25,6 @@ No impact in M1 (only operator events fire).
 Revisit when Phase 3 builds the real tick: make a running state with no lease
 (and backoff elapsed) a dispatch candidate for its own stage, allow `Dispatch`
 from it, and add table/dispatch rows for it.
+
+## Resolution
+D-03: `RunFailed` with attempts left moves the task to `queued` at the same stage with `not_before` set; `Dispatch` stays queued-only, so a running task without a lease cannot exist.

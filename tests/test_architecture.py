@@ -14,6 +14,7 @@ LIFECYCLE_IMPORT_ALLOWLIST = {
     "code_factory.models",
     "code_factory.status",
     "dataclasses",
+    "datetime",
     "enum",
     "typing",
     "collections.abc",

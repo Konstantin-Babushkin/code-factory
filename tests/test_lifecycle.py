@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 import pytest
 from factories import FIXED_NOW, make_pipeline, make_task
@@ -52,6 +53,7 @@ PIPELINE = default_pipeline()
 FAILURES = {"verify_cmd": 1, "verify_review": 2}
 MAX_ATTEMPTS = 3
 MAX_AMBIGUITY = 0.2
+BACKOFF_END = FIXED_NOW + timedelta(seconds=60)
 
 
 AUTO_PIPELINE = make_pipeline(
@@ -73,8 +75,12 @@ def done(
     max_attempts: int = MAX_ATTEMPTS,
     gate_value: float | None = None,
     error: str | None = None,
+    not_before: datetime | None = None,
+    cost_usd: float = 0.0,
 ) -> StageDone:
-    return StageDone(run_id, outcome, max_attempts, MAX_AMBIGUITY, gate_value, error)
+    return StageDone(
+        run_id, outcome, max_attempts, MAX_AMBIGUITY, gate_value, error, not_before, cost_usd
+    )
 
 
 def lease_for(task: Task) -> RunLease:
@@ -267,22 +273,22 @@ def build_cases() -> list[Case]:
 
     cases.append(
         case(
-            "implement:running + run_failed -> implement:running, relaunch in place",
+            "implement:running + run_failed with attempts left -> implement:queued with backoff",
             at("implement", S.RUNNING, run=RUN, attempt=1),
-            RunFailed("crash", MAX_ATTEMPTS),
+            RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END),
             "implement",
-            S.RUNNING,
-            attempt=2,
+            S.QUEUED,
             run=None,
-            last_error="crash",
+            last_error="stalled",
             stage_attempts={"implement": 1},
+            not_before=BACKOFF_END,
         )
     )
     cases.append(
         case(
-            "implement:running + run_failed at the cap -> implement:failed",
+            "implement:running + run_failed at the cap -> implement:failed without backoff",
             at("implement", S.RUNNING, run=RUN, attempt=3, stage_attempts={"implement": 2}),
-            RunFailed("crash", MAX_ATTEMPTS),
+            RunFailed(RUN.id, "crash", MAX_ATTEMPTS, not_before=BACKOFF_END),
             "implement",
             S.FAILED,
             run=None,
@@ -294,12 +300,180 @@ def build_cases() -> list[Case]:
         case(
             "implement:running + run_failed shares the budget with stage_done fail",
             at("implement", S.RUNNING, run=RUN, attempt=1, stage_attempts={"implement": 1}),
-            RunFailed("stalled", 2),
+            RunFailed(RUN.id, "stalled", 2),
             "implement",
             S.FAILED,
             run=None,
             last_error="stalled",
             stage_attempts={"implement": 2},
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done fail with backoff -> implement:queued with backoff",
+            at("verify_cmd", S.RUNNING, run=RUN),
+            done(Outcome.FAIL, error="tests red", not_before=BACKOFF_END),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"verify_cmd": 1},
+            last_error="tests red",
+            not_before=BACKOFF_END,
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done ok -> no backoff carried to the next stage",
+            at("verify_cmd", S.RUNNING, run=RUN),
+            done(not_before=BACKOFF_END),
+            "verify_review",
+            S.QUEUED,
+            run=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + stage_done ok adds the run cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=0.1),
+            done(cost_usd=0.2),
+            "verify_cmd",
+            S.QUEUED,
+            run=None,
+            cost_usd=0.3,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + stage_done fail adds the run cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=1.5),
+            done(Outcome.FAIL, error="no diff", cost_usd=0.25),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"implement": 1},
+            last_error="no diff",
+            cost_usd=1.75,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + stage_done questions adds the run cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=0.5),
+            done(Outcome.QUESTIONS, cost_usd=0.5),
+            "implement",
+            S.BLOCKED,
+            resume_status=S.QUEUED,
+            run=None,
+            cost_usd=1.0,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_failed adds the run cost",
+            at("implement", S.RUNNING, run=RUN, attempt=1, cost_usd=0.1),
+            RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END, cost_usd=0.2),
+            "implement",
+            S.QUEUED,
+            run=None,
+            last_error="stalled",
+            stage_attempts={"implement": 1},
+            not_before=BACKOFF_END,
+            cost_usd=0.3,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_failed at the cap adds the run cost",
+            at(
+                "implement",
+                S.RUNNING,
+                run=RUN,
+                attempt=3,
+                stage_attempts={"implement": 2},
+                cost_usd=2.0,
+            ),
+            RunFailed(RUN.id, "crash", MAX_ATTEMPTS, cost_usd=1.0),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="crash",
+            stage_attempts={"implement": 3},
+            cost_usd=3.0,
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued with backoff + dispatch -> implement:running, backoff cleared",
+            at("implement", S.QUEUED, attempt=1, not_before=BACKOFF_END),
+            Dispatch(RunLease(id="implement:2", run_dir="02-implement")),
+            "implement",
+            S.RUNNING,
+            attempt=2,
+            run=RunLease(id="implement:2", run_dir="02-implement"),
+            not_before=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued with backoff + hold -> implement:held, backoff kept",
+            at("implement", S.QUEUED, attempt=1, not_before=BACKOFF_END),
+            Hold(),
+            "implement",
+            S.HELD,
+            resume_status=S.QUEUED,
+        )
+    )
+    cases.append(
+        case(
+            "implement:held from queued + resume -> implement:queued, backoff kept",
+            at(
+                "implement",
+                S.HELD,
+                attempt=1,
+                resume_status=S.QUEUED,
+                not_before=BACKOFF_END,
+            ),
+            Resume(),
+            "implement",
+            S.QUEUED,
+            resume_status=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued with backoff + cancel -> cancelled, backoff cleared",
+            at("implement", S.QUEUED, attempt=1, not_before=BACKOFF_END),
+            Cancel(),
+            None,
+            S.CANCELLED,
+            resume_status=None,
+            run=None,
+            not_before=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:failed + retry -> discuss:queued, stale backoff cleared",
+            at("implement", S.FAILED, attempt=3, not_before=BACKOFF_END),
+            Retry(),
+            "discuss",
+            S.QUEUED,
+            attempt=0,
+            stage_attempts={},
+            run=None,
+            last_error=None,
+            not_before=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:blocked + answer -> implement:queued, stale backoff cleared",
+            at("implement", S.BLOCKED, resume_status=S.QUEUED, not_before=BACKOFF_END),
+            Answer(),
+            "implement",
+            S.QUEUED,
+            resume_status=None,
+            not_before=None,
         )
     )
     cases.append(
@@ -444,7 +618,7 @@ ONE_OF_EACH: list[Event] = [
     Hold(),
     Resume(),
     Cancel(),
-    RunFailed("crash", MAX_ATTEMPTS),
+    RunFailed(RUN.id, "crash", MAX_ATTEMPTS),
     BudgetExceeded("over budget"),
     Answer(),
     Retry(),
@@ -544,7 +718,7 @@ def test_named_illegal_pairs_are_in_illegal_set(status: Status, event_name: str)
         (Approve(), "approve"),
         (Reject(), "reject"),
         (Cancel(), "cancel"),
-        (RunFailed("x", 1), "run_failed"),
+        (RunFailed("implement:1", "x", 1), "run_failed"),
         (BudgetExceeded("x"), "budget_exceeded"),
     ],
 )
@@ -909,3 +1083,84 @@ def test_stage_spec_finds_a_stage_by_name_or_raises() -> None:
     assert stage_spec(PIPELINE, "plan").name == "plan"
     with pytest.raises(StageNotInPipelineError):
         stage_spec(PIPELINE, "deploy")
+
+
+def test_a_failed_run_waits_in_queued_and_the_next_dispatch_numbers_the_next_attempt() -> None:
+    running = at("implement", S.RUNNING, run=RUN, attempt=1)
+
+    queued = transition(
+        running, RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END), PIPELINE
+    )
+    redispatched = transition(queued, Dispatch(lease_for(queued)), PIPELINE)
+
+    assert lease_for(queued).id == "implement:2"
+    assert (redispatched.status, redispatched.attempt, redispatched.not_before) == (
+        S.RUNNING,
+        2,
+        None,
+    )
+
+
+def test_dispatching_a_failed_run_with_the_old_lease_key_is_illegal() -> None:
+    running = at("implement", S.RUNNING, run=RUN, attempt=1)
+    queued = transition(
+        running, RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END), PIPELINE
+    )
+
+    with pytest.raises(IllegalTransitionError):
+        transition(queued, Dispatch(RUN), PIPELINE)
+
+
+def test_run_failed_for_another_run_is_illegal() -> None:
+    task = at("implement", S.RUNNING, run=RUN, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, RunFailed("implement:9", "stalled", MAX_ATTEMPTS), PIPELINE)
+
+
+def test_run_failed_on_a_running_task_without_a_lease_is_illegal() -> None:
+    task = at("implement", S.RUNNING, run=None, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, RunFailed(RUN.id, "stalled", MAX_ATTEMPTS), PIPELINE)
+
+
+def test_a_replayed_run_failed_never_counts_a_failure_twice() -> None:
+    running = at("implement", S.RUNNING, run=RUN, attempt=1)
+    event = RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END)
+    queued = transition(running, event, PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(queued, event, PIPELINE)
+
+    assert queued.stage_attempts == {"implement": 1}
+
+
+def test_a_replayed_run_failed_after_the_next_dispatch_is_illegal() -> None:
+    running = at("implement", S.RUNNING, run=RUN, attempt=1)
+    event = RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END)
+    queued = transition(running, event, PIPELINE)
+    second_run = transition(queued, Dispatch(lease_for(queued)), PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(second_run, event, PIPELINE)
+
+
+def test_a_replayed_stage_done_never_counts_a_failure_twice() -> None:
+    running = at("verify_cmd", S.RUNNING, run=RUN, attempt=1)
+    event = done(Outcome.FAIL, error="tests red")
+    queued = transition(running, event, PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(queued, event, PIPELINE)
+
+    assert queued.stage_attempts == {"verify_cmd": 1}
+
+
+def test_a_replayed_stage_done_ok_is_illegal() -> None:
+    running = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1)
+    event = done(run_id=DISCUSS_RUN.id)
+    waiting = transition(running, event, PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(waiting, event, PIPELINE)

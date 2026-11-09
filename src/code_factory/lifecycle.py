@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import NoReturn, assert_never
 
@@ -48,6 +49,8 @@ class StageDone:
     max_ambiguity: float
     gate_value: float | None = None
     error: str | None = None
+    not_before: datetime | None = None
+    cost_usd: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +62,11 @@ class RunProgress:
 
 @dataclass(frozen=True, slots=True)
 class RunFailed:
+    run_id: str
     error: str
     max_attempts: int
+    not_before: datetime | None = None
+    cost_usd: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +176,14 @@ def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 
 
+def _with_cost(task: Task, cost_usd: float) -> float:
+    return round(task.cost_usd + cost_usd, 6)
+
+
+def _is_live_run(task: Task, run_id: str) -> bool:
+    return task.status is Status.RUNNING and task.run is not None and task.run.id == run_id
+
+
 def _next_stage_name(pipeline: Pipeline, name: str) -> str | None:
     _stage(pipeline, name)
     names = [stage.name for stage in pipeline.stages]
@@ -188,14 +202,21 @@ def _advance(task: Task, pipeline: Pipeline) -> Task:
     assert task.stage is not None, "advancing needs a current stage (L22)"
     next_stage = _next_stage_name(pipeline, task.stage)
     if next_stage is None:
-        return _with(task, None, Status.DONE, run=None)
-    return _with(task, next_stage, Status.QUEUED, run=None)
+        return _with(task, None, Status.DONE, run=None, not_before=None)
+    return _with(task, next_stage, Status.QUEUED, run=None, not_before=None)
 
 
 def _dispatch(task: Task, event: Dispatch) -> Task:
     if task.status is not Status.QUEUED or event.run.id != next_run_id(task):
         _illegal(task, event)
-    return _with(task, task.stage, Status.RUNNING, run=event.run, attempt=task.attempt + 1)
+    return _with(
+        task,
+        task.stage,
+        Status.RUNNING,
+        run=event.run,
+        attempt=task.attempt + 1,
+        not_before=None,
+    )
 
 
 def _count_failure(task: Task) -> dict[str, int]:
@@ -234,6 +255,7 @@ def _stage_done_fail(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
             run=None,
             stage_attempts=failures,
             last_error=event.error,
+            not_before=None,
         )
     retry_stage = _stage(pipeline, task.stage).on_fail or task.stage
     return _with(
@@ -243,6 +265,7 @@ def _stage_done_fail(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
         run=None,
         stage_attempts=failures,
         last_error=event.error,
+        not_before=event.not_before,
     )
 
 
@@ -250,9 +273,7 @@ def _stage_done_blocked(task: Task) -> Task:
     return _with(task, task.stage, Status.BLOCKED, resume_status=Status.QUEUED, run=None)
 
 
-def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
-    if task.status is not Status.RUNNING or task.run is None or task.run.id != event.run_id:
-        _illegal(task, event)
+def _stage_done_routed(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
     match event.outcome:
         case Outcome.OK:
             return _stage_done_ok(task, event, pipeline)
@@ -262,6 +283,13 @@ def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
             return _stage_done_blocked(task)
         case _:
             assert_never(event.outcome)
+
+
+def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
+    if not _is_live_run(task, event.run_id):
+        _illegal(task, event)
+    routed = _stage_done_routed(task, event, pipeline)
+    return _with(routed, routed.stage, routed.status, cost_usd=_with_cost(task, event.cost_usd))
 
 
 def _run_progress(task: Task, event: RunProgress) -> Task:
@@ -274,10 +302,11 @@ def _run_progress(task: Task, event: RunProgress) -> Task:
 
 
 def _run_failed(task: Task, event: RunFailed) -> Task:
-    if task.status is not Status.RUNNING:
+    if not _is_live_run(task, event.run_id):
         _illegal(task, event)
     assert task.stage is not None, "a running task always has a stage (L22)"
     failures = _count_failure(task)
+    cost_usd = _with_cost(task, event.cost_usd)
     if failures[task.stage] >= event.max_attempts:
         return _with(
             task,
@@ -286,15 +315,18 @@ def _run_failed(task: Task, event: RunFailed) -> Task:
             run=None,
             stage_attempts=failures,
             last_error=event.error,
+            not_before=None,
+            cost_usd=cost_usd,
         )
     return _with(
         task,
         task.stage,
-        Status.RUNNING,
-        attempt=task.attempt + 1,
+        Status.QUEUED,
         run=None,
         stage_attempts=failures,
         last_error=event.error,
+        not_before=event.not_before,
+        cost_usd=cost_usd,
     )
 
 
@@ -331,7 +363,7 @@ def _resume(task: Task, event: Resume) -> Task:
 def _answer(task: Task, event: Answer) -> Task:
     if task.status is not Status.BLOCKED:
         _illegal(task, event)
-    return _with(task, task.stage, _prior_status(task), resume_status=None)
+    return _with(task, task.stage, _prior_status(task), resume_status=None, not_before=None)
 
 
 def _retry(task: Task, event: Retry, pipeline: Pipeline) -> Task:
@@ -345,13 +377,14 @@ def _retry(task: Task, event: Retry, pipeline: Pipeline) -> Task:
         stage_attempts={},
         run=None,
         last_error=None,
+        not_before=None,
     )
 
 
 def _cancel(task: Task, event: Cancel) -> Task:
     if task.status in FINISHED_STATUSES:
         _illegal(task, event)
-    return _with(task, None, Status.CANCELLED, resume_status=None, run=None)
+    return _with(task, None, Status.CANCELLED, resume_status=None, run=None, not_before=None)
 
 
 def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
