@@ -2,11 +2,13 @@ import pytest
 import yaml
 
 from code_factory.models import FieldSpec, FieldType, ProducesSpec, StageKind, StageSpec
-from code_factory.pipeline import default_pipeline
+from code_factory.pipeline import default_pipeline, read_prompt
 from code_factory.render import (
+    PrBodyInputs,
     PromptInputs,
     artifact_block,
     produces_schema_text,
+    render_pr_body,
     render_stage_message,
     report_contract,
 )
@@ -176,3 +178,72 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "/gsd-quick --validate" in template
     assert "ROADMAP.md" not in template
     assert "STATE.md" not in template
+
+
+SHIPPED_BODY = read_prompt("pr_body.md", None) or ""
+
+
+def body_inputs(**artifacts: str) -> PrBodyInputs:
+    blocks = {
+        "spec": "goal: g",
+        "implementation": "summary: done",
+        "verify_log": "exit_code: 0",
+        "verdict": "goal_met: true",
+    }
+    return PrBodyInputs("T-0001", {**blocks, **artifacts}, 1.234, 7)
+
+
+def section(body: str, heading: str) -> str:
+    after = body.split(heading, 1)[1]
+    return after.split("\n## ", 1)[0]
+
+
+def test_pr_body_shows_cost_and_run_count() -> None:
+    body = render_pr_body(SHIPPED_BODY, body_inputs())
+
+    assert "1.23 USD" in body
+    assert "7 runs" in body
+    assert body.startswith("# T-0001")
+
+
+def test_pr_body_proof_section_holds_only_the_runner_verify_log() -> None:
+    body = render_pr_body(
+        SHIPPED_BODY, body_inputs(verify_log="exit_code: 0\noutput_tail: ok", verdict="CLAIM")
+    )
+
+    proof = section(body, "## Proof (runner-produced)")
+    assert "exit_code: 0\noutput_tail: ok" in proof
+    assert "CLAIM" not in proof
+    assert "goal: g" not in proof
+
+
+def test_pr_body_labels_the_verdict_as_the_reviewers_opinion() -> None:
+    body = render_pr_body(SHIPPED_BODY, body_inputs(verdict="goal_met: true"))
+
+    opinion = section(body, "## Reviewer verdict (the verifier's opinion, not proof)")
+    assert "goal_met: true" in opinion
+
+
+def test_pr_body_what_and_why_come_from_spec_and_implementation() -> None:
+    body = render_pr_body(SHIPPED_BODY, body_inputs())
+
+    what = section(body, "## What and why")
+    assert "goal: g" in what
+    assert "summary: done" in what
+
+
+def test_pr_body_rendering_twice_gives_identical_text() -> None:
+    assert render_pr_body(SHIPPED_BODY, body_inputs()) == render_pr_body(
+        SHIPPED_BODY, body_inputs()
+    )
+
+
+def test_pr_body_keeps_non_ascii_text() -> None:
+    body = render_pr_body(SHIPPED_BODY, body_inputs(spec="goal: Привет — 漢字"))
+
+    assert "goal: Привет — 漢字" in body
+
+
+def test_pr_body_needs_every_placeholder_to_have_a_value() -> None:
+    with pytest.raises(KeyError, match="implementation"):
+        render_pr_body(SHIPPED_BODY, PrBodyInputs("T-0001", {"spec": "s"}, 0.0, 1))

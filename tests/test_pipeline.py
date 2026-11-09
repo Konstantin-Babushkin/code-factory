@@ -27,6 +27,7 @@ from code_factory.pipeline import (
 from code_factory.task_store import dump_yaml
 
 AGENT_STAGES = {"discuss", "plan", "implement", "verify_review"}
+DEFAULT_ORDER = ["discuss", "plan", "implement", "rebase", "verify_cmd", "verify_review", "review"]
 
 
 def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
@@ -35,18 +36,26 @@ def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
     )
 
 
-def test_default_pipeline_has_seven_stages_and_four_prompts() -> None:
+def test_default_pipeline_has_seven_stages_and_five_templates() -> None:
     pipeline = default_pipeline()
 
     assert len(pipeline.stages) == 7
-    assert set(pipeline.prompts) == AGENT_STAGES
+    assert set(pipeline.prompts) == AGENT_STAGES | {"review"}
+
+
+def test_default_pipeline_order_runs_rebase_before_verification() -> None:
+    pipeline = default_pipeline()
+    review = pipeline.stages[-1]
+
+    assert [stage.name for stage in pipeline.stages] == DEFAULT_ORDER
+    assert review.consumes == ["spec", "implementation", "verify_log", "verdict"]
 
 
 def test_shipped_files_are_package_resources() -> None:
     package = resources.files("code_factory")
 
     assert (package / "default_pipeline.yaml").is_file()
-    for prompt in ("discuss", "plan", "implement", "verify_review"):
+    for prompt in ("discuss", "plan", "implement", "verify_review", "pr_body"):
         assert (package / "prompts" / f"{prompt}.md").is_file()
 
 
@@ -128,7 +137,9 @@ def idea_of(field_type: FieldType) -> ProducesSpec:
 
 def pipeline_of(*stages: StageSpec, prompts: dict[str, str] | None = None) -> Pipeline:
     default_prompts = {
-        stage.name: "$task" for stage in stages if stage.kind is StageKind.AGENT and stage.prompt
+        stage.name: "$task"
+        for stage in stages
+        if (stage.kind is StageKind.AGENT and stage.prompt) or stage.kind is StageKind.PUBLISH_PR
     }
     return Pipeline(stages=list(stages), prompts={**default_prompts, **(prompts or {})})
 
@@ -499,7 +510,8 @@ def test_resolve_pipeline_accepts_config_keys_naming_stages() -> None:
     assert resolve_pipeline(config, None) == default_pipeline()
 
 
-def test_config_keys_are_checked_against_the_resolved_pipeline() -> None:
+def test_config_keys_are_checked_against_the_resolved_pipeline(tmp_path: Path) -> None:
+    (tmp_path / "pr_body.md").write_text("$task\n", encoding="utf-8")
     stages = [
         StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md", consumes=["brief"]),
         StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
@@ -507,7 +519,7 @@ def test_config_keys_are_checked_against_the_resolved_pipeline() -> None:
     config = config_with_keys(caps={"implement": 2}).model_copy(update={"lifecycle": stages})
 
     with pytest.raises(PipelineError, match="stage_caps names unknown stage implement"):
-        resolve_pipeline(config, None)
+        resolve_pipeline(config, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -538,3 +550,69 @@ def test_a_default_inside_the_bounds_passes() -> None:
     bounded = FieldSpec(type=FieldType.FLOAT, required=False, default=0.5, minimum=0, maximum=1)
 
     assert check_pipeline(two_stages(think=with_fields(n=bounded))) == []
+
+
+def default_stage_specs() -> list[StageSpec]:
+    return default_pipeline().stages
+
+
+def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
+    pipeline = default_pipeline()
+
+    assert pipeline.prompts["review"] == read_prompt("pr_body.md", None)
+    assert "$verify_log" in pipeline.prompts["review"]
+
+
+def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
+    (tmp_path / "pr_body.md").write_text("Task $task: $spec\n", encoding="utf-8")
+
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+
+    assert pipeline.prompts["review"] == "Task $task: $spec\n"
+
+
+@pytest.mark.parametrize("placeholder", ["feedback", "unknown", "produces_schema"])
+def test_pr_body_with_a_placeholder_the_stage_does_not_provide_is_a_load_error(
+    tmp_path: Path, placeholder: str
+) -> None:
+    (tmp_path / "pr_body.md").write_text(f"Body ${placeholder}\n", encoding="utf-8")
+
+    with pytest.raises(
+        PipelineError, match=rf"stage review: prompt uses unknown placeholder \${placeholder}"
+    ):
+        resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+
+
+def test_pr_body_may_use_cost_and_attempts(tmp_path: Path) -> None:
+    (tmp_path / "pr_body.md").write_text("$task $cost $attempts $verdict\n", encoding="utf-8")
+
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+
+    assert pipeline.prompts["review"] == "$task $cost $attempts $verdict\n"
+
+
+def test_pr_body_shipped_template_does_not_fit_a_stage_that_consumes_nothing() -> None:
+    stages = [
+        StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md", consumes=["brief"]),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
+    ]
+
+    with pytest.raises(PipelineError, match=r"unknown placeholder \$spec"):
+        resolve_pipeline(config_with(stages), None)
+
+
+def test_pr_body_missing_from_a_pinned_publish_stage_is_a_load_error() -> None:
+    raw = yaml.safe_load(dump_yaml(default_pipeline()))
+    del raw["prompts"]["review"]
+
+    with pytest.raises(PipelineError, match=r"stage review: prompt pr_body\.md has no text"):
+        parse_pinned(raw)
+
+
+def test_pr_body_that_is_not_found_anywhere_is_a_load_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("code_factory.pipeline.PR_BODY_TEMPLATE", "gone.md")
+
+    with pytest.raises(PipelineError, match=r"gone\.md not found in templates/ or shipped prompts"):
+        default_pipeline()

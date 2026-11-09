@@ -152,10 +152,10 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "implement:running + stage_done ok -> verify_cmd:queued",
+            "implement:running + stage_done ok -> rebase:queued",
             at("implement", S.RUNNING, run=RUN),
             done(),
-            "verify_cmd",
+            "rebase",
             S.QUEUED,
             run=None,
         )
@@ -341,7 +341,7 @@ def build_cases() -> list[Case]:
             "implement:running + stage_done ok adds the run cost",
             at("implement", S.RUNNING, run=RUN, cost_usd=0.1),
             done(cost_usd=0.2),
-            "verify_cmd",
+            "rebase",
             S.QUEUED,
             run=None,
             cost_usd=0.3,
@@ -956,12 +956,12 @@ def test_default_pipeline_walks_from_queued_to_done() -> None:
         "plan:waiting",
         "implement:queued",
         "implement:running",
+        "rebase:queued",
+        "rebase:running",
         "verify_cmd:queued",
         "verify_cmd:running",
         "verify_review:queued",
         "verify_review:running",
-        "rebase:queued",
-        "rebase:running",
         "review:queued",
         "review:running",
         "review:waiting",

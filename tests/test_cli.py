@@ -37,15 +37,19 @@ def init_store(capsys: pytest.CaptureFixture[str], store: Path) -> list[str]:
 
 
 def task_dirs(store: Path) -> list[str]:
-    return sorted(p.name for p in store.iterdir() if p.is_dir())
+    return sorted(p.name for p in store.iterdir() if p.is_dir() and p.name.startswith("T-"))
 
 
 def set_lifecycle_override(store: Path, lifecycle: list[dict[str, object]] | None) -> None:
     config_path = store / "factory.yaml"
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     raw.pop("lifecycle", None)
+    pr_body = store / "templates" / "pr_body.md"
+    pr_body.unlink(missing_ok=True)
     if lifecycle is not None:
         raw["lifecycle"] = lifecycle
+        pr_body.parent.mkdir(exist_ok=True)
+        pr_body.write_text("$task\n", encoding="utf-8")
     config_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
 

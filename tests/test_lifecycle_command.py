@@ -8,13 +8,18 @@ from code_factory.models import PipelineFile
 from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
-DEFAULT_NAMES = "discuss, plan, implement, verify_cmd, verify_review, rebase, review"
+DEFAULT_NAMES = "discuss, plan, implement, rebase, verify_cmd, verify_review, review"
 
 
 def write_override(store: TaskStore, lifecycle: object) -> None:
     config: dict[str, object] = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
     config["lifecycle"] = lifecycle
     store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+
+def write_pr_body(store: TaskStore) -> None:
+    store.templates_dir.mkdir(exist_ok=True)
+    (store.templates_dir / "pr_body.md").write_text("$task\n", encoding="utf-8")
 
 
 def check(capsys: pytest.CaptureFixture[str], root: Path) -> tuple[int, str, str]:
@@ -56,6 +61,7 @@ def test_check_override_fully_replaces_default(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path)
+    write_pr_body(store)
     write_override(
         store,
         [
@@ -126,7 +132,7 @@ def test_dump_output_pasted_as_override_passes_check(
 
 
 def write_think_and_ship(store: TaskStore, root: Path, gate_field: str) -> None:
-    (root / "templates").mkdir(exist_ok=True)
+    write_pr_body(store)
     (root / "templates" / "think.md").write_text(
         "Think about $task.\n$produces_schema\n", encoding="utf-8"
     )

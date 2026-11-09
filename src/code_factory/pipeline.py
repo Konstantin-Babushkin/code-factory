@@ -23,6 +23,8 @@ DEFAULT_PIPELINE_FILE = "default_pipeline.yaml"
 PROMPTS_DIR = "prompts"
 BRIEF = "brief"
 BUILTIN_PLACEHOLDERS = frozenset({"produces_schema", "feedback", "task"})
+PR_BODY_TEMPLATE = "pr_body.md"
+PR_BODY_PLACEHOLDERS = frozenset({"task", "cost", "attempts"})
 RESERVED_NAMES = frozenset({BRIEF, "feedback", "task", "produces_schema"})
 FIRST_STAGE_MESSAGE = (
     "first stage must be an agent stage: only an agent stage creates the task thread and worktree"
@@ -229,27 +231,38 @@ def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
     return problems
 
 
-def prompt_messages(stage: StageSpec, text: str) -> list[str]:
+def prompt_messages(text: str, allowed: frozenset[str]) -> list[str]:
     template = Template(text)
     if not template.is_valid():
         return ["prompt has an invalid placeholder"]
-    allowed = set(stage.consumes) | BUILTIN_PLACEHOLDERS
     return [
         f"prompt uses unknown placeholder ${name}"
         for name in sorted(set(template.get_identifiers()) - allowed)
     ]
 
 
+def template_name_of(stage: StageSpec) -> str | None:
+    if stage.kind is StageKind.AGENT:
+        return stage.prompt
+    return PR_BODY_TEMPLATE if stage.kind is StageKind.PUBLISH_PR else None
+
+
+def placeholders_of(stage: StageSpec) -> frozenset[str]:
+    extra = BUILTIN_PLACEHOLDERS if stage.kind is StageKind.AGENT else PR_BODY_PLACEHOLDERS
+    return frozenset(stage.consumes) | extra
+
+
 def prompt_problems(pipeline: Pipeline) -> list[PipelineProblem]:
     problems: list[PipelineProblem] = []
     for stage in pipeline.stages:
+        name = template_name_of(stage)
         text = pipeline.prompts.get(stage.name)
-        if stage.kind is not StageKind.AGENT:
+        if name is None:
             continue
-        if stage.prompt is not None and text is None:
-            problems.append(PipelineProblem(stage.name, f"prompt {stage.prompt} has no text"))
-        elif text is not None:
-            problems.extend(stage_problems(stage, prompt_messages(stage, text)))
+        if text is None:
+            problems.append(PipelineProblem(stage.name, f"prompt {name} has no text"))
+        else:
+            problems.extend(stage_problems(stage, prompt_messages(text, placeholders_of(stage))))
     return problems
 
 
@@ -302,11 +315,12 @@ def build_pipeline(stages: list[StageSpec], templates_dir: Path | None) -> Pipel
     prompts: dict[str, str] = {}
     missing: list[PipelineProblem] = []
     for stage in stages:
-        if stage.kind is not StageKind.AGENT or stage.prompt is None:
+        name = template_name_of(stage)
+        if name is None:
             continue
-        text = read_prompt(stage.prompt, templates_dir)
+        text = read_prompt(name, templates_dir)
         if text is None:
-            message = f"prompt {stage.prompt} not found in templates/ or shipped prompts"
+            message = f"prompt {name} not found in templates/ or shipped prompts"
             missing.append(PipelineProblem(stage.name, message))
         else:
             prompts[stage.name] = text

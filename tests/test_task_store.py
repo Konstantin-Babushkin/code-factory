@@ -495,7 +495,7 @@ def test_load_pinned_pins_a_custom_pipeline_per_task(tmp_path: Path) -> None:
             StageSpec(name="build", kind=StageKind.AGENT, prompt="build.md"),
             StageSpec(name="ship", kind=StageKind.PUBLISH_PR, gate=GateMode.HUMAN),
         ],
-        prompts={"build": "$task"},
+        prompts={"build": "$task", "ship": "$task"},
     )
     task = make_task(S.QUEUED, stage="build")
     entry = make_entry("build", S.QUEUED, None, None, "created")

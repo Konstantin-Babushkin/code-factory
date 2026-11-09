@@ -37,6 +37,9 @@ lifecycle:
       fields:
         summary: {type: str}
         files_touched: {type: "list[str]"}
+  - name: rebase
+    kind: rebase
+    produces: {name: rebase_result}
   - name: verify_cmd
     kind: command
     produces: {name: verify_log}
@@ -52,11 +55,8 @@ lifecycle:
         checks_run: {type: "list[str]"}
         issues: {type: "list[str]", required: false, default: []}
     on_fail: implement
-  - name: rebase
-    kind: rebase
-    produces: {name: rebase_result}
   - name: review
     kind: publish_pr
-    consumes: [spec, verdict, verify_log]
+    consumes: [spec, implementation, verify_log, verdict]
     gate: human
     on_reject: implement

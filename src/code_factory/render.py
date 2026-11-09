@@ -50,3 +50,21 @@ def render_stage_message(stage: StageSpec, template: str, inputs: PromptInputs) 
     )
     body = Template(template).substitute(values).rstrip("\n")
     return f"{body}\n\n{report_contract(inputs.task_id, stage.name)}"
+
+
+@dataclass(frozen=True)
+class PrBodyInputs:
+    task_id: str
+    artifacts: Mapping[str, str]
+    cost_usd: float
+    runs: int
+
+
+def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
+    values = {
+        **inputs.artifacts,
+        "task": inputs.task_id,
+        "cost": f"{inputs.cost_usd:.2f} USD",
+        "attempts": str(inputs.runs),
+    }
+    return Template(template).substitute(values)
