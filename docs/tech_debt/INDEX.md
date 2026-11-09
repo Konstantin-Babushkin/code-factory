@@ -25,6 +25,7 @@ Severity (grep-able `Severity:` field):
 - [must] [t3 start, send and non-idle show fixtures are derived, not recorded](active/2026-11-09-t3-fixtures-partly-derived.md)
 - [must] [find_thread scans only the 50 newest threads](active/2026-11-09-find-thread-scan-limit.md)
 - [nice] [A stage that cannot start leaves an empty run dir per tick](active/2026-11-09-run-dir-created-before-stage-setup-check.md)
+- [nice] [send_turn and poll adoption logs carry no task id or stage](active/2026-11-09-agent-run-logs-lack-task-id.md)
 - [nice] [SC3 vendor-leak check is one-time greps, not in make verify](active/2026-11-09-vendor-leak-guard-not-in-verify.md)
 - [must] [GitClient `_ref` blocks only a leading dash](active/2026-11-09-git-ref-guard-allows-refspecs.md)
 - [must] [Unmerged paths with non-ASCII names come back quoted](active/2026-11-09-git-unmerged-paths-quoted.md)
