@@ -94,7 +94,7 @@ Plans:
 **Goal**: `code-factory tick` drives a task through the configured pipeline to a draft PR at the final human gate, using two-phase stage executors and a persisted lease so a crash, stall or bad report never double-dispatches or loses a result
 **Depends on**: Phase 1, Phase 2
 **Decisions**: L18, L03, L05, L07, L08, L09, L12, L14, L16, L19 (the shared pure `health` module is built here; the watchdog consumes it in Phase 4), L11 (journal and structured logs)
-**Requirements**: To be re-mapped at discuss/plan
+**Requirements**: TICK-01, TICK-02, TICK-03, TICK-04, TICK-05, TICK-06, TICK-07, TICK-08 (usage-limit pause deferred, D-14), TICK-10, REPORT-01, REPORT-02, PROMPT-01, STAGE-01, STAGE-02, STAGE-03, STAGE-04 (amended by D-09 / D-10), E2E-01, E2E-02, OBS-02, OPS-11, OPS-12, ARCH-02 (re-mapped in 03-CONTEXT.md; TICK-09 -> idea, D-15; ALERT-* and WATCH-01 stay Phase 4)
 **Success Criteria** (what must be TRUE):
 
   1. Stage kinds `agent`, `command`, `rebase`, `publish_pr` are resolved through the closed dict in `stages/registry.py`; executors implement `start(task, spec) -> RunHandle` and `poll(handle) -> Running | Done(StageResult)`, do I/O only through `clients/`, never write task state, and `stages` never imports `task_store` (import-linter)
@@ -105,7 +105,44 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: TBD
+**Plans**: 15 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — tracer: tick dispatches one agent stage, `report` writes the artifact, tick applies StageDone(run_id); lease shape, composition seam, import contracts, log keys (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 03-02-PLAN.md — pure core: run-id replay, failed runs to queued with backoff (D-03), budget/backoff skips, PR-state events, the `health` module (wave 2)
+- [ ] 03-03-PLAN.md — agent executor: replay-safe start, adopt-or-send, nudge once, questions, `agent_run` primitives (wave 2)
+- [ ] 03-04-PLAN.md — command executor: detached file-based run with one retry (D-04) (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 03-05-PLAN.md — container readers: Claude transcript token usage (D-13), installed gsd version (wave 3)
+- [ ] 03-06-PLAN.md — source-control port completion, rebase executor driving the agent on conflict (D-09), publish executor (D-12) (wave 3)
+- [ ] 03-07-PLAN.md — report path copies and limits, store writers for artifacts, feedback, questions, answers, review, STOP, last_tick_at (wave 3)
+- [ ] 03-08-PLAN.md — schema bounds, yaml artifact rendering, runner-appended report contract, pinned PR body, D-10 order (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 03-09-PLAN.md — tick dispatch and reconcile for every kind, health handling, crash re-attach (wave 4)
+- [ ] 03-10-PLAN.md — answer, retry (decision checkpoint), reject feedback, stop/start (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 03-11-PLAN.md — tick guards and gates: ESTOP, config/gsd refusal, unreadable tasks, PR state at the final gate, budgets from token usage (wave 5)
+- [ ] 03-12-PLAN.md — verifier session (L08 decision checkpoint), fresh thread on the verifier model (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 03-13-PLAN.md — scripted end-to-end run of the default pipeline (E2E-01) and the structured-log contract (OBS-02) (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 03-14-PLAN.md — L24, design v0, overview, requirements amendments, red-base idea (wave 7)
+- [ ] 03-15-PLAN.md — opt-in SC7 smoke in the container, operator merge, UAT and gsd probe record (wave 7)
 
 ### Phase 4: Watchdog, Alerts and Debt Feeder
 
@@ -167,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 0/TBD | Not started | - |
+| 3. Full Tick | 0/15 | Planned | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
