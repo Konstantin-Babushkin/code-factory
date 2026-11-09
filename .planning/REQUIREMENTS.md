@@ -178,7 +178,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OPS-09 | Baseline | Superseded (PIPE-06) |
 | OPS-10 | Baseline | Kept |
 | ARCH-01 | Baseline | Kept |
-| ARCH-02 | Baseline | Kept |
+| ARCH-02 | Baseline, Phase 2 | Kept (re-scoped P2-D08; `ports` added by plan 02-02) |
 | OBS-01 | Baseline | Kept |
 | CLIENT-01 | Phase 2 | Pending |
 | CLIENT-02 | Phase 2 | Pending |

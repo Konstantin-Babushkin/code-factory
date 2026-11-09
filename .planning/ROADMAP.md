@@ -55,7 +55,7 @@ Plans:
 **Goal**: Every external tool the conveyor needs (git, T3, GitHub, Telegram) sits behind a typed client with a fake of the same interface, with vendor shapes and secrets contained inside the client
 **Depends on**: Nothing functionally (L20: unaffected by the rewrite); typed models from Phase 1 only if a client result type is shared
 **Decisions**: L08, L11, L12, L17, L18 (clients are what executors call), L03 (clients never write task state)
-**Requirements**: To be re-mapped at discuss/plan
+**Requirements**: CLIENT-01, CLIENT-02, CLIENT-03, CLIENT-04, CLIENT-05, ARCH-02 (re-scoped, P2-D08), ARCH-03, SEC-01
 **Success Criteria** (what must be TRUE):
 
   1. The git client rebases a branch onto `base_ref`, commits leftovers, pushes and cleans up worktree and branch, verified against real temp git repos; clean and conflict outcomes are typed results
@@ -64,7 +64,26 @@ Plans:
   4. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   5. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke stay deferred, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
 
-**Plans**: TBD. Previous plans discarded and deleted (see below).
+**Plans**: 6 plans (02-02..02-07; executed old plan 02-01 stays, see `02-01-SUMMARY.md`)
+
+Plans:
+**Wave 1**
+
+- [ ] 02-02-PLAN.md — tracer `init --checkout` through the real T3Client; core result types, ports, config fields, import guards, redaction plumbing (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 02-03-PLAN.md — T3Client show/find_thread/start_thread/send against stub `t3` with recorded fixtures (wave 2)
+- [ ] 02-04-PLAN.md — GitHubClient (draft PR, find, state) and TelegramClient, live-probe debt (wave 2)
+- [ ] 02-05-PLAN.md — GitClient rebase/continue/abort, leftovers, lease push, cleanup on real temp repos (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 02-06-PLAN.md — complete fakes and the shared fake/real port contract suite (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 02-07-PLAN.md — opt-in T3 smoke in the container, L23 decision entry, docs, operator smoke checkpoint (wave 4)
 
 ### Phase 3: Full Tick
 
@@ -143,7 +162,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
-| 2. Clients | 0/TBD | Not started (old plans discarded; old 02-01 code on main) | - |
+| 2. Clients | 0/6 | Planned (old 02-01 code on main) | - |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
