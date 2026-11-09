@@ -1,0 +1,24 @@
+# find_thread scans only the 50 newest threads
+
+Severity: must
+Status: active
+Date: 2026-11-09
+Source: plan 02-03 (T3Client.find_thread, RESEARCH Finding 2)
+Related files:
+- src/code_factory/clients/t3.py (FIND_THREAD_SCAN_LIMIT)
+
+## Context
+t3 0.1.7 has no CLI archive, so a project's thread list only grows.
+`find_thread` looks at the 50 newest threads (title word first, then one
+`thread show` per thread for the branch). A task whose thread is older than
+that is missed.
+
+## Why it matters
+A missed lookup lets a re-dispatch start a duplicate thread for a branch that
+already has one.
+
+## Next step
+Revisit when a target project has more than 50 threads, or when a
+`t3 thread lookup` log line shows `count` 50 with no match. Options: a t3
+archive command in a later version, or Phase 3 storing `thread_id` on the task
+before relying on lookup.
