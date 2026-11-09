@@ -14,6 +14,7 @@ from code_factory.lifecycle import (
     Hold,
     IllegalTransitionError,
     Position,
+    PrObserved,
     Reject,
     Resume,
     Retry,
@@ -26,16 +27,19 @@ from code_factory.lifecycle import (
     has_run_in_flight,
     initial_position,
     next_run_id,
+    pr_event,
     run_key,
     stage_spec,
     transition,
     unknown_stages,
+    waiting_at_pr_gate,
     waiting_gate_kind,
 )
 from code_factory.models import (
     GateMode,
     Outcome,
     Pipeline,
+    PrState,
     ResumeStatusError,
     RunFacts,
     RunLease,
@@ -490,6 +494,89 @@ def build_cases() -> list[Case]:
 
     cases.append(
         case(
+            "implement:queued + budget_exceeded -> implement:failed, failure count kept",
+            at("implement", S.QUEUED, attempt=2, stage_attempts=FAILURES, cost_usd=15.0),
+            BudgetExceeded("task budget 15.00 USD reached"),
+            "implement",
+            S.FAILED,
+            last_error="task budget 15.00 USD reached",
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued with backoff + budget_exceeded -> implement:failed, backoff cleared",
+            at("implement", S.QUEUED, attempt=1, not_before=BACKOFF_END),
+            BudgetExceeded("task budget 15.00 USD reached"),
+            "implement",
+            S.FAILED,
+            last_error="task budget 15.00 USD reached",
+            not_before=None,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + budget_exceeded adds the run cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=14.5),
+            BudgetExceeded("task budget 15.00 USD reached", cost_usd=0.5),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="task budget 15.00 USD reached",
+            cost_usd=15.0,
+        )
+    )
+    cases.append(
+        case(
+            "review:waiting + pr_observed open -> review:waiting, PR state recorded",
+            at("review", S.WAITING, pr_url="https://example.test/pr/1"),
+            PrObserved(PrState.OPEN),
+            "review",
+            S.WAITING,
+            pr_state=PrState.OPEN,
+        )
+    )
+    cases.append(
+        case(
+            "review:waiting + reject for changes requested -> implement:queued, PR state recorded",
+            at("review", S.WAITING, pr_state=PrState.OPEN),
+            Reject(pr_state=PrState.CHANGES_REQUESTED),
+            "implement",
+            S.QUEUED,
+            pr_state=PrState.CHANGES_REQUESTED,
+        )
+    )
+    cases.append(
+        case(
+            "review:waiting + reject respec for changes requested -> discuss:queued",
+            at("review", S.WAITING),
+            Reject(needs_respec=True, pr_state=PrState.CHANGES_REQUESTED),
+            "discuss",
+            S.QUEUED,
+            pr_state=PrState.CHANGES_REQUESTED,
+        )
+    )
+    cases.append(
+        case(
+            "review:waiting + operator reject keeps the recorded PR state",
+            at("review", S.WAITING, pr_state=PrState.OPEN),
+            Reject(),
+            "implement",
+            S.QUEUED,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_progress with a PR state records it",
+            at("implement", S.RUNNING, run=RUN),
+            RunProgress(RUN.id, RUN, RunFacts(pr_state=PrState.OPEN)),
+            "implement",
+            S.RUNNING,
+            pr_state=PrState.OPEN,
+        )
+    )
+
+    cases.append(
+        case(
             "implement:blocked + answer -> implement:queued, failure count kept",
             at("implement", S.BLOCKED, resume_status=S.QUEUED, stage_attempts=FAILURES),
             Answer(),
@@ -620,6 +707,7 @@ ONE_OF_EACH: list[Event] = [
     Cancel(),
     RunFailed(RUN.id, "crash", MAX_ATTEMPTS),
     BudgetExceeded("over budget"),
+    PrObserved(PrState.OPEN),
     Answer(),
     Retry(),
 ]
@@ -628,7 +716,8 @@ LEGAL_STATUSES: dict[str, set[Status]] = {
     "stage_done": {S.RUNNING},
     "run_progress": {S.RUNNING},
     "run_failed": {S.RUNNING},
-    "budget_exceeded": {S.RUNNING},
+    "budget_exceeded": {S.QUEUED, S.RUNNING},
+    "pr_observed": {S.WAITING},
     "approve": {S.WAITING},
     "reject": {S.WAITING},
     "hold": {S.QUEUED, S.RUNNING, S.WAITING, S.FAILED},
@@ -720,6 +809,7 @@ def test_named_illegal_pairs_are_in_illegal_set(status: Status, event_name: str)
         (Cancel(), "cancel"),
         (RunFailed("implement:1", "x", 1), "run_failed"),
         (BudgetExceeded("x"), "budget_exceeded"),
+        (PrObserved(PrState.OPEN), "pr_observed"),
     ],
 )
 def test_event_kind_is_snake_case(event: Event, expected: str) -> None:
@@ -1164,3 +1254,82 @@ def test_a_replayed_stage_done_ok_is_illegal() -> None:
 
     with pytest.raises(IllegalTransitionError):
         transition(waiting, event, PIPELINE)
+
+
+REVIEW_URL = "https://example.test/pr/1"
+
+
+@pytest.mark.parametrize(
+    ("recorded", "observed", "expected"),
+    [
+        pytest.param(None, PrState.MERGED, Approve(), id="merged -> approve"),
+        pytest.param(None, PrState.CLOSED, Cancel(), id="closed -> cancel"),
+        pytest.param(
+            None,
+            PrState.CHANGES_REQUESTED,
+            Reject(pr_state=PrState.CHANGES_REQUESTED),
+            id="changes requested -> reject",
+        ),
+        pytest.param(None, PrState.OPEN, PrObserved(PrState.OPEN), id="open -> observed"),
+        pytest.param(PrState.OPEN, PrState.MERGED, Approve(), id="merged after open -> approve"),
+        pytest.param(
+            PrState.OPEN,
+            PrState.CHANGES_REQUESTED,
+            Reject(pr_state=PrState.CHANGES_REQUESTED),
+            id="changes requested after open -> reject",
+        ),
+        pytest.param(
+            PrState.CHANGES_REQUESTED,
+            PrState.OPEN,
+            PrObserved(PrState.OPEN),
+            id="open after changes requested -> observed",
+        ),
+        pytest.param(
+            PrState.CHANGES_REQUESTED, PrState.CHANGES_REQUESTED, None, id="same state -> nothing"
+        ),
+        pytest.param(PrState.OPEN, PrState.OPEN, None, id="still open -> nothing"),
+    ],
+)
+def test_pr_event_maps_a_pr_state_at_the_final_gate_to_at_most_one_event(
+    recorded: PrState | None, observed: PrState, expected: Event | None
+) -> None:
+    task = at("review", S.WAITING, pr_url=REVIEW_URL, pr_state=recorded)
+
+    assert pr_event(task, observed) == expected
+
+
+def test_a_pr_that_stays_in_changes_requested_never_rejects_twice() -> None:
+    waiting = at("review", S.WAITING, pr_url=REVIEW_URL)
+    first = pr_event(waiting, PrState.CHANGES_REQUESTED)
+    assert first is not None
+    rejected = transition(waiting, first, PIPELINE)
+    republished = advance_until(rejected, PIPELINE, "review", S.WAITING)
+
+    assert pr_event(republished, PrState.CHANGES_REQUESTED) is None
+
+
+def test_a_reviewer_who_requests_changes_again_after_an_approval_round_rejects_again() -> None:
+    waiting = at("review", S.WAITING, pr_url=REVIEW_URL, pr_state=PrState.CHANGES_REQUESTED)
+    observed_open = pr_event(waiting, PrState.OPEN)
+    assert observed_open is not None
+    reopened = transition(waiting, observed_open, PIPELINE)
+
+    assert pr_event(reopened, PrState.CHANGES_REQUESTED) == Reject(
+        pr_state=PrState.CHANGES_REQUESTED
+    )
+
+
+@pytest.mark.parametrize(
+    ("task", "expected"),
+    [
+        pytest.param(
+            at("review", S.WAITING, pr_url=REVIEW_URL), True, id="waiting at publish with a PR"
+        ),
+        pytest.param(at("discuss", S.WAITING, pr_url=REVIEW_URL), False, id="waiting at discuss"),
+        pytest.param(at("review", S.WAITING), False, id="waiting at publish without a PR"),
+        pytest.param(at("review", S.RUNNING, pr_url=REVIEW_URL), False, id="running at publish"),
+        pytest.param(make_task(S.DONE), False, id="done"),
+    ],
+)
+def test_waiting_at_pr_gate(task: Task, expected: bool) -> None:
+    assert waiting_at_pr_gate(task, PIPELINE) is expected

@@ -81,7 +81,9 @@ class Tick:
                 if lifecycle.has_run_in_flight(task):
                     applied.extend(self._reconcile(task.id, config))
             loaded = self.store.load_tasks()
-            decisions = lifecycle.decide_dispatches(loaded.tasks, loaded.pipelines, config)
+            decisions = lifecycle.decide_dispatches(
+                loaded.tasks, loaded.pipelines, config, now=self.now()
+            )
             attempts = {task.id: task.attempt for task in loaded.tasks}
             for decision in decisions:
                 logger.info(

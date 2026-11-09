@@ -440,6 +440,7 @@ def test_run_facts_start_empty() -> None:
         "worktree": None,
         "base_sha": None,
         "pr_url": None,
+        "pr_state": None,
     }
 
 

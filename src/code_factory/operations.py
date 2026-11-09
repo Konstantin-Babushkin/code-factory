@@ -303,7 +303,9 @@ class Operations:
         config = self.store.load_config()
         with self.store.tick_lock():
             loaded = self.store.load_tasks()
-            decisions = lifecycle.decide_dispatches(loaded.tasks, loaded.pipelines, config)
+            decisions = lifecycle.decide_dispatches(
+                loaded.tasks, loaded.pipelines, config, now=self.now()
+            )
         if loaded.pipelines:
             pinned_names = frozenset(
                 stage.name for pipeline in loaded.pipelines.values() for stage in pipeline.stages

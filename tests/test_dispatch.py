@@ -31,9 +31,13 @@ def decide(
     tasks: list[Task],
     config: FactoryConfig | None = None,
     pipeline: Pipeline = PIPELINE,
+    *,
+    is_day_over_budget: bool = False,
 ) -> list[DispatchDecision]:
     pipelines = {t.id: pipeline for t in tasks}
-    return decide_dispatches(tasks, pipelines, config or make_config())
+    return decide_dispatches(
+        tasks, pipelines, config or make_config(), FIXED_NOW, is_day_over_budget
+    )
 
 
 def decision_for(decisions: list[DispatchDecision], number: int) -> DispatchDecision:
@@ -227,7 +231,7 @@ def test_wip_cap_reads_each_tasks_own_pinned_pipeline() -> None:
     default = task(7, S.QUEUED, stage="implement")
     pipelines = {t.id: PIPELINE for t in waiting} | {"T-0006": gated_first, "T-0007": PIPELINE}
 
-    decisions = decide_dispatches([*waiting, pinned, default], pipelines, make_config())
+    decisions = decide_dispatches([*waiting, pinned, default], pipelines, make_config(), FIXED_NOW)
 
     assert decision_for(decisions, 6).reason is R.SLOT_FREE
     assert decision_for(decisions, 7).reason is R.WIP_CAP
@@ -274,3 +278,84 @@ def test_input_order_does_not_change_decisions() -> None:
     backward = decide(list(reversed(tasks)), make_config(max_running=2))
 
     assert forward == backward
+
+
+def test_backoff_skips_a_task_whose_end_is_one_second_ahead() -> None:
+    waiting_out = task(1, S.QUEUED, not_before=FIXED_NOW + timedelta(seconds=1))
+
+    assert decide([waiting_out]) == [DispatchDecision("T-0001", None, R.BACKOFF)]
+
+
+def test_backoff_ending_exactly_now_is_dispatchable() -> None:
+    due = task(1, S.QUEUED, not_before=FIXED_NOW)
+
+    assert decide([due]) == [DispatchDecision("T-0001", "discuss", R.SLOT_FREE)]
+
+
+def test_backoff_that_ended_a_second_ago_is_dispatchable() -> None:
+    due = task(1, S.QUEUED, not_before=FIXED_NOW - timedelta(seconds=1))
+
+    assert decide([due])[0].reason is R.SLOT_FREE
+
+
+def test_a_backed_off_task_does_not_take_the_running_slot() -> None:
+    waiting_out = task(1, S.QUEUED, priority=1, not_before=FIXED_NOW + timedelta(minutes=5))
+    ready = task(2, S.QUEUED, priority=3)
+
+    decisions = decide([waiting_out, ready], make_config(max_running=1))
+
+    assert decision_for(decisions, 1).reason is R.BACKOFF
+    assert decision_for(decisions, 2).reason is R.SLOT_FREE
+
+
+def test_task_budget_skips_a_task_that_spent_exactly_the_limit() -> None:
+    spent = task(1, S.QUEUED, cost_usd=15.0)
+
+    assert decide([spent]) == [DispatchDecision("T-0001", None, R.TASK_BUDGET)]
+
+
+def test_task_budget_lets_a_task_one_micro_dollar_under_the_limit_dispatch() -> None:
+    under = task(1, S.QUEUED, cost_usd=14.999999)
+
+    assert decide([under])[0].reason is R.SLOT_FREE
+
+
+def test_day_budget_skips_every_queued_task_and_keeps_other_reasons() -> None:
+    tasks = [
+        task(1, S.QUEUED),
+        task(2, S.QUEUED, stage="plan"),
+        task(3, S.HELD),
+        task(4, S.RUNNING),
+        task(5, S.WAITING),
+    ]
+
+    decisions = decide(tasks, is_day_over_budget=True)
+
+    assert decision_for(decisions, 1) == DispatchDecision("T-0001", None, R.DAILY_BUDGET)
+    assert decision_for(decisions, 2) == DispatchDecision("T-0002", None, R.DAILY_BUDGET)
+    assert decision_for(decisions, 3).reason is R.HELD
+    assert decision_for(decisions, 4).reason is R.RUNNING
+    assert decision_for(decisions, 5).reason is R.NOT_DISPATCHABLE
+
+
+def test_day_budget_is_off_by_default() -> None:
+    assert decide([task(1, S.QUEUED)])[0].reason is R.SLOT_FREE
+
+
+def test_day_budget_is_checked_before_task_budget_and_backoff() -> None:
+    both = task(1, S.QUEUED, cost_usd=15.0, not_before=FIXED_NOW + timedelta(minutes=1))
+
+    assert decide([both], is_day_over_budget=True)[0].reason is R.DAILY_BUDGET
+
+
+def test_task_budget_is_checked_before_backoff() -> None:
+    both = task(1, S.QUEUED, cost_usd=15.0, not_before=FIXED_NOW + timedelta(minutes=1))
+
+    assert decide([both])[0].reason is R.TASK_BUDGET
+
+
+def test_backoff_is_checked_before_the_slot_rules() -> None:
+    waiting_out = task(6, S.QUEUED, stage="implement", not_before=FIXED_NOW + timedelta(minutes=1))
+    tasks = [*reviews(5), waiting_out]
+
+    assert decision_for(decide(tasks), 6).reason is R.BACKOFF

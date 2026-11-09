@@ -9,6 +9,7 @@ from code_factory.models import (
     GateMode,
     Outcome,
     Pipeline,
+    PrState,
     ResumeStatusError,
     RunFacts,
     RunLease,
@@ -20,6 +21,7 @@ from code_factory.models import (
 from code_factory.status import FINISHED_STATUSES, Status
 
 HOLDABLE_STATUSES = frozenset({Status.QUEUED, Status.RUNNING, Status.WAITING, Status.FAILED})
+BUDGET_STOPPABLE_STATUSES = frozenset({Status.QUEUED, Status.RUNNING})
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,12 @@ class RunFailed:
 @dataclass(frozen=True, slots=True)
 class BudgetExceeded:
     error: str
+    cost_usd: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class PrObserved:
+    state: PrState
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +90,7 @@ class Approve:
 @dataclass(frozen=True, slots=True)
 class Reject:
     needs_respec: bool = False
+    pr_state: PrState | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +124,7 @@ type Event = (
     | RunProgress
     | RunFailed
     | BudgetExceeded
+    | PrObserved
     | Approve
     | Reject
     | Hold
@@ -331,9 +341,22 @@ def _run_failed(task: Task, event: RunFailed) -> Task:
 
 
 def _budget_exceeded(task: Task, event: BudgetExceeded) -> Task:
-    if task.status is not Status.RUNNING:
+    if task.status not in BUDGET_STOPPABLE_STATUSES:
         _illegal(task, event)
-    return _with(task, task.stage, Status.FAILED, run=None, last_error=event.error)
+    return _with(
+        task,
+        task.stage,
+        Status.FAILED,
+        run=None,
+        not_before=None,
+        last_error=event.error,
+        cost_usd=_with_cost(task, event.cost_usd),
+    )
+
+
+def _pr_observed(task: Task, event: PrObserved) -> Task:
+    stage = _waiting_stage(task, event)
+    return _with(task, stage, Status.WAITING, pr_state=event.state)
 
 
 def _approve(task: Task, event: Approve, pipeline: Pipeline) -> Task:
@@ -343,9 +366,10 @@ def _approve(task: Task, event: Approve, pipeline: Pipeline) -> Task:
 
 def _reject(task: Task, event: Reject, pipeline: Pipeline) -> Task:
     stage = _waiting_stage(task, event)
+    recorded = {} if event.pr_state is None else {"pr_state": event.pr_state}
     if event.needs_respec:
-        return _with(task, pipeline.stages[0].name, Status.QUEUED)
-    return _with(task, _stage(pipeline, stage).on_reject or stage, Status.QUEUED)
+        return _with(task, pipeline.stages[0].name, Status.QUEUED, **recorded)
+    return _with(task, _stage(pipeline, stage).on_reject or stage, Status.QUEUED, **recorded)
 
 
 def _hold(task: Task, event: Hold) -> Task:
@@ -399,6 +423,8 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             return _run_failed(task, event)
         case BudgetExceeded():
             return _budget_exceeded(task, event)
+        case PrObserved():
+            return _pr_observed(task, event)
         case Approve():
             return _approve(task, event, pipeline)
         case Reject():
@@ -423,6 +449,26 @@ def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
     return _stage(pipeline, task.stage).kind
 
 
+def waiting_at_pr_gate(task: Task, pipeline: Pipeline) -> bool:
+    return waiting_gate_kind(task, pipeline) is StageKind.PUBLISH_PR and task.pr_url is not None
+
+
+def pr_event(task: Task, state: PrState) -> Event | None:
+    if state == task.pr_state:
+        return None
+    match state:
+        case PrState.MERGED:
+            return Approve()
+        case PrState.CLOSED:
+            return Cancel()
+        case PrState.CHANGES_REQUESTED:
+            return Reject(pr_state=PrState.CHANGES_REQUESTED)
+        case PrState.OPEN:
+            return PrObserved(PrState.OPEN)
+        case _:
+            assert_never(state)
+
+
 def unknown_stages(task: Task, pipeline: Pipeline) -> list[str]:
     known = {stage.name for stage in pipeline.stages}
     named = [task.stage] if task.stage is not None else []
@@ -439,6 +485,9 @@ class DecisionReason(StrEnum):
     RUNNING = "running"
     TERMINAL = "terminal"
     NOT_DISPATCHABLE = "not_dispatchable"
+    BACKOFF = "backoff"
+    TASK_BUDGET = "task_budget"
+    DAILY_BUDGET = "daily_budget"
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,8 +516,24 @@ def _wip_capped_stage(pipeline: Pipeline) -> str | None:
     return stages[last_gate + 1].name
 
 
+def _pause_reason(
+    task: Task, config: FactoryConfig, now: datetime, is_day_over_budget: bool
+) -> DecisionReason | None:
+    if is_day_over_budget:
+        return DecisionReason.DAILY_BUDGET
+    if task.cost_usd >= config.budget_usd.per_task:
+        return DecisionReason.TASK_BUDGET
+    if task.not_before is not None and task.not_before > now:
+        return DecisionReason.BACKOFF
+    return None
+
+
 def decide_dispatches(
-    tasks: Sequence[Task], pipelines: Mapping[str, Pipeline], config: FactoryConfig
+    tasks: Sequence[Task],
+    pipelines: Mapping[str, Pipeline],
+    config: FactoryConfig,
+    now: datetime,
+    is_day_over_budget: bool = False,
 ) -> list[DispatchDecision]:
     running_by_stage: dict[str, int] = {}
     for running in tasks:
@@ -487,7 +552,7 @@ def decide_dispatches(
     for candidate in candidates:
         assert candidate.stage is not None, "a queued task always has a stage (L22)"
         stage = candidate.stage
-        reason = _slot_reason(
+        reason = _pause_reason(candidate, config, now, is_day_over_budget) or _slot_reason(
             config,
             _wip_capped_stage(pipelines[candidate.id]),
             stage,

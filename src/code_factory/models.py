@@ -37,6 +37,13 @@ class GateMode(StrEnum):
     NONE = "none"
 
 
+class PrState(StrEnum):
+    OPEN = "open"
+    MERGED = "merged"
+    CLOSED = "closed"
+    CHANGES_REQUESTED = "changes_requested"
+
+
 class FieldType(StrEnum):
     STR = "str"
     INT = "int"
@@ -106,6 +113,7 @@ class RunFacts(FrozenModel):
     worktree: Path | None = None
     base_sha: str | None = None
     pr_url: str | None = None
+    pr_state: PrState | None = None
 
 
 class ResumeStatusError(ValueError):
@@ -141,6 +149,7 @@ class Task(FrozenModel):
     last_error: str | None = None
     cost_usd: float = Field(default=0.0, ge=0)
     not_before: AwareDatetime | None = None
+    pr_state: PrState | None = None
 
     @model_validator(mode="after")
     def check_resume_status(self) -> Self:
@@ -268,13 +277,6 @@ class ThreadStart(FrozenModel):
 
 class SendReceipt(FrozenModel):
     run_id: str
-
-
-class PrState(StrEnum):
-    OPEN = "open"
-    MERGED = "merged"
-    CLOSED = "closed"
-    CHANGES_REQUESTED = "changes_requested"
 
 
 class PrRef(FrozenModel):
