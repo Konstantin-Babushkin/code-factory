@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Mapping
+from http.client import HTTPException
 from typing import Self
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -17,6 +18,7 @@ TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 NO_DESCRIPTION = "no description"
 MISSING_TOKEN = f"{TOKEN_ENV} is not set"
+REQUEST_FAILED = "telegram request failed"
 
 
 class _Reply(BaseModel):
@@ -47,20 +49,26 @@ class TelegramClient:
         *,
         destination: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        base_url: str = TELEGRAM_API,
     ) -> Self:
-        token = environ.get(TOKEN_ENV)
+        token = environ.get(TOKEN_ENV, "").strip()
         if not token:
             raise NotifierError(MISSING_TOKEN)
-        return cls(token=token, destination=destination, timeout_seconds=timeout_seconds)
+        return cls(
+            token=token,
+            destination=destination,
+            timeout_seconds=timeout_seconds,
+            base_url=base_url,
+        )
 
     def send(self, text: str) -> None:
-        request = Request(
-            f"{self._base_url}/bot{self._token}/sendMessage",
-            data=json.dumps({"chat_id": self._destination, "text": text}).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         try:
+            request = Request(
+                f"{self._base_url}/bot{self._token}/sendMessage",
+                data=json.dumps({"chat_id": self._destination, "text": text}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with urlopen(request, timeout=self._timeout_seconds) as response:
                 status: int = response.status
                 body: bytes = response.read()
@@ -73,8 +81,9 @@ class TelegramClient:
         except URLError as error:
             failure = self._failure(self._unreachable_detail(error.reason))
             raise failure from None
-        except OSError as error:
-            failure = self._failure(self._unreachable_detail(error))
+        except (OSError, HTTPException, ValueError) as error:
+            # these carry the URL with the token repr-escaped, which redact cannot match
+            failure = self._failure(f"{REQUEST_FAILED}: {type(error).__name__}")
             raise failure from None
         reply_failure = self._reply_failure(body, status)
         if reply_failure is not None:
@@ -99,7 +108,7 @@ class TelegramClient:
     def _http_failure(self, error: HTTPError) -> NotifierError:
         try:
             description = _Reply.model_validate_json(error.read()).description
-        except ValueError:
+        except OSError, HTTPException, ValueError:
             description = None
         finally:
             error.close()

@@ -484,7 +484,12 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   task status name outside status.py and lifecycle.py, models.py included.
 - **Telegram (P2-D09).** `alerts.destination` (renamed from the chat-id field);
   POST JSON; `NotifierError` never carries the URL (it holds the token) and is
-  raised `from None`.
+  raised `from None`. Amended 2026-11-09 (plan 02-08, review CR-01):
+  `from_environ` strips the token; `OSError`, `http.client.HTTPException` and
+  `ValueError` from building, sending or reading the request, and from reading
+  an HTTP error body, become a `NotifierError` that names only the exception
+  class, because their text holds the URL with the token repr-escaped, which
+  substring redaction cannot match.
 - **Smoke (P2-D10, amended 2026-11-09).** Operator-run, marker `smoke`,
   deselected by `make verify`. T3 runs inside the container through
   `docker exec -i ... env -i PATH HOME` (`-i` keeps stdin, which carries the

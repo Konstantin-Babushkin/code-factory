@@ -1,10 +1,12 @@
 import json
 import logging
 import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from http_stub import Reply, serve
+from http_stub import Reply, serve, serve_raw
 from redaction import assert_secret_absent
 
 from code_factory.clients.telegram import TelegramClient
@@ -42,6 +44,17 @@ def closed_port_url() -> str:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     return f"http://127.0.0.1:{port}"
+
+
+@contextmanager
+def full_backlog_url() -> Iterator[str]:
+    # Linux drops new SYNs once the accept queue is full, so the next connect times out.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(0)
+        port = listener.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port)):
+            yield f"http://127.0.0.1:{port}"
 
 
 def test_send_posts_chat_id_and_text_to_the_bot_api(caplog: pytest.LogCaptureFixture) -> None:
@@ -146,7 +159,7 @@ def test_from_environ_builds_a_client_from_the_token_variable() -> None:
     assert notifier is client
 
 
-@pytest.mark.parametrize("environ", [{}, {"TELEGRAM_BOT_TOKEN": ""}])
+@pytest.mark.parametrize("environ", [{}, {"TELEGRAM_BOT_TOKEN": ""}, {"TELEGRAM_BOT_TOKEN": " \n"}])
 def test_from_environ_names_the_missing_variable_without_a_value(environ: dict[str, str]) -> None:
     with pytest.raises(NotifierError, match="TELEGRAM_BOT_TOKEN is not set"):
         TelegramClient.from_environ(environ, destination="d")
@@ -156,3 +169,105 @@ def test_telegram_client_is_a_notifier() -> None:
     notifier: Notifier = client_at("http://127.0.0.1:1")
 
     assert notifier is not None
+
+
+def test_from_environ_strips_whitespace_around_the_token() -> None:
+    environ = {"TELEGRAM_BOT_TOKEN": f" {TOKEN}\n"}
+
+    with serve([Reply()]) as server:
+        TelegramClient.from_environ(
+            environ, destination=DESTINATION, base_url=server.base_url
+        ).send("x")
+
+    assert [request.path for request in server.requests] == [f"/bot{TOKEN}/sendMessage"]
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "123456:SECRET-TG-0002\n",
+        "123456:SECRET TG 0003",
+        "123456:SECRET-TG\x000004",
+        "123456:SECRET-TG\n0005",
+    ],
+    ids=["trailing-newline", "space", "nul", "embedded-newline"],
+)
+def test_send_with_a_malformed_token_is_a_notifier_error_without_the_token(
+    caplog: pytest.LogCaptureFixture, token: str
+) -> None:
+    caplog.set_level(logging.INFO)
+    client = TelegramClient(
+        token=token, destination=DESTINATION, timeout_seconds=2, base_url=closed_port_url()
+    )
+
+    with pytest.raises(NotifierError) as raised:
+        client.send("x")
+
+    assert "InvalidURL" in str(raised.value)
+    assert_secret_absent(
+        "SECRET", texts=[str(raised.value), repr(raised.value)], records=caplog.records
+    )
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+
+
+def test_send_to_a_bad_base_url_is_a_notifier_error_without_the_token(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(NotifierError) as raised:
+        client_at("notaurl").send("x")
+
+    assert "ValueError" in str(raised.value)
+    assert_no_leak(raised.value, caplog, tmp_path)
+
+
+def test_send_reports_a_truncated_body_without_the_token(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    reply = b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"ok"'
+
+    with serve_raw(reply) as url, pytest.raises(NotifierError) as raised:
+        client_at(url).send("x")
+
+    assert "IncompleteRead" in str(raised.value)
+    assert_no_leak(raised.value, caplog, tmp_path)
+
+
+def test_send_reports_a_connection_reset_mid_body_without_the_token(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    reply = b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"ok"'
+
+    with serve_raw(reply, is_reset=True) as url, pytest.raises(NotifierError) as raised:
+        client_at(url).send("x")
+
+    assert str(raised.value).startswith("notification failed: telegram request failed:")
+    assert_no_leak(raised.value, caplog, tmp_path)
+
+
+def test_http_error_with_a_truncated_body_is_a_notifier_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    reply = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 100\r\n\r\n<html"
+
+    with serve_raw(reply) as url, pytest.raises(NotifierError) as raised:
+        client_at(url).send("x")
+
+    assert "HTTP 502" in str(raised.value)
+    assert "no description" in str(raised.value)
+    assert_no_leak(raised.value, caplog, tmp_path)
+
+
+def test_send_reports_a_connect_timeout(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+
+    with full_backlog_url() as url, pytest.raises(NotifierError) as raised:
+        client_at(url, timeout_seconds=0.3).send("x")
+
+    assert "timed out" in str(raised.value)
+    assert_no_leak(raised.value, caplog, tmp_path)
