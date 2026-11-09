@@ -98,7 +98,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
 - [x] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
 - [x] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
-- [ ] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12)
+- [x] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12)
 
 ### End-to-End Proof (Phase 3)
 
@@ -203,7 +203,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | STAGE-01 | Phase 3 | Complete |
 | STAGE-02 | Phase 3 | Complete |
 | STAGE-03 | Phase 3 | Complete |
-| STAGE-04 | Phase 3 | Pending |
+| STAGE-04 | Phase 3 | Complete |
 | OPS-11 | Phase 3 | Pending |
 | OPS-12 | Phase 3 | Pending |
 | OBS-02 | Phase 3 | Complete |
