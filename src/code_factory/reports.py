@@ -58,11 +58,12 @@ def annotation_of(spec: FieldSpec) -> object:
 
 def definition_of(spec: FieldSpec) -> tuple[object, FieldInfo]:
     annotation = annotation_of(spec)
+    ge, le = spec.minimum, spec.maximum
     if spec.required:
-        return annotation, FieldInfo()
+        return annotation, FieldInfo(ge=ge, le=le)
     if spec.default is not None:
-        return annotation, FieldInfo(default=spec.default)
-    return Optional.__getitem__(annotation), FieldInfo(default=None)
+        return annotation, FieldInfo(default=spec.default, ge=ge, le=le)
+    return Optional.__getitem__(annotation), FieldInfo(default=None, ge=ge, le=le)
 
 
 def build_report_model(model_name: str, fields: Mapping[str, FieldSpec]) -> type[StageReport]:

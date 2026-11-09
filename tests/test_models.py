@@ -13,6 +13,8 @@ from code_factory.models import (
     Clean,
     Conflict,
     FactoryConfig,
+    FieldSpec,
+    FieldType,
     JournalEntry,
     ModelPrice,
     PrRef,
@@ -517,3 +519,21 @@ def test_token_usage_builds_from_valid_data() -> None:
 def test_token_usage_rejects_bad_input(changes: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         TokenUsage.model_validate(token_usage_data(**changes))
+
+
+def test_field_spec_accepts_numeric_bounds() -> None:
+    spec = FieldSpec.model_validate({"type": "float", "minimum": 0, "maximum": 1.5})
+
+    assert (spec.minimum, spec.maximum) == (0.0, 1.5)
+    assert spec.type is FieldType.FLOAT
+
+
+def test_field_spec_bounds_default_to_none() -> None:
+    spec = FieldSpec(type=FieldType.INT)
+
+    assert (spec.minimum, spec.maximum) == (None, None)
+
+
+def test_field_spec_rejects_an_unknown_key() -> None:
+    with pytest.raises(ValidationError, match="min"):
+        FieldSpec.model_validate({"type": "int", "min": 0})

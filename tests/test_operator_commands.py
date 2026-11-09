@@ -237,7 +237,10 @@ def test_command_on_a_task_whose_stage_left_its_pipeline_changes_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path / "store")
-    other = Pipeline(stages=[StageSpec(name="build", kind=StageKind.COMMAND)], prompts={})
+    other = Pipeline(
+        stages=[StageSpec(name="build", kind=StageKind.AGENT, prompt="build.md")],
+        prompts={"build": "$task"},
+    )
     seed_task(store, make_task(S.WAITING, stage="discuss"), pipeline=other)
     before = snapshot_store(store.tasks_dir)
 

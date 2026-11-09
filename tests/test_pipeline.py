@@ -59,15 +59,13 @@ def test_read_prompt_prefers_templates_dir_over_shipped_file(tmp_path: Path) -> 
 
 
 def test_duplicate_stage_names_name_the_stage() -> None:
-    stage = StageSpec(name="build", kind=StageKind.COMMAND)
-
-    problems = check_pipeline(Pipeline(stages=[stage, stage]))
+    problems = check_pipeline(pipeline_of(agent("build"), agent("build")))
 
     assert [problem.stage for problem in problems] == ["build"]
 
 
 def test_resolve_pipeline_raises_on_duplicate_stage_names() -> None:
-    stage = StageSpec(name="build", kind=StageKind.COMMAND)
+    stage = StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md")
 
     with pytest.raises(PipelineError, match="stage build"):
         resolve_pipeline(config_with([stage, stage]), None)
@@ -311,6 +309,50 @@ RULE_ROWS = [
         id="field named after a BaseModel attribute",
     ),
     pytest.param(
+        two_stages(think=with_fields(questions=FieldSpec(type=FieldType.STR))),
+        "think",
+        "questions is reserved",
+        id="field named questions",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(n=FieldSpec(type=FieldType.STR, minimum=0))),
+        "think",
+        "minimum/maximum is only valid on an int or float field",
+        id="bounds on a str field",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(n=FieldSpec(type=FieldType.INT, minimum=5, maximum=1))),
+        "think",
+        "minimum must not exceed maximum",
+        id="minimum above maximum",
+    ),
+    pytest.param(
+        two_stages(
+            think=with_fields(
+                n=FieldSpec(type=FieldType.FLOAT, required=False, default=2, maximum=1)
+            )
+        ),
+        "think",
+        "default 2 is outside minimum/maximum",
+        id="default above maximum",
+    ),
+    pytest.param(
+        two_stages(
+            think=with_fields(
+                n=FieldSpec(type=FieldType.INT, required=False, default=-1, minimum=0)
+            )
+        ),
+        "think",
+        "default -1 is outside minimum/maximum",
+        id="default below minimum",
+    ),
+    pytest.param(
+        pipeline_of(StageSpec(name="build", kind=StageKind.COMMAND), ship_stage(consumes=[])),
+        "build",
+        "first stage must be an agent stage",
+        id="first stage is not an agent stage",
+    ),
+    pytest.param(
         two_stages(think=with_fields(kind=FieldSpec(type=FieldType.ENUM))),
         "think",
         "values",
@@ -459,7 +501,7 @@ def test_resolve_pipeline_accepts_config_keys_naming_stages() -> None:
 
 def test_config_keys_are_checked_against_the_resolved_pipeline() -> None:
     stages = [
-        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md", consumes=["brief"]),
         StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
     ]
     config = config_with_keys(caps={"implement": 2}).model_copy(update={"lifecycle": stages})
@@ -486,3 +528,13 @@ def test_unknown_config_stage_keys(config: FactoryConfig, expected: list[str]) -
     problems = unknown_config_stage_keys(config, frozenset({"implement", "discuss"}))
 
     assert [str(problem) for problem in problems] == expected
+
+
+def test_default_pipeline_starts_with_an_agent_stage() -> None:
+    assert default_pipeline().stages[0].kind is StageKind.AGENT
+
+
+def test_a_default_inside_the_bounds_passes() -> None:
+    bounded = FieldSpec(type=FieldType.FLOAT, required=False, default=0.5, minimum=0, maximum=1)
+
+    assert check_pipeline(two_stages(think=with_fields(n=bounded))) == []

@@ -11,6 +11,7 @@ from code_factory.models import (
     StageKind,
     StageSpec,
 )
+from code_factory.pipeline import default_pipeline
 from code_factory.reports import (
     BUILTIN_REPORTS,
     FIELD_ANNOTATIONS,
@@ -248,3 +249,47 @@ def test_report_command_is_the_one_call_text() -> None:
         report_command("T-0007", "plan")
         == "code-factory report T-0007 plan --file <path to the JSON file>"
     )
+
+
+def default_spec_model() -> type[StageReport]:
+    discuss = next(stage for stage in default_pipeline().stages if stage.name == "discuss")
+    return report_model_for(discuss)
+
+
+SPEC_FIELDS: dict[str, object] = {
+    "goal": "g",
+    "acceptance_checks": ["make verify"],
+    "spec_file": "spec.md",
+}
+
+
+@pytest.mark.parametrize("ambiguity", [0, 1, 0.2, 0.2000001])
+def test_default_spec_accepts_ambiguity_inside_zero_to_one(ambiguity: float) -> None:
+    report = parse(default_spec_model(), **SPEC_FIELDS, ambiguity=ambiguity)
+
+    assert report.model_dump()["ambiguity"] == ambiguity
+
+
+@pytest.mark.parametrize("ambiguity", [-0.0001, 1.0001, 1.5, -0.1])
+def test_default_spec_rejects_ambiguity_outside_zero_to_one(ambiguity: float) -> None:
+    with pytest.raises(ValidationError, match="ambiguity"):
+        parse(default_spec_model(), **SPEC_FIELDS, ambiguity=ambiguity)
+
+
+def test_bounds_apply_to_optional_fields_with_a_default() -> None:
+    model = single_field_model(
+        FieldSpec(type=FieldType.INT, required=False, default=1, minimum=0, maximum=3)
+    )
+
+    assert parse(model).model_dump()["value"] == 1
+    with pytest.raises(ValidationError, match="value"):
+        parse(model, value=4)
+
+
+def test_two_builds_of_the_same_stage_agree() -> None:
+    discuss = next(stage for stage in default_pipeline().stages if stage.name == "discuss")
+
+    first, second = report_model_for(discuss), report_model_for(discuss)
+
+    assert first.model_json_schema() == second.model_json_schema()
+    assert first is not second

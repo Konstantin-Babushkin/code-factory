@@ -59,7 +59,7 @@ def test_check_override_fully_replaces_default(
     write_override(
         store,
         [
-            {"name": "build", "kind": "command"},
+            {"name": "build", "kind": "agent", "prompt": "discuss.md", "consumes": ["brief"]},
             {"name": "ship", "kind": "publish_pr", "gate": "human"},
         ],
     )

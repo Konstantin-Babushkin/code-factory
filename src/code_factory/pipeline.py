@@ -24,6 +24,10 @@ PROMPTS_DIR = "prompts"
 BRIEF = "brief"
 BUILTIN_PLACEHOLDERS = frozenset({"produces_schema", "feedback", "task"})
 RESERVED_NAMES = frozenset({BRIEF, "feedback", "task", "produces_schema"})
+FIRST_STAGE_MESSAGE = (
+    "first stage must be an agent stage: only an agent stage creates the task thread and worktree"
+)
+REPORT_RESERVED_FIELDS = frozenset({"outcome", "questions"})
 
 
 @dataclass(frozen=True)
@@ -125,8 +129,8 @@ def default_matches(spec: FieldSpec) -> bool:
 
 
 def field_name_message(name: str) -> str | None:
-    if name == "outcome":
-        return "outcome is reserved: every report has it"
+    if name in REPORT_RESERVED_FIELDS:
+        return f"{name} is reserved: every report has it"
     if keyword.iskeyword(name):
         return f"{name} is a Python keyword"
     if hasattr(BaseModel, name):
@@ -144,6 +148,21 @@ def values_messages(spec: FieldSpec) -> list[str]:
     return []
 
 
+def bounds_messages(spec: FieldSpec) -> list[str]:
+    if spec.minimum is None and spec.maximum is None:
+        return []
+    if spec.type not in (FieldType.INT, FieldType.FLOAT):
+        return ["minimum/maximum is only valid on an int or float field"]
+    if spec.minimum is not None and spec.maximum is not None and spec.minimum > spec.maximum:
+        return ["minimum must not exceed maximum"]
+    default = spec.default
+    if not isinstance(default, int | float) or isinstance(default, bool):
+        return []
+    is_below = spec.minimum is not None and default < spec.minimum
+    is_above = spec.maximum is not None and default > spec.maximum
+    return [f"default {default!r} is outside minimum/maximum"] if is_below or is_above else []
+
+
 def default_messages(spec: FieldSpec) -> list[str]:
     if spec.default is None:
         return []
@@ -159,7 +178,12 @@ def field_messages(name: str, spec: FieldSpec) -> list[str]:
     own = [name_message] if name_message else []
     return [
         f"field {name}: {message}"
-        for message in [*own, *values_messages(spec), *default_messages(spec)]
+        for message in [
+            *own,
+            *values_messages(spec),
+            *bounds_messages(spec),
+            *default_messages(spec),
+        ]
     ]
 
 
@@ -187,8 +211,10 @@ def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
     stage_names = {stage.name for stage in pipeline.stages}
     seen_stages: set[str] = set()
     available = {BRIEF}
-    for stage in pipeline.stages:
+    for index, stage in enumerate(pipeline.stages):
         messages: list[str] = []
+        if index == 0 and stage.kind is not StageKind.AGENT:
+            messages.append(FIRST_STAGE_MESSAGE)
         if stage.name in seen_stages:
             messages.append("duplicate stage name")
         seen_stages.add(stage.name)

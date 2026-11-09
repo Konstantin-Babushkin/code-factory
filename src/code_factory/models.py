@@ -67,6 +67,8 @@ class FieldSpec(FrozenModel):
     required: bool = True
     default: FieldDefault | None = None
     values: list[str] | None = None
+    minimum: float | None = None
+    maximum: float | None = None
 
 
 class ProducesSpec(FrozenModel):

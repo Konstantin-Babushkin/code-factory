@@ -14,8 +14,8 @@ from code_factory.task_store import TaskStore
 
 REPO_URL = "git@github.com:o/r.git"
 CHECKOUT = "/factory/repos/r"
-TWO_STAGE_OVERRIDE = [
-    {"name": "build", "kind": "command"},
+TWO_STAGE_OVERRIDE: list[dict[str, object]] = [
+    {"name": "build", "kind": "agent", "prompt": "discuss.md", "consumes": ["brief"]},
     {"name": "ship", "kind": "publish_pr", "gate": "human"},
 ]
 
@@ -40,7 +40,7 @@ def task_dirs(store: Path) -> list[str]:
     return sorted(p.name for p in store.iterdir() if p.is_dir())
 
 
-def set_lifecycle_override(store: Path, lifecycle: list[dict[str, str]] | None) -> None:
+def set_lifecycle_override(store: Path, lifecycle: list[dict[str, object]] | None) -> None:
     config_path = store / "factory.yaml"
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     raw.pop("lifecycle", None)

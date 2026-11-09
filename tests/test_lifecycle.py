@@ -174,6 +174,7 @@ def build_cases() -> list[Case]:
     for value, target, label in (
         (0.1, ("build", S.QUEUED), "below"),
         (MAX_AMBIGUITY, ("build", S.QUEUED), "equal to"),
+        (0.2000001, ("spec", S.WAITING), "just above"),
         (0.3, ("spec", S.WAITING), "above"),
         (None, ("spec", S.WAITING), "missing against"),
     ):
