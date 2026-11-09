@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 7/15 plans executed
+**Plans**: 8/15 plans executed
 
 Plans:
 **Wave 1**
@@ -123,7 +123,7 @@ Plans:
 - [x] 03-05-PLAN.md — container readers: Claude transcript token usage (D-13), installed gsd version (wave 3)
 - [x] 03-06-PLAN.md — source-control port completion, rebase executor driving the agent on conflict (D-09), publish executor (D-12) (wave 3)
 - [x] 03-07-PLAN.md — report path copies and limits, store writers for artifacts, feedback, questions, answers, review, STOP, last_tick_at (wave 3)
-- [ ] 03-08-PLAN.md — schema bounds, yaml artifact rendering, runner-appended report contract, pinned PR body, D-10 order (wave 3)
+- [x] 03-08-PLAN.md — schema bounds, yaml artifact rendering, runner-appended report contract, pinned PR body, D-10 order (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -204,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 7/15 | In Progress|  |
+| 3. Full Tick | 8/15 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

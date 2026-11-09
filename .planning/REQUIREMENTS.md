@@ -90,8 +90,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 ### Reports and Prompts (Phase 3)
 
 - [x] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
-- [ ] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
-- [ ] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
+- [x] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
+- [x] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
 
 ### Stages (Phase 3)
 
@@ -198,8 +198,8 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | TICK-09 | Phase 3 | Pending |
 | TICK-10 | Phase 3 | Pending |
 | REPORT-01 | Phase 3 | Complete |
-| REPORT-02 | Phase 3 | Pending |
-| PROMPT-01 | Phase 3 | Pending |
+| REPORT-02 | Phase 3 | Complete |
+| PROMPT-01 | Phase 3 | Complete |
 | STAGE-01 | Phase 3 | Complete |
 | STAGE-02 | Phase 3 | Complete |
 | STAGE-03 | Phase 3 | Complete |
