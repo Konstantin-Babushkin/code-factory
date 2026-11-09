@@ -11,16 +11,18 @@ from code_factory import lifecycle
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
+    FieldType,
     JournalEntry,
     Pipeline,
     StageKind,
+    StageSpec,
     TargetConfig,
     Task,
     TaskKind,
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import ProjectRegistry
-from code_factory.reports import REPORT_FILE, report_model_for
+from code_factory.reports import REPORT_FILE, StageReport, report_model_for
 from code_factory.status import Status
 from code_factory.task_store import (
     TaskArtifacts,
@@ -33,8 +35,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRIORITY = 2
 MAX_SLUG_LENGTH = 40
+MAX_REPORT_BYTES = 1_000_000
+MAX_COPY_BYTES = 10_000_000
 
 NON_SLUG_RUN = re.compile(r"[^a-z0-9]+")
+NON_FILE_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class InvalidInputError(Exception):
@@ -98,6 +103,57 @@ def slug_from_title(title: str) -> str:
     if not slug:
         raise InvalidTitleError(title)
     return slug
+
+
+def parse_report(spec: StageSpec, stage: str, file: Path) -> StageReport:
+    try:
+        if file.stat().st_size > MAX_REPORT_BYTES:
+            raise ReportRejected(stage, f"{file} is too large (over {MAX_REPORT_BYTES} bytes)")
+        return report_model_for(spec).model_validate_json(file.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ReportRejected(stage, f"cannot read {file}: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise ReportRejected(stage, f"{file} is not valid UTF-8") from error
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+            if problem["loc"]
+            else problem["msg"]
+            for problem in error.errors()
+        )
+        raise ReportRejected(stage, problems) from error
+
+
+def reported_files(spec: StageSpec, report: StageReport, worktree: Path | None) -> dict[str, Path]:
+    path_fields = [
+        name
+        for name, field in (spec.produces.fields if spec.produces else {}).items()
+        if field.type is FieldType.PATH
+    ]
+    if not path_fields:
+        return {}
+    if worktree is None:
+        raise ReportRejected(spec.name, "the task has no worktree to take path fields from")
+    root = worktree.resolve()
+    files: dict[str, Path] = {}
+    for name in path_fields:
+        value: Path | None = getattr(report, name)
+        if value is not None:
+            files[name] = checked_source(spec.name, name, value, root)
+    return files
+
+
+def checked_source(stage: str, field: str, value: Path, worktree_root: Path) -> Path:
+    resolved = (Path.cwd() / value).resolve()
+    if not resolved.is_relative_to(worktree_root):
+        raise ReportRejected(stage, f"{field}: {value} is outside the task worktree")
+    if not resolved.exists():
+        raise ReportRejected(stage, f"{field}: {value} not found")
+    if not resolved.is_file():
+        raise ReportRejected(stage, f"{field}: {value} is not a regular file")
+    if resolved.stat().st_size > MAX_COPY_BYTES:
+        raise ReportRejected(stage, f"{field}: {value} is too large (over {MAX_COPY_BYTES} bytes)")
+    return resolved
 
 
 class Operations:
@@ -259,28 +315,42 @@ class Operations:
         self.store.load_config()
         pinned = self.store.load_pinned(task_id)
         task = pinned.task
+        try:
+            return self._accept_report(task, pinned.pipeline, stage, file)
+        except ReportRejected as error:
+            logger.warning(
+                "report rejected",
+                extra={
+                    "task_id": task.id,
+                    "stage": stage,
+                    "run_id": task.run.id if task.run else None,
+                    "reason": error.detail,
+                },
+            )
+            raise
+
+    def _accept_report(self, task: Task, pipeline: Pipeline, stage: str, file: Path) -> Path:
         if not lifecycle.has_run_in_flight(task) or task.stage != stage:
             raise ReportRejected(stage, "no run of this stage is in flight")
-        spec = lifecycle.stage_spec(pinned.pipeline, stage)
+        spec = lifecycle.stage_spec(pipeline, stage)
         if spec.kind is not StageKind.AGENT:
             raise ReportRejected(stage, "only agent stages take a report")
         assert task.run is not None, "has_run_in_flight guarantees a lease"
-        try:
-            report = report_model_for(spec).model_validate_json(file.read_text(encoding="utf-8"))
-        except OSError as error:
-            raise ReportRejected(stage, f"cannot read {file}: {error.strerror}") from error
-        except UnicodeDecodeError as error:
-            raise ReportRejected(stage, f"{file} is not valid UTF-8") from error
-        except ValidationError as error:
-            problems = "; ".join(
-                f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
-                if problem["loc"]
-                else problem["msg"]
-                for problem in error.errors()
+        report = parse_report(spec, stage, file)
+        copied = {
+            field: self.store.copy_into_run(
+                task.id,
+                task.run.run_dir,
+                f"{field}-{NON_FILE_NAME_CHAR.sub('_', source.name)}",
+                source,
             )
-            raise ReportRejected(stage, problems) from error
+            for field, source in reported_files(spec, report, task.worktree).items()
+        }
         path = self.store.write_run_file(
-            task.id, task.run.run_dir, REPORT_FILE, report.model_dump_json(indent=2)
+            task.id,
+            task.run.run_dir,
+            REPORT_FILE,
+            report.model_copy(update=copied).model_dump_json(indent=2),
         )
         logger.info(
             "report accepted",

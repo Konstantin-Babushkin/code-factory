@@ -4,6 +4,7 @@ from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
+import fakes
 import pytest
 from factories import fake_collaborators, init_store, run_cli, snapshot_store
 from fakes import FakeAgentIDE, thread_state
@@ -26,7 +27,6 @@ VALID_REPORT = {
     "goal": "retry cap lives in factory.yaml",
     "acceptance_checks": ["cap read from config"],
     "ambiguity": 0.1,
-    "spec_file": "/tasks/T-0001/spec.md",
 }
 
 
@@ -55,6 +55,20 @@ def dispatched_store(
     return store, fake
 
 
+@pytest.fixture(autouse=True)
+def real_worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "worktrees"
+    monkeypatch.setattr(fakes, "FAKE_WORKTREES_ROOT", root)
+    worktree = root / BRANCH.replace("/", "-")
+    worktree.mkdir(parents=True)
+    (worktree / "spec.md").write_text("# spec\n", encoding="utf-8")
+
+
+def report_body(tmp_path: Path) -> dict[str, object]:
+    spec = tmp_path / "worktrees" / BRANCH.replace("/", "-") / "spec.md"
+    return {**VALID_REPORT, "spec_file": str(spec)}
+
+
 def write_report(tmp_path: Path, body: dict[str, object]) -> Path:
     path = tmp_path / "report-input.json"
     path.write_text(json.dumps(body), encoding="utf-8")
@@ -64,7 +78,7 @@ def write_report(tmp_path: Path, body: dict[str, object]) -> Path:
 def submit_report(
     capsys: pytest.CaptureFixture[str], store: TaskStore, tmp_path: Path, stage: str = "discuss"
 ) -> tuple[int, str, str]:
-    file = write_report(tmp_path, VALID_REPORT)
+    file = write_report(tmp_path, report_body(tmp_path))
     return run_cli(capsys, *store_args(store), "report", "T-0001", stage, "--file", str(file))
 
 
@@ -122,14 +136,22 @@ def test_report_validates_and_writes_only_the_run_report(
     after = snapshot_store(store.tasks_dir)
     report = run_dir_of(store) / "report.json"
     assert json.loads(report.read_text(encoding="utf-8"))["goal"] == VALID_REPORT["goal"]
-    assert {k: v for k, v in after.items() if not k.endswith("report.json")} == before
+    run_prefix = f"{store.run_dir_path('T-0001', RUN_DIR).relative_to(store.tasks_dir)}/"
+    assert (run_dir_of(store) / "spec_file-spec.md").read_text(encoding="utf-8") == "# spec\n"
+    assert {k: v for k, v in after.items() if not k.startswith(run_prefix)} == {
+        k: v for k, v in before.items() if not k.startswith(run_prefix)
+    }
+    assert sorted(set(after) - set(before)) == [
+        f"{run_prefix}report.json",
+        f"{run_prefix}spec_file-spec.md",
+    ]
 
 
 def test_report_with_a_missing_field_is_rejected_with_the_field_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store, _ = dispatched_store(tmp_path, capsys)
-    invalid = {k: v for k, v in VALID_REPORT.items() if k != "goal"}
+    invalid = {k: v for k, v in report_body(tmp_path).items() if k != "goal"}
 
     code, _, err = run_cli(
         capsys,
@@ -142,7 +164,7 @@ def test_report_with_a_missing_field_is_rejected_with_the_field_name(
     )
 
     assert code == 1
-    assert err.startswith("code-factory: report for discuss rejected:")
+    assert "code-factory: report for discuss rejected:" in err
     assert "goal" in err
     assert not (run_dir_of(store) / "report.json").exists()
 

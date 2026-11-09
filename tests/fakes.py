@@ -28,6 +28,8 @@ BLOCKING_PR_STATES = (PrState.OPEN, PrState.CHANGES_REQUESTED)
 
 FAKE_NOW = datetime(2026, 11, 9, tzinfo=UTC)
 
+FAKE_WORKTREES_ROOT = Path("/fake/worktrees")
+
 
 def thread_state(
     thread_id: str,
@@ -44,7 +46,7 @@ def thread_state(
         last_activity=FAKE_NOW,
         last_message=last_message,
         branch=branch,
-        worktree_path=Path("/fake/worktrees") / branch.replace("/", "-") if branch else None,
+        worktree_path=FAKE_WORKTREES_ROOT / branch.replace("/", "-") if branch else None,
         latest_run_id=latest_run_id,
         active_run_id=active_run_id,
         link=None,
