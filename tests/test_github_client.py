@@ -1,14 +1,16 @@
 import json
 import logging
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from redaction import assert_secret_absent
-from stubs import Stub, make_stub, stub_env
+from stubs import Stub, make_stub, stub_env, write_script
 
 from code_factory.clients.github import GitHubClient
-from code_factory.models import PrState
-from code_factory.ports import CodeHostError
+from code_factory.models import PrRef, PrState
+from code_factory.ports import CodeHost, CodeHostError, PrAlreadyExists
 
 GH_FIXTURES = Path(__file__).parent / "fixtures" / "gh"
 CLI_PR_URL = "https://github.com/cli/cli/pull/1"
@@ -156,3 +158,276 @@ def test_pr_state_error_never_holds_the_gh_token(
         records=caplog.records,
         root=tmp_path / "store",
     )
+
+
+HEAD = "cf/T-0001"
+CREATED_URL = "https://github.com/o/r/pull/7"
+GH_TOKEN_VALUE = "SECRET-GH-0002"
+
+
+def create_with(client: GitHubClient, *, title: str = "cf/T-0001 Add retry cap") -> PrRef:
+    return client.create_draft_pr(base="main", head=HEAD, title=title, body="body text\nline 2\n")
+
+
+def test_create_draft_pr_returns_the_url_gh_prints(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(
+        tmp_path / "bin",
+        "gh",
+        stdout=fixture_text("pr_create_ok.txt"),
+        stderr="Creating draft pull request for cf/T-0001 into main in o/r\n",
+    )
+
+    created = create_with(client_with(stub, checkout))
+
+    assert created == PrRef(url=CREATED_URL)
+    assert stub.argv() == [
+        "pr",
+        "create",
+        "--draft",
+        "--base=main",
+        "--head=cf/T-0001",
+        "--title=cf/T-0001 Add retry cap",
+        "--body-file=-",
+    ]
+    assert stub.cwd() == checkout.resolve()
+
+
+def test_create_draft_pr_sends_the_body_on_stdin_exactly(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_create_ok.txt"))
+
+    create_with(client_with(stub, checkout))
+
+    assert stub.stdin() == "body text\nline 2\n"
+
+
+def test_create_draft_pr_keeps_a_dash_title_as_one_argument(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_create_ok.txt"))
+
+    create_with(client_with(stub, checkout), title="-x")
+
+    assert "--title=-x" in stub.argv()
+
+
+def test_create_draft_pr_takes_the_last_non_empty_stdout_line(
+    tmp_path: Path, checkout: Path
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=f"progress line\n{CREATED_URL}\n\n")
+
+    assert create_with(client_with(stub, checkout)) == PrRef(url=CREATED_URL)
+
+
+def test_create_draft_pr_rejects_output_without_a_url(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout="oops")
+
+    with pytest.raises(CodeHostError, match="no pull request URL") as raised:
+        create_with(client_with(stub, checkout))
+
+    assert "oops" not in str(raised.value)
+
+
+def test_create_draft_pr_reports_an_existing_pull_request(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr=fixture_text("err_pr_exists.txt"), exit_code=1)
+
+    with pytest.raises(PrAlreadyExists) as raised:
+        create_with(client_with(stub, checkout))
+
+    assert raised.value.head == HEAD
+    assert raised.value.url == CREATED_URL
+
+
+def test_create_draft_pr_classifies_by_message_text_not_exit_code(
+    tmp_path: Path, checkout: Path
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr=fixture_text("err_pr_exists.txt"), exit_code=4)
+
+    with pytest.raises(PrAlreadyExists) as raised:
+        create_with(client_with(stub, checkout))
+
+    assert raised.value.url == CREATED_URL
+
+
+def test_create_draft_pr_reports_an_existing_pull_request_without_a_url(
+    tmp_path: Path, checkout: Path
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr="pull request already exists", exit_code=1)
+
+    with pytest.raises(PrAlreadyExists) as raised:
+        create_with(client_with(stub, checkout))
+
+    assert raised.value.url is None
+
+
+def test_create_draft_pr_surfaces_other_failures(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr="boom", exit_code=1)
+
+    with pytest.raises(CodeHostError, match="boom") as raised:
+        create_with(client_with(stub, checkout))
+
+    assert not isinstance(raised.value, PrAlreadyExists)
+
+
+def test_create_draft_pr_logs_the_url_and_branch_but_never_title_or_body(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_create_ok.txt"))
+    caplog.set_level(logging.INFO)
+
+    client_with(stub, checkout).create_draft_pr(
+        base="main", head=HEAD, title="TITLE-MARKER-0001", body="BODY-MARKER-0001"
+    )
+
+    created = [r for r in caplog.records if r.getMessage() == "draft pull request created"]
+    assert len(created) == 1
+    assert vars(created[0])["pr_url"] == CREATED_URL
+    assert vars(created[0])["branch"] == HEAD
+    assert_secret_absent("BODY-MARKER-0001", records=caplog.records)
+    assert_secret_absent("TITLE-MARKER-0001", records=caplog.records)
+
+
+def test_find_pr_returns_none_when_gh_lists_nothing(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_list_empty.json"))
+
+    assert client_with(stub, checkout).find_pr(HEAD) is None
+
+
+def test_find_pr_returns_the_first_listed_pull_request(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_list_hit.json"))
+    caplog.set_level(logging.INFO)
+
+    found = client_with(stub, checkout).find_pr(HEAD)
+
+    assert found == PrRef(url="https://github.com/cli/cli/pull/14885")
+    assert stub.argv() == ["pr", "list", f"--head={HEAD}", "--state=all", "--json=url"]
+    lookups = [r for r in caplog.records if r.getMessage() == "pull request lookup"]
+    assert len(lookups) == 1
+    assert vars(lookups[0])["count"] == 2
+    assert vars(lookups[0])["branch"] == HEAD
+
+
+def test_find_pr_rejects_a_listed_url_that_is_not_a_pull_request(
+    tmp_path: Path, checkout: Path
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout='[{"url": "https://evil.example/x"}]')
+
+    with pytest.raises(CodeHostError, match="not a pull request URL"):
+        client_with(stub, checkout).find_pr(HEAD)
+
+
+def test_find_pr_rejects_an_unexpected_output_shape(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout='{"url": "x"}')
+
+    with pytest.raises(CodeHostError, match="unexpected output shape"):
+        client_with(stub, checkout).find_pr(HEAD)
+
+
+def test_find_pr_surfaces_a_gh_failure(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr="no repo", exit_code=1)
+
+    with pytest.raises(CodeHostError, match="no repo"):
+        client_with(stub, checkout).find_pr(HEAD)
+
+
+def env_recording_gh(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    write_script(directory / "gh", 'env > "${0%/*}/gh.env"; echo "[]"')
+    return directory
+
+
+def test_from_environ_passes_path_home_and_gh_token_only(tmp_path: Path, checkout: Path) -> None:
+    bin_dir = env_recording_gh(tmp_path / "bin")
+    environ = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path / "home"),
+        "GH_TOKEN": GH_TOKEN_VALUE,
+        "EDITOR": "vi",
+    }
+
+    GitHubClient.from_environ(environ, checkout=checkout).find_pr(HEAD)
+
+    seen = (bin_dir / "gh.env").read_text(encoding="utf-8").splitlines()
+    assert f"GH_TOKEN={GH_TOKEN_VALUE}" in seen
+    assert f"HOME={tmp_path / 'home'}" in seen
+    assert not any(line.startswith("EDITOR=") for line in seen)
+
+
+def test_from_environ_without_gh_token_leaves_it_out_of_the_child_env(
+    tmp_path: Path, checkout: Path
+) -> None:
+    bin_dir = env_recording_gh(tmp_path / "bin")
+    environ = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path / "home")}
+
+    GitHubClient.from_environ(environ, checkout=checkout).find_pr(HEAD)
+
+    seen = (bin_dir / "gh.env").read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("GH_TOKEN") for line in seen)
+
+
+def test_from_environ_ignores_an_empty_gh_token(tmp_path: Path, checkout: Path) -> None:
+    bin_dir = env_recording_gh(tmp_path / "bin")
+    environ = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": "/h", "GH_TOKEN": ""}
+
+    GitHubClient.from_environ(environ, checkout=checkout).find_pr(HEAD)
+
+    seen = (bin_dir / "gh.env").read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("GH_TOKEN") for line in seen)
+
+
+def failing_gh_client(tmp_path: Path, checkout: Path) -> GitHubClient:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    write_script(bin_dir / "gh", 'echo "HTTP 401: bad credentials $GH_TOKEN" >&2; exit 1')
+    environ = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "GH_TOKEN": GH_TOKEN_VALUE,
+    }
+    return GitHubClient.from_environ(environ, checkout=checkout)
+
+
+def create_operation(client: GitHubClient) -> object:
+    return client.create_draft_pr(base="main", head=HEAD, title="t", body="BODY-MARKER-0001")
+
+
+def find_operation(client: GitHubClient) -> object:
+    return client.find_pr(HEAD)
+
+
+def state_operation(client: GitHubClient) -> object:
+    return client.pr_state(CLI_PR_URL)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [create_operation, find_operation, state_operation],
+    ids=["create", "find", "state"],
+)
+def test_gh_failures_never_hold_the_gh_token_or_the_body(
+    tmp_path: Path,
+    checkout: Path,
+    caplog: pytest.LogCaptureFixture,
+    operation: Callable[[GitHubClient], object],
+) -> None:
+    client = failing_gh_client(tmp_path, checkout)
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(CodeHostError) as raised:
+        operation(client)
+
+    assert "***" in str(raised.value)
+    assert_secret_absent(
+        GH_TOKEN_VALUE,
+        texts=[str(raised.value), repr(raised.value)],
+        records=caplog.records,
+        root=tmp_path / "store",
+    )
+    assert_secret_absent("BODY-MARKER-0001", texts=[str(raised.value)], records=caplog.records)
+
+
+def test_github_client_is_a_code_host(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_list_empty.json"))
+
+    host: CodeHost = client_with(stub, checkout)
+
+    assert host.find_pr(HEAD) is None

@@ -2,12 +2,20 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from code_factory.models import PrState
-from code_factory.ports import CodeHostError
-from code_factory.process import ProcessError, ProcessResult, failure_detail, redact, run
+from code_factory.models import PrRef, PrState
+from code_factory.ports import CodeHostError, PrAlreadyExists
+from code_factory.process import (
+    ProcessError,
+    ProcessResult,
+    failure_detail,
+    redact,
+    run,
+    secret_values,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +23,10 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 PROGRAM = ("gh",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 TOKEN_ENV = "GH_TOKEN"
-PR_URL = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+$")
+PR_URL_PATTERN = r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+"
+PR_URL = re.compile(rf"^{PR_URL_PATTERN}$")
+PR_URL_IN_TEXT = re.compile(PR_URL_PATTERN)
+ALREADY_EXISTS_MARKER = "already exists"
 UNKNOWN_STATE_CLIP = 40
 
 
@@ -26,6 +37,13 @@ class _VendorModel(BaseModel):
 class _PrView(_VendorModel):
     state: str
     review_decision: str | None = Field(default=None, alias="reviewDecision")
+
+
+class _PrListItem(_VendorModel):
+    url: str
+
+
+_LIST_ADAPTER = TypeAdapter(list[_PrListItem])
 
 
 def _pr_state(state: str, review_decision: str | None) -> PrState | None:
@@ -55,6 +73,69 @@ class GitHubClient:
         self._env = dict(env)
         self._timeout_seconds = timeout_seconds
         self._secrets = tuple(secrets)
+
+    @classmethod
+    def from_environ(
+        cls,
+        environ: Mapping[str, str],
+        *,
+        checkout: Path,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> Self:
+        env = {key: environ[key] for key in CHILD_ENV_KEYS if key in environ}
+        if environ.get(TOKEN_ENV):
+            env[TOKEN_ENV] = environ[TOKEN_ENV]
+        return cls(
+            PROGRAM,
+            checkout=checkout,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            secrets=secret_values(environ),
+        )
+
+    def create_draft_pr(self, *, base: str, head: str, title: str, body: str) -> PrRef:
+        operation = "pr create"
+        args = [
+            "pr",
+            "create",
+            "--draft",
+            f"--base={base}",
+            f"--head={head}",
+            f"--title={title}",
+            "--body-file=-",
+        ]
+        result = self._run(operation, args, stdin_text=body)
+        if result.returncode != 0:
+            if ALREADY_EXISTS_MARKER in result.stderr:
+                existing = PR_URL_IN_TEXT.search(result.stderr)
+                url = existing.group() if existing else None
+                logger.info(
+                    "draft pull request already exists",
+                    extra={"branch": head, "pr_url": url},
+                )
+                raise PrAlreadyExists(head, url)
+            error = self._failure(operation, result)
+            raise error
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if not lines or PR_URL.fullmatch(lines[-1]) is None:
+            raise CodeHostError(operation, "no pull request URL in gh output")
+        logger.info("draft pull request created", extra={"pr_url": lines[-1], "branch": head})
+        return PrRef(url=lines[-1])
+
+    def find_pr(self, head: str) -> PrRef | None:
+        operation = "pr list"
+        result = self._run(operation, ["pr", "list", f"--head={head}", "--state=all", "--json=url"])
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        try:
+            items = _LIST_ADAPTER.validate_json(result.stdout)
+        except ValueError:
+            raise CodeHostError(operation, "unexpected output shape") from None
+        if any(PR_URL.fullmatch(item.url) is None for item in items):
+            raise CodeHostError(operation, "not a pull request URL in gh output")
+        logger.info("pull request lookup", extra={"branch": head, "count": len(items)})
+        return PrRef(url=items[0].url) if items else None
 
     def pr_state(self, pr_url: str) -> PrState:
         operation = "pr view"

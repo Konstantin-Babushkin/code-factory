@@ -12,3 +12,7 @@ command can be run (see docs/tech_debt/active).
 | pr_view_closed.json | recorded 2026-11-09 (02-RESEARCH) | `gh pr view https://github.com/cli/cli/pull/14974 --json=state,reviewDecision` |
 | pr_view_merged.json | recorded 2026-11-09 (02-RESEARCH) | `gh pr view https://github.com/cli/cli/pull/1 --json=state,reviewDecision` |
 | err_pr_not_found.txt | recorded 2026-11-09 (02-RESEARCH) | `gh pr view https://github.com/cli/cli/pull/99999999 --json=state` (stderr, exit 1) |
+| pr_list_hit.json | recorded 2026-11-09 (02-RESEARCH) | `gh pr list --repo cli/cli --head trunk --state=all --json=url --limit 2` |
+| pr_list_empty.json | recorded 2026-11-09 (02-RESEARCH) | `gh pr list --repo cli/cli --head=no-such-branch-xyz --state=all --json=url` |
+| err_pr_exists.txt | derived | built from the gh source (`createRun`): `a pull request for branch "<head>" into branch "<base>" already exists:\n<url>`; exit code unverified |
+| pr_create_ok.txt | derived | built from `gh pr create --help` ("the URL of the created pull request will be printed"); replace on first live use |
