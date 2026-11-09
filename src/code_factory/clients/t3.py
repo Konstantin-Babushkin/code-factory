@@ -3,8 +3,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self
 
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from code_factory.models import ThreadState, ThreadStatus
 from code_factory.ports import AgentIDEError, AgentIDEUnavailable
-from code_factory.process import ProcessError, ProcessResult, failure_detail, run, secret_values
+from code_factory.process import (
+    ProcessError,
+    ProcessResult,
+    failure_detail,
+    redact,
+    run,
+    secret_values,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -13,6 +23,56 @@ PROGRAM = ("t3",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 UNAVAILABLE_MARKERS = ("No running T3 Code server", "Could not reach the T3 Code server")
 ALREADY_EXISTS_MARKER = "ProjectAlreadyExistsError"
+UNKNOWN_STATUS_CLIP = 40
+WAITING_STATUSES = frozenset({"waiting"})
+FAILED_STATUSES = frozenset({"failed", "interrupted", "cancelled", "rolled_back"})
+BUSY_STATUSES = frozenset({"preparing", "queued", "starting", "running"})
+IDLE_STATUSES = frozenset({"idle", "completed"})
+
+
+class _VendorModel(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
+
+
+class _Message(_VendorModel):
+    text: str
+
+
+class _ThreadDetail(_VendorModel):
+    thread_id: str = Field(alias="threadId")
+    status: str
+    latest_run_id: str | None = Field(default=None, alias="latestRunId")
+    active_run_id: str | None = Field(default=None, alias="activeRunId")
+    pending_request_count: int = Field(alias="pendingRequestCount")
+    branch: str | None = None
+    worktree_path: str | None = Field(default=None, alias="worktreePath")
+    updated_at: AwareDatetime = Field(alias="updatedAt")
+    link: str | None = None
+
+
+class _ShowReply(_VendorModel):
+    thread: _ThreadDetail
+    messages: list[_Message]
+
+
+class _UnknownStatusError(Exception):
+    def __init__(self, status: str) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+def _thread_status(
+    status: str, active_run_id: str | None, pending_request_count: int
+) -> ThreadStatus:
+    if pending_request_count > 0 or status in WAITING_STATUSES:
+        return ThreadStatus.WAITING_FOR_ANSWER
+    if status in FAILED_STATUSES:
+        return ThreadStatus.FAILED
+    if active_run_id is not None or status in BUSY_STATUSES:
+        return ThreadStatus.BUSY
+    if status in IDLE_STATUSES:
+        return ThreadStatus.IDLE
+    raise _UnknownStatusError(status)
 
 
 class T3Client:
@@ -48,6 +108,36 @@ class T3Client:
             return
         error = self._failure("project add", result)
         raise error
+
+    def show(self, thread_id: str) -> ThreadState:
+        operation = "thread show"
+        result = self._run(operation, ["thread", "show", thread_id, "--json", "--messages=1"])
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        try:
+            reply = _ShowReply.model_validate_json(result.stdout)
+        except ValueError:
+            raise AgentIDEError(operation, "unexpected output shape") from None
+        detail = reply.thread
+        try:
+            status = _thread_status(
+                detail.status, detail.active_run_id, detail.pending_request_count
+            )
+        except _UnknownStatusError as unknown:
+            clipped = redact(unknown.status, self._secrets)[:UNKNOWN_STATUS_CLIP]
+            raise AgentIDEError(operation, f"unknown thread status {clipped}") from None
+        return ThreadState(
+            thread_id=detail.thread_id,
+            status=status,
+            last_activity=detail.updated_at,
+            last_message=reply.messages[-1].text if reply.messages else None,
+            branch=detail.branch,
+            worktree_path=Path(detail.worktree_path) if detail.worktree_path else None,
+            latest_run_id=detail.latest_run_id,
+            active_run_id=detail.active_run_id,
+            link=detail.link,
+        )
 
     def _run(
         self, operation: str, args: Sequence[str], stdin_text: str | None = None
