@@ -52,7 +52,13 @@ from code_factory.stages.registry import (
     Started,
     build_executors,
 )
-from code_factory.task_store import PROMPT_FILE, TASK_DIR_PATTERN, TaskLoadError, TaskStore
+from code_factory.task_store import (
+    PROMPT_FILE,
+    TASK_DIR_PATTERN,
+    LoadedTasks,
+    TaskLoadError,
+    TaskStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +78,9 @@ ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
 REASON_DISPATCH = "dispatch"
 REASON_RUN_FAILED = "run failed"
+CHANGES_REQUESTED_FEEDBACK = (
+    "Reviewer requested changes on {pr_url}; read the review comments with gh and address them"
+)
 
 
 @dataclass(frozen=True)
@@ -158,6 +167,18 @@ def is_retry_scheduled(after_failure: Task) -> bool:
     return after_failure.not_before is not None
 
 
+def pr_reason(event: lifecycle.Event) -> str:
+    match event:
+        case lifecycle.Approve():
+            return "pr merged"
+        case lifecycle.Cancel():
+            return "pr closed"
+        case lifecycle.Reject():
+            return "pr changes requested"
+        case _:
+            return "pr observed"
+
+
 class Tick:
     def __init__(
         self, store: TaskStore, collaborators: Collaborators, now: Callable[[], datetime]
@@ -166,6 +187,8 @@ class Tick:
         self.now = now
         self.secrets = secret_values(collaborators.environ)
         self.gsd_version = collaborators.gsd_version
+        self.code_host_for = collaborators.code_host_for
+        self.source_control = collaborators.source_control
         self.executors = build_executors(
             ide=collaborators.ide,
             code_host_for=collaborators.code_host_for,
@@ -207,6 +230,10 @@ class Tick:
             if lifecycle.has_run_in_flight(task):
                 applied.extend(self._reconcile(task, before.pipelines[task.id], config))
         loaded = self.store.load_tasks()
+        gated = self._check_publish_gates(loaded, config)
+        applied.extend(gated)
+        if gated:
+            loaded = self.store.load_tasks()
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
@@ -237,6 +264,64 @@ class Tick:
                 "task unreadable",
                 extra={"task_id": match.group(1) if match else None, "reason": error.message},
             )
+
+    def _check_publish_gates(
+        self, loaded: LoadedTasks, config: FactoryConfig
+    ) -> list[AppliedEvent]:
+        applied: list[AppliedEvent] = []
+        for task in loaded.tasks:
+            pipeline = loaded.pipelines[task.id]
+            if lifecycle.waiting_at_pr_gate(task, pipeline):
+                applied.extend(self._check_publish_gate(task, pipeline, config))
+        return applied
+
+    def _check_publish_gate(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig
+    ) -> list[AppliedEvent]:
+        checkout, pr_url = config.target.checkout, task.pr_url
+        assert pr_url is not None, "a task at the pr gate has a pr url"
+        extra = {"task_id": task.id, "pr_url": pr_url}
+        if checkout is None:
+            logger.warning(
+                "pr state not checked", extra={**extra, "reason": "target.checkout is not set"}
+            )
+            return []
+        try:
+            state = self.code_host_for(checkout).pr_state(pr_url)
+        except CodeHostError as error:
+            logger.warning("pr state unavailable", extra={**extra, "reason": str(error)})
+            return []
+        event = lifecycle.pr_event(task, state)
+        if event is None:
+            return []
+        logger.info("pr state changed", extra={**extra, "pr_state": state.value})
+        after = lifecycle.transition(task, event, pipeline)
+        if isinstance(event, lifecycle.Reject):
+            assert after.stage is not None, "a rejected task is queued at a stage"
+            feedback = CHANGES_REQUESTED_FEEDBACK.format(pr_url=pr_url)
+            self.store.write_feedback(task.id, after.stage, feedback)
+        is_final_merge = isinstance(event, lifecycle.Approve) and lifecycle.is_finished(after)
+        if is_final_merge and not self._clean_up(task, checkout):
+            return []
+        committed = self._commit(task, after, event, pr_reason(event))
+        return [self._applied(committed, event)]
+
+    def _clean_up(self, task: Task, checkout: Path) -> bool:
+        extra = {"task_id": task.id, "branch": task.branch}
+        if task.worktree is None or task.branch is None:
+            logger.warning("cleanup skipped: worktree or branch unknown", extra=extra)
+            return True
+        try:
+            self.source_control.clean_up(checkout, task.worktree, task.branch)
+        except SourceControlError as error:
+            logger.exception("cleanup failed", extra={**extra, "reason": str(error)})
+            return False
+        logger.info("worktree and branch removed", extra=extra)
+        logger.info(
+            "thread not archived: t3 0.1.7 has no thread archive",
+            extra={"task_id": task.id, "thread_id": task.thread_id},
+        )
+        return True
 
     def _reconcile(
         self, task: Task, pipeline: Pipeline, config: FactoryConfig
