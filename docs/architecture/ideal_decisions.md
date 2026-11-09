@@ -148,3 +148,6 @@ MVP constraint: findings are typed `{check, task, observed, threshold, source}`
 
 Promote when: a project needs a different model for one stage, or a PR body that
 is not "all consumed artifacts".
+
+Evidence (L24): `t3 thread send` takes no model; a per-stage model needs a second
+thread; see plan 03-12's assumption-delta note before promoting.

@@ -542,3 +542,345 @@ Reason: vendor shapes and secrets stop at thin, swappable clients; replay safety
 comes from lookups the client offers (`find_thread`, `find_pr`, `rebase_in_progress`),
 not from t3 or gh behavior. Operator decisions (2026-11-06 and 2026-11-09
 discussions; amendments 2026-11-09 after research).
+
+## L24 — Phase 3 full-tick resolutions
+
+Logs D-01..D-16 of `.planning/phases/03-full-tick/03-CONTEXT.md`, the planner
+choices of plans 03-01..03-13, the two operator checkpoint outcomes (03-10,
+03-12) and the facts that probes and tests found. Amendments are named per item:
+L08, L18 (ROADMAP SC1 wording), L22, L23.
+
+**Run identity and leases**
+
+- **Intent first (D-01).** At dispatch the runner saves the lease before it calls
+  `send`: key `<stage>:<attempt>`, `baseline_run_id` from `show()`, `sent_at`
+  null. Then the IDE call, then `RunProgress` fills `agent_run_id`, `sent_at`,
+  heartbeat and the facts (`RunFacts`: thread, branch, worktree, base sha, PR
+  url and state) with `save_task` and no journal line, because a fact is not a
+  transition. A crash between the two is reconciled by the next tick: a lease
+  with `sent_at` null re-runs `start`, which adopts a changed
+  `latest_run_id` and sends again only when it is unchanged; `find_thread`
+  before `start_thread` and `ThreadBranchTaken` adoption make thread creation
+  replay-safe. This breaks "state only after the operation" for the intent
+  record only. `AgentIDEOutcomeUnknown` and `AgentIDEUnavailable` leave the
+  lease for the next tick; `project add` left `MUTATING_OPERATIONS` (its
+  timeout is `AgentIDEUnavailable`, safe to repeat). `RunLease` is persisted in
+  every `task.yaml`: costly to change. Closes debt
+  `2026-11-09-t3-outcome-unknown-has-no-consumer`.
+- **Run id is the lease key (D-02).** `run_id = <stage>:<attempt>` with the
+  attempt task-wide (`next_run_id` is attempt + 1), so every dispatch has a
+  unique id; `Dispatch` rejects any other key. `StageDone`, `RunFailed` and
+  `RunProgress` carry it and lifecycle raises `IllegalTransitionError` on a
+  stale, replayed or late event, so a failure never counts twice. Closes debt
+  `2026-11-09-stage-events-carry-no-run-id`. `BudgetExceeded` checks no run id:
+  it is a runner decision about the task.
+- **Failed run goes back to `queued` (D-03), amends L22.** L22 said
+  `RunFailed` keeps the running state; now `RunFailed` with attempts left
+  returns the task to `queued` at the same stage with `Task.not_before` (backoff
+  end, computed by the caller as `base_seconds * 2^(failures-1)` capped at
+  `max_seconds`, so lifecycle holds no clock). `Dispatch` clears it and numbers
+  the next attempt. Exhausted attempts end `failed`. L22 counting rules are
+  unchanged. Closes debt `2026-11-06-run-failed-redispatch-gap`. Costly:
+  persisted `Task` field. `Task.attempt` is advanced at each dispatch, no
+  longer at `RunFailed`.
+- **Run dirs.** `runs/NN-<stage>/`, numbered task-wide, one per dispatch. Files
+  by kind: `prompt.md` (every kind), `report.json` and path copies
+  `<field>-<name>` (agent), `command.started`, `pid`, `verify.log`, `exit_code`
+  (command). A start that cannot proceed leaves no run dir.
+
+**Executors**
+
+- **Protocol, amends the ROADMAP SC1 and L18 two-method wording.** L18 and SC1
+  named `start(task, spec) -> RunHandle` and `poll(handle)`. A `StageExecutor`
+  has `prepare` (validate and name the run intent, raising `StageSetupError`
+  before any write), `start`, `poll`, `cancel` and `workdir` (the cwd whose
+  Claude transcripts are priced to the task). Executors return typed results
+  (`Started`, `Running`, `Finished`, `RunError`) and never write task state;
+  tick applies every event through `lifecycle.transition`. The handle is the
+  `RunLease` as in L18.
+- **Registry and imports.** `build_executors` is a closed dict over `StageKind`
+  (a test asserts the key set). `stages` never imports `task_store`, lifecycle,
+  tick, cli, operations, pipeline, render or any client; `tick` never imports
+  clients, cli or operations; `health` imports only `models` and what it needs
+  from the standard library (L18 contracts built; 9 import-linter contracts).
+  `Collaborators(ide, code_host_for, source_control, environ, usage,
+  gsd_version)` is the composition seam; `cli.py` builds the real ones, tests pass
+  fakes.
+- **Source control port, amends L23 "Git has no port".** `ports.SourceControl`
+  (`fetch_base`, `rebase_in_progress`, `rebase`, `continue_rebase`,
+  `abort_rebase`, `commit_leftovers`, `push`, `clean_up`) with neutral
+  `SourceControlError` and `PushRejected` in `ports.py`. L23 said `GitError` and
+  `PushRejected` live in `clients/git.py`: they do not; the client raises the
+  port errors. `FakeSourceControl` records calls; the contract scenarios run on
+  the fake and on real git repos. `fetch_base` is new because the rebase
+  executor must keep the base ref fresh (L23: the client does no fetch).
+- **Usage port.** `ports.UsageSource` (`usage_for(cwd, since)`,
+  `usage_since(since)`) returns `TokenUsage` records; `UsageFormatError` is the
+  port error. `clients/claude_usage.py` and `clients/gsd.py` are the two real
+  clients.
+- **Agent executor (D-07).** Poll maps a thread to one `TurnState` with a pure
+  function, then acts once: busy gives `Running` with the thread heartbeat;
+  idle with a valid report gives `Finished`; idle without one sends a single
+  nudge ending in the report command and records `nudged` on the lease; idle
+  again gives `RunError("no report after nudge")`, which counts an attempt.
+  A failed thread is `RunError("agent run failed")`, a vanished one
+  `RunError("thread not found")`. An older idle run is never read as ours; poll
+  adopts the latest run when the lease has none but never the baseline run.
+  `TurnState.FAILED` has the value `run_failed` because the status-name AST guard
+  rejects the literal `failed` in `stages/`.
+- **Command executor (D-04).** `start` writes `command.started`, spawns
+  `sh` with a fixed wrapper script, writes `pid`; the operator command is a
+  positional parameter of the wrapper, never spliced into it. Output goes only
+  to `verify.log`; `exit_code` is written atomically by the wrapper; `poll` only
+  checks whether it exists (heartbeat = log mtime). The wrapper runs a failing
+  command once more (flaky retry, v0 §11) and the log keeps both outputs split
+  by `--- retry ---`; `exit_code` is the second run's. A failed `cd` gives 127.
+  The child env holds only PATH, HOME and LANG. The evidence tail is the last
+  4000 characters, redacted with the container secrets before clipping. `start`
+  never relaunches when any marker file exists (re-attach after a crash); a
+  failed spawn removes `command.started`. The process is started with
+  `posix_spawnp` and `setpgroup=0` because this interpreter raises
+  `NotImplementedError` for `setsid`; `cancel` signals the whole group named by
+  the pid file (debt `2026-11-09-detached-spawn-has-no-new-session`).
+
+**Reports and prompts**
+
+- **Report writes the artifact only (D-05).** `report` reads `task.yaml`
+  read-only, checks stage and run against the live lease, validates against the
+  stage model, copies `path` fields and writes `report.json` atomically. It
+  never writes `task.yaml` and never takes the lock. A report file over 1 MB or
+  a copied file over 10 MB is rejected; a path field must resolve (symlinks
+  included) inside the task worktree, or inside the live run's verifier session
+  worktree. All checks run before the first copy, so a rejection leaves the run
+  dir empty. The store owns every other runner-written file through typed
+  methods (`artifacts/<name>.json`, `feedback/<stage>.md`, `questions.md`,
+  `answers.md`, `review.md`, `STOP`, `last_tick_at`), each atomic.
+- **Questions (D-06).** `StageReport` gains an optional `questions`, and the
+  names `outcome` and `questions` are reserved in produces fields (derived from
+  `StageReport.model_fields`). Outcome `questions` writes `questions.md` from
+  it. A thread waiting for an answer with no report uses `last_message` plus the
+  thread link, and a waiting thread finishes with the agent's own text only when
+  its report outcome is `questions`. `answer --file` appends a dated block to
+  `answers.md`, writes `feedback/<stage>.md` and requeues the task (L22).
+- **Prompt rendering (D-08).** Every agent message ends with a single runner
+  appended `When done, run:` block carrying the exact report call, so the four
+  shipped prompts carry no report line of their own. Consumed artifacts render
+  as a yaml block (declared key order, literal blocks for multi-line text,
+  `outcome` and `questions` dropped); `path` fields render as the absolute store
+  path. `brief` is raw text. Built-ins stay `$produces_schema`, `$feedback`,
+  `$task`. Rendered messages and PR bodies are redacted with the container
+  secrets before `prompt.md`, `review.md` and the IDE call, which proves the
+  "rendered prompts never hold a token" half of ROADMAP SC4 deferred by L23. No
+  defensive rules about `ROADMAP.md` or `STATE.md` in prompts (operator).
+- **Numeric bounds and first stage.** `produces.fields` accepts `minimum` and
+  `maximum` on `int` and `float` (enforced by the built model); the default spec
+  declares `ambiguity` 0-1. The loader requires the first stage to be
+  `kind: agent`, because a non-agent first stage has no worktree yet.
+- **PR body (D-12).** `pr_body.md` is a `string.Template` file (L14), shipped
+  default, overridable in `<tasks_dir>/templates/`, pinned under the publish
+  stage's name in the task's `pipeline.yaml` and validated at load against the
+  consumed artifact names plus `$task`, `$cost`, `$attempts`. A publish stage
+  that consumes fewer artifacts than the shipped body names needs its own
+  template. Proof is runner evidence only: the `verify_log` exit code and tail;
+  the verdict is labelled "reviewer verdict". The body is saved as `review.md`.
+  `publish_pr` order: leftovers, `push` (`--force-with-lease`), `find_pr` (an
+  open or changes-requested PR is reused) before `create_draft_pr`,
+  `PrAlreadyExists` treated as found.
+- **Feedback and answers.** Feedback is written only when a failure schedules a
+  retry, so an exhausted task leaves no stale feedback for a later `retry`. A
+  re-attached start reads `prompt.md` instead of re-rendering, so the resent
+  text equals the saved intent. A `ThreadNotFound` while preparing is "stage
+  cannot start": the task stays queued. `reject --notes` feeds
+  `feedback/<target stage>.md` as well as the brief.
+
+**Rebase, order and final gate**
+
+- **Rebase drives the agent on conflict (D-09), amends L08 and STAGE-04.** L08
+  said non-agent stages do not use the thread, and STAGE-04 and v0 §8 said a
+  conflict is `blocked` at once. Now `Conflict(files)` leaves the rebase in
+  progress, sends one "resolve these files" message to the task thread through
+  `AgentIDE` and, when that turn ends (idle or waiting), the runner calls
+  `continue_rebase`. Refinement: the turn ending, not an agent report, ends the
+  turn, and `continue_rebase` (which refuses while markers remain) decides.
+  `Conflict` again resends with `rounds + 1`; at `max_attempts_per_stage` the
+  executor calls `abort_rebase`, ends `needs_human` with the files in
+  `questions.md`, and the branch is kept. If the rebase is no longer in progress
+  when the turn ends (crash after continue or abort), poll returns `RunError` and
+  the stage re-runs; a fresh rebase onto the same sha is a no-op. The conflict
+  turn reuses the `agent_run` primitives of the agent executor. A clean rebase has no
+  turn: its first poll finishes it, and the base sha comes from `Started.facts`
+  saved into `task.base_sha`. Pipeline yaml is unchanged. Costly: hybrid
+  executor and an L08 exception.
+- **Default order (D-10).** `discuss -> plan -> implement -> rebase -> verify_cmd
+  -> verify_review -> review`. Verification always runs on rebased code, so no
+  `verified_base_sha` comparison exists and the field is unused (kept in
+  `task.yaml`). The base can still move during `verify_review`; the human merge
+  catches that. The L18 default-pipeline sentence is amended to this order.
+- **PR at the final gate (D-11).** A task waiting at a publish stage with a
+  `pr_url` is polled each tick through the pure `pr_event`: merged -> `approve`,
+  closed unmerged -> `cancel`, changes requested -> `reject` whose feedback is a
+  fixed pointer ("Reviewer requested changes on <pr_url>; read the review
+  comments with gh and address them"), open -> state recorded once. A state equal
+  to `Task.pr_state` produces no event, so a PR that stays in changes requested
+  cannot reject twice. Merge runs `clean_up(checkout, worktree, branch)` first and
+  only then finishes the task; a `SourceControlError` keeps it waiting and
+  retries next tick; a merge that does not end the pipeline queues the next stage
+  without cleanup; a merged task with no worktree or branch finishes without
+  cleanup. A `CodeHostError` leaves that task alone. Known gap: a second change
+  request on the same PR is not seen (debt
+  `2026-11-09-pr-second-change-request-undetected`); the PR body is not
+  refreshed on a re-publish (debt `2026-11-09-pr-body-not-updated-on-republish`).
+
+**Cost and budgets**
+
+- **Cost is tokens times configured price (D-13).** `factory.yaml` `prices` maps
+  model to USD per 1M tokens (`input`, `output`, `cache_write`, `cache_read`).
+  The token source is the Claude transcripts in the container (the probe below),
+  read by `ClaudeUsageReader`: assistant lines with a usage block, filtered by
+  cwd (`usage_for`, the executor's `workdir`) or not (`usage_since`),
+  deduplicated by `message.id` with the last line winning, subagent transcripts
+  included. The reader keeps ids, model, timestamp and counts only. A usage line
+  that does not validate raises `UsageFormatError` (file and line, no content);
+  half-written non-JSON lines are skipped and counted in one warning. Tick reads
+  usage once per tick before any write; an unpriced model or unreadable usage
+  refuses the tick and leaves the store byte-identical. Because the day figure
+  covers every Claude session in the container, `prices` must list every model
+  that appears there, interactive sessions included. Cost per run is passed to
+  `StageDone` and `RunFailed` (rounded to 6 decimals) and to the journal
+  (`JournalEntry.cost_usd`, nullable, old lines still parse). Never an agent
+  reported number. A transcript fixture is derived, not recorded (debt
+  `2026-11-09-claude-transcript-fixture-derived`, must).
+- **Budget rules.** `per_task` compares `>=` the task's cost plus in-flight
+  cost: a queued task fails without dispatch; a running one is cancelled before
+  its poll result is read, even if the run just finished, and fails with
+  `task budget <n> USD reached`. A day at `per_day` skips every dispatch with
+  reason `daily_budget` while running work continues. Skip reasons are checked
+  in the order `daily_budget`, `task_budget`, `backoff`, all before the WIP,
+  stage-cap and `max_running` rules; a backed-off task takes no slot.
+  `BudgetExceeded` works from `queued` and `running`. A `retry` of a task whose
+  cost is already at `per_task` fails again until the operator raises the budget.
+  The `>=` comparison exists in lifecycle and in `health` because lifecycle may
+  not import health (debt `2026-11-09-budget-limit-compare-lives-twice`).
+  Dry-run (`plan_tick`) calls `decide_dispatches` with the day budget off and
+  reads no usage.
+- **Usage-limit pause deferred (D-14).** No text detection against unseen
+  output. A limit hit is a normal stalled or failed run (counted attempt,
+  backoff). The global-pause half of TICK-08 leaves Phase 3; debt
+  `2026-11-09-usage-limit-pause-deferred`, trigger: first real limit hit.
+- **Red-base check deferred (D-15).** TICK-09 leaves Phase 3 for
+  `docs/ideas/2026-11-09-red-base-check.md`: the pipeline cannot express
+  "failed command -> blocked". A red base makes `verify_cmd` fail every attempt,
+  the verify -> implement loop is bounded, and the task ends `failed` with the red
+  output in `last_error`.
+- **Health.** One pure `health` module (L18, ROADMAP SC6): stall when the
+  heartbeat is older than `stall_timeout_minutes`, stage timeout from
+  `stage_timeout_minutes`, backoff, run and day cost, budget compares. It takes
+  parameters only and holds no clock. Tick checks health only on a `Running` poll
+  result, after the lease progress is saved; a stalled or timed-out run is
+  cancelled through its executor first.
+
+**Tick**
+
+- **Order.** STOP present (log, write `last_tick_at`, no lock, no change);
+  load config; gsd pin check; lock; load tasks; log unreadable tasks; spend
+  snapshot; reconcile every run in flight (with health); publish gates; STOP
+  re-check (results already saved stay, dispatch is skipped); decide dispatches;
+  budget failures; dispatch; `last_tick_at`. Refusals (config, gsd pin, unpriced
+  model, unreadable usage) happen before the first write. A missing gsd install
+  counts as a mismatch; no pin means no check. Unreadable tasks are logged as
+  `task unreadable` on every tick.
+- **Runner-owned stages settle first (03-13).** A tick step settles rebase,
+  command and publish stages before the repeat-tick no-op check, because their
+  poll finishes on the next tick by design. "Tick twice changes nothing" holds
+  when the task rests on an agent run or a gate.
+- **Errors.** Transient IDE errors (unavailable, outcome unknown) leave the lease
+  for the next tick. Permanent per-run errors (`ThreadNotFound`,
+  `SourceControlError` including `PushRejected`, `CodeHostError`,
+  `ProcessStartError`, `StageSetupError` after the intent save) become
+  `RunFailed` with backoff. Anything else propagates.
+- **Logs (OBS-02).** Every task line carries stage and attempt; every line
+  between a dispatch and its run end carries `run_id`; agent dispatch and finish
+  lines carry `thread_id` (the verifier's own thread on a verifier stage);
+  run ends carry `cost_usd`. Prompts, reports, command output and secrets never
+  appear in a record (asserted over the scripted run); the only store file that
+  holds a container secret is the operator's own `brief.md`. No new `LOG_FIELDS`
+  keys beyond the allowlist plan 03-01 set up.
+
+**Operator commands**
+
+- **`answer`, `reject`, `stop`, `start`.** `answer --file` as D-06. `stop` and
+  `start` create and remove the `STOP` file without loading config or taking the
+  lock, and are idempotent. `reject` writes the brief notes and the feedback
+  file only after the pure transition succeeded.
+- **`retry` target (03-10 operator decision, option-b "failed stage, counters
+  reset").** `retry` sends a failed task to the stage that failed, not to the
+  first stage, with `stage_attempts` `{}`, `attempt` 0, no lease, no
+  `last_error`, no `not_before`. This replaces the A-1 first-stage target kept
+  by L22 and v0 §6, and closes the STATE.md Phase 3 open `retry` item.
+
+**Verifier session (03-12 operator decision, option-a "fresh verifier thread per
+verify run"), amends L08**
+
+- `t3 thread send` has no model flag (probe below), so one thread cannot change
+  model per stage. A stage with `verifier: true` (an `agent` stage only; the
+  loader rejects it elsewhere; the default pipeline marks `verify_review`) runs
+  in a fresh T3 thread started with the `factory.yaml` `verifier:` block
+  (`provider`, `model`), in its own worktree branched from the task branch
+  (`<task branch>-<run dir>`), recorded on `RunLease.session`
+  (`thread_id`, `branch`, `worktree`). The worktree and branch are removed when
+  the run ends, is cancelled or errors; cleanup is best effort (a
+  `SourceControlError` logs `verifier worktree left behind` and the verdict still
+  applies; debt `2026-11-09-verifier-worktree-leftovers-have-no-sweeper`). L08
+  now reads: a task owns one implementer thread, plus one short-lived verifier
+  thread per verifier run. A verifier run returns empty facts, so `Task.thread_id`,
+  branch and worktree stay the implementer's.
+- `prepare` refuses with `StageSetupError` (nothing changes, logged `stage cannot
+  start`) a missing `verifier:` block, a verifier equal to `t3` provider and
+  model when both exist, and a task without a branch. A verifier lease without a
+  session is `RunError("verifier session missing")`. So a pipeline that uses the
+  default `verify_review` needs `verifier:` in `factory.yaml` (v0 §9). The
+  `verifier:` block replaces nothing in config: it is the per-run model for
+  every `verifier: true` stage. I05 stays deferred (per-stage `agent:` fields).
+  Interim verifier is still a fresh Claude session on another model (debt
+  `2026-11-06-codex-verifier-deferred`).
+
+**Readings the plans took and flagged**
+
+- **TICK-10, "marks failed".** A malformed `task.yaml` is reported `failed` in
+  `status` (under `errors`) and logged at error level every tick, but the file
+  is never rewritten, because STORE-05 says it is never defaulted and a task
+  with no valid model cannot be transitioned. This is an ASSUMPTION flagged in
+  plan 03-11; the operator can overrule it.
+- **TICK-03, "interrupts".** t3 0.1.7 has no interrupt, so a stalled or
+  timed-out run is cancelled by the executor's `cancel` hook (a log line for an
+  agent run, a process-group signal for a command run) and counted as a failed
+  attempt; the old turn may still run while the stage is re-dispatched.
+- **TICK-04, "thread archived".** Not possible in t3 0.1.7 (no archive command).
+  A merged task is finished after cleanup and an info line notes that.
+- **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
+- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
+  day-budget skip, and writes nothing, `last_tick_at` included.
+- **D-16.** The three gsd unknowns (does `discuss` / `plan` need a phase in the
+  target `ROADMAP.md`; do parallel tasks collide on `ROADMAP.md` / `STATE.md`;
+  what does `/gsd-quick` commit) are probed by the SC7 real run (plan 03-15),
+  not by a prior spike. Surprises become tech debt and fix the prompts; targets
+  other than code-factory stay out of scope until Phase 5.
+
+**Facts found by probes and tests**
+
+- `t3 thread send` takes no model flag. t3 0.1.7 has no interrupt command and no
+  `thread archive`.
+- Claude transcripts under `~/.claude/projects/` carry per-message token usage
+  (`usage` block with input, output and cache counts), keyed by the session
+  `cwd`; a message id can repeat across lines, hence the dedupe (last line
+  wins). They include subagent transcripts. The installed gsd version is the content
+  of `~/.claude/gsd-core/VERSION`.
+- A command's child env holds PATH, HOME and LANG. `make verify` is retried once
+  inside the wrapper, not by tick, so a flaky failure costs no attempt.
+- Stall, timeout and nudge handling show that the agent executor cannot
+  interrupt a run; the budget cancel has the same limit.
+
+Reason: smallest mechanism for each point (operator priority: simplicity,
+maintainability, low coupling); every amendment is named so the earlier entry is
+read together with this one. Operator decisions (2026-11-09 discussion;
+checkpoints in plans 03-10 and 03-12).
