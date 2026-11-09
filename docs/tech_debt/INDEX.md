@@ -24,7 +24,6 @@ Severity (grep-able `Severity:` field):
 - [must] [Phase 1 code review backlog (WR-03, 05..08, 11 and info items)](active/2026-11-09-phase-1-review-backlog.md)
 - [must] [t3 start, send and non-idle show fixtures are derived, not recorded](active/2026-11-09-t3-fixtures-partly-derived.md)
 - [must] [find_thread scans only the 50 newest threads](active/2026-11-09-find-thread-scan-limit.md)
-- [nice] [A stage that cannot start leaves an empty run dir per tick](active/2026-11-09-run-dir-created-before-stage-setup-check.md)
 - [nice] [Detached command run is a process-group leader, not a session leader](active/2026-11-09-detached-spawn-has-no-new-session.md)
 - [must] [Claude transcript fixture is derived, not recorded](active/2026-11-09-claude-transcript-fixture-derived.md)
 - [nice] [send_turn and poll adoption logs carry no task id or stage](active/2026-11-09-agent-run-logs-lack-task-id.md)
@@ -53,3 +52,4 @@ Severity (grep-able `Severity:` field):
 - [blocker] [`gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim](resolved/2026-11-06-gsd-tools-path-shadow.md)
 - [must] [Crashed run with attempts left is never re-dispatched](resolved/2026-11-06-run-failed-redispatch-gap.md)
 - [must] [StageDone and RunFailed carry no run id](resolved/2026-11-09-stage-events-carry-no-run-id.md)
+- [nice] [A stage that cannot start leaves an empty run dir per tick](resolved/2026-11-09-run-dir-created-before-stage-setup-check.md)

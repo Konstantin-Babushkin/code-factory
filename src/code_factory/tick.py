@@ -1,15 +1,18 @@
+import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
+from code_factory.health import HealthVerdict, RunHealth, backoff_end, run_health
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
     JournalEntry,
+    Outcome,
     Pipeline,
     RunFacts,
     RunLease,
@@ -17,8 +20,26 @@ from code_factory.models import (
     StageSpec,
     Task,
 )
-from code_factory.ports import AgentIDE, CodeHost, SourceControl
-from code_factory.render import PromptInputs, produces_schema_text, render_stage_message
+from code_factory.pipeline import BRIEF
+from code_factory.ports import (
+    AgentIDE,
+    AgentIDEOutcomeUnknown,
+    AgentIDEUnavailable,
+    CodeHost,
+    CodeHostError,
+    SourceControl,
+    SourceControlError,
+    ThreadNotFound,
+)
+from code_factory.process import ProcessStartError, redact, secret_values
+from code_factory.render import (
+    PrBodyInputs,
+    PromptInputs,
+    artifact_block,
+    produces_schema_text,
+    render_pr_body,
+    render_stage_message,
+)
 from code_factory.reports import StageReport
 from code_factory.stages.registry import (
     Finished,
@@ -27,11 +48,29 @@ from code_factory.stages.registry import (
     StageContext,
     StageExecutor,
     StageSetupError,
+    Started,
     build_executors,
 )
 from code_factory.task_store import PROMPT_FILE, TaskLoadError, TaskStore
 
 logger = logging.getLogger(__name__)
+
+TRANSIENT_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown)
+PERMANENT_RUN_ERRORS = (
+    ThreadNotFound,
+    SourceControlError,
+    CodeHostError,
+    ProcessStartError,
+    StageSetupError,
+)
+
+FEEDBACK_FAIL = "The previous {stage} run reported fail:\n\n{block}"
+FEEDBACK_ERROR = "The previous {stage} run did not finish: {error}"
+ERROR_STAGE_FAIL = "stage {stage} reported fail"
+ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
+ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
+REASON_DISPATCH = "dispatch"
+REASON_RUN_FAILED = "run failed"
 
 
 @dataclass(frozen=True)
@@ -56,11 +95,52 @@ class TickReport:
     errors: list[TaskLoadError]
 
 
-def gate_value_of(stage: StageSpec, report: StageReport) -> float | None:
+@dataclass(frozen=True)
+class Deferred:
+    pass
+
+
+def numeric_value(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def gate_value_of(stage: StageSpec, sources: Sequence[Mapping[str, object]]) -> float | None:
     if stage.gate_field is None:
         return None
-    value = getattr(report, stage.gate_field, None)
-    return float(value) if isinstance(value, int | float) else None
+    for fields in sources:
+        value = numeric_value(fields.get(stage.gate_field))
+        if value is not None:
+            return value
+    return None
+
+
+def parse_artifact(text: str) -> Mapping[str, object] | None:
+    data: object = json.loads(text)
+    if not isinstance(data, dict):
+        return None
+    return {str(name): value for name, value in data.items()}
+
+
+def report_fields(report: StageReport) -> Mapping[str, object]:
+    return report.model_dump(mode="json")
+
+
+def failure_feedback(stage: str, fields: Mapping[str, object]) -> str:
+    return FEEDBACK_FAIL.format(stage=stage, block=artifact_block(fields))
+
+
+def unhealthy_error(verdict: HealthVerdict) -> str:
+    return ERROR_RUN_UNHEALTHY.format(
+        health=verdict.health.value,
+        observed=verdict.observed_minutes,
+        threshold=verdict.threshold_minutes,
+    )
+
+
+def is_retry_scheduled(after_failure: Task) -> bool:
+    return after_failure.not_before is not None
 
 
 class Tick:
@@ -69,108 +149,103 @@ class Tick:
     ) -> None:
         self.store = store
         self.now = now
-        self.executors = build_executors(ide=collaborators.ide)
+        self.secrets = secret_values(collaborators.environ)
+        self.executors = build_executors(
+            ide=collaborators.ide,
+            code_host_for=collaborators.code_host_for,
+            source_control=collaborators.source_control,
+            environ=collaborators.environ,
+        )
 
     def run(self) -> TickReport:
         config = self.store.load_config()
         with self.store.tick_lock():
             applied: list[AppliedEvent] = []
-            for task in self.store.load_tasks().tasks:
+            before = self.store.load_tasks()
+            for task in before.tasks:
                 if lifecycle.has_run_in_flight(task):
-                    applied.extend(self._reconcile(task.id, config))
+                    applied.extend(self._reconcile(task, before.pipelines[task.id], config))
             loaded = self.store.load_tasks()
             decisions = lifecycle.decide_dispatches(
                 loaded.tasks, loaded.pipelines, config, now=self.now()
             )
-            attempts = {task.id: task.attempt for task in loaded.tasks}
+            by_id = {task.id: task for task in loaded.tasks}
             for decision in decisions:
+                task = by_id[decision.task_id]
                 logger.info(
                     "dispatch decision",
                     extra={
-                        "task_id": decision.task_id,
+                        "task_id": task.id,
                         "decision": "dispatch" if decision.stage else "skip",
                         "stage": decision.stage,
                         "reason": decision.reason.value,
-                        "attempt": attempts[decision.task_id],
+                        "attempt": task.attempt,
                     },
                 )
                 if decision.stage is not None:
-                    applied.extend(self._dispatch(decision.task_id, decision.stage, config))
+                    applied.extend(self._dispatch(task, loaded.pipelines[task.id], config))
         return TickReport(decisions=decisions, applied=applied, errors=loaded.errors)
 
-    def _reconcile(self, task_id: str, config: FactoryConfig) -> list[AppliedEvent]:
-        pinned = self.store.load_pinned(task_id)
-        task, pipeline = pinned.task, pinned.pipeline
-        assert task.run is not None, "reconcile needs a lease (D-01)"
+    def _reconcile(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig
+    ) -> list[AppliedEvent]:
+        run = task.run
+        assert run is not None, "reconcile needs a lease (D-01)"
         assert task.stage is not None, "a running task always has a stage (L22)"
         stage = lifecycle.stage_spec(pipeline, task.stage)
-        executor = self.executors.get(stage.kind)
-        if executor is None:
-            self._log_missing_executor(task, stage)
-            return []
-        run_dir = self.store.run_dir_path(task.id, task.run.run_dir)
-        ctx = StageContext(task, stage, task.run, run_dir, "", config, self.now())
-        result = executor.poll(ctx)
+        executor = self.executors[stage.kind]
+        run_dir = self.store.run_dir_path(task.id, run.run_dir)
+        if run.sent_at is None:
+            return self._reattach(task, pipeline, stage, executor, config)
+        ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
+        result = self._attempt(ctx, lambda: executor.poll(ctx))
         match result:
-            case Running(run=run, facts=facts):
-                self._save_progress(task, pipeline, run, facts)
+            case Deferred():
                 return []
+            case Running(run=lease, facts=facts):
+                progressed = self._save_progress(task, pipeline, lease, facts)
+                return self._check_health(
+                    replace(ctx, task=progressed, run=lease), pipeline, executor
+                )
             case Finished(report=report, facts=facts):
-                progressed = self._save_progress(task, pipeline, task.run, facts)
-                event = lifecycle.StageDone(
-                    run_id=task.run.id,
-                    outcome=report.outcome,
-                    max_attempts=config.max_attempts_per_stage,
-                    max_ambiguity=config.auto_gate_max_ambiguity,
-                    gate_value=gate_value_of(stage, report),
-                )
-                _, applied = self._apply(
-                    progressed, event, pipeline, f"stage done {report.outcome.value}"
-                )
-                return [applied]
+                progressed = self._save_progress(task, pipeline, run, facts)
+                return self._apply_finished(replace(ctx, task=progressed), pipeline, report)
             case RunError(error=error):
-                logger.warning(
-                    "run error",
-                    extra={
-                        "task_id": task.id,
-                        "stage": task.stage,
-                        "run_id": task.run.id,
-                        "reason": error,
-                    },
-                )
-                return []
+                return self._apply_failure(ctx, pipeline, error)
             case _:
                 assert_never(result)
 
-    def _dispatch(self, task_id: str, stage_name: str, config: FactoryConfig) -> list[AppliedEvent]:
-        pinned = self.store.load_pinned(task_id)
-        task, pipeline = pinned.task, pinned.pipeline
-        stage = lifecycle.stage_spec(pipeline, stage_name)
-        executor = self.executors.get(stage.kind)
-        if executor is None:
-            self._log_missing_executor(task, stage)
-            return []
+    def _reattach(
+        self,
+        task: Task,
+        pipeline: Pipeline,
+        stage: StageSpec,
+        executor: StageExecutor,
+        config: FactoryConfig,
+    ) -> list[AppliedEvent]:
+        run = task.run
+        assert run is not None, "reattach needs a lease (D-01)"
+        run_dir = self.store.run_dir_path(task.id, run.run_dir)
+        message = self.store.read_run_file(task.id, run.run_dir, PROMPT_FILE)
+        ctx = StageContext(task, stage, run, run_dir, message or "", config, self.now())
+        if message is None:
+            return self._apply_failure(ctx, pipeline, ERROR_PROMPT_MISSING)
+        logger.info("run re-attached", extra=self._log_extra(ctx))
+        return self._start(ctx, pipeline, executor)
+
+    def _dispatch(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig
+    ) -> list[AppliedEvent]:
+        assert task.stage is not None, "a dispatchable task always has a stage (L22)"
+        stage = lifecycle.stage_spec(pipeline, task.stage)
+        executor = self.executors[stage.kind]
         ctx = self._prepare(task, pipeline, stage, executor, config)
         if ctx is None:
             return []
-        dispatched, applied = self._apply(task, lifecycle.Dispatch(ctx.run), pipeline, "dispatch")
-        started = executor.start(replace(ctx, task=dispatched))
-        run = started.run
-        if run.sent_at is None:
-            run = run.model_copy(update={"sent_at": self.now()})
-        self._save_progress(dispatched, pipeline, run, started.facts)
-        logger.info(
-            "stage dispatched",
-            extra={
-                "task_id": task.id,
-                "stage": stage.name,
-                "attempt": dispatched.attempt,
-                "run_id": run.id,
-                "thread_id": started.facts.thread_id,
-                "agent_run_id": run.agent_run_id,
-            },
-        )
-        return [applied]
+        event = lifecycle.Dispatch(ctx.run)
+        dispatched = self._apply(task, pipeline, event, REASON_DISPATCH)
+        started = self._start(replace(ctx, task=dispatched), pipeline, executor)
+        return [self._applied(dispatched, event), *started]
 
     def _prepare(
         self,
@@ -181,36 +256,56 @@ class Tick:
         config: FactoryConfig,
     ) -> StageContext | None:
         try:
-            message = self._message(task, pipeline, stage)
-            run_dir_name = self.store.create_run_dir(task.id, stage.name)
-            lease = RunLease(id=lifecycle.next_run_id(task), run_dir=run_dir_name)
-            ctx = StageContext(
-                task,
-                stage,
-                lease,
-                self.store.run_dir_path(task.id, run_dir_name),
-                message,
-                config,
-                self.now(),
-            )
-            intent = executor.prepare(ctx)
+            message = self._render(task, pipeline, stage)
         except StageSetupError as error:
+            self._log_cannot_start(task, stage, error)
+            return None
+        run_dir_name = self.store.create_run_dir(task.id, stage.name)
+        lease = RunLease(id=lifecycle.next_run_id(task), run_dir=run_dir_name)
+        run_dir = self.store.run_dir_path(task.id, run_dir_name)
+        ctx = StageContext(task, stage, lease, run_dir, message, config, self.now())
+        try:
+            intent = executor.prepare(ctx)
+        except (StageSetupError, ThreadNotFound) as error:
+            self.store.remove_empty_run_dir(task.id, run_dir_name)
+            self._log_cannot_start(task, stage, error)
+            return None
+        except TRANSIENT_ERRORS as error:
+            self.store.remove_empty_run_dir(task.id, run_dir_name)
             logger.warning(
-                "stage cannot start",
-                extra={"task_id": task.id, "stage": stage.name, "reason": error.detail},
+                "ide unavailable; dispatch retried next tick",
+                extra={"task_id": task.id, "stage": stage.name, "reason": str(error)},
             )
             return None
         lease = lease.model_copy(update={"baseline_run_id": intent.baseline_run_id})
         self.store.write_run_file(task.id, lease.run_dir, PROMPT_FILE, message)
+        if stage.kind is StageKind.PUBLISH_PR:
+            self.store.write_review(task.id, message)
         return replace(ctx, run=lease)
 
-    def _message(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
-        if stage.kind is not StageKind.AGENT:
-            return ""
+    def _log_cannot_start(self, task: Task, stage: StageSpec, error: Exception) -> None:
+        logger.warning(
+            "stage cannot start",
+            extra={"task_id": task.id, "stage": stage.name, "reason": str(error)},
+        )
+
+    def _render(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
+        match stage.kind:
+            case StageKind.AGENT:
+                text = self._render_agent_message(task, pipeline, stage)
+            case StageKind.PUBLISH_PR:
+                text = self._render_pr_body(task, pipeline, stage)
+            case StageKind.COMMAND | StageKind.REBASE:
+                return ""
+            case _:
+                assert_never(stage.kind)
+        return redact(text, self.secrets)
+
+    def _render_agent_message(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
         inputs = PromptInputs(
             task_id=task.id,
-            artifacts={"brief": self.store.read_brief(task.id)},
-            feedback="",
+            artifacts=self._consumed(task, stage),
+            feedback=self.store.read_feedback(task.id, stage.name),
             produces_schema=produces_schema_text(stage),
         )
         try:
@@ -218,10 +313,183 @@ class Tick:
         except KeyError as error:
             raise StageSetupError(stage.name, f"prompt input {error} is unavailable") from error
 
-    def _apply(
-        self, task: Task, event: lifecycle.Event, pipeline: Pipeline, reason: str
-    ) -> tuple[Task, AppliedEvent]:
-        new = lifecycle.transition(task, event, pipeline)
+    def _render_pr_body(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
+        inputs = PrBodyInputs(
+            task_id=task.id,
+            artifacts=self._consumed(task, stage),
+            cost_usd=task.cost_usd,
+            runs=self.store.count_runs(task.id),
+        )
+        try:
+            return render_pr_body(pipeline.prompts[stage.name], inputs)
+        except KeyError as error:
+            raise StageSetupError(stage.name, f"template input {error} is unavailable") from error
+
+    def _consumed(self, task: Task, stage: StageSpec) -> dict[str, str]:
+        return {name: self._consumed_text(task, stage, name) for name in stage.consumes}
+
+    def _consumed_text(self, task: Task, stage: StageSpec, name: str) -> str:
+        if name == BRIEF:
+            return self.store.read_brief(task.id)
+        fields = self._artifact_fields(task, stage, name)
+        if fields is None:
+            raise StageSetupError(stage.name, f"consumed artifact {name} is missing")
+        return artifact_block(fields)
+
+    def _artifact_fields(
+        self, task: Task, stage: StageSpec, name: str
+    ) -> Mapping[str, object] | None:
+        text = self.store.read_artifact(task.id, name)
+        if text is None:
+            return None
+        try:
+            fields = parse_artifact(text)
+        except json.JSONDecodeError as error:
+            raise StageSetupError(stage.name, f"consumed artifact {name} is not JSON") from error
+        if fields is None:
+            raise StageSetupError(stage.name, f"consumed artifact {name} is not an object")
+        return fields
+
+    def _gate_value(
+        self, task: Task, stage: StageSpec, fields: Mapping[str, object]
+    ) -> float | None:
+        if stage.gate_field is None:
+            return None
+        sources = [fields]
+        for name in stage.consumes:
+            consumed = None if name == BRIEF else self._artifact_fields(task, stage, name)
+            if consumed is not None:
+                sources.append(consumed)
+        return gate_value_of(stage, sources)
+
+    def _attempt[T](self, ctx: StageContext, call: Callable[[], T]) -> T | Deferred | RunError:
+        try:
+            return call()
+        except TRANSIENT_ERRORS as error:
+            logger.warning(
+                "ide unavailable; retried next tick",
+                extra={**self._log_extra(ctx), "reason": str(error)},
+            )
+            return Deferred()
+        except PERMANENT_RUN_ERRORS as error:
+            logger.warning("run error", extra={**self._log_extra(ctx), "reason": str(error)})
+            return RunError(str(error))
+
+    def _start(
+        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor
+    ) -> list[AppliedEvent]:
+        started = self._attempt(ctx, lambda: executor.start(ctx))
+        match started:
+            case Deferred():
+                return []
+            case RunError(error=error):
+                return self._apply_failure(ctx, pipeline, error)
+            case Started(run=run, facts=facts):
+                sent = (
+                    run
+                    if run.sent_at is not None
+                    else run.model_copy(update={"sent_at": self.now()})
+                )
+                self._save_progress(ctx.task, pipeline, sent, facts)
+                logger.info(
+                    "stage dispatched",
+                    extra={
+                        **self._log_extra(ctx),
+                        "attempt": ctx.task.attempt,
+                        "thread_id": facts.thread_id,
+                        "agent_run_id": sent.agent_run_id,
+                    },
+                )
+                return []
+            case _:
+                assert_never(started)
+
+    def _check_health(
+        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor
+    ) -> list[AppliedEvent]:
+        verdict = run_health(ctx.run, ctx.stage.name, ctx.config, ctx.now)
+        if verdict.health is RunHealth.HEALTHY:
+            return []
+        logger.warning(
+            "run unhealthy",
+            extra={
+                **self._log_extra(ctx),
+                "health": verdict.health.value,
+                "observed_minutes": verdict.observed_minutes,
+                "threshold_minutes": verdict.threshold_minutes,
+            },
+        )
+        executor.cancel(ctx)
+        return self._apply_failure(
+            ctx, pipeline, unhealthy_error(verdict), f"run {verdict.health.value}"
+        )
+
+    def _apply_finished(
+        self, ctx: StageContext, pipeline: Pipeline, report: StageReport
+    ) -> list[AppliedEvent]:
+        task, stage, config = ctx.task, ctx.stage, ctx.config
+        fields = report_fields(report)
+        is_fail = report.outcome is Outcome.FAIL
+        event = lifecycle.StageDone(
+            run_id=ctx.run.id,
+            outcome=report.outcome,
+            max_attempts=config.max_attempts_per_stage,
+            max_ambiguity=config.auto_gate_max_ambiguity,
+            gate_value=self._gate_value(task, stage, fields),
+            error=ERROR_STAGE_FAIL.format(stage=stage.name) if is_fail else None,
+            not_before=self._retry_not_before(ctx) if is_fail else None,
+        )
+        after = lifecycle.transition(task, event, pipeline)
+        self._write_outputs(task, stage, report, fields, after)
+        committed = self._commit(task, after, event, f"stage done {report.outcome.value}")
+        return [self._applied(committed, event)]
+
+    def _write_outputs(
+        self,
+        task: Task,
+        stage: StageSpec,
+        report: StageReport,
+        fields: Mapping[str, object],
+        after: Task,
+    ) -> None:
+        if report.questions:
+            self.store.write_questions(task.id, report.questions)
+        if report.outcome is Outcome.OK:
+            if stage.produces is not None:
+                self.store.write_artifact(
+                    task.id, stage.produces.name, report.model_dump_json(indent=2)
+                )
+            self.store.clear_feedback(task.id, stage.name)
+        elif report.outcome is Outcome.FAIL and is_retry_scheduled(after):
+            target = stage.on_fail or stage.name
+            self.store.write_feedback(task.id, target, failure_feedback(stage.name, fields))
+
+    def _apply_failure(
+        self, ctx: StageContext, pipeline: Pipeline, error: str, reason: str = REASON_RUN_FAILED
+    ) -> list[AppliedEvent]:
+        task, stage, config = ctx.task, ctx.stage, ctx.config
+        event = lifecycle.RunFailed(
+            run_id=ctx.run.id,
+            error=error,
+            max_attempts=config.max_attempts_per_stage,
+            not_before=self._retry_not_before(ctx),
+        )
+        after = lifecycle.transition(task, event, pipeline)
+        if is_retry_scheduled(after):
+            self.store.write_feedback(
+                task.id, stage.name, FEEDBACK_ERROR.format(stage=stage.name, error=error)
+            )
+        committed = self._commit(task, after, event, reason)
+        return [self._applied(committed, event)]
+
+    def _retry_not_before(self, ctx: StageContext) -> datetime:
+        failures = ctx.task.stage_attempts.get(ctx.stage.name, 0) + 1
+        return backoff_end(ctx.config.backoff, failures, self.now())
+
+    def _apply(self, task: Task, pipeline: Pipeline, event: lifecycle.Event, reason: str) -> Task:
+        return self._commit(task, lifecycle.transition(task, event, pipeline), event, reason)
+
+    def _commit(self, task: Task, new: Task, event: lifecycle.Event, reason: str) -> Task:
         lease = task.run or new.run
         entry = JournalEntry(
             at=self.now(),
@@ -244,10 +512,15 @@ class Tick:
                 "reason": reason,
                 "attempt": new.attempt,
                 "run_id": entry.run_id,
+                "outcome": event.outcome.value if isinstance(event, lifecycle.StageDone) else None,
+                "not_before": new.not_before.isoformat() if new.not_before else None,
             },
         )
+        return new
+
+    def _applied(self, new: Task, event: lifecycle.Event) -> AppliedEvent:
         position = lifecycle.describe_position(new.stage, new.status)
-        return new, AppliedEvent(new.id, lifecycle.event_kind(event), position)
+        return AppliedEvent(new.id, lifecycle.event_kind(event), position)
 
     def _save_progress(
         self, task: Task, pipeline: Pipeline, run: RunLease, facts: RunFacts
@@ -255,14 +528,11 @@ class Tick:
         progressed = lifecycle.transition(task, lifecycle.RunProgress(run.id, run, facts), pipeline)
         if progressed != task:
             self.store.save_task(progressed)
-            logger.info(
-                "run progress saved",
-                extra={"task_id": task.id, "stage": task.stage, "run_id": run.id},
-            )
+            logger.info("run progress saved", extra=self._log_extra_of(task, run.id))
         return progressed
 
-    def _log_missing_executor(self, task: Task, stage: StageSpec) -> None:
-        logger.warning(
-            "stage kind has no executor",
-            extra={"task_id": task.id, "stage": stage.name, "kind": stage.kind.value},
-        )
+    def _log_extra(self, ctx: StageContext) -> dict[str, str | None]:
+        return {"task_id": ctx.task.id, "stage": ctx.stage.name, "run_id": ctx.run.id}
+
+    def _log_extra_of(self, task: Task, run_id: str) -> dict[str, str | None]:
+        return {"task_id": task.id, "stage": task.stage, "run_id": run_id}

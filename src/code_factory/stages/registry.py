@@ -1,3 +1,4 @@
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from code_factory.models import (
     StageSpec,
     Task,
 )
-from code_factory.ports import AgentIDE
+from code_factory.ports import AgentIDE, CodeHost, SourceControl
 from code_factory.reports import StageReport
 
 
@@ -76,8 +77,22 @@ class StageExecutor(Protocol):
     def workdir(self, ctx: StageContext) -> Path | None: ...
 
 
-def build_executors(*, ide: AgentIDE) -> dict[StageKind, StageExecutor]:
-    # imported here because agent.py imports the types above
+def build_executors(
+    *,
+    ide: AgentIDE,
+    code_host_for: Callable[[Path], CodeHost],
+    source_control: SourceControl,
+    environ: Mapping[str, str],
+) -> dict[StageKind, StageExecutor]:
+    # imported here because the executor modules import the types above
     from code_factory.stages.agent import AgentExecutor
+    from code_factory.stages.command import CommandExecutor
+    from code_factory.stages.publish_pr import PublishExecutor
+    from code_factory.stages.rebase import RebaseExecutor
 
-    return {StageKind.AGENT: AgentExecutor(ide)}
+    return {
+        StageKind.AGENT: AgentExecutor(ide),
+        StageKind.COMMAND: CommandExecutor(environ=environ),
+        StageKind.REBASE: RebaseExecutor(ide, source_control),
+        StageKind.PUBLISH_PR: PublishExecutor(source_control, code_host_for),
+    }

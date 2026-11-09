@@ -541,6 +541,32 @@ def test_write_run_file_is_atomic_and_stays_inside_the_run_dir(tmp_path: Path) -
     assert [entry.name for entry in path.parent.iterdir()] == ["prompt.md"]
 
 
+def test_read_run_file_returns_the_text_or_none_when_the_file_is_absent(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    run_dir = store.create_run_dir(task.id, "discuss")
+    store.write_run_file(task.id, run_dir, "prompt.md", "hello")
+
+    assert store.read_run_file(task.id, run_dir, "prompt.md") == "hello"
+    assert store.read_run_file(task.id, run_dir, "report.json") is None
+
+
+def test_remove_empty_run_dir_drops_an_empty_dir_and_keeps_a_used_one(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    empty = store.create_run_dir(task.id, "discuss")
+    used = store.create_run_dir(task.id, "plan")
+    store.write_run_file(task.id, used, "prompt.md", "hello")
+
+    store.remove_empty_run_dir(task.id, empty)
+    store.remove_empty_run_dir(task.id, empty)
+
+    assert not store.run_dir_path(task.id, empty).exists()
+    with pytest.raises(OSError, match="not empty"):
+        store.remove_empty_run_dir(task.id, used)
+    assert store.read_run_file(task.id, used, "prompt.md") == "hello"
+
+
 def test_save_task_rewrites_task_yaml_without_a_journal_line(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)

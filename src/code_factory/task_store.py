@@ -348,6 +348,12 @@ class TaskStore:
         fsync_directory(runs_dir)
         return name
 
+    def remove_empty_run_dir(self, task_id: str, run_dir: str) -> None:
+        try:
+            self.run_dir_path(task_id, run_dir).rmdir()
+        except FileNotFoundError:
+            return
+
     def run_dir_path(self, task_id: str, run_dir: str) -> Path:
         return self._task_dir(task_id) / RUNS_DIR / run_dir
 
@@ -355,6 +361,9 @@ class TaskStore:
         target = self.run_dir_path(task_id, run_dir) / name
         write_text_atomic(target, text)
         return target
+
+    def read_run_file(self, task_id: str, run_dir: str, name: str) -> str | None:
+        return read_optional_text(self.run_dir_path(task_id, run_dir) / name)
 
     def read_brief(self, task_id: str) -> str:
         return read_task_file(self._task_dir(task_id) / BRIEF_FILE)

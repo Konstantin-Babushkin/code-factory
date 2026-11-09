@@ -59,6 +59,7 @@ def dispatched_store(
 def real_worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "worktrees"
     monkeypatch.setattr(fakes, "FAKE_WORKTREES_ROOT", root)
+    monkeypatch.setattr(fakes, "FAKE_NOW", datetime.now(UTC))
     worktree = root / BRANCH.replace("/", "-")
     worktree.mkdir(parents=True)
     (worktree / "spec.md").write_text("# spec\n", encoding="utf-8")
@@ -266,7 +267,8 @@ def test_ide_failure_on_start_keeps_the_intent_and_exactly_one_dispatch_line(
     )
 
     task = store.load_task("T-0001")
-    assert code == 1
+    assert code == 0
+    assert "ide unavailable; retried next tick" in err
     assert "down" in err
     assert task.status is Status.RUNNING
     assert task.run is not None

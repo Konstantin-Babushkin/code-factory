@@ -2,7 +2,7 @@ import ast
 from collections.abc import Callable
 from pathlib import Path
 
-from fakes import FakeAgentIDE
+from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
 from code_factory import health, lifecycle, ports, status
 from code_factory.models import StageKind
@@ -247,10 +247,15 @@ def test_usage_format_error_names_what_was_unreadable() -> None:
     assert error.detail == "line 3 is not json"
 
 
-def test_executors_are_keyed_by_stage_kind_and_offer_the_full_protocol() -> None:
-    executors = build_executors(ide=FakeAgentIDE())
+def test_executors_are_keyed_by_every_stage_kind_and_offer_the_full_protocol() -> None:
+    executors = build_executors(
+        ide=FakeAgentIDE(),
+        code_host_for=lambda _checkout: FakeCodeHost(),
+        source_control=FakeSourceControl(),
+        environ={},
+    )
 
-    assert set(executors) <= set(StageKind)
+    assert set(executors) == set(StageKind)
     for executor in executors.values():
         for method in EXECUTOR_METHODS:
             assert callable(getattr(executor, method))
