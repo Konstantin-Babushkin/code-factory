@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 9/15 plans executed
+**Plans**: 10/15 plans executed
 
 Plans:
 **Wave 1**
@@ -128,7 +128,7 @@ Plans:
 **Wave 4** *(blocked on Wave 3 completion)*
 
 - [x] 03-09-PLAN.md — tick dispatch and reconcile for every kind, health handling, crash re-attach (wave 4)
-- [ ] 03-10-PLAN.md — answer, retry (decision checkpoint), reject feedback, stop/start (wave 4)
+- [x] 03-10-PLAN.md — answer, retry (decision checkpoint), reject feedback, stop/start (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -204,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 9/15 | In Progress|  |
+| 3. Full Tick | 10/15 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

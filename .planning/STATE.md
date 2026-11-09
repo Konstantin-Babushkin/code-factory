@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-09-PLAN.md
-last_updated: "2026-11-09T12:11:14.856Z"
+stopped_at: Completed 03-10-PLAN.md
+last_updated: "2026-11-09T12:17:26.274Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 21
+  completed_plans: 22
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 10 of 15
+Plan: 11 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [████████░░] 78%
+Progress: [████████░░] 81%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -71,6 +71,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-08] REPORT_RESERVED_FIELDS derives from StageReport.model_fields; a publish_pr stage consuming less than the shipped pr_body.md names needs its own templates/pr_body.md
 - [Phase ?]: [03-09] Feedback is written only when a failure schedules a retry; a reattached start reads the saved prompt.md; ThreadNotFound in prepare is stage cannot start
 - [Phase ?]: [03-09] Transient IDE errors (unavailable, outcome unknown) leave the intent lease for the next tick; permanent per-run errors become RunFailed with backoff; other exceptions propagate
+- [Phase ?]: [03-10] retry sends a failed task to its failed stage with counters reset (option-b, operator-chosen); log as L24 in 03-14
 
 ### Pending Todos
 
@@ -94,8 +95,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T12:11:14.819Z
-Stopped at: Completed 03-09-PLAN.md
+Last session: 2026-11-09T12:17:26.260Z
+Stopped at: Completed 03-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -123,3 +124,4 @@ Resume file: None
 | Phase 03 P07 | 25min | 2 tasks | 7 files |
 | Phase 03 P08 | 40min | 3 tasks | 19 files |
 | Phase 03 P09 | 65min | 3 tasks | 14 files |
+| Phase 03 P10 | 25min | 3 tasks | 5 files |
