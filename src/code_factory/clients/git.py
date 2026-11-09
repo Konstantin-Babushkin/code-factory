@@ -87,16 +87,16 @@ class GitClient:
     def continue_rebase(self, worktree: Path) -> Clean | Conflict:
         if not self.rebase_in_progress(worktree):
             raise GitError(CONTINUE_OPERATION, NO_REBASE_DETAIL)
-        files = self._unmerged(worktree)
-        with_markers = tuple(name for name in files if self._has_markers(worktree / name))
+        candidates = tuple(sorted({*self._unmerged(worktree), *self._staged(worktree)}))
+        with_markers = tuple(name for name in candidates if self._has_markers(worktree / name))
         if with_markers:
             logger.info(
                 "git rebase has unresolved markers",
                 extra={"result": "conflict", "count": len(with_markers)},
             )
             return Conflict(with_markers)
-        if files:
-            staged = self._run("add", worktree, ["add", "-A", "--", *files])
+        if candidates:
+            staged = self._run("add", worktree, ["add", "-A", "--", *candidates])
             if staged.returncode != 0:
                 raise self._failure("add", staged)
         result = self._run(CONTINUE_OPERATION, worktree, ["rebase", "--continue"])
@@ -193,6 +193,15 @@ class GitClient:
         if result.returncode != 0:
             raise self._failure("diff", result)
         return tuple(sorted({line for line in result.stdout.splitlines() if line}))
+
+    def _staged(self, worktree: Path) -> tuple[str, ...]:
+        # staged deletions are dropped: git add by pathspec fails on a path that is gone
+        result = self._run(
+            "diff", worktree, ["diff", "--cached", "--name-only", "-z", "--diff-filter=d"]
+        )
+        if result.returncode != 0:
+            raise self._failure("diff", result)
+        return tuple(name for name in result.stdout.split("\0") if name)
 
     def _has_markers(self, path: Path) -> bool:
         if not path.is_file():

@@ -511,8 +511,9 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   returns `Clean | Conflict` and does no fetch: it rebases onto the local
   `base_ref` as it is, and keeping the base ref fresh is a Phase 3 executor
   concern. A conflict stays in progress and a repeated `rebase` returns the
-  current `Conflict`. `continue_rebase` refuses while conflict markers remain,
-  stages, and continues without an editor; `abort_rebase` is idempotent. Push is
+  current `Conflict`. `continue_rebase` refuses while conflict markers remain
+  in any unmerged or staged file, stages exactly the files it scanned, and
+  continues without an editor (amended 2026-11-09, plan 02-08, review WR-03); `abort_rebase` is idempotent. Push is
   only `--force-with-lease` (`PushRejected`). `clean_up` runs worktree remove,
   prune, local branch, remote branch, each already-gone = success.
   `commit_leftovers` runs the target's hooks.

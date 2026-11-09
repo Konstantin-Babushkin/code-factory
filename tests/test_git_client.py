@@ -188,6 +188,86 @@ def test_continue_stages_a_resolution_that_deletes_the_file(
     assert not (repos.worktree / "a.txt").exists()
 
 
+def test_continue_refuses_a_staged_file_that_still_has_markers(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    head_before = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "add", "a.txt")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Conflict(files=("a.txt",))
+    assert client.rebase_in_progress(repos.worktree)
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head_before
+
+
+def test_continue_commits_the_scanned_worktree_content_of_a_staged_file(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    git(repos.worktree, repos.env, "add", "a.txt")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Clean()
+    assert git(repos.worktree, repos.env, "show", "HEAD:a.txt") == "merged\ntwo"
+
+
+def test_continue_with_everything_already_staged_finishes_the_rebase(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+    git(repos.worktree, repos.env, "add", "a.txt")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Clean()
+    assert not client.rebase_in_progress(repos.worktree)
+    assert (repos.worktree / "a.txt").read_text(encoding="utf-8") == "merged\ntwo\n"
+
+
+def test_continue_with_an_empty_staged_resolution_skips_staging_and_finishes(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("main\ntwo\n", encoding="utf-8")
+    git(repos.worktree, repos.env, "add", "a.txt")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Clean()
+    assert not client.rebase_in_progress(repos.worktree)
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == git(
+        repos.checkout, repos.env, "rev-parse", "main"
+    )
+
+
+def test_continue_after_a_commit_that_deletes_another_file_finishes_the_rebase(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "d.txt", "doomed\n", "feat: add d")
+    (repos.worktree / "d.txt").unlink()
+    (repos.worktree / "a.txt").write_text("branch\ntwo\n", encoding="utf-8")
+    git(repos.worktree, repos.env, "add", "-A")
+    git(repos.worktree, repos.env, "commit", "--message", "feat: drop d, edit a")
+    commit_file(repos.checkout, repos.env, "a.txt", "main\ntwo\n", "feat: main edit")
+    first = client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert first == Conflict(files=("a.txt",))
+    assert outcome == Clean()
+    assert not (repos.worktree / "d.txt").exists()
+
+
 def test_continue_reports_the_conflict_of_the_next_commit(repos: Repos, client: GitClient) -> None:
     commit_file(repos.worktree, repos.env, "a.txt", "branch\ntwo\n", "feat: branch a")
     commit_file(repos.worktree, repos.env, "b.txt", "branch b\n", "feat: branch b")
