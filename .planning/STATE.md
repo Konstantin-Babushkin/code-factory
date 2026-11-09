@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-03-PLAN.md
-last_updated: "2026-11-09T10:43:08.500Z"
+stopped_at: Completed 03-04-PLAN.md
+last_updated: "2026-11-09T10:52:22.450Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 15
+  completed_plans: 16
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 4 of 15
+Plan: 5 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [██████░░░░] 56%
+Progress: [██████░░░░] 59%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -64,6 +64,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 03-02: failed run goes to queued with Task.not_before; run-end events carry run_id; PR-state guard stops reject loops
 - [Phase ?]: [03-03] TurnState.FAILED value is run_failed: status-name AST guard rejects the literal failed in stages/
 - [Phase ?]: [03-03] Waiting thread uses the agent's own question only for outcome questions; poll never adopts the baseline run as ours
+- [Phase ?]: 03-04: spawn_detached uses posix_spawnp setpgroup=0 (setsid unavailable in this interpreter); failed spawn rolls back command.started
 
 ### Pending Todos
 
@@ -87,8 +88,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T10:43:08.487Z
-Stopped at: Completed 03-03-PLAN.md
+Last session: 2026-11-09T10:52:22.436Z
+Stopped at: Completed 03-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -110,3 +111,4 @@ Resume file: None
 | Phase 03-full-tick P01 | 35min | 2 tasks | 25 files |
 | Phase 03 P02 | 40min | 3 tasks | 15 files |
 | Phase 03 P03 | 30min | 3 tasks | 12 files |
+| Phase 03 P04 | 14min | 2 tasks | 5 files |
