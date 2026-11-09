@@ -16,7 +16,7 @@ from fakes import (
     StartedThread,
 )
 from http_stub import Reply, serve
-from stubs import Route, make_dispatch_stub, stub_env
+from stubs import Route, make_dispatch_stub, stub_env, write_script
 
 from code_factory.clients.github import GitHubClient
 from code_factory.clients.t3 import T3Client
@@ -24,6 +24,8 @@ from code_factory.clients.telegram import TelegramClient
 from code_factory.models import PrRef, PrState, ThreadSpec, ThreadState, ThreadStatus
 from code_factory.ports import (
     AgentIDE,
+    AgentIDEOutcomeUnknown,
+    AgentIDEUnavailable,
     CodeHost,
     CodeHostError,
     Notifier,
@@ -65,6 +67,7 @@ def idle_thread_state() -> ThreadState:
 class IdeWorld:
     branch_holder: str | None = None
     shown: ThreadState | None = None
+    is_send_timing_out: bool = False
 
 
 IdeBuilder = Callable[[IdeWorld], AgentIDE]
@@ -76,6 +79,8 @@ def fake_ide(world: IdeWorld) -> FakeAgentIDE:
         ide.threads[BRANCH] = world.branch_holder
     if world.shown is not None:
         ide.states[world.shown.thread_id] = deque([world.shown])
+    if world.is_send_timing_out:
+        ide.error = AgentIDEOutcomeUnknown("thread send", "timed out")
     return ide
 
 
@@ -85,6 +90,10 @@ def build_ide(request: pytest.FixtureRequest, tmp_path: Path) -> IdeBuilder:
         return fake_ide
 
     def build(world: IdeWorld) -> AgentIDE:
+        if world.is_send_timing_out:
+            (tmp_path / "bin").mkdir()
+            hang = write_script(tmp_path / "bin" / "t3-hang", "exec sleep 30")
+            return T3Client((str(hang),), env=stub_env(), timeout_seconds=0.5)
         listed = (
             [{"threadId": world.branch_holder, "title": SPEC.title}] if world.branch_holder else []
         )
@@ -119,6 +128,16 @@ def test_a_free_branch_has_no_thread_and_a_thread_can_be_started(build_ide: IdeB
     started = ide.start_thread(CHECKOUT, "go", SPEC)
 
     assert started.thread_id != ""
+
+
+def test_a_send_that_times_out_has_an_unknown_outcome(build_ide: IdeBuilder) -> None:
+    ide = build_ide(IdeWorld(is_send_timing_out=True))
+
+    with pytest.raises(AgentIDEOutcomeUnknown) as caught:
+        ide.send(KNOWN_THREAD_ID, "continue")
+
+    assert not isinstance(caught.value, AgentIDEUnavailable)
+    assert caught.value.operation == "thread send"
 
 
 def test_a_taken_branch_is_found_and_cannot_start_a_second_thread(build_ide: IdeBuilder) -> None:

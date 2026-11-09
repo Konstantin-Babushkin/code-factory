@@ -464,8 +464,13 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   that lookup and raises `ThreadBranchTaken` itself, because t3 exits 0 on a
   taken branch and fails later. `ThreadState` has nullable `branch` and
   `worktree_path` and a `link`. Status mapping is first-match-wins; an unknown
-  status is an `AgentIDEError`. `ThreadNotFound` and `AgentIDEUnavailable`
-  (server down, timeout, missing binary) are the only classified errors.
+  status is an `AgentIDEError`. `ThreadNotFound`, `AgentIDEUnavailable`
+  (server down, missing binary, a timeout on `thread list` or `thread show`)
+  and `AgentIDEOutcomeUnknown` (a timeout on `project add`, `thread start` or
+  `thread send`, where t3 may already have acted) are the classified errors; on
+  `AgentIDEOutcomeUnknown` the caller checks `find_thread` or
+  `show().latest_run_id` before repeating the call (amended 2026-11-09, plan
+  02-08, review WR-05).
 - **GitHub client (P2-D07 amended, P2-D15).** cwd = checkout; the PR body goes
   through `--body-file=-` on stdin. `PrAlreadyExists` is decided by gh's message
   text (gh checks open PRs only); `find_pr` uses `--state=all`. `state` is checked

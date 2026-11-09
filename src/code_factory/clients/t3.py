@@ -15,6 +15,7 @@ from code_factory.models import (
 )
 from code_factory.ports import (
     AgentIDEError,
+    AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     ThreadBranchTaken,
     ThreadNotFound,
@@ -22,6 +23,7 @@ from code_factory.ports import (
 from code_factory.process import (
     ProcessError,
     ProcessResult,
+    ProcessTimeoutError,
     failure_detail,
     redact,
     run,
@@ -34,6 +36,7 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 PROGRAM = ("t3",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 UNAVAILABLE_MARKERS = ("No running T3 Code server", "Could not reach the T3 Code server")
+MUTATING_OPERATIONS = frozenset({"project add", "thread start", "thread send"})
 ALREADY_EXISTS_MARKER = "ProjectAlreadyExistsError"
 THREAD_GONE_MARKERS = ("is no longer available", "was not found")
 UNKNOWN_STATUS_CLIP = 40
@@ -264,8 +267,16 @@ class T3Client:
                 timeout=self._timeout_seconds,
                 stdin_text=stdin_text,
             )
+        except ProcessTimeoutError as error:
+            raise self._timeout_failure(operation, error) from None
         except ProcessError as error:
             raise AgentIDEUnavailable(operation, str(error)) from None
+
+    def _timeout_failure(self, operation: str, error: ProcessTimeoutError) -> AgentIDEError:
+        if operation not in MUTATING_OPERATIONS:
+            return AgentIDEUnavailable(operation, str(error))
+        logger.warning("t3 call outcome unknown", extra={"result": operation})
+        return AgentIDEOutcomeUnknown(operation, str(error))
 
     def _failure(
         self, operation: str, result: ProcessResult, thread_id: str | None = None

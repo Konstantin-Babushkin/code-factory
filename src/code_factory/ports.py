@@ -15,6 +15,10 @@ class AgentIDEUnavailable(AgentIDEError):
     pass
 
 
+class AgentIDEOutcomeUnknown(AgentIDEError):
+    pass
+
+
 class ThreadNotFound(AgentIDEError):
     def __init__(self, operation: str, thread_id: str) -> None:
         super().__init__(operation, f"thread {thread_id} not found")

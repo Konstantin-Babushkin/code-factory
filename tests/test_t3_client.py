@@ -1,5 +1,6 @@
 import json
 import logging
+import shlex
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from code_factory.models import (
 from code_factory.ports import (
     AgentIDE,
     AgentIDEError,
+    AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     ThreadBranchTaken,
     ThreadNotFound,
@@ -537,3 +539,56 @@ def test_t3_client_is_an_agent_ide(tmp_path: Path) -> None:
     ide: AgentIDE = T3Client((str(stub.script),), env=stub_env(), timeout_seconds=5)
 
     assert ide is not None
+
+
+def hanging_client(tmp_path: Path, hung_call: str) -> T3Client:
+    (tmp_path / "bin").mkdir()
+    script = write_script(
+        tmp_path / "bin" / "t3",
+        f'case "$1 $2" in\n  {shlex.quote(hung_call)}) exec sleep 30 ;;\n  *) echo "[]" ;;\nesac',
+    )
+    return T3Client((str(script),), env=stub_env(), timeout_seconds=0.5)
+
+
+@pytest.mark.parametrize(
+    ("operation", "attempt"),
+    [
+        ("project add", lambda client: client.ensure_project(CHECKOUT)),
+        ("thread start", lambda client: client.start_thread(CHECKOUT, MESSAGE, spec())),
+        ("thread send", lambda client: client.send(THREAD_ID, MESSAGE)),
+    ],
+    ids=["project-add", "thread-start", "thread-send"],
+)
+def test_a_timeout_on_a_mutating_call_is_outcome_unknown(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    operation: str,
+    attempt: Callable[[T3Client], object],
+) -> None:
+    client = hanging_client(tmp_path, operation)
+
+    with caplog.at_level(logging.INFO), pytest.raises(AgentIDEOutcomeUnknown) as caught:
+        attempt(client)
+
+    assert not isinstance(caught.value, AgentIDEUnavailable)
+    assert caught.value.operation == operation
+    unknown = [r for r in caplog.records if r.getMessage() == "t3 call outcome unknown"]
+    assert len(unknown) == 1
+    assert vars(unknown[0])["result"] == operation
+    assert_secret_absent(MESSAGE, records=caplog.records)
+
+
+def test_a_timeout_on_thread_list_stays_unavailable(tmp_path: Path) -> None:
+    client = hanging_client(tmp_path, "thread list")
+
+    with pytest.raises(AgentIDEUnavailable) as caught:
+        client.find_thread(CHECKOUT, BRANCH)
+
+    assert not isinstance(caught.value, AgentIDEOutcomeUnknown)
+
+
+def test_send_with_a_missing_binary_is_unavailable(tmp_path: Path) -> None:
+    client = T3Client((str(tmp_path / "missing-t3"),), env=stub_env(), timeout_seconds=5)
+
+    with pytest.raises(AgentIDEUnavailable):
+        client.send(THREAD_ID, MESSAGE)
