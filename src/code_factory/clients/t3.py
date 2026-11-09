@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Self
 
 from code_factory.ports import AgentIDEError, AgentIDEUnavailable
-from code_factory.process import ProcessError, ProcessResult, failure_detail, run
+from code_factory.process import ProcessError, ProcessResult, failure_detail, run, secret_values
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,9 @@ class T3Client:
         cls, environ: Mapping[str, str], *, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     ) -> Self:
         env = {key: environ[key] for key in CHILD_ENV_KEYS if key in environ}
-        return cls(PROGRAM, env=env, timeout_seconds=timeout_seconds)
+        return cls(
+            PROGRAM, env=env, timeout_seconds=timeout_seconds, secrets=secret_values(environ)
+        )
 
     def ensure_project(self, checkout: Path) -> None:
         result = self._run("project add", ["project", "add", str(checkout)])

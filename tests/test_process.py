@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 
 import pytest
+from redaction import assert_secret_absent
 from stubs import make_stub, stub_env, write_script
 
 from code_factory.process import (
@@ -13,6 +14,7 @@ from code_factory.process import (
     failure_detail,
     redact,
     run,
+    secret_values,
 )
 
 LOGGER_NAME = "code_factory.process"
@@ -179,3 +181,46 @@ def test_failure_detail_clips_long_output() -> None:
     detail = failure_detail(result_with(stderr="x" * 5000), [])
 
     assert len(detail) <= MAX_DETAIL_CHARS
+
+
+def test_secret_values_picks_suffixed_variables_ordered_by_name() -> None:
+    environ = {
+        "GH_TOKEN": "a",
+        "TELEGRAM_BOT_TOKEN": "b",
+        "OPENAI_API_KEY": "c",
+        "DB_PASSWORD": "d",
+        "X_SECRET": "e",
+        "PATH": "/bin",
+        "EMPTY_TOKEN": "",
+        "TOKENIZER": "f",
+    }
+
+    assert secret_values(environ) == ("d", "a", "c", "b", "e")
+
+
+def test_assert_secret_absent_passes_for_clean_inputs_and_a_missing_root(tmp_path: Path) -> None:
+    record = logging.makeLogRecord({"msg": "m", "command": "t3"})
+
+    assert_secret_absent(
+        "S3CR3T", texts=["fine"], records=[record], root=tmp_path / "does-not-exist"
+    )
+
+
+def test_assert_secret_absent_catches_a_secret_in_text() -> None:
+    with pytest.raises(AssertionError):
+        assert_secret_absent("S3CR3T", texts=["has S3CR3T inside"])
+
+
+def test_assert_secret_absent_catches_a_secret_in_a_log_record_extra() -> None:
+    record = logging.makeLogRecord({"msg": "m", "detail": "has S3CR3T inside"})
+
+    with pytest.raises(AssertionError):
+        assert_secret_absent("S3CR3T", records=[record])
+
+
+def test_assert_secret_absent_catches_a_secret_in_a_file_under_root(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "task.yaml").write_text("token: S3CR3T\n", encoding="utf-8")
+
+    with pytest.raises(AssertionError):
+        assert_secret_absent("S3CR3T", root=tmp_path)

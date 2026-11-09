@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from factories import snapshot_store
 from fakes import FakeAgentIDE
-from stubs import Stub, make_stub
+from redaction import assert_secret_absent
+from stubs import Stub, make_stub, write_script
 
 from code_factory import cli
 from code_factory.operations import Operations
@@ -221,3 +222,59 @@ def test_log_formatter_emits_client_keys_and_drops_unknown_extras() -> None:
 
     assert (payload["command"], payload["exit_code"], payload["duration_ms"]) == ("t3", 0, 5)
     assert "token" not in payload
+
+
+def test_init_error_redacts_a_container_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "SECRET-GH-0001")
+    install_t3(
+        monkeypatch, tmp_path, stdout="", stderr="auth failed for SECRET-GH-0001", exit_code=1
+    )
+    store = tmp_path / "store"
+
+    with caplog.at_level(logging.INFO):
+        code, out, err = main_with_real_client(capsys, store, tmp_path / "repo")
+
+    assert code == 1
+    assert "***" in err
+    assert_secret_absent("SECRET-GH-0001", texts=[out, err], records=caplog.records, root=store)
+
+
+def test_init_success_leaves_a_container_secret_out_of_output_logs_and_store(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "SECRET-GH-0001")
+    install_t3(monkeypatch, tmp_path, stdout="Added project SECRET-GH-0001")
+    store = tmp_path / "store"
+
+    with caplog.at_level(logging.INFO):
+        code, out, err = main_with_real_client(capsys, store, tmp_path / "repo")
+
+    assert code == 0
+    assert_secret_absent("SECRET-GH-0001", texts=[out, err], records=caplog.records, root=store)
+
+
+def test_t3_child_env_is_only_path_and_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    write_script(bin_dir / "t3", f'env > "{bin_dir}/t3.env"\nprintf "Added project p-1"')
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GH_TOKEN", "SECRET-GH-0001")
+    monkeypatch.setenv("EDITOR", "vi")
+
+    code, _, _ = main_with_real_client(capsys, tmp_path / "store", tmp_path / "repo")
+
+    assert code == 0
+    names = {line.split("=", 1)[0] for line in (bin_dir / "t3.env").read_text().splitlines()}
+    assert {"PATH", "HOME"} <= names
+    assert not {"GH_TOKEN", "EDITOR"} & names

@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 MAX_DETAIL_CHARS = 500
 REDACTED = "***"
 NO_OUTPUT = "no output"
+SECRET_NAME_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD")
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,14 @@ def redact(text: str, secrets: Iterable[str]) -> str:
     for secret in sorted((s for s in secrets if s), key=len, reverse=True):
         text = text.replace(secret, REDACTED)
     return text
+
+
+def secret_values(environ: Mapping[str, str]) -> tuple[str, ...]:
+    return tuple(
+        environ[name]
+        for name in sorted(environ)
+        if name.endswith(SECRET_NAME_SUFFIXES) and environ[name]
+    )
 
 
 def failure_detail(result: ProcessResult, secrets: Iterable[str]) -> str:
