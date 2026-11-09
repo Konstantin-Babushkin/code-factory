@@ -1,0 +1,114 @@
+import json
+import logging
+from collections.abc import Mapping
+from typing import Self
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from pydantic import BaseModel, ConfigDict
+
+from code_factory.ports import NotifierError
+from code_factory.process import redact
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_API = "https://api.telegram.org"
+TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
+DEFAULT_TIMEOUT_SECONDS = 10.0
+NO_DESCRIPTION = "no description"
+MISSING_TOKEN = f"{TOKEN_ENV} is not set"
+
+
+class _Reply(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    ok: bool
+    description: str | None = None
+
+
+class TelegramClient:
+    def __init__(
+        self,
+        *,
+        token: str,
+        destination: str,
+        timeout_seconds: float,
+        base_url: str = TELEGRAM_API,
+    ) -> None:
+        self._token = token
+        self._destination = destination
+        self._timeout_seconds = timeout_seconds
+        self._base_url = base_url
+
+    @classmethod
+    def from_environ(
+        cls,
+        environ: Mapping[str, str],
+        *,
+        destination: str,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> Self:
+        token = environ.get(TOKEN_ENV)
+        if not token:
+            raise NotifierError(MISSING_TOKEN)
+        return cls(token=token, destination=destination, timeout_seconds=timeout_seconds)
+
+    def send(self, text: str) -> None:
+        request = Request(
+            f"{self._base_url}/bot{self._token}/sendMessage",
+            data=json.dumps({"chat_id": self._destination, "text": text}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=self._timeout_seconds) as response:
+                status: int = response.status
+                body: bytes = response.read()
+        except HTTPError as error:
+            failure = self._http_failure(error)
+            raise failure from None
+        except TimeoutError:
+            failure = self._failure(f"telegram timed out after {self._timeout_seconds}s")
+            raise failure from None
+        except URLError as error:
+            failure = self._failure(self._unreachable_detail(error.reason))
+            raise failure from None
+        except OSError as error:
+            failure = self._failure(self._unreachable_detail(error))
+            raise failure from None
+        reply_failure = self._reply_failure(body, status)
+        if reply_failure is not None:
+            raise reply_failure from None
+        logger.info("telegram message sent", extra={"http_status": status})
+
+    def _reply_failure(self, body: bytes, status: int) -> NotifierError | None:
+        try:
+            reply = _Reply.model_validate_json(body)
+        except ValueError:
+            return self._failure("unexpected reply from telegram", status)
+        if reply.ok:
+            return None
+        detail = f"telegram rejected the message: {reply.description or NO_DESCRIPTION}"
+        return self._failure(detail, status)
+
+    def _unreachable_detail(self, reason: object) -> str:
+        if isinstance(reason, TimeoutError):
+            return f"telegram timed out after {self._timeout_seconds}s"
+        return f"telegram unreachable: {reason}"
+
+    def _http_failure(self, error: HTTPError) -> NotifierError:
+        try:
+            description = _Reply.model_validate_json(error.read()).description
+        except ValueError:
+            description = None
+        finally:
+            error.close()
+        return self._failure(
+            f"telegram replied HTTP {error.code}: {description or NO_DESCRIPTION}", error.code
+        )
+
+    def _failure(self, detail: str, http_status: int | None = None) -> NotifierError:
+        failure = NotifierError(redact(detail, [self._token]))
+        extra = {} if http_status is None else {"http_status": http_status}
+        logger.warning("telegram send failed", extra=extra)
+        return failure
