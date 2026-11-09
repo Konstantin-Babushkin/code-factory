@@ -1,4 +1,5 @@
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,14 +42,17 @@ def thread_state(
     last_message: str | None = None,
     latest_run_id: str | None = None,
     active_run_id: str | None = None,
+    worktree_root: Path | None = None,
+    last_activity: datetime | None = None,
 ) -> ThreadState:
+    root = worktree_root or FAKE_WORKTREES_ROOT
     return ThreadState(
         thread_id=thread_id,
         status=status,
-        last_activity=FAKE_NOW,
+        last_activity=last_activity or FAKE_NOW,
         last_message=last_message,
         branch=branch,
-        worktree_path=FAKE_WORKTREES_ROOT / branch.replace("/", "-") if branch else None,
+        worktree_path=root / branch.replace("/", "-") if branch else None,
         latest_run_id=latest_run_id,
         active_run_id=active_run_id,
         link=None,
@@ -85,6 +89,8 @@ class FakeAgentIDE:
     sent: list[SentMessage] = field(default_factory=list)
     latest_runs: dict[str, str] = field(default_factory=dict)
     error: AgentIDEError | None = None
+    worktree_root: Path | None = None
+    clock: Callable[[], datetime] | None = None
     _run_count: int = 0
 
     def ensure_project(self, checkout: Path) -> None:
@@ -112,6 +118,8 @@ class FakeAgentIDE:
                     branch=spec.branch,
                     latest_run_id=run_id,
                     active_run_id=run_id,
+                    worktree_root=self.worktree_root,
+                    last_activity=self.clock() if self.clock else None,
                 )
             ]
         )
@@ -144,6 +152,8 @@ class FakeAgentIDE:
                     branch=branch,
                     last_message=last_message,
                     latest_run_id=self.latest_runs[thread_id],
+                    worktree_root=self.worktree_root,
+                    last_activity=self.clock() if self.clock else None,
                 )
             ]
         )
