@@ -1,8 +1,10 @@
 # Phase 2: Clients - Context
 
-**Gathered:** 2026-11-06
+**Gathered:** 2026-11-06, re-discussed 2026-11-09 after the Phase 1 rewrite
 **Status:** Ready for planning
-**Source:** design `docs/design/v0.md` §3, §4, §8, §9, §11-§13 (approved), decisions L01-L17 (locked), operator answers 2026-11-06, real CLI probes listed under Evidence. No discuss-phase interview: design is locked. P2-D01..P2-D10 close Phase 2 gaps; operator-confirmed at plan review (2026-11-06, together with A3 and the token wiring deferral), then they are logged as one `## L18 — M2 gap resolutions` entry in the last plan.
+**Source:** design `docs/design/v0.md` §3, §4, §8, §9, §11-§13 (approved), decisions L01-L22 (locked), operator answers 2026-11-06 and 2026-11-09, real CLI probes listed under Evidence. P2-D01..P2-D10 (2026-11-06) were re-validated against the L18/L20-L22 rewrite on 2026-11-09 and stand; P2-D11..P2-D16 were added in the 2026-11-09 discussion. All of them are logged as one `## L23 — Phase 2 client gap resolutions` entry in the last plan (L18 is the pipeline decision; the old "L18 — M2 gap resolutions" name is dead).
+
+**Plan numbering:** old plan 02-01 is executed and stays (`02-01-SUMMARY.md`: `process.py`, `redact`, `tests/stubs.py`, six import-linter contracts, `smoke` marker, `make smoke`). New plans start at 02-02 and build on that code.
 
 <domain>
 ## Phase Boundary
@@ -18,7 +20,7 @@ Out of scope (Phase 3+): tick wiring, reconcile, leases, backoff, budgets, repor
 ## Implementation Decisions
 
 ### Locked (cite, do not re-decide)
-- L01 stdlib-first Python 3.14, mypy strict, import-linter. L03 runner is the only writer of task state. L08 one T3 thread per task. L10 secrets passed at container start, never in task store, prompts or logs. L12 review via GitHub draft PRs. L13 task store outside the target repo. L15 pydantic + pyyaml are the only runtime deps. L16 M1 gap resolutions.
+- L01 stdlib-first Python 3.14, mypy strict, import-linter. L03 runner is the only writer of task state. L08 one T3 thread per task (non-agent stages do not use the thread). L10 secrets passed at container start, never in task store, prompts or logs. L12 review via GitHub draft PRs. L13 task store outside the target repo. L15 pydantic + pyyaml are the only runtime deps. L16 M1 gap resolutions. L18 stage kinds `agent|command|rebase|publish_pr`: executors (Phase 3) call these clients. L20 build order: clients are unaffected by the rewrite. L22: the AST rule that bans stage ids and status names outside `status.py`/`lifecycle.py` exempts `clients/` vendor wrappers, but client code still names no default-pipeline stage id.
 - **L17 (operator, 2026-11-06): `code-factory init` creates the T3 project for the target checkout (O10).**
 - Operator 2026-11-06: no live gh smoke and no live Telegram smoke in Phase 2; clients, fakes and redaction tests ship now, live runs are debt with a trigger.
 - No new dependencies: subprocess (git, t3, gh) and `urllib.request` (Telegram) from stdlib.
@@ -42,14 +44,23 @@ Out of scope (Phase 3+): tick wiring, reconcile, leases, backoff, budgets, repor
 - **P2-D09 Telegram client:** `send_alert(text) -> None`, POST JSON `{"chat_id", "text"}` to `https://api.telegram.org/bot<token>/sendMessage` with `urllib.request`, timeout from the client; token from env `TELEGRAM_BOT_TOKEN` (container secret), chat id from `factory.yaml` `alerts.telegram_chat_id`. HTTP and URL errors are re-raised as `TelegramError` built without the URL (the URL contains the token). Tested with a local `http.server` on 127.0.0.1 via an injectable base URL.
 - **P2-D10 Smoke:** pytest marker `smoke`, deselected in `make verify`; `make smoke` runs it. Phase 2 smoke = T3 only, inside the `factory` container (`docker exec factory ...`): ensure a throwaway project, start a thread with a one-line prompt, `show` until not busy (bounded), assert a typed `ThreadState`, remove the project with `--force`. It costs one short agent run; only the operator runs it. Git needs no smoke (real repos in tests).
 
+### Added in the 2026-11-09 discussion
+- **P2-D11 Rebase conflict leaves the rebase in progress (operator).** The agent resolves most conflicts itself, so `GitClient.rebase(base_ref) -> Clean | Conflict(files)` does not abort. Client surface: `rebase`, `continue_rebase() -> Clean | Conflict(files)`, `abort_rebase()`, `rebase_in_progress() -> bool`. `Conflict` is a typed result, not an error. Re-running `rebase` while one is in progress returns the current `Conflict` instead of failing (replay-safe).
+- **P2-D12 Runner finishes the rebase.** The agent only edits the conflicted files and ends its turn with the usual `code-factory report <task> <stage> --file ...`; that report is the done-signal. The runner then calls `continue_rebase()` (verifies no unmerged paths and no conflict markers, stages, `git rebase --continue` non-interactive with `GIT_EDITOR=true`). `Conflict` again (next commit conflicts, or markers remain) reruns the agent stage with the new file list and counts an attempt; attempts exhausted → `abort_rebase()` and `blocked`. The agent never touches rebase state. How the agent stage is wired into the pipeline is Phase 3 (see Deferred).
+- **P2-D13 Push and cleanup.** `push` always uses `--force-with-lease` (the `cf/<task>` branch has one writer, the runner); a lost lease is a typed `PushRejected`. The worktree and branch are removed only after a merged PR (TICK-04 → `done`), with plain git (`git worktree remove --force`, `git branch -D`, remote branch delete); a cancelled task keeps its worktree for inspection. ASSUMPTION: plain git removal is compatible with `t3 thread archive`; the researcher verifies in t3 0.1.7 (does archiving need the worktree, does t3 keep a stale record).
+- **P2-D14 Thread start is not replay-safe on its own; the client gives Phase 3 the tools (operator).** `T3Client.find_thread(branch) -> ThreadId | None` (from `t3 thread list`), and `start_thread` raises typed `ThreadBranchTaken` when the branch already has a thread. Phase 3's executor calls `find_thread` before `start_thread`, so a crash between start and saving `thread_id` re-attaches instead of duplicating. Researcher confirms `thread list --json` carries the branch and what `start` does on a taken branch (both unverified; the ASSUMPTION is that start fails).
+- **P2-D15 PR creation, same pattern.** `GitHubClient.find_pr(repo_dir, head) -> PrRef | None` (`gh pr list --head <branch> --state all --json url`) and `create_draft_pr` raises typed `PrAlreadyExists` when `gh` reports one. Phase 3's `publish_pr` executor looks up first.
+- **P2-D16 Run identity as plain ids (operator).** `T3Client.send(...) -> SendReceipt(run_id, delivery)` where `delivery` is `started|queued|steered|restarted`; `ThreadState` gains `latest_run_id` and `active_run_id` (both `str | None`, from `latestRunId` / `activeRunId`). The client holds no "is my run finished" policy; Phase 3 stores `run_id` on the lease and compares (also closes the client half of tech debt `2026-11-09-stage-events-carry-no-run-id`). `start_thread` returns the id of the first run if `thread start --json` provides one, else `None`. Question text for a `blocked` task comes from `last_message` (t3 0.1.7 has `thread list|start|send|show` only; no pending-request detail command). The researcher probes whether `show --json` carries more.
+
 ### Design shape
 - Tests drive the real subprocess boundary: stub executables (`t3`, `gh`) written to `tmp_path` and put first on the client's argv, emitting recorded JSON fixtures from `tests/fixtures/t3/` and `tests/fixtures/gh/`; the fixtures are copies of real outputs (see Evidence), trimmed, with no secrets.
 - `operations.init` takes the T3 client as an explicit collaborator; `cli.main` builds the real one. CLI tests inject a fake through the existing composition seam (planner picks the seam: e.g. a `build_operations` factory parameter), never by monkeypatching subprocess.
-- Typed errors per client (`GitError`, `RebaseConflict` as a result not an error, `T3Error`/`T3ProtocolError`, `GitHubError`, `TelegramError`), all carrying redacted stderr.
+- Typed errors per client (`GitError`, `PushRejected`, `T3Error`/`T3ProtocolError`/`ThreadBranchTaken`, `GitHubError`/`PrAlreadyExists`, `TelegramError`), all carrying redacted stderr. `Conflict` is a result, not an error. Transient-vs-permanent error classes for Phase 3 backoff are left to the planner (not discussed).
 - Logs: client calls log command name (not full argv when it may carry text), exit code, duration, attempt; never message text, PR bodies or tokens.
 
 ### Claude's Discretion
-- Plan/wave split, helper names inside a client, fixture file names, exact `GitClient` method signatures (must cover CLIENT-01: rebase onto base_ref with clean/conflict typed outcome, leftovers commit `chore(cf): stage leftovers`, push `cf/<task>`, remove worktree and branch).
+- Plan/wave split, helper names inside a client, fixture file names, exact `GitClient` method signatures beyond P2-D11..D13 (must cover CLIENT-01: rebase onto base_ref with clean/conflict typed outcome, leftovers commit `chore(cf): stage leftovers` via `git add -A` in the task worktree, push `cf/<task>`, remove worktree and branch).
+- Error classification for retry, and whether the fake and the real client share one contract test suite (planner should prefer shared, if cheap).
 </decisions>
 
 <evidence>
@@ -70,7 +81,49 @@ Out of scope (Phase 3+): tick wiring, reconcile, leases, backoff, budgets, repor
 
 - `AGENTS.md`, `docs/CODING_VALUES.md`.
 - `docs/design/v0.md` §3 (spikes), §4, §8 (runner owns git topology, T3 client), §9 (config), §10 (CLI), §11 (failure, alerts), §12 (security), §13 (modules), §15 (O7, O10).
-- `docs/architecture/decision_log.md` L01-L17.
-- `.planning/phases/01-lifecycle-rewrite/01-0*-SUMMARY.md` (existing seams and patterns).
-- `src/code_factory/{models,operations,cli,task_store}.py`, `pyproject.toml` (import-linter contracts ARCH-01/02).
+- `docs/architecture/decision_log.md` L01-L22 (L08, L17, L18, L20, L22 matter most).
+- `.planning/phases/02-clients/02-01-SUMMARY.md` (landed `process.py`, redaction, stubs, contracts, smoke marker).
+- `.planning/phases/01-lifecycle-rewrite/01-0*-SUMMARY.md` and `01-VERIFICATION.md` (existing seams and patterns).
+- `docs/tech_debt/active/2026-11-09-stage-events-carry-no-run-id.md`, `2026-11-06-gh-telegram-live-smoke-deferred.md`.
+- `src/code_factory/{models,operations,cli,task_store,process}.py`, `tests/stubs.py`, `pyproject.toml` (six import-linter contracts, ARCH-01..03).
 </canonical_refs>
+
+<code_context>
+## Existing Code Insights
+
+### Reusable Assets
+- `src/code_factory/process.py`: `run`, `redact`, `failure_detail`, `ProcessTimeoutError`, `ProcessStartError`. Every client goes through it.
+- `tests/stubs.py`: real stub executables for `t3`/`gh` tests (no subprocess monkeypatching).
+- `models.py`: `TargetConfig.checkout` already exists; `T3Config` still has the required `project_id` (P2-D01 removes it and makes `provider`/`model` optional); `AlertsConfig.telegram_chat_id`; `RunLease(id, sent_at, heartbeat_at)`.
+
+### Established Patterns
+- Explicit collaborators built at the composition boundary (`cli.py` → `Operations`); `operations.init(repo_url)` currently takes only the repo URL and gains `checkout` and a T3 client.
+- Typed results over exceptions for expected outcomes; frozen models for shapes.
+
+### Integration Points
+- Phase 3 executors (`stages/`) call these clients and are the only callers; `clients/*` import no app layer.
+- `init` is the only Phase 2 caller of a client (`T3Client.ensure_project`).
+</code_context>
+
+<specifics>
+## Specific Ideas
+
+Operator: "most of the time the agent can resolve a conflict on its own, we should let the agent try" (drives P2-D11/D12). Worktree removal only "on successful landing" (P2-D13).
+</specifics>
+
+<deferred>
+## Deferred Ideas
+
+- **Phase 3 discuss: agent-resolved rebase conflicts change STAGE-04 and the default pipeline.** STAGE-04 and design v0 §8 say conflict → `blocked`. New intent: conflict → an agent stage resolves it → runner `continue_rebase()` → bounded attempts → only then `abort_rebase()` + `blocked`. Needs a pipeline shape (e.g. `rebase` stage `on_fail` → an agent resolve stage, or a kind change) and a design v0 / STAGE-04 edit. Not Phase 2.
+- Live gh and Telegram smoke (tech debt `2026-11-06-gh-telegram-live-smoke-deferred`).
+- Error classification (transient vs permanent) and fake/real shared contract tests: not discussed, planner decides.
+
+### Reviewed Todos (not folded)
+None matched.
+
+</deferred>
+
+---
+
+*Phase: 02-clients*
+*Context gathered: 2026-11-06, updated 2026-11-09*
