@@ -202,16 +202,12 @@ def test_tick_applies_the_report_and_the_human_gate_leaves_the_task_waiting(
     assert "T-0001  stage_done  discuss:waiting" in out
 
 
-@pytest.mark.parametrize("scenario", ["older run id", "no report yet"])
-def test_tick_leaves_the_task_alone_until_the_run_and_the_report_agree(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], scenario: str
+def test_tick_leaves_the_task_alone_while_the_idle_thread_is_an_older_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store, fake = dispatched_store(tmp_path, capsys)
-    if scenario == "older run id":
-        submit_report(capsys, store, tmp_path)
-        fake.states[THREAD] = idle_state("run-0")
-    else:
-        fake.states[THREAD] = idle_state("run-1")
+    submit_report(capsys, store, tmp_path)
+    fake.states[THREAD] = idle_state("run-0")
     before = snapshot_store(store.tasks_dir)
 
     code, _, _ = run_cli(capsys, *store_args(store), "tick", collaborators=fake_collaborators(fake))
@@ -219,6 +215,22 @@ def test_tick_leaves_the_task_alone_until_the_run_and_the_report_agree(
     assert code == 0
     assert snapshot_store(store.tasks_dir) == before
     assert store.load_task("T-0001").status is Status.RUNNING
+
+
+def test_tick_nudges_an_idle_thread_without_a_report_once_and_records_it_on_the_lease(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, fake = dispatched_store(tmp_path, capsys)
+    fake.states[THREAD] = idle_state("run-1")
+
+    code, _, _ = run_cli(capsys, *store_args(store), "tick", collaborators=fake_collaborators(fake))
+
+    task = store.load_task("T-0001")
+    assert code == 0
+    assert len(fake.sent) == 1
+    assert task.status is Status.RUNNING
+    assert task.run is not None
+    assert (task.run.nudged, task.run.agent_run_id) == (True, "run-2")
 
 
 def test_ide_failure_on_start_keeps_the_intent_and_exactly_one_dispatch_line(

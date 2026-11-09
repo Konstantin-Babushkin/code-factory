@@ -1,8 +1,6 @@
 import logging
 from pathlib import Path
 
-from pydantic import ValidationError
-
 from code_factory.models import (
     AgentChoice,
     FactoryConfig,
@@ -11,14 +9,26 @@ from code_factory.models import (
     Task,
     ThreadSpec,
     ThreadState,
-    ThreadStatus,
 )
-from code_factory.ports import AgentIDE, ThreadBranchTaken
-from code_factory.reports import REPORT_FILE, StageReport, report_model_for
-from code_factory.stages.agent_run import read_baseline, send_turn
+from code_factory.ports import AgentIDE, ThreadBranchTaken, ThreadNotFound
+from code_factory.stages.agent_run import (
+    ERROR_NO_REPORT_AFTER_NUDGE,
+    ERROR_RUN_FAILED,
+    ERROR_THREAD_GONE,
+    TurnState,
+    adopt_latest_run,
+    nudge_message,
+    question_report,
+    read_baseline,
+    read_report,
+    send_turn,
+    thread_facts,
+    turn_state,
+)
 from code_factory.stages.registry import (
     Finished,
     PollResult,
+    RunError,
     RunIntent,
     Running,
     StageContext,
@@ -46,24 +56,6 @@ def checkout_of(ctx: StageContext) -> Path:
     if checkout is None:
         raise StageSetupError(ctx.stage.name, "target.checkout is not set; run init --checkout")
     return checkout
-
-
-def read_report(ctx: StageContext) -> StageReport | None:
-    path = ctx.run_dir / REPORT_FILE
-    if not path.is_file():
-        return None
-    try:
-        return report_model_for(ctx.stage).model_validate_json(path.read_text(encoding="utf-8"))
-    except OSError, UnicodeDecodeError, ValidationError:
-        logger.warning(
-            "report invalid",
-            extra={"task_id": ctx.task.id, "stage": ctx.stage.name, "run_id": ctx.run.id},
-        )
-        return None
-
-
-def facts_of(state: ThreadState) -> RunFacts:
-    return RunFacts(worktree=state.worktree_path)
 
 
 class AgentExecutor:
@@ -130,17 +122,44 @@ class AgentExecutor:
         thread_id = ctx.task.thread_id
         if thread_id is None:
             return Running(ctx.run, RunFacts())
-        state = self.ide.show(thread_id)
-        facts = facts_of(state)
-        is_run_finished = (
-            state.status is ThreadStatus.IDLE
-            and ctx.run.agent_run_id is not None
-            and state.latest_run_id == ctx.run.agent_run_id
-        )
-        report = read_report(ctx) if is_run_finished else None
+        try:
+            state = self.ide.show(thread_id)
+        except ThreadNotFound:
+            logger.warning(ERROR_THREAD_GONE, extra=self._log_extra(ctx, thread_id, None))
+            return RunError(ERROR_THREAD_GONE)
+        facts = thread_facts(state)
+        run = adopt_latest_run(ctx.run, state)
+        running = Running(run.model_copy(update={"heartbeat_at": state.last_activity}), facts)
+        if run.agent_run_id is None:
+            return running
+        match turn_state(state, run.agent_run_id):
+            case TurnState.NOT_STARTED | TurnState.BUSY:
+                return running
+            case TurnState.FAILED:
+                logger.warning(
+                    ERROR_RUN_FAILED, extra=self._log_extra(ctx, thread_id, run.agent_run_id)
+                )
+                return RunError(ERROR_RUN_FAILED)
+            case TurnState.WAITING:
+                report = read_report(ctx.run_dir, ctx.stage)
+                return Finished(question_report(report, state), facts)
+            case TurnState.FINISHED:
+                return self._settle_idle_turn(ctx, thread_id, running, facts)
+
+    def _settle_idle_turn(
+        self, ctx: StageContext, thread_id: str, running: Running, facts: RunFacts
+    ) -> PollResult:
+        report = read_report(ctx.run_dir, ctx.stage)
         if report is not None:
             return Finished(report, facts)
-        return Running(ctx.run.model_copy(update={"heartbeat_at": state.last_activity}), facts)
+        extra = self._log_extra(ctx, thread_id, running.run.agent_run_id)
+        if running.run.nudged:
+            logger.warning(ERROR_NO_REPORT_AFTER_NUDGE, extra=extra)
+            return RunError(ERROR_NO_REPORT_AFTER_NUDGE)
+        receipt = self.ide.send(thread_id, nudge_message(ctx.task.id, ctx.stage.name))
+        logger.info("nudge sent", extra={**extra, "agent_run_id": receipt.run_id})
+        nudged = running.run.model_copy(update={"agent_run_id": receipt.run_id, "nudged": True})
+        return Running(nudged, facts)
 
     def cancel(self, ctx: StageContext) -> None:
         logger.warning(

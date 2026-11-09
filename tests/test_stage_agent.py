@@ -1,3 +1,5 @@
+import json
+import logging
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +12,7 @@ from code_factory.models import (
     FactoryConfig,
     FieldSpec,
     FieldType,
+    Outcome,
     ProducesSpec,
     RunLease,
     StageKind,
@@ -24,9 +27,18 @@ from code_factory.ports import (
     AgentIDEError,
     AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
+    ThreadNotFound,
 )
+from code_factory.reports import REPORT_FILE, report_command
 from code_factory.stages.agent import AgentExecutor
-from code_factory.stages.registry import RunIntent, StageContext, StageSetupError
+from code_factory.stages.registry import (
+    Finished,
+    RunError,
+    RunIntent,
+    Running,
+    StageContext,
+    StageSetupError,
+)
 from code_factory.status import Status
 
 TASK_ID = "T-0001"
@@ -266,3 +278,200 @@ def test_start_lets_an_unavailable_show_reach_the_caller(tmp_path: Path) -> None
     with pytest.raises(AgentIDEUnavailable):
         AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
     assert fake.sent == []
+
+
+VALID_REPORT = {"outcome": "ok", "score": 0.5}
+LINK = "https://t3.example/thread-1"
+
+
+def polling_ide(
+    status: ThreadStatus,
+    latest_run_id: str | None,
+    *,
+    last_message: str | None = None,
+    link: str | None = None,
+) -> FakeAgentIDE:
+    fake = FakeAgentIDE()
+    fake.threads[BRANCH] = "thread-1"
+    state = thread_state(
+        "thread-1", status, branch=BRANCH, latest_run_id=latest_run_id, last_message=last_message
+    )
+    fake.states["thread-1"] = deque([state.model_copy(update={"link": link})])
+    return fake
+
+
+def poll_ctx(run_dir: Path, **lease_fields: object) -> StageContext:
+    fields = {"agent_run_id": "run-2", "sent_at": FAKE_NOW, **lease_fields}
+    return ctx_of(run_dir, thread_id="thread-1", run=lease_of(**fields))
+
+
+def write_report(run_dir: Path, body: str) -> None:
+    (run_dir / REPORT_FILE).write_text(body, encoding="utf-8")
+
+
+def test_poll_busy_run_keeps_running_with_the_thread_heartbeat(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-2")
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Running)
+    assert result.run.heartbeat_at == FAKE_NOW
+    assert result.facts.branch == BRANCH
+    assert result.facts.worktree is not None
+
+
+def test_poll_idle_thread_of_an_older_run_means_our_turn_has_not_started(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-1")
+    write_report(tmp_path, json.dumps(VALID_REPORT))
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Running)
+    assert fake.sent == []
+
+
+def test_poll_adopts_the_latest_run_when_start_returned_no_run_id(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-5")
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path, agent_run_id=None))
+
+    assert isinstance(result, Running)
+    assert result.run.agent_run_id == "run-5"
+
+
+def test_poll_does_not_adopt_the_baseline_run_as_ours(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-3")
+
+    result = AgentExecutor(fake).poll(
+        poll_ctx(tmp_path, agent_run_id=None, baseline_run_id="run-3")
+    )
+
+    assert isinstance(result, Running)
+    assert result.run.agent_run_id is None
+
+
+def test_poll_idle_run_with_a_valid_report_finishes(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-2")
+    write_report(tmp_path, json.dumps(VALID_REPORT))
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Finished)
+    assert result.report.outcome is Outcome.OK
+    assert result.report.model_dump()["score"] == 0.5
+    assert fake.sent == []
+
+
+def test_poll_idle_run_without_a_report_is_nudged_once(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-2")
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert len(fake.sent) == 1
+    assert fake.sent[0].message.endswith(report_command(TASK_ID, STAGE.name))
+    assert isinstance(result, Running)
+    assert result.run.nudged is True
+    assert result.run.agent_run_id == "run-1"
+
+
+def test_poll_idle_nudge_run_without_a_report_is_an_error(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-9")
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path, agent_run_id="run-9", nudged=True))
+
+    assert result == RunError("no report after nudge")
+    assert fake.sent == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["not json", json.dumps({"outcome": "ok"})],
+    ids=["bad-json", "missing-required-field"],
+)
+def test_poll_invalid_report_counts_as_no_report_and_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str
+) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-2")
+    write_report(tmp_path, body)
+
+    with caplog.at_level(logging.WARNING):
+        result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Running)
+    assert result.run.nudged is True
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "report invalid"
+    ]
+
+
+def test_poll_waiting_thread_without_a_report_asks_the_thread_question(tmp_path: Path) -> None:
+    fake = polling_ide(
+        ThreadStatus.WAITING_FOR_ANSWER, "run-2", last_message="Which DB?", link=LINK
+    )
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Finished)
+    assert result.report.outcome is Outcome.QUESTIONS
+    assert result.report.questions is not None
+    assert "Which DB?" in result.report.questions
+    assert LINK in result.report.questions
+    assert fake.sent == []
+
+
+def test_poll_waiting_thread_prefers_the_question_the_agent_reported(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.WAITING_FOR_ANSWER, "run-2", last_message="Which DB?")
+    write_report(
+        tmp_path, json.dumps({**VALID_REPORT, "outcome": "questions", "questions": "Which cache?"})
+    )
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Finished)
+    assert result.report.questions == "Which cache?"
+
+
+def test_poll_waiting_thread_fills_a_reported_question_without_text(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.WAITING_FOR_ANSWER, "run-2", last_message="Which DB?")
+    write_report(tmp_path, json.dumps({**VALID_REPORT, "outcome": "questions"}))
+
+    result = AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Finished)
+    assert result.report.questions is not None
+    assert "Which DB?" in result.report.questions
+    assert result.report.model_dump()["score"] == 0.5
+
+
+def test_poll_failed_run_is_an_error_not_an_exception(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.FAILED, "run-2")
+
+    assert AgentExecutor(fake).poll(poll_ctx(tmp_path)) == RunError("agent run failed")
+
+
+def test_poll_vanished_thread_is_an_error_not_an_exception(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-2")
+    fake.error = ThreadNotFound("thread show", "thread-1")
+
+    assert AgentExecutor(fake).poll(poll_ctx(tmp_path)) == RunError("thread not found")
+
+
+def test_poll_lets_an_unavailable_ide_reach_the_caller(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-2")
+    fake.error = AgentIDEUnavailable("thread show", "server down")
+
+    with pytest.raises(AgentIDEUnavailable):
+        AgentExecutor(fake).poll(poll_ctx(tmp_path))
+
+
+def test_cancel_makes_no_ide_call_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-2")
+    fake.error = AgentIDEUnavailable("thread show", "must not be touched")
+
+    with caplog.at_level(logging.WARNING):
+        AgentExecutor(fake).cancel(poll_ctx(tmp_path))
+
+    assert fake.error is not None
+    assert [r.getMessage() for r in caplog.records] == ["agent ide has no interrupt"]
