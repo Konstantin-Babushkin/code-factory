@@ -20,7 +20,8 @@ $feedback
 
 ## What to do
 
-1. Follow the plan step by step. Do not add features the spec does not ask for.
+1. Run `/gsd-quick --validate` against the spec and plan above in this worktree. Do not
+   add features the spec does not ask for.
 2. Run the target's checks (its verify command) until they pass.
 3. Commit your work on the task branch.
 4. List the files you changed in `files_touched` and summarise in `summary`.
@@ -37,7 +38,3 @@ $produces_schema
 - `fail`: the checks still fail after a real attempt to fix them; say why in `summary`.
 - `needs_human`: the spec or plan is wrong or impossible and a human must decide.
 - `questions`: you need an answer before you can continue.
-
-When done, run:
-
-code-factory report $task implement --file <path to the JSON file>

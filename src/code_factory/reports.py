@@ -25,6 +25,9 @@ class StageReport(FrozenModel):
     questions: str | None = None
 
 
+REPORT_RESERVED_FIELDS = frozenset(StageReport.model_fields)
+
+
 class VerifyLog(StageReport):
     exit_code: int
     output_tail: str

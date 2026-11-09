@@ -42,7 +42,3 @@ $produces_schema
 - `fail`: the goal is not met; list what is wrong in `issues` so the implementer can fix it.
 - `needs_human`: the spec is contradictory or the diff does something only a human can judge.
 - `questions`: you need an answer before you can decide.
-
-When done, run:
-
-code-factory report $task verify_review --file <path to the JSON file>

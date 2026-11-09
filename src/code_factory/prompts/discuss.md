@@ -33,7 +33,3 @@ $produces_schema
 - `questions`: you cannot finish without answers; put them in `open_questions`.
 - `needs_human`: the brief needs a human decision you cannot frame as a question.
 - `fail`: you could not produce a spec (broken repository, missing access).
-
-When done, run:
-
-code-factory report $task discuss --file <path to the JSON file>

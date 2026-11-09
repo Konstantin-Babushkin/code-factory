@@ -17,7 +17,7 @@ from code_factory.models import (
     StageKind,
     StageSpec,
 )
-from code_factory.reports import numeric_field_names, report_model_for
+from code_factory.reports import REPORT_RESERVED_FIELDS, numeric_field_names, report_model_for
 
 DEFAULT_PIPELINE_FILE = "default_pipeline.yaml"
 PROMPTS_DIR = "prompts"
@@ -27,7 +27,6 @@ RESERVED_NAMES = frozenset({BRIEF, "feedback", "task", "produces_schema"})
 FIRST_STAGE_MESSAGE = (
     "first stage must be an agent stage: only an agent stage creates the task thread and worktree"
 )
-REPORT_RESERVED_FIELDS = frozenset({"outcome", "questions"})
 
 
 @dataclass(frozen=True)

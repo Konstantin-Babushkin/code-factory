@@ -37,7 +37,3 @@ $produces_schema
 - `questions`: the spec leaves a design choice open; put the question in your summary.
 - `needs_human`: the spec cannot be met as written and a human must decide.
 - `fail`: you could not produce a plan (broken repository, missing access).
-
-When done, run:
-
-code-factory report $task plan --file <path to the JSON file>
