@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-12-PLAN.md
-last_updated: "2026-11-09T13:09:36.344Z"
+stopped_at: Completed 03-13-PLAN.md
+last_updated: "2026-11-09T13:33:03.391Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 24
+  completed_plans: 25
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 13 of 15
+Plan: 14 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [█████████░] 89%
+Progress: [█████████░] 93%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -75,6 +75,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-11] Malformed task.yaml is never rewritten: logged each tick, listed failed in status (ASSUMPTION on TICK-10, record in L24)
 - [Phase ?]: [03-11] Cost per run = tokens x factory.yaml prices, read once per tick before any write; unpriced model or unreadable usage refuses the tick; JournalEntry gains cost_usd
 - [Phase ?]: [03-12] Verifier gets a different model via a fresh run-scoped T3 thread (option-a, operator-chosen); amends L08, log as L24 in 03-14
+- [Phase ?]: [03-13] A tick step settles runner-owned stages (rebase, command, publish) before the repeat-tick no-op check; log lines gain stage, attempt, run_id and thread_id (no new LOG_FIELDS keys)
 
 ### Pending Todos
 
@@ -98,8 +99,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T13:09:36.330Z
-Stopped at: Completed 03-12-PLAN.md
+Last session: 2026-11-09T13:33:03.377Z
+Stopped at: Completed 03-13-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -130,3 +131,4 @@ Resume file: None
 | Phase 03 P10 | 25min | 3 tasks | 5 files |
 | Phase 03 P11 | 50min | 3 tasks | 16 files |
 | Phase 03 P12 | 40min | 3 tasks | 14 files |
+| Phase 03 P13 | 45min | 2 tasks | 8 files |

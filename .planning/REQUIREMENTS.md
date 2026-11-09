@@ -102,7 +102,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### End-to-End Proof (Phase 3)
 
-- [ ] **E2E-01**: A scripted end-to-end test with a fake T3 client drives one task from `queued` to `awaiting_review`
+- [x] **E2E-01**: A scripted end-to-end test with a fake T3 client drives one task from `queued` to `awaiting_review`
 - [ ] **E2E-02**: One real run in the `factory` container takes a trivial task to a draft PR (opt-in smoke)
 
 ### Alerts and Watchdog (Phase 4)
@@ -207,7 +207,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OPS-11 | Phase 3 | Complete |
 | OPS-12 | Phase 3 | Complete |
 | OBS-02 | Phase 3 | Complete |
-| E2E-01 | Phase 3 | Pending |
+| E2E-01 | Phase 3 | Complete |
 | E2E-02 | Phase 3 | Pending |
 | ALERT-01 | Phase 4 | Pending |
 | ALERT-02 | Phase 4 | Pending |
