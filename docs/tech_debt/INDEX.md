@@ -42,10 +42,11 @@ Severity (grep-able `Severity:` field):
 - [nice] [Telegram bad-token smoke test requires a real token it does not use](active/2026-11-09-telegram-bad-token-smoke-needs-token.md)
 - [nice] [continue_rebase flags intended conflict-marker lines in staged files](active/2026-11-09-marker-scan-flags-intended-marker-lines.md)
 - [must] [continue_rebase scan and staging cover every path of the replayed commit](active/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
-- [must] [AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add](active/2026-11-09-t3-outcome-unknown-has-no-consumer.md)
 - [nice] [02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log](active/2026-11-09-gap-closure-test-hygiene.md)
 - [nice] [The over-budget comparison lives in lifecycle and in health](active/2026-11-09-budget-limit-compare-lives-twice.md)
 - [must] [PR body is not updated when a changes-requested round re-publishes](active/2026-11-09-pr-body-not-updated-on-republish.md)
+- [nice] [T3 operation names are free-text literals duplicated in MUTATING_OPERATIONS](active/2026-11-09-t3-operation-names-are-free-text.md)
+- [nice] [A crash between prompt.md and the intent save leaves an orphan run dir](active/2026-11-09-crash-before-intent-save-orphans-a-run-dir.md)
 
 ## Resolved
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
@@ -53,3 +54,4 @@ Severity (grep-able `Severity:` field):
 - [must] [Crashed run with attempts left is never re-dispatched](resolved/2026-11-06-run-failed-redispatch-gap.md)
 - [must] [StageDone and RunFailed carry no run id](resolved/2026-11-09-stage-events-carry-no-run-id.md)
 - [nice] [A stage that cannot start leaves an empty run dir per tick](resolved/2026-11-09-run-dir-created-before-stage-setup-check.md)
+- [must] [AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add](resolved/2026-11-09-t3-outcome-unknown-has-no-consumer.md)

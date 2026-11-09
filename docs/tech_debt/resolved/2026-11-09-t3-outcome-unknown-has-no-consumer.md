@@ -1,7 +1,8 @@
 # AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add
 
 Severity: must
-Status: active
+Status: resolved
+Resolved in: plan 03-09 commit "feat(03-09): re-attach crashed starts on the next tick"
 Date: 2026-11-09
 Source: gap-closure re-review of 3a8b61c..c2396f9 (WR-03, IN-04)
 Related files:
@@ -19,5 +20,5 @@ The type exists but nothing honours it, so the distinction is invisible until a 
 ## Next step
 Revisit when the first stage runner calls `start_thread` or `send` (Phase 3/4). Fix: drop `project add` from `MUTATING_OPERATIONS`, put operation names in constants, log ids at the call sites, add a CLI or runner test for the new type.
 
-<!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
-     git mv into resolved/, move the INDEX row to Resolved — same commit as the fix. -->
+## Resolution
+`Tick` treats `AgentIDEOutcomeUnknown` and `AgentIDEUnavailable` as transient: the intent lease stays, nothing is counted, and the next tick re-runs `executor.start`, which adopts through `find_thread` or the lease baseline before it sends. `project add` left `MUTATING_OPERATIONS` in Phase 2. Runner tests: `tests/test_tick_crash.py` (unknown outcome after and before the send was recorded). The remaining operation-name literals are tracked in `2026-11-09-t3-operation-names-are-free-text.md`.

@@ -29,5 +29,8 @@ duplicated notes are seen. Fix options: reconcile the journal tail against
 `task.yaml` on load; mark appended notes with the transition timestamp and skip
 a heading that is already present.
 
+## Note 2026-11-09 (plan 03-09)
+Reconcile reads leases from `task.yaml`, never from the journal, so the lost-journal-line window (1) stays cosmetic for the tick: the run lease and its facts are saved with `save_task` (no journal line by design) and every replayed side file (artifact, feedback, questions) is an idempotent rewrite that precedes `save_transition`. The `answer` notes added in plan 03-10 share the reject-notes window (2). The trigger "reconcile reads the journal" did not fire.
+
 <!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
      git mv into resolved/, move the INDEX row to Resolved — same commit as the fix. -->
