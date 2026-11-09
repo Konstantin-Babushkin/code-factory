@@ -78,14 +78,14 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 - [x] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
 - [x] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
-- [x] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone
-- [x] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
+- [x] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone. Reading (L24): t3 0.1.7 has no interrupt, so "interrupts" is the executor's cancel hook (log line for an agent run, process-group signal for a command) plus a counted failed attempt; a waiting-for-answer thread becomes outcome `questions`
+- [x] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`. Readings (L24): thread archive is not possible in t3 0.1.7 (an info line records it); "changes requested" rejects to the stage's `on_reject` with a fixed note that points at the review comments (D-11); merge cleans up the worktree and branch before the task is `done`
 - [x] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
 - [x] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
 - [x] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
-- [x] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
-- [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend
-- [x] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected
+- [x] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause). Amended (L24): the global usage-limit pause is deferred (D-14, debt `2026-11-09-usage-limit-pause-deferred`, trigger: first real limit hit); a limit hit is a normal failed run. Budgets use cost = Claude transcript tokens times `factory.yaml` `prices` (D-13)
+- [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend. Deferred to `docs/ideas/2026-11-09-red-base-check.md` (L24, D-15): the pipeline cannot express "failed command -> blocked"
+- [x] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected. Reading (L24): "marks failed" means the task is reported `failed` by `status` and logged at error level on every tick; the file is never rewritten (STORE-05)
 
 ### Reports and Prompts (Phase 3)
 
@@ -98,7 +98,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
 - [x] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
 - [x] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
-- [x] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12)
+- [x] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12). Amended (L24): the pipeline order is `rebase` before `verify_cmd` (D-10), so there is no `verified_base_sha` comparison; a rebase conflict is resolved by the task thread and settled by `continue_rebase` (D-09), and only exhausted rounds end `blocked` with the branch kept
 
 ### End-to-End Proof (Phase 3)
 
@@ -195,7 +195,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | TICK-06 | Phase 3 | Complete |
 | TICK-07 | Phase 3 | Complete |
 | TICK-08 | Phase 3 | Complete |
-| TICK-09 | Phase 3 | Pending |
+| TICK-09 | Deferred (idea D-15) | Deferred |
 | TICK-10 | Phase 3 | Complete |
 | REPORT-01 | Phase 3 | Complete |
 | REPORT-02 | Phase 3 | Complete |
@@ -220,10 +220,10 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 **Coverage:**
 
-- v1 requirements: 70 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 22, Phase 4: 5, Phase 5: 3)
-- Mapped to phases: 70
+- v1 requirements: 70 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 21, Deferred to ideas: 1 (TICK-09), Phase 4: 5, Phase 5: 3)
+- Mapped to phases: 69; deferred to an idea: 1
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-06*
-*Last updated: 2026-11-07 after the Phase 1 re-map to L18/L21*
+*Last updated: 2026-11-09 after Phase 3 planning amendments (L24)*

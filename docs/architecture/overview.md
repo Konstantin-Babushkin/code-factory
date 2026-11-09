@@ -7,9 +7,10 @@ One-page map of the system. Grows as the project does.
 A dev-only CLI that runs a task conveyor over a target git repo. The operator
 adds tasks; a deterministic `tick` (L07) advances each task, as `(stage, status)`,
 through a yaml stage pipeline (L18): by default discuss → plan → implement →
-verify_cmd → verify_review → rebase → review (draft PR, L12), with human gates
-on discuss, plan and review. Each task is one T3 Code thread with its own
-worktree (L08); tick sends one message per stage. Everything runs inside the
+rebase → verify_cmd → verify_review → review (draft PR, L12), with human gates
+on discuss, plan and review (order and Phase 3 behavior: L24). Each task is one
+T3 Code thread with its own worktree (L08); tick sends one message per agent
+stage, and the verifier stage runs in a short-lived thread on another model. Everything runs inside the
 `factory` container (L10). A code watchdog (L19), run by an external scheduler,
 checks health and runs a closed runbook; alerts go to Telegram (L11). Full design:
 `docs/design/v0.md`. Diagrams (components, state machine, sequences,
@@ -29,8 +30,8 @@ Built so far, all under `src/code_factory/`:
 - `__init__`: console entry point.
 - `cli`: argparse, dependency building, output, JSON log setup.
 - `operations`: typed operator commands (init, add, status, show, approve,
-  reject, hold, resume, cancel, tick --dry-run); the layer a future Telegram
-  bot shares.
+  reject, answer, retry, hold, resume, cancel, stop, start, report, tick
+  --dry-run); the layer a future Telegram bot shares.
 - `status`: the fixed status vocabulary and its two status sets; a leaf that
   imports only `enum` (L22).
 - `pipeline`: load and validate the stage pipeline (shipped default or the
@@ -39,22 +40,38 @@ Built so far, all under `src/code_factory/`:
 - `lifecycle`: pure transition and dispatch policy that interprets each task's
   pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22,
   enforced by import-linter and an AST test).
-- `task_store`: task dirs, atomic writes, journal, tick lock; written only
-  through runner commands (L03).
+- `task_store`: task dirs, atomic writes, journal, tick lock, run dirs, artifacts,
+  feedback, STOP and `last_tick_at`; written only through runner commands (L03).
+- `tick`: the orchestrator. Guards (STOP, config, gsd pin), reconcile every run
+  in flight, follow PRs at the final gate, decide and dispatch; the only module
+  that applies lifecycle events to the store (L24).
+- `health`: pure stall, timeout, backoff and cost rules over parameters; used by
+  `tick`, later by the watchdog (L18). Imports neither `lifecycle` nor the store.
+- `render`: stage messages and the PR body from templates, artifact yaml blocks
+  and the report contract appended to every agent message.
+- `stages`: one executor per stage kind through a closed registry (`agent`,
+  `command`, `rebase`, `publish_pr`), each with `prepare`, `start`, `poll`,
+  `cancel`, `workdir`. Executors do I/O through ports and never write task state
+  or import `task_store`.
 - `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl` and the
   pipeline spec, plus the adapter-facing results (`ThreadState`, `PrRef`, rebase
   outcomes); no rules.
 - `process`: subprocess runner, secret redaction and `secret_values`; holds no
   vendor knowledge.
-- `ports`: the vendor-neutral `AgentIDE`, `CodeHost` and `Notifier` protocols
-  and their errors (L23).
-- `clients/git`: worktree, rebase, push and cleanup through the `git` CLI.
+- `ports`: the vendor-neutral `AgentIDE`, `CodeHost`, `SourceControl`,
+  `UsageSource` and `Notifier` protocols and their errors (L23, L24).
+- `clients/git`: fetch, rebase, push and cleanup through the `git` CLI
+  (the `SourceControl` port).
 - `clients/t3`: project and thread operations through the `t3` CLI.
 - `clients/github`: draft PRs and PR state through the `gh` CLI.
 - `clients/telegram`: alerts through the Telegram Bot API.
+- `clients/claude_usage`: Claude transcripts in the container as deduplicated
+  token usage; tick prices it with `factory.yaml` `prices` (L24).
+- `clients/gsd`: the installed gsd version, compared with the `gsd_version` pin.
 
-Write path: `cli` -> `operations` -> `lifecycle.transition` -> atomic
-`task.yaml` -> one `journal.jsonl` line. Stage ids appear only in the pipeline
+Write path: `cli` -> `operations` (or `tick`) -> `lifecycle.transition` -> atomic
+`task.yaml` -> one `journal.jsonl` line. `tick` saves a run's lease before it
+calls the IDE (intent first), so a crash is reconciled by the next tick. Stage ids appear only in the pipeline
 yaml; an AST test in `tests/test_architecture.py` fails when any module names a
 default stage id, or when a module other than `status` and `lifecycle` names a
 status. Rest of the proposed layout:
