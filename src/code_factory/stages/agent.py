@@ -7,13 +7,15 @@ from code_factory.models import (
     AgentChoice,
     FactoryConfig,
     RunFacts,
+    RunLease,
     Task,
     ThreadSpec,
     ThreadState,
     ThreadStatus,
 )
-from code_factory.ports import AgentIDE
+from code_factory.ports import AgentIDE, ThreadBranchTaken
 from code_factory.reports import REPORT_FILE, StageReport, report_model_for
+from code_factory.stages.agent_run import read_baseline, send_turn
 from code_factory.stages.registry import (
     Finished,
     PollResult,
@@ -70,27 +72,59 @@ class AgentExecutor:
 
     def prepare(self, ctx: StageContext) -> RunIntent:
         checkout_of(ctx)
-        if ctx.task.thread_id is None:
-            return RunIntent()
-        return RunIntent(baseline_run_id=self.ide.show(ctx.task.thread_id).latest_run_id)
+        return RunIntent(baseline_run_id=read_baseline(self.ide, ctx.task.thread_id))
 
     def start(self, ctx: StageContext) -> Started:
         if ctx.task.thread_id is None:
+            return self._start_first_turn(ctx)
+        thread_id = ctx.task.thread_id
+        run = send_turn(self.ide, thread_id, ctx.run, ctx.message)
+        return self._started(ctx, thread_id, run, self.ide.show(thread_id))
+
+    def _start_first_turn(self, ctx: StageContext) -> Started:
+        checkout = checkout_of(ctx)
+        branch = task_branch(ctx.task)
+        found = self.ide.find_thread(checkout, branch)
+        if found is not None:
+            return self._adopt_thread(ctx, found)
+        try:
             started = self.ide.start_thread(
-                checkout_of(ctx), ctx.message, thread_spec(ctx.task, ctx.config)
+                checkout, ctx.message, thread_spec(ctx.task, ctx.config)
             )
-            thread_id, agent_run_id = started.thread_id, started.run_id
-        else:
-            thread_id = ctx.task.thread_id
-            agent_run_id = self.ide.send(thread_id, ctx.message).run_id
-        state = self.ide.show(thread_id)
-        run = ctx.run.model_copy(
-            update={"agent_run_id": agent_run_id, "heartbeat_at": state.last_activity}
+        except ThreadBranchTaken as taken:
+            return self._adopt_thread(ctx, taken.thread_id)
+        logger.info(
+            "thread started",
+            extra=self._log_extra(ctx, started.thread_id, started.run_id),
         )
+        run = ctx.run.model_copy(update={"agent_run_id": started.run_id})
+        return self._started(ctx, started.thread_id, run, self.ide.show(started.thread_id))
+
+    def _adopt_thread(self, ctx: StageContext, thread_id: str) -> Started:
+        state = self.ide.show(thread_id)
+        logger.info("thread adopted", extra=self._log_extra(ctx, thread_id, state.latest_run_id))
+        run = ctx.run.model_copy(update={"agent_run_id": state.latest_run_id})
+        return self._started(ctx, thread_id, run, state)
+
+    def _started(
+        self, ctx: StageContext, thread_id: str, run: RunLease, state: ThreadState
+    ) -> Started:
+        run = run.model_copy(update={"heartbeat_at": state.last_activity})
         facts = RunFacts(
             thread_id=thread_id, branch=task_branch(ctx.task), worktree=state.worktree_path
         )
         return Started(run, facts)
+
+    def _log_extra(
+        self, ctx: StageContext, thread_id: str, agent_run_id: str | None
+    ) -> dict[str, str | None]:
+        return {
+            "task_id": ctx.task.id,
+            "stage": ctx.stage.name,
+            "run_id": ctx.run.id,
+            "thread_id": thread_id,
+            "agent_run_id": agent_run_id,
+        }
 
     def poll(self, ctx: StageContext) -> PollResult:
         thread_id = ctx.task.thread_id

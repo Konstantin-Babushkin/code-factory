@@ -1,11 +1,103 @@
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
-from fakes import FakeAgentIDE, thread_state
+import pytest
+from factories import make_task
+from fakes import FAKE_NOW, FakeAgentIDE, thread_state
 
-from code_factory.models import ThreadSpec, ThreadStatus
+from code_factory.models import (
+    FactoryConfig,
+    FieldSpec,
+    FieldType,
+    ProducesSpec,
+    RunLease,
+    StageKind,
+    StageSpec,
+    TargetConfig,
+    Task,
+    ThreadSpec,
+    ThreadStart,
+    ThreadStatus,
+)
+from code_factory.ports import (
+    AgentIDEError,
+    AgentIDEOutcomeUnknown,
+    AgentIDEUnavailable,
+)
+from code_factory.stages.agent import AgentExecutor
+from code_factory.stages.registry import RunIntent, StageContext, StageSetupError
+from code_factory.status import Status
 
+TASK_ID = "T-0001"
 BRANCH = "cf/T-0001-sample-task"
+CHECKOUT = Path("/repo")
 SPEC = ThreadSpec(title=f"{BRANCH} Sample task", worktree_base="main", branch=BRANCH, agent=None)
+STAGE = StageSpec(
+    name="think",
+    kind=StageKind.AGENT,
+    prompt="think.md",
+    produces=ProducesSpec(name="idea", fields={"score": FieldSpec(type=FieldType.FLOAT)}),
+)
+MESSAGE = "do the work"
+
+
+@dataclass
+class ScriptedIDE(FakeAgentIDE):
+    start_error: AgentIDEError | None = None
+    is_blind_to_threads: bool = False
+    is_run_id_dropped: bool = False
+
+    def find_thread(self, checkout: Path, branch: str) -> str | None:
+        if self.is_blind_to_threads:
+            return None
+        return super().find_thread(checkout, branch)
+
+    def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:
+        if self.start_error is not None:
+            raise self.start_error
+        started = super().start_thread(checkout, message, spec)
+        if self.is_run_id_dropped:
+            return ThreadStart(thread_id=started.thread_id, run_id=None)
+        return started
+
+
+def config_of(checkout: Path | None = CHECKOUT) -> FactoryConfig:
+    return FactoryConfig(target=TargetConfig(repo_url="git@github.com:o/r.git", checkout=checkout))
+
+
+def lease_of(**fields: object) -> RunLease:
+    return RunLease(id="think:1", run_dir="01-think", **fields)  # type: ignore[arg-type]
+
+
+def task_of(thread_id: str | None) -> Task:
+    task = make_task(Status.RUNNING, stage=STAGE.name, task_id=TASK_ID)
+    return task.model_copy(update={"thread_id": thread_id})
+
+
+def ctx_of(
+    run_dir: Path,
+    *,
+    thread_id: str | None = None,
+    run: RunLease | None = None,
+    checkout: Path | None = CHECKOUT,
+) -> StageContext:
+    return StageContext(
+        task=task_of(thread_id),
+        stage=STAGE,
+        run=run or lease_of(),
+        run_dir=run_dir,
+        message=MESSAGE,
+        config=config_of(checkout),
+        now=FAKE_NOW,
+    )
+
+
+def idle_thread(fake: FakeAgentIDE, thread_id: str, latest_run_id: str) -> None:
+    fake.threads[BRANCH] = thread_id
+    fake.states[thread_id] = deque(
+        [thread_state(thread_id, ThreadStatus.IDLE, branch=BRANCH, latest_run_id=latest_run_id)]
+    )
 
 
 def started_fake() -> tuple[FakeAgentIDE, str]:
@@ -49,3 +141,128 @@ def test_fake_finish_can_wait_for_an_answer_with_a_last_message() -> None:
 def test_thread_state_helper_still_builds_scripted_states() -> None:
     state = thread_state("thread-1", ThreadStatus.BUSY, branch=BRANCH, latest_run_id="run-9")
     assert state.latest_run_id == "run-9"
+
+
+def test_prepare_reads_the_baseline_run_of_an_existing_thread(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-3")
+
+    intent = AgentExecutor(fake).prepare(ctx_of(tmp_path, thread_id="thread-1"))
+
+    assert intent == RunIntent("run-3")
+
+
+def test_prepare_without_a_thread_has_no_baseline(tmp_path: Path) -> None:
+    assert AgentExecutor(FakeAgentIDE()).prepare(ctx_of(tmp_path)) == RunIntent(None)
+
+
+def test_prepare_without_a_checkout_is_a_setup_error(tmp_path: Path) -> None:
+    with pytest.raises(StageSetupError):
+        AgentExecutor(FakeAgentIDE()).prepare(ctx_of(tmp_path, checkout=None))
+
+
+def test_start_without_a_thread_and_nothing_found_starts_one_thread(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path))
+
+    assert len(fake.started) == 1
+    assert (fake.started[0].message, fake.started[0].spec.branch) == (MESSAGE, BRANCH)
+    assert started.run.agent_run_id == "run-1"
+    assert (started.facts.thread_id, started.facts.branch) == ("thread-1", BRANCH)
+    assert started.run.heartbeat_at == FAKE_NOW
+    assert started.facts.worktree is not None
+
+
+def test_start_adopts_a_thread_found_on_the_task_branch(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-9", "run-7")
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path))
+
+    assert fake.started == []
+    assert fake.sent == []
+    assert started.facts.thread_id == "thread-9"
+    assert started.run.agent_run_id == "run-7"
+
+
+def test_start_adopts_the_thread_of_a_branch_taken_race(tmp_path: Path) -> None:
+    fake = ScriptedIDE(is_blind_to_threads=True)
+    idle_thread(fake, "thread-9", "run-7")
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path))
+
+    assert fake.started == []
+    assert (started.facts.thread_id, started.run.agent_run_id) == ("thread-9", "run-7")
+
+
+def test_start_keeps_a_thread_start_without_a_run_id_for_poll_to_adopt(tmp_path: Path) -> None:
+    fake = ScriptedIDE(is_run_id_dropped=True)
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path))
+
+    assert started.run.agent_run_id is None
+    assert started.facts.thread_id == "thread-1"
+
+
+def test_start_sends_when_the_thread_still_shows_the_baseline_run(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-3")
+    run = lease_of(baseline_run_id="run-3")
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
+
+    assert [sent.message for sent in fake.sent] == [MESSAGE]
+    assert started.run.agent_run_id == "run-1"
+    assert started.facts.thread_id == "thread-1"
+
+
+def test_start_adopts_a_run_that_appeared_after_the_baseline(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-4")
+    run = lease_of(baseline_run_id="run-3")
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
+
+    assert fake.sent == []
+    assert started.run.agent_run_id == "run-4"
+
+
+def test_start_writes_nothing_when_the_lease_already_has_its_run(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-4")
+    run = lease_of(baseline_run_id="run-3", agent_run_id="run-4")
+
+    started = AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
+
+    assert fake.sent == []
+    assert fake.started == []
+    assert started.run.agent_run_id == "run-4"
+
+
+def test_start_lets_an_unknown_send_outcome_reach_the_caller(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-3")
+    fake.error = AgentIDEOutcomeUnknown("thread send", "timed out")
+    run = lease_of(baseline_run_id="run-3", sent_at=FAKE_NOW)
+
+    with pytest.raises(AgentIDEOutcomeUnknown):
+        AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
+
+
+def test_start_lets_an_unknown_thread_start_outcome_reach_the_caller(tmp_path: Path) -> None:
+    fake = ScriptedIDE(start_error=AgentIDEOutcomeUnknown("thread start", "timed out"))
+
+    with pytest.raises(AgentIDEOutcomeUnknown):
+        AgentExecutor(fake).start(ctx_of(tmp_path))
+
+
+def test_start_lets_an_unavailable_show_reach_the_caller(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-3")
+    fake.error = AgentIDEUnavailable("thread show", "server down")
+    run = lease_of(baseline_run_id="run-3")
+
+    with pytest.raises(AgentIDEUnavailable):
+        AgentExecutor(fake).start(ctx_of(tmp_path, thread_id="thread-1", run=run))
+    assert fake.sent == []
