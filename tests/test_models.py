@@ -1,3 +1,5 @@
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -6,12 +8,26 @@ from factories import FIXED_NOW, make_task
 from pydantic import ValidationError
 
 from code_factory.models import (
+    AgentChoice,
+    AlertsConfig,
+    Clean,
+    Conflict,
     FactoryConfig,
     JournalEntry,
+    PrRef,
+    PrState,
     ResumeStatusError,
     RunLease,
+    SendReceipt,
     StagePresenceError,
+    T3Config,
     Task,
+    ThreadSpec,
+    ThreadStart,
+    ThreadState,
+    ThreadStatus,
+    ThreadTitleError,
+    title_branch,
 )
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
@@ -263,3 +279,119 @@ def test_statuses_are_the_fixed_l21_set() -> None:
     }
     assert {Status.HELD, Status.BLOCKED} == PARKED_STATUSES
     assert {Status.DONE, Status.CANCELLED} == FINISHED_STATUSES
+
+
+ACTIVITY = datetime(2026, 11, 6, 4, 36, 29, tzinfo=UTC)
+
+
+def thread_state_data(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "thread_id": "mcp:1",
+        "status": ThreadStatus.IDLE,
+        "last_activity": ACTIVITY,
+        "last_message": "hello",
+        "branch": "cf/T-0001",
+        "worktree_path": Path("/w"),
+        "latest_run_id": "run:1",
+        "active_run_id": None,
+        "link": "t3://thread/mcp:1",
+    }
+    return data | overrides
+
+
+def test_thread_and_pr_vocabularies_are_closed() -> None:
+    assert {m.value for m in ThreadStatus} == {"idle", "busy", "waiting_for_answer", "failed"}
+    assert {m.value for m in PrState} == {"open", "merged", "closed", "changes_requested"}
+
+
+def test_thread_state_builds_and_accepts_none_for_optional_fields() -> None:
+    full = ThreadState.model_validate(thread_state_data())
+    bare = ThreadState.model_validate(
+        thread_state_data(
+            last_message=None,
+            branch=None,
+            worktree_path=None,
+            latest_run_id=None,
+            active_run_id=None,
+            link=None,
+        )
+    )
+
+    assert full.status is ThreadStatus.IDLE
+    assert bare.branch is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"last_activity": datetime(2026, 11, 6, 4, 36, 29)}, id="naive datetime"),
+        pytest.param({"surprise": 1}, id="unknown key"),
+    ],
+)
+def test_thread_state_rejects_bad_input(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        ThreadState.model_validate(thread_state_data(**overrides))
+
+
+def test_thread_state_is_frozen() -> None:
+    state = ThreadState.model_validate(thread_state_data())
+
+    with pytest.raises(ValidationError):
+        state.thread_id = "other"  # type: ignore[misc]
+
+
+def test_thread_spec_title_must_start_with_the_branch() -> None:
+    assert ThreadSpec("cf/T-0001 discuss", "main", "cf/T-0001").agent is None
+    ThreadSpec("cf/T-0001", "main", "cf/T-0001")
+    for title in ("cf/T-00011 x", "discuss cf/T-0001"):
+        with pytest.raises(ThreadTitleError):
+            ThreadSpec(title, "main", "cf/T-0001")
+
+
+def test_title_branch_is_the_first_word() -> None:
+    assert title_branch("cf/x rest of title") == "cf/x"
+
+
+def test_agent_choice_is_frozen() -> None:
+    choice = AgentChoice("claudeAgent", "claude-sonnet-5-5")
+
+    with pytest.raises(FrozenInstanceError):
+        choice.model = "other"  # type: ignore[misc]
+
+
+def test_result_types_build_and_validate() -> None:
+    assert ThreadStart(thread_id="mcp:1", run_id=None).run_id is None
+    assert SendReceipt(run_id="run:1").run_id == "run:1"
+    with pytest.raises(ValidationError):
+        PrRef(url="")
+    assert Conflict(files=("a.txt",)).files == ("a.txt",)
+    assert Clean() == Clean()
+    with pytest.raises(FrozenInstanceError):
+        Conflict(files=()).files = ("x",)  # type: ignore[misc]
+
+
+def test_t3_config_holds_provider_and_model_together() -> None:
+    config = T3Config.model_validate({"provider": "claudeAgent", "model": "m"})
+
+    assert (config.provider, config.model) == ("claudeAgent", "m")
+    for bad in (
+        {"project_id": "p", "provider": "claudeAgent", "model": "m"},
+        {"provider": "claudeAgent"},
+    ):
+        with pytest.raises(ValidationError):
+            T3Config.model_validate(bad)
+
+
+def test_factory_config_t3_block_is_optional() -> None:
+    assert FactoryConfig.model_validate({"target": {"repo_url": REPO_URL}}).t3 is None
+
+
+def test_alerts_config_holds_only_a_destination() -> None:
+    assert AlertsConfig.model_validate({"destination": "-1001234"}).destination == "-1001234"
+    for bad in (
+        {"telegram_chat_id": "-1001234"},
+        {"destination": "x", "bot_token": "y"},
+        {"destination": ""},
+    ):
+        with pytest.raises(ValidationError):
+            AlertsConfig.model_validate(bad)

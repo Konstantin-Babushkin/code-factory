@@ -109,6 +109,7 @@ source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
     "code_factory.pipeline",
+    "code_factory.ports",
     "code_factory.reports",
     "code_factory.task_store",
 ]
@@ -138,15 +139,21 @@ forbidden_modules = [
     "code_factory.tick",
     "code_factory.operations",
     "code_factory.cli",
+    "code_factory.task_store",
+    "code_factory.pipeline",
+    "code_factory.reports",
 ]
 
 [[tool.importlinter.contracts]]
-name = "models and lifecycle import neither clients nor process (ARCH-03)"
+name = "core modules import neither clients nor process (ARCH-03, P2-D17)"
 type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
     "code_factory.pipeline",
+    "code_factory.ports",
     "code_factory.reports",
+    "code_factory.operations",
+    "code_factory.task_store",
 ]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]

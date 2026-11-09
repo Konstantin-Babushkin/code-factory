@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Protocol
 
+from code_factory.models import PrRef, PrState, SendReceipt, ThreadSpec, ThreadStart, ThreadState
+
 
 class AgentIDEError(Exception):
     def __init__(self, operation: str, detail: str) -> None:
@@ -13,5 +15,62 @@ class AgentIDEUnavailable(AgentIDEError):
     pass
 
 
+class ThreadNotFound(AgentIDEError):
+    def __init__(self, operation: str, thread_id: str) -> None:
+        super().__init__(operation, f"thread {thread_id} not found")
+        self.thread_id = thread_id
+
+
+class ThreadBranchTaken(AgentIDEError):
+    def __init__(self, branch: str, thread_id: str) -> None:
+        super().__init__("start thread", f"branch {branch} already has thread {thread_id}")
+        self.branch = branch
+        self.thread_id = thread_id
+
+
+class CodeHostError(Exception):
+    def __init__(self, operation: str, detail: str) -> None:
+        super().__init__(f"{operation} failed: {detail}")
+        self.operation = operation
+        self.detail = detail
+
+
+class PrAlreadyExists(CodeHostError):
+    def __init__(self, head: str, url: str | None) -> None:
+        super().__init__(
+            "create draft pr", f"a pull request for {head} already exists: {url or 'url unknown'}"
+        )
+        self.head = head
+        self.url = url
+
+
+class NotifierError(Exception):
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"notification failed: {detail}")
+        self.detail = detail
+
+
 class ProjectRegistry(Protocol):
     def ensure_project(self, checkout: Path) -> None: ...
+
+
+class AgentIDE(ProjectRegistry, Protocol):
+    def find_thread(self, checkout: Path, branch: str) -> str | None: ...
+
+    def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart: ...
+
+    def send(self, thread_id: str, message: str) -> SendReceipt: ...
+
+    def show(self, thread_id: str) -> ThreadState: ...
+
+
+class CodeHost(Protocol):
+    def create_draft_pr(self, *, base: str, head: str, title: str, body: str) -> PrRef: ...
+
+    def find_pr(self, head: str) -> PrRef | None: ...
+
+    def pr_state(self, pr_url: str) -> PrState: ...
+
+
+class Notifier(Protocol):
+    def send(self, text: str) -> None: ...

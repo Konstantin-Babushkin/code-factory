@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
@@ -152,7 +153,6 @@ class TargetConfig(FrozenModel):
 
 
 class T3Config(FrozenModel):
-    project_id: str
     provider: str
     model: str
 
@@ -178,7 +178,7 @@ class DebtFeederConfig(FrozenModel):
 
 
 class AlertsConfig(FrozenModel):
-    telegram_chat_id: str
+    destination: str = Field(min_length=1)
 
 
 class FactoryConfig(FrozenModel):
@@ -208,3 +208,84 @@ class JournalEntry(FrozenModel):
     to_status: Status
     reason: str
     run_id: str | None = None
+
+
+class ThreadStatus(StrEnum):
+    IDLE = "idle"
+    BUSY = "busy"
+    WAITING_FOR_ANSWER = "waiting_for_answer"
+    FAILED = "failed"
+
+
+class ThreadState(FrozenModel):
+    thread_id: str
+    status: ThreadStatus
+    last_activity: AwareDatetime
+    last_message: str | None
+    branch: str | None
+    worktree_path: Path | None
+    latest_run_id: str | None
+    active_run_id: str | None
+    link: str | None
+
+
+class ThreadStart(FrozenModel):
+    thread_id: str
+    run_id: str | None
+
+
+class SendReceipt(FrozenModel):
+    run_id: str
+
+
+class PrState(StrEnum):
+    OPEN = "open"
+    MERGED = "merged"
+    CLOSED = "closed"
+    CHANGES_REQUESTED = "changes_requested"
+
+
+class PrRef(FrozenModel):
+    url: str = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class AgentChoice:
+    provider: str
+    model: str
+
+
+def title_branch(title: str) -> str:
+    return title.split(" ", 1)[0]
+
+
+class ThreadTitleError(ValueError):
+    def __init__(self, title: str, branch: str) -> None:
+        super().__init__(
+            f"thread title {title!r} must start with branch {branch!r} "
+            "followed by a space or nothing"
+        )
+        self.title = title
+        self.branch = branch
+
+
+@dataclass(frozen=True)
+class ThreadSpec:
+    title: str
+    worktree_base: str
+    branch: str
+    agent: AgentChoice | None = None
+
+    def __post_init__(self) -> None:
+        if title_branch(self.title) != self.branch:
+            raise ThreadTitleError(self.title, self.branch)
+
+
+@dataclass(frozen=True)
+class Clean:
+    pass
+
+
+@dataclass(frozen=True)
+class Conflict:
+    files: tuple[str, ...]

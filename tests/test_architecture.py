@@ -2,7 +2,7 @@ import ast
 from collections.abc import Callable
 from pathlib import Path
 
-from code_factory import lifecycle, status
+from code_factory import lifecycle, ports, status
 from code_factory.pipeline import default_stages
 from code_factory.status import Status
 
@@ -15,10 +15,12 @@ LIFECYCLE_IMPORT_ALLOWLIST = {
     "collections.abc",
 }
 STATUS_IMPORT_ALLOWLIST = {"enum"}
+PORTS_IMPORT_ALLOWLIST = {"code_factory.models", "pathlib", "typing"}
 PACKAGE_DIR = Path(lifecycle.__file__).parent
 NAME_EXEMPT_DIRS = {"clients"}
 STATUS_EXEMPT_FILES = {"status.py", "lifecycle.py"}
 KIND_ENUM_CLASS = "StageKind"
+THREAD_STATUS_ENUM_CLASS = "ThreadStatus"
 
 
 def imported_modules(source: str) -> set[str]:
@@ -45,6 +47,13 @@ def test_status_module_imports_only_enum() -> None:
     assert "enum" in modules
 
 
+def test_ports_imports_only_models_and_typing() -> None:
+    modules = imported_modules(Path(ports.__file__).read_text())
+
+    assert modules <= PORTS_IMPORT_ALLOWLIST
+    assert "typing" in modules
+
+
 def test_import_scan_catches_nested_relative_and_package_imports() -> None:
     source = "def f():\n    import json\n    from . import x\n    from code_factory import models\n"
 
@@ -59,10 +68,10 @@ def status_names() -> frozenset[str]:
     return frozenset(member.value for member in Status)
 
 
-def stage_kind_member_values(tree: ast.AST) -> set[ast.Constant]:
+def enum_member_values(tree: ast.AST, class_name: str) -> set[ast.Constant]:
     values: set[ast.Constant] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == KIND_ENUM_CLASS:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
             values.update(
                 stmt.value
                 for stmt in node.body
@@ -73,7 +82,7 @@ def stage_kind_member_values(tree: ast.AST) -> set[ast.Constant]:
 
 def stage_id_findings(source: str) -> list[str]:
     tree = ast.parse(source)
-    skipped = stage_kind_member_values(tree)
+    skipped = enum_member_values(tree, KIND_ENUM_CLASS)
     forbidden = default_stage_ids()
     hits = [
         node
@@ -95,12 +104,15 @@ def is_status_enum_access(node: ast.Attribute) -> bool:
 
 def status_findings(source: str) -> list[str]:
     forbidden = status_names()
+    tree = ast.parse(source)
+    skipped = enum_member_values(tree, THREAD_STATUS_ENUM_CLASS)
     findings: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
             and node.value in forbidden
+            and node not in skipped
         ):
             findings.append((node.lineno, repr(node.value)))
         elif isinstance(node, ast.Attribute) and is_status_enum_access(node):
@@ -162,3 +174,22 @@ def test_forbidden_names_cover_every_status_and_default_stage() -> None:
     assert {"queued", "cancelled"} <= status_names()
     assert len(default_stage_ids()) == 7
     assert {"discuss", "review"} <= default_stage_ids()
+
+
+def test_status_scan_skips_only_thread_status_members() -> None:
+    source = 'class ThreadStatus(StrEnum):\n    FAILED = "failed"\ny = "failed"\n'
+
+    assert status_findings(source) == ["3: 'failed'"]
+
+
+def test_status_scan_still_flags_task_statuses_next_to_thread_status() -> None:
+    source = (
+        "class ThreadStatus(StrEnum):\n"
+        '    FAILED = "failed"\n'
+        '    IDLE = "idle"\n'
+        'x = "blocked"\n'
+        'y = "failed"\n'
+        "Status.QUEUED\n"
+    )
+
+    assert status_findings(source) == ["4: 'blocked'", "5: 'failed'", "6: Status.QUEUED"]
