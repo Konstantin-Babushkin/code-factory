@@ -1,7 +1,7 @@
 ---
 phase: 02-clients
 verified: 2026-11-09T00:00:00Z
-status: human_needed
+status: passed
 score: 5/5 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
@@ -14,13 +14,10 @@ re_verification:
   regressions: []
 gaps: []
 deferred: []
-human_verification:
-  - test: "Run `make factory.up`, then `make smoke` against the live factory container"
-    expected: "tests/test_smoke_t3.py::test_thread_lifecycle_in_container and ::test_start_on_taken_branch_fails_inside_t3 pass with real t3 0.1.7: find_thread returns None, start_thread yields a thread, show returns a typed ThreadState, GitClient.clean_up removes worktree and branch, taken-branch start ends FAILED"
-    why_human: "SC5 live run. Needs the docker container and a paid agent run; operator skipped plan 02-07 Task 3. The 4 smoke tests exist, collect under -m smoke and are excluded from `make verify`, but have never been executed live."
-  - test: "Telegram smoke pair: set TELEGRAM_BOT_TOKEN and CF_SMOKE_TELEGRAM_CHAT_ID, run `make smoke`"
-    expected: "Message reaches the test chat; bad-token run raises NotifierError with the token absent from error and log records"
-    why_human: "Needs a real bot and chat. Roadmap defers live gh and Telegram smoke (debt 2026-11-06-gh-telegram-live-smoke-deferred), so informational only."
+human_verification: []
+human_verified:
+  - "SC5 live t3 smoke: `make smoke` 2 passed 2026-11-09 (commit 568fad4 fixed two defects it found); results in 02-UAT.md"
+  - "Telegram smoke pair: `make smoke` 4 passed 2026-11-09; operator confirmed the message arrived in the test group"
 ---
 
 # Phase 2: Clients Verification Report
@@ -140,7 +137,7 @@ TBD/FIXME/XXX/TODO grep over `clients/`, `ports.py`, `process.py`: none. Marker 
 
 ### Gaps Summary
 
-No gaps. CR-01 is closed and re-tested adversarially beyond the original reproduction; WR-03 and WR-05 are fixed with tests; the other review findings are filed as indexed debt. The only open item is the operator-run live smoke for SC5, which makes the status `human_needed` rather than `passed`.
+No gaps. CR-01 is closed and re-tested adversarially beyond the original reproduction; WR-03 and WR-05 are fixed with tests; the other review findings are filed as indexed debt. The live smoke for SC5 and the Telegram pair were run by the operator on 2026-11-09 and passed (see 02-UAT.md), so the status is `passed`. `/gsd-verify-work` and `/gsd-secure-phase` were skipped at the operator's request.
 
 ---
 

@@ -18,7 +18,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Lifecycle Rewrite** - Move the shipped core onto the yaml stage pipeline: loader/validator, `(stage, status)` state, `StageDone(outcome)`, `lifecycle dump|check` (completed 2026-11-09)
-- [ ] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake
+- [x] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake (completed 2026-11-09)
 - [ ] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports
 - [ ] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder
 - [ ] **Phase 5: Dogfood** - code-factory takes one of its own tech-debt tasks from queued to a draft PR unattended; an overridden pipeline runs
@@ -64,7 +64,7 @@ Plans:
   4. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   5. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke stay deferred, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
 
-**Plans**: 7/7 plans executed (02-02..02-07; gap closure 02-08 planned; executed old plan 02-01 stays, see `02-01-SUMMARY.md`)
+**Plans**: 8/8 plans executed (02-02..02-08, 02-08 is gap closure; executed old plan 02-01 stays, see `02-01-SUMMARY.md`)
 
 Plans:
 **Wave 1**
@@ -166,7 +166,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
-| 2. Clients | 7/7 | In Progress|  |
+| 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
