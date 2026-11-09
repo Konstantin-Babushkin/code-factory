@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-08-PLAN.md
-last_updated: "2026-11-09T11:41:06.863Z"
+stopped_at: Completed 03-09-PLAN.md
+last_updated: "2026-11-09T12:11:14.856Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 20
+  completed_plans: 21
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 9 of 15
+Plan: 10 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [███████░░░] 74%
+Progress: [████████░░] 78%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -69,6 +69,8 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-06] Rebase/publish validate worktree, thread, branch, checkout in prepare (tick catches StageSetupError only there); conflict turn settled by continue_rebase, bounded by max_attempts_per_stage then abort to needs_human
 - [Phase ?]: [03-07] report copies path fields only from inside the resolved task worktree (symlinks resolved), 1 MB report and 10 MB file caps; store owns every runner-written task file via atomic helpers
 - [Phase ?]: [03-08] REPORT_RESERVED_FIELDS derives from StageReport.model_fields; a publish_pr stage consuming less than the shipped pr_body.md names needs its own templates/pr_body.md
+- [Phase ?]: [03-09] Feedback is written only when a failure schedules a retry; a reattached start reads the saved prompt.md; ThreadNotFound in prepare is stage cannot start
+- [Phase ?]: [03-09] Transient IDE errors (unavailable, outcome unknown) leave the intent lease for the next tick; permanent per-run errors become RunFailed with backoff; other exceptions propagate
 
 ### Pending Todos
 
@@ -92,8 +94,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T11:41:06.850Z
-Stopped at: Completed 03-08-PLAN.md
+Last session: 2026-11-09T12:11:14.819Z
+Stopped at: Completed 03-09-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -120,3 +122,4 @@ Resume file: None
 | Phase 03 P06 | 30min | 3 tasks | 14 files |
 | Phase 03 P07 | 25min | 2 tasks | 7 files |
 | Phase 03 P08 | 40min | 3 tasks | 19 files |
+| Phase 03 P09 | 65min | 3 tasks | 14 files |
