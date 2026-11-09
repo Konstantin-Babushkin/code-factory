@@ -1,0 +1,7 @@
+{
+  "threadId": "mcp:00000000-0000-4000-8000-000000000001",
+  "messageId": "message-0001",
+  "runId": "run:thread:mcp%3A0001:ordinal:4",
+  "status": "running",
+  "delivery": "started"
+}

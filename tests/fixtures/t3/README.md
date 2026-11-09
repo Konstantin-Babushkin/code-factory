@@ -15,3 +15,7 @@ recorded one when the command can be run (see docs/tech_debt/active).
 | thread_show_preparing.json | derived | thread_show_idle.json with status `preparing` and null `branch` and `worktreePath` |
 | err_thread_gone.txt | recorded 2026-11-09 | `docker exec factory t3 thread show nope --json` (stderr, exit 1) |
 | err_server_down.txt | recorded 2026-11-06 | stderr text when no T3 server runs for the data dir (exit 1) |
+| thread_start.json | derived | built from the t3 0.1.7 source: `t3 thread start <checkout> - --title=T --json` |
+| thread_send.json | derived | built from the t3 0.1.7 source: `t3 thread send <id> - --json` |
+| err_send_not_found.txt | recorded 2026-11-09 | `echo hi \| docker exec -i factory t3 thread send nope - --json` (stderr, exit 1) |
+| err_project_missing.txt | recorded 2026-11-09 | `docker exec factory t3 thread list --project=/nonexistent --json` (stderr, exit 1) |

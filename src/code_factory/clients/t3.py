@@ -3,10 +3,22 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
-from code_factory.models import ThreadState, ThreadStatus
-from code_factory.ports import AgentIDEError, AgentIDEUnavailable, ThreadNotFound
+from code_factory.models import (
+    SendReceipt,
+    ThreadSpec,
+    ThreadStart,
+    ThreadState,
+    ThreadStatus,
+    title_branch,
+)
+from code_factory.ports import (
+    AgentIDEError,
+    AgentIDEUnavailable,
+    ThreadBranchTaken,
+    ThreadNotFound,
+)
 from code_factory.process import (
     ProcessError,
     ProcessResult,
@@ -25,6 +37,7 @@ UNAVAILABLE_MARKERS = ("No running T3 Code server", "Could not reach the T3 Code
 ALREADY_EXISTS_MARKER = "ProjectAlreadyExistsError"
 THREAD_GONE_MARKERS = ("is no longer available", "was not found")
 UNKNOWN_STATUS_CLIP = 40
+FIND_THREAD_SCAN_LIMIT = 50
 WAITING_STATUSES = frozenset({"waiting"})
 FAILED_STATUSES = frozenset({"failed", "interrupted", "cancelled", "rolled_back"})
 BUSY_STATUSES = frozenset({"preparing", "queued", "starting", "running"})
@@ -54,6 +67,24 @@ class _ThreadDetail(_VendorModel):
 class _ShowReply(_VendorModel):
     thread: _ThreadDetail
     messages: list[_Message]
+
+
+class _ListItem(_VendorModel):
+    thread_id: str = Field(alias="threadId")
+    title: str
+
+
+class _StartReply(_VendorModel):
+    thread_id: str = Field(alias="threadId")
+    run_id: str | None = Field(default=None, alias="runId")
+
+
+class _SendReply(_VendorModel):
+    run_id: str = Field(alias="runId")
+    delivery: str
+
+
+_LIST_ADAPTER = TypeAdapter(list[_ListItem])
 
 
 class _UnknownStatusError(Exception):
@@ -110,6 +141,75 @@ class T3Client:
         error = self._failure("project add", result)
         raise error
 
+    def find_thread(self, checkout: Path, branch: str) -> str | None:
+        operation = "thread list"
+        result = self._run(operation, ["thread", "list", f"--project={checkout}", "--json"])
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        try:
+            items = _LIST_ADAPTER.validate_json(result.stdout)[:FIND_THREAD_SCAN_LIMIT]
+        except ValueError:
+            raise AgentIDEError(operation, "unexpected output shape") from None
+        found = self._thread_on_branch(items, branch)
+        logger.info(
+            "t3 thread lookup",
+            extra={"branch": branch, "count": len(items), "thread_id": found},
+        )
+        return found
+
+    def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:
+        operation = "thread start"
+        existing = self.find_thread(checkout, spec.branch)
+        if existing is not None:
+            logger.info(
+                "t3 branch already has a thread",
+                extra={"branch": spec.branch, "thread_id": existing},
+            )
+            raise ThreadBranchTaken(spec.branch, existing)
+        args = [
+            "thread",
+            "start",
+            str(checkout),
+            "-",
+            f"--title={spec.title}",
+            f"--worktree={spec.worktree_base}",
+            f"--branch={spec.branch}",
+        ]
+        if spec.agent is not None:
+            args += [f"--provider={spec.agent.provider}", f"--model={spec.agent.model}"]
+        result = self._run(operation, [*args, "--json"], stdin_text=message)
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        try:
+            reply = _StartReply.model_validate_json(result.stdout)
+        except ValueError:
+            raise AgentIDEError(operation, "unexpected output shape") from None
+        logger.info(
+            "t3 thread started",
+            extra={"thread_id": reply.thread_id, "run_id": reply.run_id, "branch": spec.branch},
+        )
+        return ThreadStart(thread_id=reply.thread_id, run_id=reply.run_id)
+
+    def send(self, thread_id: str, message: str) -> SendReceipt:
+        operation = "thread send"
+        result = self._run(
+            operation, ["thread", "send", thread_id, "-", "--json"], stdin_text=message
+        )
+        if result.returncode != 0:
+            error = self._failure(operation, result, thread_id)
+            raise error
+        try:
+            reply = _SendReply.model_validate_json(result.stdout)
+        except ValueError:
+            raise AgentIDEError(operation, "unexpected output shape") from None
+        logger.info(
+            "t3 message sent",
+            extra={"thread_id": thread_id, "run_id": reply.run_id, "delivery": reply.delivery},
+        )
+        return SendReceipt(run_id=reply.run_id)
+
     def show(self, thread_id: str) -> ThreadState:
         operation = "thread show"
         result = self._run(operation, ["thread", "show", thread_id, "--json", "--messages=1"])
@@ -139,6 +239,19 @@ class T3Client:
             active_run_id=detail.active_run_id,
             link=detail.link,
         )
+
+    def _thread_on_branch(self, items: Sequence[_ListItem], branch: str) -> str | None:
+        for item in items:
+            if title_branch(item.title) == branch:
+                return item.thread_id
+        for item in items:
+            try:
+                shown = self.show(item.thread_id)
+            except ThreadNotFound:
+                continue
+            if shown.branch == branch:
+                return item.thread_id
+        return None
 
     def _run(
         self, operation: str, args: Sequence[str], stdin_text: str | None = None

@@ -1,15 +1,29 @@
 import json
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from redaction import assert_secret_absent
-from stubs import Stub, make_stub, stub_env, write_script
+from stubs import DispatchStub, Route, Stub, make_dispatch_stub, make_stub, stub_env, write_script
 
 from code_factory.clients.t3 import T3Client
-from code_factory.models import ThreadState, ThreadStatus
-from code_factory.ports import AgentIDEError, AgentIDEUnavailable, ThreadNotFound
+from code_factory.models import (
+    AgentChoice,
+    SendReceipt,
+    ThreadSpec,
+    ThreadStart,
+    ThreadState,
+    ThreadStatus,
+)
+from code_factory.ports import (
+    AgentIDE,
+    AgentIDEError,
+    AgentIDEUnavailable,
+    ThreadBranchTaken,
+    ThreadNotFound,
+)
 
 T3_FIXTURES = Path(__file__).parent / "fixtures" / "t3"
 THREAD_ID = "mcp:00000000-0000-4000-8000-000000000001"
@@ -232,3 +246,294 @@ def test_show_failure_redacts_a_known_secret(
         secret, texts=[str(caught.value)], records=caplog.records, root=tmp_path / "store"
     )
     assert "***" in str(caught.value)
+
+
+CHECKOUT = Path("/factory/repos/spike")
+BRANCH = "cf/T-0001"
+MESSAGE = "MESSAGE-BODY-MARKER please implement the thing"
+OTHER_THREAD = "mcp:00000000-0000-4000-8000-000000000002"
+LIST_CALL = ["thread", "list", f"--project={CHECKOUT}", "--json"]
+START_ROUTE = Route("thread start *", stdout=fixture_text("thread_start.json"))
+EMPTY_LIST_ROUTE = Route("thread list *", stdout="[]")
+
+
+def list_json(*titles: str) -> str:
+    return json.dumps(
+        [
+            {"threadId": f"mcp:{index}", "title": title, "status": "idle"}
+            for index, title in enumerate(titles)
+        ]
+    )
+
+
+def show_json(branch: str | None) -> str:
+    shown = json.loads(fixture_text("thread_show_idle.json"))
+    shown["thread"]["branch"] = branch
+    return json.dumps(shown)
+
+
+def dispatch(tmp_path: Path, *routes: Route) -> tuple[DispatchStub, T3Client]:
+    stub = make_dispatch_stub(tmp_path / "bin", "t3", routes)
+    return stub, T3Client((str(stub.script),), env=stub_env(), timeout_seconds=5)
+
+
+def spec(agent: AgentChoice | None = None, worktree_base: str = "main") -> ThreadSpec:
+    return ThreadSpec(
+        title=f"{BRANCH} discuss", worktree_base=worktree_base, branch=BRANCH, agent=agent
+    )
+
+
+def lookup_record(records: list[logging.LogRecord]) -> logging.LogRecord:
+    return next(record for record in records if record.getMessage() == "t3 thread lookup")
+
+
+def test_find_thread_with_no_threads_is_none_after_one_list_call(tmp_path: Path) -> None:
+    stub, client = dispatch(tmp_path, EMPTY_LIST_ROUTE)
+
+    assert client.find_thread(CHECKOUT, BRANCH) is None
+    assert stub.calls() == [LIST_CALL]
+
+
+def test_find_thread_matches_a_title_without_calling_show(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path, Route("thread list *", stdout=list_json("operator thread", f"{BRANCH} discuss"))
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:1"
+    assert stub.calls() == [LIST_CALL]
+
+
+def test_find_thread_matches_the_shown_branch_when_the_title_does_not(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json("operator thread")),
+        Route("thread show mcp:0 *", stdout=show_json(BRANCH)),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:0"
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:0", "--json", "--messages=1"]]
+
+
+def test_find_thread_does_not_match_a_branch_that_only_shares_a_prefix(tmp_path: Path) -> None:
+    _, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json(f"{BRANCH}1 other")),
+        Route("thread show *", stdout=show_json(f"{BRANCH}1")),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH) is None
+
+
+def test_find_thread_skips_a_thread_that_vanished_between_list_and_show(tmp_path: Path) -> None:
+    _, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json("a", "b")),
+        Route("thread show mcp:0 *", stderr="Thread mcp:0 is no longer available.", exit_code=1),
+        Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:1"
+
+
+def test_find_thread_scans_at_most_fifty_threads_and_logs_the_count(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json(*[f"other {index}" for index in range(60)])),
+        Route("thread show *", stdout=show_json("cf/other")),
+    )
+
+    with caplog.at_level(logging.INFO):
+        assert client.find_thread(CHECKOUT, BRANCH) is None
+
+    assert len(stub.calls()) == 1 + 50
+    record = lookup_record(caplog.records)
+    assert (vars(record)["count"], vars(record)["branch"]) == (50, BRANCH)
+
+
+def test_find_thread_with_an_unknown_project_is_an_error_not_unavailable(tmp_path: Path) -> None:
+    _, client = dispatch(
+        tmp_path,
+        Route("thread list *", stderr=fixture_text("err_project_missing.txt"), exit_code=1),
+    )
+
+    with pytest.raises(AgentIDEError) as caught:
+        client.find_thread(CHECKOUT, BRANCH)
+
+    assert not isinstance(caught.value, AgentIDEUnavailable)
+
+
+def test_start_thread_on_a_free_branch_sends_the_message_on_stdin(tmp_path: Path) -> None:
+    stub, client = dispatch(tmp_path, EMPTY_LIST_ROUTE, START_ROUTE)
+
+    started = client.start_thread(CHECKOUT, MESSAGE, spec())
+
+    assert started == ThreadStart(thread_id=OTHER_THREAD, run_id="run:thread:mcp%3A0002:ordinal:1")
+    assert stub.calls()[1] == [
+        "thread",
+        "start",
+        str(CHECKOUT),
+        "-",
+        f"--title={BRANCH} discuss",
+        "--worktree=main",
+        f"--branch={BRANCH}",
+        "--json",
+    ]
+    assert stub.stdin_of(1) == MESSAGE
+
+
+def test_start_thread_with_an_agent_choice_adds_provider_and_model_before_json(
+    tmp_path: Path,
+) -> None:
+    stub, client = dispatch(tmp_path, EMPTY_LIST_ROUTE, START_ROUTE)
+
+    client.start_thread(CHECKOUT, MESSAGE, spec(AgentChoice("claudeAgent", "claude-sonnet-5-5")))
+
+    assert stub.calls()[1][-3:] == [
+        "--provider=claudeAgent",
+        "--model=claude-sonnet-5-5",
+        "--json",
+    ]
+
+
+def test_start_thread_without_a_run_id_returns_none_run_id(tmp_path: Path) -> None:
+    started_without_run = json.dumps(
+        {"threadId": OTHER_THREAD, "projectId": "p-0001", "runId": None}
+    )
+    _, client = dispatch(
+        tmp_path, EMPTY_LIST_ROUTE, Route("thread start *", stdout=started_without_run)
+    )
+
+    assert client.start_thread(CHECKOUT, MESSAGE, spec()).run_id is None
+
+
+def test_start_thread_keeps_a_dash_leading_worktree_base_as_one_argument(tmp_path: Path) -> None:
+    stub, client = dispatch(tmp_path, EMPTY_LIST_ROUTE, START_ROUTE)
+
+    client.start_thread(CHECKOUT, MESSAGE, spec(worktree_base="-x"))
+
+    assert "--worktree=-x" in stub.calls()[1]
+
+
+def test_start_thread_on_a_taken_branch_raises_without_calling_start(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path, Route("thread list *", stdout=list_json(f"{BRANCH} discuss")), START_ROUTE
+    )
+
+    with pytest.raises(ThreadBranchTaken) as caught:
+        client.start_thread(CHECKOUT, MESSAGE, spec())
+
+    assert (caught.value.branch, caught.value.thread_id) == (BRANCH, "mcp:0")
+    assert [call[1] for call in stub.calls()] == ["list"]
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        pytest.param("not json", id="not json"),
+        pytest.param('{"projectId": "p"}', id="no thread id"),
+    ],
+)
+def test_start_thread_output_shape_error_is_an_agent_ide_error(tmp_path: Path, stdout: str) -> None:
+    _, client = dispatch(tmp_path, EMPTY_LIST_ROUTE, Route("thread start *", stdout=stdout))
+
+    with pytest.raises(AgentIDEError, match="unexpected output shape"):
+        client.start_thread(CHECKOUT, MESSAGE, spec())
+
+
+def test_send_passes_the_message_on_stdin_and_returns_the_run_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub, client = dispatch(
+        tmp_path, Route("thread send *", stdout=fixture_text("thread_send.json"))
+    )
+
+    with caplog.at_level(logging.INFO):
+        receipt = client.send("mcp:1", MESSAGE)
+
+    assert receipt == SendReceipt(run_id="run:thread:mcp%3A0001:ordinal:4")
+    assert stub.calls() == [["thread", "send", "mcp:1", "-", "--json"]]
+    assert stub.stdin_of(0) == MESSAGE
+    sent = next(record for record in caplog.records if record.getMessage() == "t3 message sent")
+    assert (vars(sent)["delivery"], vars(sent)["thread_id"]) == ("started", "mcp:1")
+
+
+def test_send_to_an_unknown_thread_is_thread_not_found(tmp_path: Path) -> None:
+    _, client = dispatch(
+        tmp_path, Route("thread send *", stderr=fixture_text("err_send_not_found.txt"), exit_code=1)
+    )
+
+    with pytest.raises(ThreadNotFound) as caught:
+        client.send("nope", MESSAGE)
+
+    assert caught.value.thread_id == "nope"
+
+
+def test_send_output_shape_error_is_an_agent_ide_error(tmp_path: Path) -> None:
+    _, client = dispatch(tmp_path, Route("thread send *", stdout="{}"))
+
+    with pytest.raises(AgentIDEError, match="unexpected output shape"):
+        client.send("mcp:1", MESSAGE)
+
+
+def test_start_and_send_keep_the_message_out_of_argv_and_logs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        EMPTY_LIST_ROUTE,
+        START_ROUTE,
+        Route("thread send *", stdout=fixture_text("thread_send.json")),
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        client.start_thread(CHECKOUT, MESSAGE, spec())
+        client.send(OTHER_THREAD, MESSAGE)
+
+    assert all(MESSAGE not in arg for call in stub.calls() for arg in call)
+    assert all("--wait" not in arg for call in stub.calls() for arg in call)
+    assert all(MESSAGE not in str(vars(record)) for record in caplog.records)
+
+
+def find_attempt(client: T3Client) -> object:
+    return client.find_thread(CHECKOUT, BRANCH)
+
+
+def start_attempt(client: T3Client) -> object:
+    return client.start_thread(CHECKOUT, MESSAGE, spec())
+
+
+def send_attempt(client: T3Client) -> object:
+    return client.send("mcp:1", MESSAGE)
+
+
+@pytest.mark.parametrize(
+    ("operation", "attempt"),
+    [("list", find_attempt), ("start", start_attempt), ("send", send_attempt)],
+)
+def test_find_start_and_send_failures_redact_a_known_secret(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    operation: str,
+    attempt: Callable[[T3Client], object],
+) -> None:
+    secret = "SECRET-T3-0002"
+    failing = Route(f"thread {operation} *", stderr=f"denied {secret}", exit_code=1)
+    stub = make_dispatch_stub(tmp_path / "bin", "t3", [failing, EMPTY_LIST_ROUTE, START_ROUTE])
+    client = T3Client((str(stub.script),), env=stub_env(), timeout_seconds=5, secrets=(secret,))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AgentIDEError) as caught:
+        attempt(client)
+
+    assert_secret_absent(
+        secret, texts=[str(caught.value)], records=caplog.records, root=tmp_path / "store"
+    )
+
+
+def test_t3_client_is_an_agent_ide(tmp_path: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "t3")
+
+    ide: AgentIDE = T3Client((str(stub.script),), env=stub_env(), timeout_seconds=5)
+
+    assert ide is not None
