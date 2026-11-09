@@ -6,6 +6,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -25,10 +26,19 @@ SPEC_FILE = "spec.md"
 RUNS_DIR = "runs"
 VERDICT_FILE = "verdict.json"
 LOCK_FILE = ".tick.lock"
+ARTIFACTS_DIR = "artifacts"
+FEEDBACK_DIR = "feedback"
+QUESTIONS_FILE = "questions.md"
+ANSWERS_FILE = "answers.md"
+REVIEW_FILE = "review.md"
+STOP_FILE = "STOP"
+LAST_TICK_FILE = "last_tick_at"
+PROMPT_FILE = "prompt.md"
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
 TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
 RUN_DIR_PATTERN = re.compile(r"^(\d{2,})-")
+FILE_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class StoreError(Exception):
@@ -52,6 +62,12 @@ class LockHeldError(StoreError):
     def __init__(self, lock_path: Path) -> None:
         super().__init__(f"{lock_path} is held by another process; nothing was done")
         self.lock_path = lock_path
+
+
+class InvalidFileNameError(StoreError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name!r} is not a valid task file name")
+        self.name = name
 
 
 class TaskNotFoundError(StoreError):
@@ -105,12 +121,12 @@ def fsync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-def write_text_atomic(target: Path, text: str) -> None:
+def write_bytes_atomic(target: Path, data: bytes) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         tmp.replace(target)
@@ -118,6 +134,26 @@ def write_text_atomic(target: Path, text: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def write_text_atomic(target: Path, text: str) -> None:
+    write_bytes_atomic(target, text.encode("utf-8"))
+
+
+def append_block(target: Path, heading: str, text: str) -> None:
+    is_new = not target.exists()
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n{heading}\n\n{text}\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    if is_new:
+        fsync_directory(target.parent)
+
+
+def checked_file_name(name: str) -> str:
+    if not FILE_NAME_PATTERN.fullmatch(name):
+        raise InvalidFileNameError(name)
+    return name
 
 
 def append_journal_line(journal: Path, entry: JournalEntry) -> None:
@@ -324,11 +360,86 @@ class TaskStore:
         return read_task_file(self._task_dir(task_id) / BRIEF_FILE)
 
     def append_brief_notes(self, task_id: str, heading: str, notes: str) -> None:
-        brief = self._task_dir(task_id) / BRIEF_FILE
-        with brief.open("a", encoding="utf-8") as handle:
-            handle.write(f"\n{heading}\n\n{notes}\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        append_block(self._task_dir(task_id) / BRIEF_FILE, heading, notes)
+
+    def copy_into_run(self, task_id: str, run_dir: str, name: str, source: Path) -> Path:
+        if Path(name).name != name or name in {"", ".", ".."}:
+            raise InvalidFileNameError(name)
+        target = self.run_dir_path(task_id, run_dir) / name
+        write_bytes_atomic(target, source.read_bytes())
+        return target.resolve()
+
+    def count_runs(self, task_id: str) -> int:
+        runs_dir = self._task_dir(task_id) / RUNS_DIR
+        if not runs_dir.is_dir():
+            return 0
+        return sum(1 for entry in runs_dir.iterdir() if RUN_DIR_PATTERN.match(entry.name))
+
+    def write_artifact(self, task_id: str, name: str, report_json: str) -> None:
+        target = self._named_file(task_id, ARTIFACTS_DIR, name, ".json")
+        write_text_atomic(target, report_json)
+
+    def read_artifact(self, task_id: str, name: str) -> str | None:
+        file_name = f"{checked_file_name(name)}.json"
+        return read_optional_text(self._task_dir(task_id) / ARTIFACTS_DIR / file_name)
+
+    def write_feedback(self, task_id: str, stage: str, text: str) -> None:
+        write_text_atomic(self._named_file(task_id, FEEDBACK_DIR, stage, ".md"), text)
+
+    def read_feedback(self, task_id: str, stage: str) -> str:
+        file_name = f"{checked_file_name(stage)}.md"
+        return read_optional_text(self._task_dir(task_id) / FEEDBACK_DIR / file_name) or ""
+
+    def clear_feedback(self, task_id: str, stage: str) -> None:
+        file_name = f"{checked_file_name(stage)}.md"
+        (self._task_dir(task_id) / FEEDBACK_DIR / file_name).unlink(missing_ok=True)
+
+    def write_questions(self, task_id: str, text: str) -> None:
+        write_text_atomic(self._task_dir(task_id) / QUESTIONS_FILE, text)
+
+    def append_answers(self, task_id: str, heading: str, text: str) -> None:
+        append_block(self._task_dir(task_id) / ANSWERS_FILE, heading, text)
+
+    def write_review(self, task_id: str, text: str) -> None:
+        write_text_atomic(self._task_dir(task_id) / REVIEW_FILE, text)
+
+    def is_stopped(self) -> bool:
+        return (self.tasks_dir / STOP_FILE).exists()
+
+    def request_stop(self) -> bool:
+        try:
+            (self.tasks_dir / STOP_FILE).open("x").close()
+        except FileExistsError:
+            return False
+        fsync_directory(self.tasks_dir)
+        return True
+
+    def clear_stop(self) -> bool:
+        try:
+            (self.tasks_dir / STOP_FILE).unlink()
+        except FileNotFoundError:
+            return False
+        fsync_directory(self.tasks_dir)
+        return True
+
+    def write_last_tick_at(self, at: datetime) -> None:
+        write_text_atomic(self.tasks_dir / LAST_TICK_FILE, at.astimezone(UTC).isoformat())
+
+    def read_last_tick_at(self) -> datetime | None:
+        path = self.tasks_dir / LAST_TICK_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return None
+        try:
+            return datetime.fromisoformat(text.strip())
+        except ValueError as error:
+            raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
+
+    def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
+        file_name = f"{checked_file_name(name)}{suffix}"
+        parent = self._task_dir(task_id) / directory
+        parent.mkdir(exist_ok=True)
+        return parent / file_name
 
     def read_journal(self, task_id: str) -> list[JournalEntry]:
         journal = self._task_dir(task_id) / JOURNAL_FILE

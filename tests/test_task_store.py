@@ -16,6 +16,7 @@ from code_factory.task_store import (
     ConfigError,
     LockHeldError,
     PinnedTask,
+    StoreError,
     TaskArtifacts,
     TaskNotFoundError,
     TaskStore,
@@ -555,3 +556,187 @@ def test_read_brief_returns_the_brief_text(tmp_path: Path) -> None:
     task, _ = create_queued(store)
 
     assert store.read_brief(task.id) == "# brief\n"
+
+
+def disk_pulled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "replace", Mock(side_effect=OSError("disk pulled")))
+
+
+def test_artifact_is_replaced_on_second_write_and_unknown_name_is_none(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.write_artifact(task.id, "spec", '{"outcome":"ok"}')
+    first = store.read_artifact(task.id, "spec")
+    store.write_artifact(task.id, "spec", '{"outcome":"questions"}')
+
+    assert first == '{"outcome":"ok"}'
+    assert store.read_artifact(task.id, "spec") == '{"outcome":"questions"}'
+    assert store.read_artifact(task.id, "plan") is None
+
+
+def test_artifact_and_feedback_names_must_be_identifiers(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+
+    with pytest.raises(StoreError):
+        store.write_artifact(task.id, "../escape", "{}")
+    with pytest.raises(StoreError):
+        store.write_feedback(task.id, "Plan", "text")
+
+    assert not (task_dir / "artifacts").exists()
+    assert not (task_dir / "feedback").exists()
+
+
+def test_feedback_roundtrip_and_clear_is_idempotent(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.read_feedback(task.id, "plan") == ""
+    store.write_feedback(task.id, "plan", "fix the steps\n")
+    written = store.read_feedback(task.id, "plan")
+    store.clear_feedback(task.id, "plan")
+    store.clear_feedback(task.id, "plan")
+
+    assert written == "fix the steps\n"
+    assert store.read_feedback(task.id, "plan") == ""
+
+
+def test_questions_and_review_replace_their_file(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+
+    store.write_questions(task.id, "Which cache?\n")
+    store.write_questions(task.id, "Which store?\n")
+    store.write_review(task.id, "first review")
+    store.write_review(task.id, "second review")
+
+    assert (task_dir / "questions.md").read_text(encoding="utf-8") == "Which store?\n"
+    assert (task_dir / "review.md").read_text(encoding="utf-8") == "second review"
+
+
+def test_append_answers_keeps_every_block_in_order(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+
+    store.append_answers(task.id, "## Answers 2026-11-09 10:00 UTC", "Use SQLite")
+    store.append_answers(task.id, "## Answers 2026-11-09 11:00 UTC", "Keep it in files")
+
+    assert (task_dir / "answers.md").read_text(encoding="utf-8") == (
+        "\n## Answers 2026-11-09 10:00 UTC\n\nUse SQLite\n"
+        "\n## Answers 2026-11-09 11:00 UTC\n\nKeep it in files\n"
+    )
+
+
+def test_stop_flag_requests_and_clears_idempotently_without_the_tick_lock(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    with store.tick_lock():
+        first = store.request_stop()
+        second = store.request_stop()
+        is_stopped = store.is_stopped()
+        cleared = store.clear_stop()
+        cleared_again = store.clear_stop()
+
+    assert (first, second, is_stopped) == (True, False, True)
+    assert (cleared, cleared_again, store.is_stopped()) == (True, False, False)
+
+
+def test_stop_and_last_tick_files_do_not_disturb_task_discovery(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.request_stop()
+    store.write_last_tick_at(FIXED_NOW)
+
+    assert store.load_tasks().tasks == [task]
+    assert store.next_task_id() == "T-0002"
+
+
+def test_last_tick_at_roundtrips_and_is_none_when_absent(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    assert store.read_last_tick_at() is None
+    store.write_last_tick_at(FIXED_NOW)
+
+    assert store.read_last_tick_at() == FIXED_NOW
+    assert (store.tasks_dir / "last_tick_at").read_text(encoding="utf-8").endswith("+00:00")
+
+
+def test_last_tick_at_that_is_not_a_timestamp_is_unreadable(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    (store.tasks_dir / "last_tick_at").write_text("yesterday", encoding="utf-8")
+
+    with pytest.raises(TaskUnreadableError, match="timestamp"):
+        store.read_last_tick_at()
+
+
+def test_count_runs_counts_run_dirs(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.count_runs(task.id) == 0
+    store.create_run_dir(task.id, "discuss")
+    store.create_run_dir(task.id, "plan")
+
+    assert store.count_runs(task.id) == 2
+
+
+def test_copy_into_run_copies_bytes_exactly_and_returns_an_absolute_path(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    run_dir = store.create_run_dir(task.id, "discuss")
+    source = tmp_path / "spec.bin"
+    source.write_bytes(b"\xff\xfe spec \x00\r\n")
+
+    copied = store.copy_into_run(task.id, run_dir, "spec_file-spec.bin", source)
+
+    assert copied.is_absolute()
+    assert copied == (store.run_dir_path(task.id, run_dir) / "spec_file-spec.bin").resolve()
+    assert copied.read_bytes() == b"\xff\xfe spec \x00\r\n"
+    assert [entry.name for entry in copied.parent.iterdir()] == ["spec_file-spec.bin"]
+
+
+def test_copy_into_run_refuses_a_name_that_leaves_the_run_dir(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    run_dir = store.create_run_dir(task.id, "discuss")
+    source = tmp_path / "x.md"
+    source.write_text("x", encoding="utf-8")
+
+    with pytest.raises(StoreError):
+        store.copy_into_run(task.id, run_dir, "../task.yaml", source)
+
+
+def test_interrupted_artifact_write_keeps_the_previous_file_and_leaves_no_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+    store.write_artifact(task.id, "spec", "old")
+    entries_before = set((task_dir / "artifacts").iterdir())
+
+    disk_pulled(monkeypatch)
+    with pytest.raises(OSError, match="disk pulled"):
+        store.write_artifact(task.id, "spec", "new")
+    monkeypatch.undo()
+
+    assert store.read_artifact(task.id, "spec") == "old"
+    assert set((task_dir / "artifacts").iterdir()) == entries_before
+
+
+def test_interrupted_copy_leaves_no_file_and_no_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    run_dir = store.create_run_dir(task.id, "discuss")
+    source = tmp_path / "plan.md"
+    source.write_text("plan", encoding="utf-8")
+
+    disk_pulled(monkeypatch)
+    with pytest.raises(OSError, match="disk pulled"):
+        store.copy_into_run(task.id, run_dir, "plan_file-plan.md", source)
+    monkeypatch.undo()
+
+    assert list(store.run_dir_path(task.id, run_dir).iterdir()) == []

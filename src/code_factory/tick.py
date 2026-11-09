@@ -29,11 +29,9 @@ from code_factory.stages.registry import (
     StageSetupError,
     build_executors,
 )
-from code_factory.task_store import TaskLoadError, TaskStore
+from code_factory.task_store import PROMPT_FILE, TaskLoadError, TaskStore
 
 logger = logging.getLogger(__name__)
-
-PROMPT_FILE = "prompt.md"
 
 
 @dataclass(frozen=True)
