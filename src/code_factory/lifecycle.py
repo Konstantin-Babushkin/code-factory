@@ -1,22 +1,37 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import NoReturn, assert_never
 
 from code_factory.models import (
     FactoryConfig,
-    Gate,
-    ResumeStateError,
+    GateMode,
+    Outcome,
+    Pipeline,
+    ResumeStatusError,
     RunLease,
-    Stage,
+    StageKind,
+    StageSpec,
     Task,
     TaskKind,
-    TaskState,
 )
+from code_factory.status import FINISHED_STATUSES, Status
 
-RUNNING_STATES = frozenset({TaskState.ALIGNING, TaskState.IMPLEMENTING, TaskState.VERIFYING})
-TERMINAL_STATES = frozenset({TaskState.DONE, TaskState.CANCELLED})
-HOLDABLE_STATES = frozenset(TaskState) - TERMINAL_STATES - {TaskState.HELD, TaskState.BLOCKED}
+HOLDABLE_STATUSES = frozenset({Status.QUEUED, Status.RUNNING, Status.WAITING, Status.FAILED})
+
+
+@dataclass(frozen=True, slots=True)
+class Position:
+    stage: str | None
+    status: Status
+
+
+def initial_position(pipeline: Pipeline) -> Position:
+    return Position(pipeline.stages[0].name, Status.QUEUED)
+
+
+def describe_position(stage: str | None, status: Status) -> str:
+    return str(status) if stage is None else f"{stage}:{status}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,75 +40,12 @@ class Dispatch:
 
 
 @dataclass(frozen=True, slots=True)
-class SpecReady:
-    ambiguity: float
-    max_ambiguity: float
-
-
-@dataclass(frozen=True, slots=True)
-class QuestionsAsked:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class Approve:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class Reject:
-    needs_respec: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ImplementDone:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class VerifyPassed:
-    base_sha: str
-
-
-@dataclass(frozen=True, slots=True)
-class VerifyFailed:
-    error: str
+class StageDone:
+    outcome: Outcome
     max_attempts: int
-
-
-@dataclass(frozen=True, slots=True)
-class NeedsHuman:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class Published:
-    pr_url: str
-
-
-@dataclass(frozen=True, slots=True)
-class RebasedClean:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class RebaseConflict:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class PrMerged:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class ChangesRequested:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class PrClosed:
-    pass
+    max_ambiguity: float
+    gate_value: float | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +57,16 @@ class RunFailed:
 @dataclass(frozen=True, slots=True)
 class BudgetExceeded:
     error: str
+
+
+@dataclass(frozen=True, slots=True)
+class Approve:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Reject:
+    needs_respec: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,22 +96,11 @@ class Cancel:
 
 type Event = (
     Dispatch
-    | SpecReady
-    | QuestionsAsked
-    | Approve
-    | Reject
-    | ImplementDone
-    | VerifyPassed
-    | VerifyFailed
-    | NeedsHuman
-    | Published
-    | RebasedClean
-    | RebaseConflict
-    | PrMerged
-    | ChangesRequested
-    | PrClosed
+    | StageDone
     | RunFailed
     | BudgetExceeded
+    | Approve
+    | Reject
     | Hold
     | Resume
     | Answer
@@ -164,223 +115,223 @@ def event_kind(event: Event) -> str:
 
 
 class IllegalTransitionError(Exception):
-    def __init__(self, state: TaskState, event: Event) -> None:
-        super().__init__(f"illegal transition: {state} + {event_kind(event)}")
-        self.state = state
+    def __init__(self, stage: str | None, status: Status, event: Event) -> None:
+        position = describe_position(stage, status)
+        super().__init__(f"illegal transition: {position} + {event_kind(event)}")
+        self.stage = stage
+        self.status = status
         self.event = event
 
 
 def _illegal(task: Task, event: Event) -> NoReturn:
-    raise IllegalTransitionError(task.state, event)
+    raise IllegalTransitionError(task.stage, task.status, event)
 
 
-def _with(task: Task, state: TaskState, **changes: object) -> Task:
-    return Task.model_validate({**task.model_dump(), "state": state, **changes})
+def _with(task: Task, stage: str | None, status: Status, **changes: object) -> Task:
+    return Task.model_validate({**task.model_dump(), "stage": stage, "status": status, **changes})
 
 
-def _enter(
-    task: Task,
-    state: TaskState,
-    stage: Stage,
-    run: RunLease | None = None,
-    **changes: object,
-) -> Task:
-    stage_attempts = {**task.stage_attempts, stage: task.stage_attempts.get(stage, 0) + 1}
-    return _with(task, state, attempt=1, stage_attempts=stage_attempts, run=run, **changes)
+class StageNotInPipelineError(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"stage {name} is not in the pipeline")
 
 
-def _prior_state(task: Task) -> TaskState:
-    if task.resume_state is None:
-        raise ResumeStateError(task.state, None)
-    return task.resume_state
+def _stage(pipeline: Pipeline, name: str) -> StageSpec:
+    for stage in pipeline.stages:
+        if stage.name == name:
+            return stage
+    raise StageNotInPipelineError(name)
+
+
+def _next_stage_name(pipeline: Pipeline, name: str) -> str | None:
+    _stage(pipeline, name)
+    names = [stage.name for stage in pipeline.stages]
+    following = names.index(name) + 1
+    return names[following] if following < len(names) else None
+
+
+def _waiting_stage(task: Task, event: Event) -> str:
+    if task.status is not Status.WAITING:
+        _illegal(task, event)
+    assert task.stage is not None, "a waiting task always has a stage (L22)"
+    return task.stage
+
+
+def _advance(task: Task, pipeline: Pipeline) -> Task:
+    assert task.stage is not None, "advancing needs a current stage (L22)"
+    next_stage = _next_stage_name(pipeline, task.stage)
+    if next_stage is None:
+        return _with(task, None, Status.DONE, run=None)
+    return _with(task, next_stage, Status.QUEUED, run=None)
 
 
 def _dispatch(task: Task, event: Dispatch) -> Task:
-    match task.state:
-        case TaskState.QUEUED:
-            return _enter(task, TaskState.ALIGNING, Stage.ALIGN, run=event.run)
-        case TaskState.APPROVED:
-            return _enter(task, TaskState.IMPLEMENTING, Stage.IMPLEMENT, run=event.run)
+    if task.status is not Status.QUEUED:
+        _illegal(task, event)
+    return _with(task, task.stage, Status.RUNNING, run=event.run, attempt=1)
+
+
+def _count_failure(task: Task) -> dict[str, int]:
+    assert task.stage is not None, "a failing run always has a stage (L22)"
+    return {**task.stage_attempts, task.stage: task.stage_attempts.get(task.stage, 0) + 1}
+
+
+def _prior_status(task: Task) -> Status:
+    if task.resume_status is None:
+        raise ResumeStatusError(task.status, None)
+    return task.resume_status
+
+
+def _stage_done_ok(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
+    assert task.stage is not None, "a running task always has a stage (L22)"
+    match _stage(pipeline, task.stage).gate:
+        case GateMode.NONE:
+            return _advance(task, pipeline)
+        case GateMode.HUMAN:
+            return _with(task, task.stage, Status.WAITING, run=None)
+        case GateMode.AUTO:
+            is_clear = event.gate_value is not None and event.gate_value <= event.max_ambiguity
+            if is_clear:
+                return _advance(task, pipeline)
+            return _with(task, task.stage, Status.WAITING, run=None)
+
+
+def _stage_done_fail(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
+    assert task.stage is not None, "a running task always has a stage (L22)"
+    failures = _count_failure(task)
+    if failures[task.stage] >= event.max_attempts:
+        return _with(
+            task,
+            task.stage,
+            Status.FAILED,
+            run=None,
+            stage_attempts=failures,
+            last_error=event.error,
+        )
+    retry_stage = _stage(pipeline, task.stage).on_fail or task.stage
+    return _with(
+        task,
+        retry_stage,
+        Status.QUEUED,
+        run=None,
+        stage_attempts=failures,
+        last_error=event.error,
+    )
+
+
+def _stage_done_blocked(task: Task) -> Task:
+    return _with(task, task.stage, Status.BLOCKED, resume_status=Status.QUEUED, run=None)
+
+
+def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
+    if task.status is not Status.RUNNING:
+        _illegal(task, event)
+    match event.outcome:
+        case Outcome.OK:
+            return _stage_done_ok(task, event, pipeline)
+        case Outcome.FAIL:
+            return _stage_done_fail(task, event, pipeline)
+        case Outcome.NEEDS_HUMAN | Outcome.QUESTIONS:
+            return _stage_done_blocked(task)
         case _:
-            _illegal(task, event)
-
-
-def _spec_ready(task: Task, event: SpecReady) -> Task:
-    if task.state is not TaskState.ALIGNING:
-        _illegal(task, event)
-    is_auto_approvable = task.gate is Gate.AUTO and event.ambiguity <= event.max_ambiguity
-    to = TaskState.APPROVED if is_auto_approvable else TaskState.AWAITING_APPROVAL
-    return _with(task, to, run=None)
-
-
-def _questions_asked(task: Task, event: QuestionsAsked) -> Task:
-    if task.state not in {TaskState.ALIGNING, TaskState.IMPLEMENTING}:
-        _illegal(task, event)
-    return _with(task, TaskState.BLOCKED, resume_state=task.state, run=None)
-
-
-def _approve(task: Task, event: Approve) -> Task:
-    if task.state is not TaskState.AWAITING_APPROVAL:
-        _illegal(task, event)
-    return _with(task, TaskState.APPROVED)
-
-
-def _reject(task: Task, event: Reject) -> Task:
-    match task.state:
-        case TaskState.AWAITING_APPROVAL:
-            return _with(task, TaskState.QUEUED)
-        case TaskState.AWAITING_REVIEW if event.needs_respec:
-            return _with(task, TaskState.QUEUED)
-        case TaskState.AWAITING_REVIEW:
-            return _enter(task, TaskState.IMPLEMENTING, Stage.IMPLEMENT)
-        case _:
-            _illegal(task, event)
-
-
-def _implement_done(task: Task, event: ImplementDone) -> Task:
-    if task.state is not TaskState.IMPLEMENTING:
-        _illegal(task, event)
-    return _enter(task, TaskState.VERIFYING, Stage.VERIFY)
-
-
-def _verify_passed(task: Task, event: VerifyPassed) -> Task:
-    if task.state is not TaskState.VERIFYING:
-        _illegal(task, event)
-    return _with(task, TaskState.REBASING, verified_base_sha=event.base_sha, run=None)
-
-
-def _verify_failed(task: Task, event: VerifyFailed) -> Task:
-    if task.state is not TaskState.VERIFYING:
-        _illegal(task, event)
-    has_attempts_left = task.stage_attempts.get(Stage.IMPLEMENT, 0) < event.max_attempts
-    if has_attempts_left:
-        return _enter(task, TaskState.IMPLEMENTING, Stage.IMPLEMENT, last_error=event.error)
-    return _with(task, TaskState.FAILED, last_error=event.error, run=None)
-
-
-def _needs_human(task: Task, event: NeedsHuman) -> Task:
-    if task.state is not TaskState.VERIFYING:
-        _illegal(task, event)
-    return _with(task, TaskState.BLOCKED, resume_state=TaskState.VERIFYING, run=None)
-
-
-def _published(task: Task, event: Published) -> Task:
-    if task.state is not TaskState.REBASING:
-        _illegal(task, event)
-    return _with(task, TaskState.AWAITING_REVIEW, pr_url=event.pr_url)
-
-
-def _rebased_clean(task: Task, event: RebasedClean) -> Task:
-    if task.state is not TaskState.REBASING:
-        _illegal(task, event)
-    return _enter(task, TaskState.VERIFYING, Stage.VERIFY)
-
-
-def _rebase_conflict(task: Task, event: RebaseConflict) -> Task:
-    if task.state is not TaskState.REBASING:
-        _illegal(task, event)
-    return _with(task, TaskState.BLOCKED, resume_state=TaskState.REBASING)
-
-
-def _pr_merged(task: Task, event: PrMerged) -> Task:
-    if task.state is not TaskState.AWAITING_REVIEW:
-        _illegal(task, event)
-    return _with(task, TaskState.DONE)
-
-
-def _changes_requested(task: Task, event: ChangesRequested) -> Task:
-    if task.state is not TaskState.AWAITING_REVIEW:
-        _illegal(task, event)
-    return _enter(task, TaskState.IMPLEMENTING, Stage.IMPLEMENT)
-
-
-def _pr_closed(task: Task, event: PrClosed) -> Task:
-    if task.state is not TaskState.AWAITING_REVIEW:
-        _illegal(task, event)
-    return _with(task, TaskState.CANCELLED)
+            assert_never(event.outcome)
 
 
 def _run_failed(task: Task, event: RunFailed) -> Task:
-    if task.state not in RUNNING_STATES:
+    if task.status is not Status.RUNNING:
         _illegal(task, event)
-    if task.attempt < event.max_attempts:
-        return _with(task, task.state, attempt=task.attempt + 1, run=None, last_error=event.error)
-    return _with(task, TaskState.FAILED, run=None, last_error=event.error)
+    assert task.stage is not None, "a running task always has a stage (L22)"
+    failures = _count_failure(task)
+    if failures[task.stage] >= event.max_attempts:
+        return _with(
+            task,
+            task.stage,
+            Status.FAILED,
+            run=None,
+            stage_attempts=failures,
+            last_error=event.error,
+        )
+    return _with(
+        task,
+        task.stage,
+        Status.RUNNING,
+        attempt=task.attempt + 1,
+        run=None,
+        stage_attempts=failures,
+        last_error=event.error,
+    )
 
 
 def _budget_exceeded(task: Task, event: BudgetExceeded) -> Task:
-    if task.state not in RUNNING_STATES:
+    if task.status is not Status.RUNNING:
         _illegal(task, event)
-    return _with(task, TaskState.FAILED, run=None, last_error=event.error)
+    return _with(task, task.stage, Status.FAILED, run=None, last_error=event.error)
+
+
+def _approve(task: Task, event: Approve, pipeline: Pipeline) -> Task:
+    _waiting_stage(task, event)
+    return _advance(task, pipeline)
+
+
+def _reject(task: Task, event: Reject, pipeline: Pipeline) -> Task:
+    stage = _waiting_stage(task, event)
+    if event.needs_respec:
+        return _with(task, pipeline.stages[0].name, Status.QUEUED)
+    return _with(task, _stage(pipeline, stage).on_reject or stage, Status.QUEUED)
 
 
 def _hold(task: Task, event: Hold) -> Task:
-    if task.state not in HOLDABLE_STATES:
+    if task.status not in HOLDABLE_STATUSES:
         _illegal(task, event)
-    return _with(task, TaskState.HELD, resume_state=task.state)
+    return _with(task, task.stage, Status.HELD, resume_status=task.status)
 
 
 def _resume(task: Task, event: Resume) -> Task:
-    if task.state is not TaskState.HELD:
+    if task.status is not Status.HELD:
         _illegal(task, event)
-    return _with(task, _prior_state(task), resume_state=None)
+    return _with(task, task.stage, _prior_status(task), resume_status=None)
 
 
 def _answer(task: Task, event: Answer) -> Task:
-    if task.state is not TaskState.BLOCKED:
+    if task.status is not Status.BLOCKED:
         _illegal(task, event)
-    return _with(task, _prior_state(task), resume_state=None)
+    return _with(task, task.stage, _prior_status(task), resume_status=None)
 
 
-def _retry(task: Task, event: Retry) -> Task:
-    if task.state is not TaskState.FAILED:
+def _retry(task: Task, event: Retry, pipeline: Pipeline) -> Task:
+    if task.status is not Status.FAILED:
         _illegal(task, event)
-    # workflow.md sends failed + operator retry to queued; v0 section 6 is silent (A-1)
-    return _with(task, TaskState.QUEUED, attempt=0, stage_attempts={}, run=None, last_error=None)
+    return _with(
+        task,
+        pipeline.stages[0].name,
+        Status.QUEUED,
+        attempt=0,
+        stage_attempts={},
+        run=None,
+        last_error=None,
+    )
 
 
 def _cancel(task: Task, event: Cancel) -> Task:
-    if task.state in TERMINAL_STATES:
+    if task.status in FINISHED_STATUSES:
         _illegal(task, event)
-    return _with(task, TaskState.CANCELLED, resume_state=None, run=None)
+    return _with(task, None, Status.CANCELLED, resume_status=None, run=None)
 
 
-def transition(task: Task, event: Event) -> Task:
+def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
     match event:
         case Dispatch():
             return _dispatch(task, event)
-        case SpecReady():
-            return _spec_ready(task, event)
-        case QuestionsAsked():
-            return _questions_asked(task, event)
-        case Approve():
-            return _approve(task, event)
-        case Reject():
-            return _reject(task, event)
-        case ImplementDone():
-            return _implement_done(task, event)
-        case VerifyPassed():
-            return _verify_passed(task, event)
-        case VerifyFailed():
-            return _verify_failed(task, event)
-        case NeedsHuman():
-            return _needs_human(task, event)
-        case Published():
-            return _published(task, event)
-        case RebasedClean():
-            return _rebased_clean(task, event)
-        case RebaseConflict():
-            return _rebase_conflict(task, event)
-        case PrMerged():
-            return _pr_merged(task, event)
-        case ChangesRequested():
-            return _changes_requested(task, event)
-        case PrClosed():
-            return _pr_closed(task, event)
+        case StageDone():
+            return _stage_done(task, event, pipeline)
         case RunFailed():
             return _run_failed(task, event)
         case BudgetExceeded():
             return _budget_exceeded(task, event)
+        case Approve():
+            return _approve(task, event, pipeline)
+        case Reject():
+            return _reject(task, event, pipeline)
         case Hold():
             return _hold(task, event)
         case Resume():
@@ -388,11 +339,24 @@ def transition(task: Task, event: Event) -> Task:
         case Answer():
             return _answer(task, event)
         case Retry():
-            return _retry(task, event)
+            return _retry(task, event, pipeline)
         case Cancel():
             return _cancel(task, event)
         case _:
             assert_never(event)
+
+
+def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
+    if task.stage is None or task.status is not Status.WAITING:
+        return None
+    return _stage(pipeline, task.stage).kind
+
+
+def unknown_stages(task: Task, pipeline: Pipeline) -> list[str]:
+    known = {stage.name for stage in pipeline.stages}
+    named = [task.stage] if task.stage is not None else []
+    named.extend(task.stage_attempts)
+    return list(dict.fromkeys(name for name in named if name not in known))
 
 
 class DecisionReason(StrEnum):
@@ -409,63 +373,76 @@ class DecisionReason(StrEnum):
 @dataclass(frozen=True, slots=True)
 class DispatchDecision:
     task_id: str
-    stage: Stage | None
+    stage: str | None
     reason: DecisionReason
 
 
-CANDIDATE_STAGES = {TaskState.QUEUED: Stage.ALIGN, TaskState.APPROVED: Stage.IMPLEMENT}
-RUNNING_STAGES = {
-    TaskState.ALIGNING: Stage.ALIGN,
-    TaskState.IMPLEMENTING: Stage.IMPLEMENT,
-    TaskState.VERIFYING: Stage.VERIFY,
-}
-
-
-def _skip_reason(state: TaskState) -> DecisionReason:
-    if state is TaskState.HELD:
+def _skip_reason(status: Status) -> DecisionReason:
+    if status is Status.HELD:
         return DecisionReason.HELD
-    if state in RUNNING_STATES:
+    if status is Status.RUNNING:
         return DecisionReason.RUNNING
-    if state in TERMINAL_STATES:
+    if status in FINISHED_STATUSES:
         return DecisionReason.TERMINAL
     return DecisionReason.NOT_DISPATCHABLE
 
 
-def decide_dispatches(tasks: Sequence[Task], config: FactoryConfig) -> list[DispatchDecision]:
-    running_by_stage = dict.fromkeys(Stage, 0)
+def _wip_capped_stage(pipeline: Pipeline) -> str | None:
+    stages = pipeline.stages
+    publish = next((i for i, s in enumerate(stages) if s.kind is StageKind.PUBLISH_PR), None)
+    if publish is None:
+        return None
+    last_gate = max((i for i in range(publish) if stages[i].gate is not GateMode.NONE), default=-1)
+    return stages[last_gate + 1].name
+
+
+def decide_dispatches(
+    tasks: Sequence[Task], pipelines: Mapping[str, Pipeline], config: FactoryConfig
+) -> list[DispatchDecision]:
+    running_by_stage: dict[str, int] = {}
     for running in tasks:
-        if running.state in RUNNING_STAGES:
-            running_by_stage[RUNNING_STAGES[running.state]] += 1
-    review_count = sum(1 for t in tasks if t.state is TaskState.AWAITING_REVIEW)
+        if running.status is Status.RUNNING and running.stage is not None:
+            running_by_stage[running.stage] = running_by_stage.get(running.stage, 0) + 1
+    review_count = sum(
+        1 for t in tasks if waiting_gate_kind(t, pipelines[t.id]) is StageKind.PUBLISH_PR
+    )
     candidates = sorted(
-        (t for t in tasks if t.state in CANDIDATE_STAGES),
+        (t for t in tasks if t.status is Status.QUEUED),
         key=lambda t: (t.kind is not TaskKind.FEATURE, t.priority, t.created_at, t.id),
     )
-    others = sorted((t for t in tasks if t.state not in CANDIDATE_STAGES), key=lambda t: t.id)
+    others = sorted((t for t in tasks if t.status is not Status.QUEUED), key=lambda t: t.id)
 
     decisions: list[DispatchDecision] = []
     for candidate in candidates:
-        stage = CANDIDATE_STAGES[candidate.state]
-        reason = _slot_reason(config, stage, running_by_stage, review_count)
+        assert candidate.stage is not None, "a queued task always has a stage (L22)"
+        stage = candidate.stage
+        reason = _slot_reason(
+            config,
+            _wip_capped_stage(pipelines[candidate.id]),
+            stage,
+            running_by_stage,
+            review_count,
+        )
         if reason is DecisionReason.SLOT_FREE:
-            running_by_stage[stage] += 1
+            running_by_stage[stage] = running_by_stage.get(stage, 0) + 1
             decisions.append(DispatchDecision(candidate.id, stage, reason))
         else:
             decisions.append(DispatchDecision(candidate.id, None, reason))
-    decisions.extend(DispatchDecision(t.id, None, _skip_reason(t.state)) for t in others)
+    decisions.extend(DispatchDecision(t.id, None, _skip_reason(t.status)) for t in others)
     return decisions
 
 
 def _slot_reason(
     config: FactoryConfig,
-    stage: Stage,
-    running_by_stage: dict[Stage, int],
+    wip_capped_stage: str | None,
+    stage: str,
+    running_by_stage: Mapping[str, int],
     review_count: int,
 ) -> DecisionReason:
-    if stage is Stage.IMPLEMENT and review_count >= config.wip_review_cap:
+    if stage == wip_capped_stage and review_count >= config.wip_review_cap:
         return DecisionReason.WIP_CAP
     stage_cap = config.stage_caps.get(stage)
-    if stage_cap is not None and running_by_stage[stage] >= stage_cap:
+    if stage_cap is not None and running_by_stage.get(stage, 0) >= stage_cap:
         return DecisionReason.STAGE_CAP
     if sum(running_by_stage.values()) >= config.max_running:
         return DecisionReason.MAX_RUNNING

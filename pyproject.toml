@@ -90,10 +90,16 @@ source_modules = ["code_factory"]
 forbidden_modules = ["tests"]
 
 [[tool.importlinter.contracts]]
-name = "lifecycle imports no code_factory module but models (ARCH-01)"
+name = "lifecycle imports no code_factory module but models and the leaf status (ARCH-01, L22)"
 type = "forbidden"
 source_modules = ["code_factory.lifecycle"]
-forbidden_modules = ["code_factory.cli", "code_factory.operations", "code_factory.task_store"]
+forbidden_modules = [
+    "code_factory.cli",
+    "code_factory.operations",
+    "code_factory.pipeline",
+    "code_factory.reports",
+    "code_factory.task_store",
+]
 
 [[tool.importlinter.contracts]]
 name = "pure core and store make no subprocess or network calls (ARCH-02)"
@@ -101,6 +107,8 @@ type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
+    "code_factory.pipeline",
+    "code_factory.reports",
     "code_factory.task_store",
 ]
 forbidden_modules = [
@@ -134,5 +142,10 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "models and lifecycle import neither clients nor process (ARCH-03)"
 type = "forbidden"
-source_modules = ["code_factory.models", "code_factory.lifecycle"]
+source_modules = [
+    "code_factory.models",
+    "code_factory.lifecycle",
+    "code_factory.pipeline",
+    "code_factory.reports",
+]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]

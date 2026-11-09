@@ -5,11 +5,13 @@ One-page map of the system. Grows as the project does.
 ## What it is
 
 A dev-only CLI that runs a task conveyor over a target git repo. The operator
-adds tasks; a deterministic `tick` (L07) advances each task through align →
-approve → implement → verify → rebase/re-verify → draft PR (L12). Each task is
-one T3 Code thread with its own worktree (L08); tick sends one message per
-stage. Everything runs inside the `factory` container (L10). A T3 scheduled
-watchdog calls `tick` and escalates; alerts go to Telegram (L11). Full design:
+adds tasks; a deterministic `tick` (L07) advances each task, as `(stage, status)`,
+through a yaml stage pipeline (L18): by default discuss → plan → implement →
+verify_cmd → verify_review → rebase → review (draft PR, L12), with human gates
+on discuss, plan and review. Each task is one T3 Code thread with its own
+worktree (L08); tick sends one message per stage. Everything runs inside the
+`factory` container (L10). A code watchdog (L19), run by an external scheduler,
+checks health and runs a closed runbook; alerts go to Telegram (L11). Full design:
 `docs/design/v0.md`. Diagrams (components, state machine, sequences,
 operator flow): `docs/architecture/workflow.md`.
 
@@ -22,21 +24,31 @@ See decision_log.md for why.
 
 ## Main pieces
 
-Built so far (M1), all under `src/code_factory/`:
+Built so far, all under `src/code_factory/`:
 
 - `__init__`: console entry point.
 - `cli`: argparse, dependency building, output, JSON log setup.
 - `operations`: typed operator commands (init, add, status, show, approve,
   reject, hold, resume, cancel, tick --dry-run); the layer a future Telegram
   bot shares.
-- `lifecycle`: pure transition and dispatch policy; imports only `models`
-  (enforced by import-linter).
+- `status`: the fixed status vocabulary and its two status sets; a leaf that
+  imports only `enum` (L22).
+- `pipeline`: load and validate the stage pipeline (shipped default or the
+  `factory.yaml` override); the task's pinned copy is parsed here too.
+- `reports`: typed report models built from each stage's `produces` schema.
+- `lifecycle`: pure transition and dispatch policy that interprets each task's
+  pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22,
+  enforced by import-linter and an AST test).
 - `task_store`: task dirs, atomic writes, journal, tick lock; written only
   through runner commands (L03).
-- `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl`.
+- `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl` and the
+  pipeline spec; no rules.
 
 Write path: `cli` -> `operations` -> `lifecycle.transition` -> atomic
-`task.yaml` -> one `journal.jsonl` line. Rest of the proposed layout:
+`task.yaml` -> one `journal.jsonl` line. Stage ids appear only in the pipeline
+yaml; an AST test in `tests/test_architecture.py` fails when any module names a
+default stage id, or when a module other than `status` and `lifecycle` names a
+status. Rest of the proposed layout:
 `docs/design/v0.md` §Modules.
 
 ## Source of truth

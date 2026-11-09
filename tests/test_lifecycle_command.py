@@ -1,0 +1,208 @@
+from pathlib import Path
+
+import pytest
+import yaml
+from factories import init_store, run_cli
+
+from code_factory.models import PipelineFile
+from code_factory.pipeline import default_stages
+from code_factory.task_store import TaskStore
+
+DEFAULT_NAMES = "discuss, plan, implement, verify_cmd, verify_review, rebase, review"
+
+
+def write_override(store: TaskStore, lifecycle: object) -> None:
+    config: dict[str, object] = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
+    config["lifecycle"] = lifecycle
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+
+def check(capsys: pytest.CaptureFixture[str], root: Path) -> tuple[int, str, str]:
+    return run_cli(capsys, "--tasks-dir", str(root), "lifecycle", "check")
+
+
+def test_dump_prints_the_shipped_default_pipeline(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = run_cli(capsys, "lifecycle", "dump")
+
+    pipeline_file = PipelineFile.model_validate(yaml.safe_load(out))
+    assert code == 0
+    assert [stage.name for stage in pipeline_file.lifecycle] == DEFAULT_NAMES.split(", ")
+    assert pipeline_file.lifecycle == default_stages()
+
+
+def test_dump_needs_no_task_store(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CODE_FACTORY_TASKS_DIR", raising=False)
+
+    code, out, _ = run_cli(capsys, "lifecycle", "dump")
+
+    assert code == 0
+    assert "name: verify_review" in out
+
+
+def test_check_reports_default_when_no_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init_store(tmp_path)
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert f"pipeline ok (default): {DEFAULT_NAMES}" in out.splitlines()
+
+
+def test_check_override_fully_replaces_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    write_override(
+        store,
+        [
+            {"name": "build", "kind": "command"},
+            {"name": "ship", "kind": "publish_pr", "gate": "human"},
+        ],
+    )
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert "pipeline ok (override): build, ship" in out.splitlines()
+    assert "discuss" not in out
+    assert "verify_review" not in out
+
+
+def test_check_names_stage_with_unknown_kind(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    write_override(store, [{"name": "ship", "kind": "deploy"}])
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 1
+    assert "stage ship" in err
+    assert "kind" in err
+
+
+def test_check_names_stage_with_missing_prompt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    write_override(store, [{"name": "think", "kind": "agent", "prompt": "nope.md"}])
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 1
+    assert "stage think" in err
+    assert "nope.md" in err
+
+
+def test_check_reads_store_template_before_shipped_prompt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "think.md").write_text("Think about $task.\n", encoding="utf-8")
+    write_override(store, [{"name": "think", "kind": "agent", "prompt": "think.md"}])
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert "pipeline ok (override): think" in out.splitlines()
+
+
+def test_dump_output_pasted_as_override_passes_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    _, dumped, _ = run_cli(capsys, "lifecycle", "dump")
+    write_override(store, yaml.safe_load(dumped)["lifecycle"])
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert f"pipeline ok (override): {DEFAULT_NAMES}" in out.splitlines()
+
+
+def write_think_and_ship(store: TaskStore, root: Path, gate_field: str) -> None:
+    (root / "templates").mkdir(exist_ok=True)
+    (root / "templates" / "think.md").write_text(
+        "Think about $task.\n$produces_schema\n", encoding="utf-8"
+    )
+    write_override(
+        store,
+        [
+            {
+                "name": "think",
+                "kind": "agent",
+                "prompt": "think.md",
+                "produces": {"name": "idea", "fields": {"score": {"type": "float"}}},
+                "gate": "auto",
+                "gate_field": gate_field,
+            },
+            {"name": "ship", "kind": "publish_pr", "consumes": ["idea"], "gate": "human"},
+        ],
+    )
+
+
+def test_check_rejects_auto_gate_field_no_schema_declares(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_think_and_ship(init_store(tmp_path), tmp_path, "confidence")
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 1
+    assert "stage think" in err
+    assert "confidence" in err
+
+
+def test_check_accepts_auto_gate_field_a_schema_declares(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_think_and_ship(init_store(tmp_path), tmp_path, "score")
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert "pipeline ok (override): think, ship" in out.splitlines()
+
+
+def test_check_reports_every_problem_of_the_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "think.md").write_text(
+        "Think about $task and $nope.\n", encoding="utf-8"
+    )
+    write_override(
+        store,
+        [{"name": "think", "kind": "agent", "prompt": "think.md", "on_fail": "ghost"}],
+    )
+
+    code, _, err = check(capsys, tmp_path)
+
+    stage_lines = [
+        line for line in err.splitlines() if line.startswith("code-factory: stage think")
+    ]
+    assert code == 1
+    assert len(stage_lines) == 2
+    assert "nope" in err
+    assert "ghost" in err
+
+
+def test_check_rejects_config_stage_key_naming_no_stage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    config: dict[str, object] = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
+    config["stage_caps"] = {"deploy": 1}
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 1
+    assert "stage_caps" in err
+    assert "deploy" in err

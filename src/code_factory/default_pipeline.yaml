@@ -1,0 +1,62 @@
+# Shipped default stage pipeline (L18). A `lifecycle:` list in factory.yaml
+# replaces this whole list; nothing is merged. Print it with
+# `code-factory lifecycle dump`; validate an override with `lifecycle check`.
+# A command stage without `run` runs the target's verify_command.
+lifecycle:
+  - name: discuss
+    kind: agent
+    prompt: discuss.md
+    consumes: [brief]
+    produces:
+      name: spec
+      fields:
+        goal: {type: str}
+        non_goals: {type: "list[str]", required: false, default: []}
+        acceptance_checks: {type: "list[str]"}
+        open_questions: {type: "list[str]", required: false, default: []}
+        ambiguity: {type: float}
+        spec_file: {type: path}
+    gate: human
+  - name: plan
+    kind: agent
+    prompt: plan.md
+    consumes: [brief, spec]
+    produces:
+      name: plan
+      fields:
+        summary: {type: str}
+        steps: {type: "list[str]"}
+        plan_file: {type: path}
+    gate: human
+  - name: implement
+    kind: agent
+    prompt: implement.md
+    consumes: [spec, plan]
+    produces:
+      name: implementation
+      fields:
+        summary: {type: str}
+        files_touched: {type: "list[str]"}
+  - name: verify_cmd
+    kind: command
+    produces: {name: verify_log}
+    on_fail: implement
+  - name: verify_review
+    kind: agent
+    prompt: verify_review.md
+    consumes: [spec, implementation, verify_log]
+    produces:
+      name: verdict
+      fields:
+        goal_met: {type: bool}
+        checks_run: {type: "list[str]"}
+        issues: {type: "list[str]", required: false, default: []}
+    on_fail: implement
+  - name: rebase
+    kind: rebase
+    produces: {name: rebase_result}
+  - name: review
+    kind: publish_pr
+    consumes: [spec, verdict, verify_log]
+    gate: human
+    on_reject: implement

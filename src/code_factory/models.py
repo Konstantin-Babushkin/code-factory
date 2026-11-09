@@ -1,28 +1,14 @@
 from enum import StrEnum
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt, model_validator
+
+from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
 
 class FrozenModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-
-
-class TaskState(StrEnum):
-    QUEUED = "queued"
-    ALIGNING = "aligning"
-    AWAITING_APPROVAL = "awaiting_approval"
-    APPROVED = "approved"
-    IMPLEMENTING = "implementing"
-    VERIFYING = "verifying"
-    REBASING = "rebasing"
-    AWAITING_REVIEW = "awaiting_review"
-    BLOCKED = "blocked"
-    FAILED = "failed"
-    HELD = "held"
-    DONE = "done"
-    CANCELLED = "cancelled"
 
 
 class TaskKind(StrEnum):
@@ -30,15 +16,76 @@ class TaskKind(StrEnum):
     DEBT = "debt"
 
 
-class Gate(StrEnum):
+class Outcome(StrEnum):
+    OK = "ok"
+    FAIL = "fail"
+    NEEDS_HUMAN = "needs_human"
+    QUESTIONS = "questions"
+
+
+class StageKind(StrEnum):
+    AGENT = "agent"
+    COMMAND = "command"
+    REBASE = "rebase"
+    PUBLISH_PR = "publish_pr"
+
+
+class GateMode(StrEnum):
     HUMAN = "human"
     AUTO = "auto"
+    NONE = "none"
 
 
-class Stage(StrEnum):
-    ALIGN = "align"
-    IMPLEMENT = "implement"
-    VERIFY = "verify"
+class FieldType(StrEnum):
+    STR = "str"
+    INT = "int"
+    FLOAT = "float"
+    BOOL = "bool"
+    ENUM = "enum"
+    LIST_STR = "list[str]"
+    PATH = "path"
+
+
+Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=40)]
+StageName = Identifier
+ArtifactName = Identifier
+FieldName = Identifier
+PromptName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*\.md$")]
+FieldDefault = str | int | float | bool | list[str]
+
+
+class FieldSpec(FrozenModel):
+    type: FieldType
+    required: bool = True
+    default: FieldDefault | None = None
+    values: list[str] | None = None
+
+
+class ProducesSpec(FrozenModel):
+    name: ArtifactName
+    fields: dict[FieldName, FieldSpec] = Field(default_factory=dict)
+
+
+class StageSpec(FrozenModel):
+    name: StageName
+    kind: StageKind
+    prompt: PromptName | None = None
+    run: str | None = Field(default=None, min_length=1)
+    consumes: list[ArtifactName] = Field(default_factory=list)
+    produces: ProducesSpec | None = None
+    gate: GateMode = GateMode.NONE
+    gate_field: FieldName | None = None
+    on_fail: StageName | None = None
+    on_reject: StageName | None = None
+
+
+class Pipeline(FrozenModel):
+    stages: list[StageSpec] = Field(min_length=1)
+    prompts: dict[StageName, str] = Field(default_factory=dict)
+
+
+class PipelineFile(FrozenModel):
+    lifecycle: list[StageSpec] = Field(min_length=1)
 
 
 class RunLease(FrozenModel):
@@ -47,15 +94,14 @@ class RunLease(FrozenModel):
     heartbeat_at: AwareDatetime | None = None
 
 
-INVALID_RESUME_TARGETS = frozenset(
-    {TaskState.HELD, TaskState.BLOCKED, TaskState.DONE, TaskState.CANCELLED}
-)
-PARKED_STATES = frozenset({TaskState.HELD, TaskState.BLOCKED})
+class ResumeStatusError(ValueError):
+    def __init__(self, status: Status, resume_status: Status | None) -> None:
+        super().__init__(f"invalid resume_status {resume_status} for status {status} (L16 D-04)")
 
 
-class ResumeStateError(ValueError):
-    def __init__(self, state: TaskState, resume_state: TaskState | None) -> None:
-        super().__init__(f"invalid resume_state {resume_state} for state {state} (D-04)")
+class StagePresenceError(ValueError):
+    def __init__(self, stage: str | None, status: Status) -> None:
+        super().__init__(f"stage {stage} is invalid for status {status} (L22)")
 
 
 class Task(FrozenModel):
@@ -64,13 +110,13 @@ class Task(FrozenModel):
     title: str = Field(min_length=1)
     kind: TaskKind
     priority: int = Field(ge=1)
-    gate: Gate
-    state: TaskState
+    stage: StageName | None
+    status: Status
     created_at: AwareDatetime
     base_ref: str
-    resume_state: TaskState | None = None
+    resume_status: Status | None = None
     attempt: int = Field(default=0, ge=0)
-    stage_attempts: dict[Stage, int] = Field(default_factory=dict)
+    stage_attempts: dict[StageName, int] = Field(default_factory=dict)
     branch: str | None = None
     worktree: Path | None = None
     base_sha: str | None = None
@@ -82,11 +128,19 @@ class Task(FrozenModel):
     cost_usd: float = Field(default=0.0, ge=0)
 
     @model_validator(mode="after")
-    def check_resume_state(self) -> Self:
-        is_parked = self.state in PARKED_STATES
-        has_resume_state = self.resume_state is not None
-        if is_parked != has_resume_state or self.resume_state in INVALID_RESUME_TARGETS:
-            raise ResumeStateError(self.state, self.resume_state)
+    def check_resume_status(self) -> Self:
+        is_parked = self.status in PARKED_STATUSES
+        has_resume_status = self.resume_status is not None
+        is_invalid_target = self.resume_status in PARKED_STATUSES | FINISHED_STATUSES
+        if is_parked != has_resume_status or is_invalid_target:
+            raise ResumeStatusError(self.status, self.resume_status)
+        return self
+
+    @model_validator(mode="after")
+    def check_stage_presence(self) -> Self:
+        is_finished = self.status in FINISHED_STATUSES
+        if (self.stage is None) != is_finished:
+            raise StagePresenceError(self.stage, self.status)
         return self
 
 
@@ -121,15 +175,10 @@ class BudgetConfig(FrozenModel):
 class DebtFeederConfig(FrozenModel):
     enabled: bool
     source_glob: str
-    gate: Gate
 
 
 class AlertsConfig(FrozenModel):
     telegram_chat_id: str
-
-
-def default_stage_timeouts() -> dict[Stage, int]:
-    return {Stage.ALIGN: 20, Stage.IMPLEMENT: 90, Stage.VERIFY: 30}
 
 
 class FactoryConfig(FrozenModel):
@@ -139,21 +188,23 @@ class FactoryConfig(FrozenModel):
     debt_feeder: DebtFeederConfig | None = None
     alerts: AlertsConfig | None = None
     gsd_version: str | None = None
-    gate_default: Gate = Gate.HUMAN
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)
     max_running: int = Field(default=3, ge=1)
-    stage_caps: dict[Stage, PositiveInt] = Field(default_factory=dict)
+    stage_caps: dict[StageName, PositiveInt] = Field(default_factory=dict)
     stall_timeout_minutes: int = 15
-    stage_timeout_minutes: dict[Stage, int] = Field(default_factory=default_stage_timeouts)
+    stage_timeout_minutes: dict[StageName, PositiveInt] = Field(default_factory=dict)
     max_attempts_per_stage: int = 3
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
+    lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
 
 
 class JournalEntry(FrozenModel):
     at: AwareDatetime
-    from_state: TaskState | None
-    to_state: TaskState
+    from_stage: StageName | None
+    from_status: Status | None
+    to_stage: StageName | None
+    to_status: Status
     reason: str
     run_id: str | None = None

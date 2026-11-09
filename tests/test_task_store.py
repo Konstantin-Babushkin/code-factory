@@ -8,19 +8,40 @@ import yaml
 from factories import FIXED_NOW, make_config, make_task
 
 from code_factory import cli
-from code_factory.models import JournalEntry, Task, TaskState
+from code_factory.models import GateMode, JournalEntry, Pipeline, StageKind, StageSpec, Task
+from code_factory.pipeline import default_pipeline, parse_pinned
+from code_factory.status import Status
 from code_factory.task_store import (
+    PIPELINE_FILE,
     ConfigError,
     LockHeldError,
+    PinnedTask,
     TaskArtifacts,
     TaskNotFoundError,
     TaskStore,
     TaskUnreadableError,
+    dump_yaml,
+    read_pinned_task,
 )
 
+S = Status
 
-def make_entry(to_state: TaskState, from_state: TaskState | None, reason: str) -> JournalEntry:
-    return JournalEntry(at=FIXED_NOW, from_state=from_state, to_state=to_state, reason=reason)
+
+def make_entry(
+    to_stage: str | None,
+    to_status: Status,
+    from_stage: str | None,
+    from_status: Status | None,
+    reason: str,
+) -> JournalEntry:
+    return JournalEntry(
+        at=FIXED_NOW,
+        from_stage=from_stage,
+        from_status=from_status,
+        to_stage=to_stage,
+        to_status=to_status,
+        reason=reason,
+    )
 
 
 def make_store(tmp_path: Path) -> TaskStore:
@@ -29,28 +50,78 @@ def make_store(tmp_path: Path) -> TaskStore:
     return store
 
 
-def create_queued(store: TaskStore) -> tuple[Task, Path]:
-    task = make_task(TaskState.QUEUED)
-    task_dir = store.create_task(task, "# brief\n", make_entry(TaskState.QUEUED, None, "created"))
+def create_queued(store: TaskStore, pipeline: Pipeline | None = None) -> tuple[Task, Path]:
+    task = make_task(S.QUEUED)
+    entry = make_entry("discuss", S.QUEUED, None, None, "created")
+    task_dir = store.create_task(task, "# brief\n", entry, pipeline or default_pipeline())
     return task, task_dir
+
+
+def pipeline_bytes(task_dir: Path) -> bytes:
+    return (task_dir / PIPELINE_FILE).read_bytes()
 
 
 def test_save_transition_rewrites_task_and_appends_one_journal_line(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)
 
-    aligning = task.model_copy(update={"state": TaskState.ALIGNING})
-    store.save_transition(aligning, make_entry(TaskState.ALIGNING, TaskState.QUEUED, "dispatch"))
-    held = aligning.model_copy(update={"state": TaskState.HELD, "resume_state": TaskState.ALIGNING})
-    store.save_transition(held, make_entry(TaskState.HELD, TaskState.ALIGNING, "operator hold"))
+    running = task.model_copy(update={"status": S.RUNNING})
+    store.save_transition(
+        running, make_entry("discuss", S.RUNNING, "discuss", S.QUEUED, "dispatch")
+    )
+    held = running.model_copy(update={"status": S.HELD, "resume_status": S.RUNNING})
+    store.save_transition(
+        held, make_entry("discuss", S.HELD, "discuss", S.RUNNING, "operator hold")
+    )
 
     assert store.load_tasks().tasks == [held]
     journal = store.read_journal(task.id)
-    assert [entry.to_state for entry in journal] == [
-        TaskState.QUEUED,
-        TaskState.ALIGNING,
-        TaskState.HELD,
-    ]
+    assert [entry.to_status for entry in journal] == [S.QUEUED, S.RUNNING, S.HELD]
+
+
+def test_create_task_writes_the_given_pipeline(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    pipeline = default_pipeline()
+
+    _, task_dir = create_queued(store, pipeline)
+
+    assert parse_pinned(yaml.safe_load((task_dir / PIPELINE_FILE).read_text())) == pipeline
+    assert (task_dir / PIPELINE_FILE).read_text() == dump_yaml(pipeline)
+
+
+def test_save_transition_never_rewrites_the_pinned_pipeline(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+    before = pipeline_bytes(task_dir)
+
+    running = task.model_copy(update={"status": S.RUNNING})
+    store.save_transition(
+        running, make_entry("discuss", S.RUNNING, "discuss", S.QUEUED, "dispatch")
+    )
+
+    assert pipeline_bytes(task_dir) == before
+
+
+def test_templates_dir_is_under_the_store(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    assert store.templates_dir == store.tasks_dir / "templates"
+
+
+def test_load_pinned_returns_task_and_its_pipeline(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.load_pinned(task.id) == PinnedTask(task=task, pipeline=default_pipeline())
+
+
+def test_load_tasks_returns_each_tasks_pipeline(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    loaded = store.load_tasks()
+
+    assert loaded.pipelines == {task.id: default_pipeline()}
 
 
 def test_interrupted_write_keeps_previous_task_yaml(
@@ -65,8 +136,8 @@ def test_interrupted_write_keeps_previous_task_yaml(
     monkeypatch.setattr(Path, "replace", Mock(side_effect=OSError("disk pulled")))
     with pytest.raises(OSError, match="disk pulled"):
         store.save_transition(
-            task.model_copy(update={"state": TaskState.ALIGNING}),
-            make_entry(TaskState.ALIGNING, TaskState.QUEUED, "dispatch"),
+            task.model_copy(update={"status": S.RUNNING}),
+            make_entry("discuss", S.RUNNING, "discuss", S.QUEUED, "dispatch"),
         )
     monkeypatch.undo()
 
@@ -83,14 +154,14 @@ def test_state_is_written_before_journal(tmp_path: Path, monkeypatch: pytest.Mon
         "code_factory.task_store.append_journal_line",
         Mock(side_effect=OSError("journal full")),
     )
-    aligning = task.model_copy(update={"state": TaskState.ALIGNING})
+    running = task.model_copy(update={"status": S.RUNNING})
     with pytest.raises(OSError, match="journal full"):
         store.save_transition(
-            aligning, make_entry(TaskState.ALIGNING, TaskState.QUEUED, "dispatch")
+            running, make_entry("discuss", S.RUNNING, "discuss", S.QUEUED, "dispatch")
         )
     monkeypatch.undo()
 
-    assert store.load_tasks().tasks == [aligning]
+    assert store.load_tasks().tasks == [running]
     assert len(store.read_journal(task.id)) == 1
 
 
@@ -147,8 +218,13 @@ def test_initialize_creates_empty_lock_file(tmp_path: Path) -> None:
 
 
 def write_task_yaml(directory: Path, **changes: object) -> None:
-    payload = make_task(TaskState.QUEUED).model_dump(mode="json") | changes
+    payload = make_task(S.QUEUED).model_dump(mode="json") | changes
     (directory / "task.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+
+def write_pipeline_yaml(directory: Path, pipeline: Pipeline | None = None) -> None:
+    text = dump_yaml(pipeline or default_pipeline())
+    (directory / PIPELINE_FILE).write_text(text, encoding="utf-8")
 
 
 def fault_invalid_yaml(bad_dir: Path) -> None:
@@ -157,6 +233,7 @@ def fault_invalid_yaml(bad_dir: Path) -> None:
 
 def fault_schema_violation(bad_dir: Path) -> None:
     write_task_yaml(bad_dir, id="T-0002", slug="bad", priority=0)
+    write_pipeline_yaml(bad_dir)
 
 
 def fault_missing_file(bad_dir: Path) -> None:
@@ -165,6 +242,42 @@ def fault_missing_file(bad_dir: Path) -> None:
 
 def fault_id_mismatch(bad_dir: Path) -> None:
     write_task_yaml(bad_dir, id="T-0005", slug="bad")
+    write_pipeline_yaml(bad_dir)
+
+
+def fault_missing_pipeline(bad_dir: Path) -> None:
+    write_task_yaml(bad_dir, id="T-0002", slug="bad")
+
+
+def fault_pipeline_invalid_yaml(bad_dir: Path) -> None:
+    write_task_yaml(bad_dir, id="T-0002", slug="bad")
+    (bad_dir / PIPELINE_FILE).write_text("key: [unclosed\n", encoding="utf-8")
+
+
+def fault_pipeline_fails_parse_pinned(bad_dir: Path) -> None:
+    write_task_yaml(bad_dir, id="T-0002", slug="bad")
+    twice = [StageSpec(name="build", kind=StageKind.COMMAND)] * 2
+    (bad_dir / PIPELINE_FILE).write_text(
+        yaml.safe_dump({"stages": [s.model_dump(mode="json") for s in twice], "prompts": {}}),
+        encoding="utf-8",
+    )
+
+
+def fault_old_state_shape(bad_dir: Path) -> None:
+    payload = make_task(S.QUEUED).model_dump(mode="json", exclude={"stage", "status"})
+    payload |= {"id": "T-0002", "slug": "bad", "state": "queued", "gate": "human"}
+    (bad_dir / "task.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
+    write_pipeline_yaml(bad_dir)
+
+
+def fault_stage_not_in_pipeline(bad_dir: Path) -> None:
+    write_task_yaml(bad_dir, id="T-0002", slug="bad", stage="deploy")
+    write_pipeline_yaml(bad_dir)
+
+
+def fault_attempts_key_not_in_pipeline(bad_dir: Path) -> None:
+    write_task_yaml(bad_dir, id="T-0002", slug="bad", stage_attempts={"lint": 1})
+    write_pipeline_yaml(bad_dir)
 
 
 def fault_python_tag(bad_dir: Path) -> None:
@@ -179,6 +292,12 @@ MALFORMED_FAULTS = [
     pytest.param(fault_missing_file, id="missing task.yaml"),
     pytest.param(fault_id_mismatch, id="id does not match dir"),
     pytest.param(fault_python_tag, id="python tag rejected"),
+    pytest.param(fault_missing_pipeline, id="missing pipeline.yaml"),
+    pytest.param(fault_pipeline_invalid_yaml, id="pipeline.yaml invalid yaml"),
+    pytest.param(fault_pipeline_fails_parse_pinned, id="pipeline.yaml fails parse_pinned"),
+    pytest.param(fault_old_state_shape, id="old state/gate task.yaml"),
+    pytest.param(fault_stage_not_in_pipeline, id="stage not in pipeline.yaml"),
+    pytest.param(fault_attempts_key_not_in_pipeline, id="stage_attempts key not in pipeline.yaml"),
 ]
 
 
@@ -289,8 +408,10 @@ def test_load_task_malformed_raises_unreadable(tmp_path: Path) -> None:
 def test_read_journal_returns_entries_in_order(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)
-    aligning = task.model_copy(update={"state": TaskState.ALIGNING})
-    store.save_transition(aligning, make_entry(TaskState.ALIGNING, TaskState.QUEUED, "dispatch"))
+    running = task.model_copy(update={"status": S.RUNNING})
+    store.save_transition(
+        running, make_entry("discuss", S.RUNNING, "discuss", S.QUEUED, "dispatch")
+    )
 
     journal = store.read_journal(task.id)
 
@@ -338,3 +459,59 @@ def test_load_config_rejects_wip_review_cap_out_of_range(tmp_path: Path) -> None
 
     with pytest.raises(ConfigError, match="wip_review_cap"):
         TaskStore(tmp_path).load_config()
+
+
+@pytest.mark.parametrize(
+    ("write_fault", "expected"),
+    [
+        pytest.param(fault_missing_pipeline, "cannot read pipeline.yaml", id="missing"),
+        pytest.param(fault_pipeline_invalid_yaml, "pipeline.yaml is not valid YAML", id="yaml"),
+        pytest.param(fault_pipeline_fails_parse_pinned, "pipeline.yaml is invalid", id="rules"),
+        pytest.param(fault_old_state_shape, "state", id="old shape names state"),
+        pytest.param(fault_stage_not_in_pipeline, "stage deploy not in pipeline.yaml", id="stage"),
+        pytest.param(
+            fault_attempts_key_not_in_pipeline, "stage lint not in pipeline.yaml", id="attempts"
+        ),
+    ],
+)
+def test_pinned_read_errors_name_the_problem(
+    tmp_path: Path, write_fault: Callable[[Path], None], expected: str
+) -> None:
+    bad_dir = tmp_path / "T-0002-bad"
+    bad_dir.mkdir()
+    write_fault(bad_dir)
+
+    with pytest.raises(TaskUnreadableError) as unreadable:
+        read_pinned_task(bad_dir)
+
+    assert expected in unreadable.value.detail
+
+
+def test_load_pinned_pins_a_custom_pipeline_per_task(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    custom = Pipeline(
+        stages=[
+            StageSpec(name="build", kind=StageKind.COMMAND),
+            StageSpec(name="ship", kind=StageKind.PUBLISH_PR, gate=GateMode.HUMAN),
+        ],
+        prompts={},
+    )
+    task = make_task(S.QUEUED, stage="build")
+    entry = make_entry("build", S.QUEUED, None, None, "created")
+    store.create_task(task, "# brief\n", entry, custom)
+
+    assert store.load_pinned(task.id).pipeline == custom
+
+
+def test_pipeline_yaml_that_is_not_utf8_is_a_load_error(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    good, _ = create_queued(store)
+    bad_dir = store.tasks_dir / "T-0002-bad"
+    bad_dir.mkdir()
+    write_task_yaml(bad_dir, id="T-0002", slug="bad")
+    (bad_dir / PIPELINE_FILE).write_bytes(b"\xff\xfe\x00")
+
+    loaded = store.load_tasks()
+
+    assert loaded.tasks == [good]
+    assert [error.message for error in loaded.errors] == ["pipeline.yaml is not valid UTF-8"]

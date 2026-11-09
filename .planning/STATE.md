@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 1
-current_phase_name: Lifecycle Rewrite
-status: not_started
-stopped_at: Phase 1 context gathered
-last_updated: "2026-11-07T03:16:42.145Z"
-last_activity: 2026-11-07
-last_activity_desc: Roadmap rewritten to L20; state reset to Phase 1
+current_phase: 02
+current_phase_name: Clients
+status: planning
+stopped_at: Completed 01-05-PLAN.md
+last_updated: "2026-11-09T01:22:58.911Z"
+last_activity: 2026-11-09
+last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 2
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  completed_phases: 1
+  total_plans: 5
+  completed_plans: 5
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-06)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 1 - Lifecycle Rewrite (L18, L20)
+**Current focus:** Phase 01 — lifecycle-rewrite
 
 ## Current Position
 
-Phase: 1 of 5 (Lifecycle Rewrite)
-Plan: none (not discussed or planned)
-Status: Not started. Next: /gsd-discuss-phase 1
-Last activity: 2026-11-07 — Roadmap rewritten to the L20 build order
+Phase: 02 — Clients
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-09 — Phase 01 complete, transitioned to Phase 02
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██████████] 100%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -50,6 +50,9 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [L17]: init creates the T3 project (O10); P2-D01..P2-D10, A3 and token wiring deferral confirmed at Phase 2 plan review
 - [Phase 1]: [01-02] A-1 implemented as failed + retry -> queued (why-comment cites workflow.md)
 - [Phase 1]: [01-01] D-01,D-02,D-04,D-06,D-07,D-08 implemented as confirmed; design v0 sections 5/9/10 updated
+- [Phase ?]: Phase 01-02: reject/approve leave stage_attempts and attempt untouched (L22: only failed runs count)
+- [Phase ?]: Phase 01-02: WIP-capped stage = stage after last gated stage before publish_pr, else first stage
+- [Phase ?]: [Phase 01-03] gate_field checked only for stages whose field specs passed, so one bad spec gives one problem
 
 ### Pending Todos
 
@@ -73,6 +76,16 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-07T03:16:42.134Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-lifecycle-rewrite/01-CONTEXT.md
+Last session: 2026-11-09T01:12:09.454Z
+Stopped at: Completed 01-05-PLAN.md
+Resume file: None
+
+## Performance Metrics
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 25min | 3 tasks | 19 files |
+| Phase 01 P02 | 40min | 1 tasks | 13 files |
+| Phase 01 P03 | 35min | 3 tasks | 9 files |
+| Phase 01 P04 | 45min | 3 tasks | 7 files |
+| Phase 01 P05 | 25min | 2 tasks | 8 files |

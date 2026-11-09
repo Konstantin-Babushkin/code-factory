@@ -1,7 +1,8 @@
 # Design v0 and workflow.md still describe the old fixed lifecycle
 
 Severity: must
-Status: active
+Status: resolved
+Resolved in: this docs commit; code switch in 944aa7b
 Date: 2026-11-07
 Source: conversation, L18-L20 ingest (decision_log.md now targets the yaml stage pipeline)
 Related files:

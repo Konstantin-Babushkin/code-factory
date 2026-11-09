@@ -7,14 +7,23 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ## v1 Requirements
 
-### Models (Phase 1)
+### Lifecycle Pipeline (Phase 1, L18/L21/L22)
 
-- [x] **MODEL-01**: `Task` is a pydantic v2 model carrying every v0 §5 `task.yaml` field (id, slug, kind, priority, gate, state, attempt, stage_attempts, branch, worktree, base_ref, base_sha, verified_base_sha, thread_id, pr_url, run lease, last_error, cost_usd); malformed input is rejected with an explicit validation error (L15)
-- [x] **MODEL-02**: Task states cover all 13 v0 §6 states (queued, aligning, awaiting_approval, approved, implementing, verifying, rebasing, awaiting_review, blocked, failed, held, done, cancelled); a task in `held` or `blocked` records the state it returns to
-- [x] **MODEL-03**: `FactoryConfig` models the v0 §9 `factory.yaml` (target, caps, timeouts, backoff, budgets, gate defaults); invalid or missing config fails loudly with nothing changed; `wip_review_cap` outside 5-10 is rejected (L05)
-- [x] **MODEL-04**: `JournalEntry` model records timestamp, from-state, to-state, reason and run id
+- [x] **PIPE-01**: `Stage` and `TaskState` enums are gone; `Task` carries `(stage, status)` with stage ids defined by the pipeline; `stage_attempts`, `stage_caps` and `stage_timeout_minutes` key on pipeline stage names; the resolved pipeline is pinned per task at creation (D-05); `make verify` passes
+- [x] **PIPE-02**: `lifecycle.py` stays pure and interprets any valid pipeline through one `StageDone(outcome)` event (`ok|fail|needs_human|questions`) plus operator events; every transition has a named table test, rewritten from the old cases
+- [x] **PIPE-03**: The pipeline loader/validator rejects, with a load error rather than a runtime failure: a `consumes` name no earlier stage produces (`brief` is always available), a `gate_field` no consumed or produced schema declares, an unknown prompt placeholder (checked against `consumes` plus `$produces_schema`, `$feedback`, `$task`), an unknown `kind`, a bad `on_reject` / `on_fail` target
+- [x] **PIPE-04**: `produces.fields` yaml specs build typed report models (`pydantic.create_model`; types `str|int|float|bool|enum|list[str]|path`), every artifact inherits `outcome`, and built-in `verify_log` / `rebase_result` schemas exist
+- [x] **PIPE-05**: `code-factory lifecycle dump` prints the default pipeline and `lifecycle check` validates an override (a `lifecycle:` list fully replaces the default, no merging) with a nonzero exit and the offending stage on failure
+- [x] **PIPE-06**: Operator commands, `status --json` and `tick --dry-run` still work against the new state shape; WIP cap and alert hooks read "waiting at a human gate of kind X" from the pipeline, and no module outside `lifecycle.py` names a stage or status, except the `Status` enum in `status.py` (L22); an AST test enforces it
 
-### Task Store (Phase 1)
+### Models (Baseline: old M1, pre-L18)
+
+- [x] **MODEL-01**: `Task` is a pydantic v2 model carrying every v0 §5 `task.yaml` field (id, slug, kind, priority, gate, state, attempt, stage_attempts, branch, worktree, base_ref, base_sha, verified_base_sha, thread_id, pr_url, run lease, last_error, cost_usd); malformed input is rejected with an explicit validation error (L15) — superseded by PIPE-01 (L18/L21)
+- [x] **MODEL-02**: Task states cover all 13 v0 §6 states (queued, aligning, awaiting_approval, approved, implementing, verifying, rebasing, awaiting_review, blocked, failed, held, done, cancelled); a task in `held` or `blocked` records the state it returns to — superseded by PIPE-01 (L18/L21)
+- [x] **MODEL-03**: `FactoryConfig` models the v0 §9 `factory.yaml` (target, caps, timeouts, backoff, budgets, gate defaults); invalid or missing config fails loudly with nothing changed; `wip_review_cap` outside 5-10 is rejected (L05) — superseded by PIPE-01 (L18/L21)
+- [x] **MODEL-04**: `JournalEntry` model records timestamp, from-state, to-state, reason and run id — superseded by PIPE-01 (L18/L21)
+
+### Task Store (Baseline: old M1, pre-L18)
 
 - [x] **STORE-01**: Each task lives in its own directory `<tasks_dir>/T-NNNN-<slug>/` holding `task.yaml` and `brief.md`; YAML is read with `safe_load` and written with `safe_dump` (L03, L13, L15)
 - [x] **STORE-02**: Every `task.yaml` write is atomic (temp file + rename); an interrupted write leaves the previous file intact
@@ -22,36 +31,36 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **STORE-04**: `<tasks_dir>/.tick.lock` is an exclusive flock; a second holder is refused and returns without acting
 - [x] **STORE-05**: A malformed `task.yaml` surfaces as an explicit per-task load error (never defaulted, never fatal to other tasks) and is visible in `status`
 
-### Lifecycle (Phase 1)
+### Lifecycle (Baseline: old M1, pre-L18)
 
-- [x] **LIFE-01**: `transition(task, event)` is a pure function implementing every row of the v0 §6 transition table (gate human/auto with ambiguity threshold, retry-or-fail, hold/resume) plus the operator exits from the §6 states table (answer, retry, cancel); no I/O
-- [x] **LIFE-02**: An event not valid for the task's current state raises a typed error; there is no silent no-op and no invented transition
-- [x] **LIFE-03**: Table tests have one named case per transition row, reading like the requirement (e.g. "awaiting_review + reject with notes -> implementing")
-- [x] **LIFE-04**: The dispatch decision orders eligible tasks by (feature before debt, priority with 1 highest, created_at) and returns a reason for every task dispatched or skipped
-- [x] **LIFE-05**: The dispatch decision enforces `max_running`, per-stage caps, and the WIP cap (L05): no `approved` task is dispatched to `implementing` while the `awaiting_review` count is at or above `wip_review_cap`
+- [x] **LIFE-01**: `transition(task, event)` is a pure function implementing every row of the v0 §6 transition table (gate human/auto with ambiguity threshold, retry-or-fail, hold/resume) plus the operator exits from the §6 states table (answer, retry, cancel); no I/O — superseded by PIPE-02 (L18/L21)
+- [x] **LIFE-02**: An event not valid for the task's current state raises a typed error; there is no silent no-op and no invented transition — superseded by PIPE-02 (L18/L21)
+- [x] **LIFE-03**: Table tests have one named case per transition row, reading like the requirement (e.g. "awaiting_review + reject with notes -> implementing") — superseded by PIPE-02 (L18/L21)
+- [x] **LIFE-04**: The dispatch decision orders eligible tasks by (feature before debt, priority with 1 highest, created_at) and returns a reason for every task dispatched or skipped — superseded by PIPE-06 (L18/L21)
+- [x] **LIFE-05**: The dispatch decision enforces `max_running`, per-stage caps, and the WIP cap (L05): no `approved` task is dispatched to `implementing` while the `awaiting_review` count is at or above `wip_review_cap` — superseded by PIPE-06 (L18/L21)
 
-### Operator CLI (Phases 1 and 3)
+### Operator CLI (Baseline and Phase 3)
 
 - [x] **OPS-01**: `init --target <repo_url>` creates the task store directory with a valid `factory.yaml` for the target; re-running does not overwrite an existing config
-- [x] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given
-- [x] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11)
+- [x] **OPS-02**: `add "<title>" [--brief file] [--priority N] [--gate human|auto]` creates a `queued` feature task with the next sequential id, a slug from the title, `brief.md`, and the config default gate when none is given — superseded by PIPE-06 (L18/L21)
+- [x] **OPS-03**: `status [--json] [<id>]` lists tasks with state, kind, priority and attempt; `--json` is stable machine-readable output for the watchdog (L07, L11) — superseded by PIPE-06 (L18/L21)
 - [x] **OPS-04**: `show <id>` prints the task record, brief, journal history, and any spec, verdict, PR and cost already recorded
-- [x] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved`
-- [x] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong)
-- [x] **OPS-07**: `hold <id>` moves any non-terminal task to `held`, remembering its state; `resume <id>` returns it to that state
+- [x] **OPS-05**: `approve <id>` moves an `awaiting_approval` task to `approved` — superseded by PIPE-06 (L18/L21)
+- [x] **OPS-06**: `reject <id> --notes "..."` appends the notes to the brief and moves `awaiting_approval` to `queued`; from `awaiting_review` it moves the task to `implementing` (or `queued` when the spec was wrong) — superseded by PIPE-06 (L18/L21)
+- [x] **OPS-07**: `hold <id>` moves any non-terminal task to `held`, remembering its state; `resume <id>` returns it to that state — superseded by PIPE-06 (L18/L21)
 - [x] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
-- [x] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing
+- [x] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing — superseded by PIPE-06 (L18/L21)
 - [x] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
 - [ ] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
 - [ ] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
 
-### Architecture Contracts (Phases 1 and 2)
+### Architecture Contracts (Baseline and Phase 2)
 
-- [x] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib)
+- [x] **ARCH-01**: An import-linter contract enforces that `code_factory.lifecycle` imports only `code_factory.models` (and stdlib) — widened by L22: lifecycle may also import the leaf `code_factory.status`
 - [x] **ARCH-02**: The pure core and store (`models`, `lifecycle`, `task_store`) make no calls to agents, T3, git, GitHub or Telegram (no subprocess or network use), enforced by a forbidden-import contract (re-scoped in Phase 2, P2-D08; external calls live in `clients/*`)
 - [ ] **ARCH-03**: An import-linter contract enforces that `clients/*` never import `lifecycle`, `tick`, or each other (Phase 2)
 
-### Observability (Phases 1 and 3)
+### Observability (Baseline and Phase 3)
 
 - [x] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
 - [ ] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
@@ -138,33 +147,39 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| MODEL-01 | Phase 1 | Complete |
-| MODEL-02 | Phase 1 | Complete |
-| MODEL-03 | Phase 1 | Complete |
-| MODEL-04 | Phase 1 | Complete |
-| STORE-01 | Phase 1 | Complete |
-| STORE-02 | Phase 1 | Complete |
-| STORE-03 | Phase 1 | Complete |
-| STORE-04 | Phase 1 | Complete |
-| STORE-05 | Phase 1 | Complete |
-| LIFE-01 | Phase 1 | Complete |
-| LIFE-02 | Phase 1 | Complete |
-| LIFE-03 | Phase 1 | Complete |
-| LIFE-04 | Phase 1 | Complete |
-| LIFE-05 | Phase 1 | Complete |
-| OPS-01 | Phase 1 | Complete |
-| OPS-02 | Phase 1 | Complete |
-| OPS-03 | Phase 1 | Complete |
-| OPS-04 | Phase 1 | Complete |
-| OPS-05 | Phase 1 | Complete |
-| OPS-06 | Phase 1 | Complete |
-| OPS-07 | Phase 1 | Complete |
-| OPS-08 | Phase 1 | Complete |
-| OPS-09 | Phase 1 | Complete |
-| OPS-10 | Phase 1 | Complete |
-| ARCH-01 | Phase 1 | Complete |
-| ARCH-02 | Phase 1 | Complete |
-| OBS-01 | Phase 1 | Complete |
+| PIPE-01 | Phase 1 | Complete |
+| PIPE-02 | Phase 1 | Complete |
+| PIPE-03 | Phase 1 | Complete |
+| PIPE-04 | Phase 1 | Complete |
+| PIPE-05 | Phase 1 | Complete |
+| PIPE-06 | Phase 1 | Complete |
+| MODEL-01 | Baseline | Superseded (PIPE-01) |
+| MODEL-02 | Baseline | Superseded (PIPE-01) |
+| MODEL-03 | Baseline | Superseded (PIPE-01) |
+| MODEL-04 | Baseline | Superseded (PIPE-01) |
+| STORE-01 | Baseline | Kept |
+| STORE-02 | Baseline | Kept |
+| STORE-03 | Baseline | Kept |
+| STORE-04 | Baseline | Kept |
+| STORE-05 | Baseline | Kept |
+| LIFE-01 | Baseline | Superseded (PIPE-02) |
+| LIFE-02 | Baseline | Superseded (PIPE-02) |
+| LIFE-03 | Baseline | Superseded (PIPE-02) |
+| LIFE-04 | Baseline | Superseded (PIPE-06) |
+| LIFE-05 | Baseline | Superseded (PIPE-06) |
+| OPS-01 | Baseline | Kept |
+| OPS-02 | Baseline | Superseded (PIPE-06) |
+| OPS-03 | Baseline | Superseded (PIPE-06) |
+| OPS-04 | Baseline | Kept |
+| OPS-05 | Baseline | Superseded (PIPE-06) |
+| OPS-06 | Baseline | Superseded (PIPE-06) |
+| OPS-07 | Baseline | Superseded (PIPE-06) |
+| OPS-08 | Baseline | Kept |
+| OPS-09 | Baseline | Superseded (PIPE-06) |
+| OPS-10 | Baseline | Kept |
+| ARCH-01 | Baseline | Kept |
+| ARCH-02 | Baseline | Kept |
+| OBS-01 | Baseline | Kept |
 | CLIENT-01 | Phase 2 | Pending |
 | CLIENT-02 | Phase 2 | Pending |
 | CLIENT-03 | Phase 2 | Pending |
@@ -205,10 +220,10 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 **Coverage:**
 
-- v1 requirements: 64 total (Phase 1: 27, Phase 2: 7, Phase 3: 22, Phase 4: 5, Phase 5: 3)
-- Mapped to phases: 64
+- v1 requirements: 70 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 22, Phase 4: 5, Phase 5: 3)
+- Mapped to phases: 70
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-06*
-*Last updated: 2026-11-06 after roadmap creation*
+*Last updated: 2026-11-07 after the Phase 1 re-map to L18/L21*

@@ -7,8 +7,8 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from code_factory.lifecycle import IllegalTransitionError
-from code_factory.models import Gate
+from code_factory.lifecycle import IllegalTransitionError, describe_position, waiting_gate_kind
+from code_factory.models import JournalEntry, Task
 from code_factory.operations import (
     DEFAULT_PRIORITY,
     InvalidInputError,
@@ -18,13 +18,24 @@ from code_factory.operations import (
     TaskDetails,
     TickPlan,
 )
+from code_factory.pipeline import PipelineError, default_pipeline_text
 from code_factory.task_store import LockHeldError, StoreError, TaskStore
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
-LOG_FIELDS = ("task_id", "from_state", "to_state", "reason", "decision", "stage", "attempt")
+LOG_FIELDS = (
+    "task_id",
+    "from_stage",
+    "from_status",
+    "to_stage",
+    "to_status",
+    "reason",
+    "decision",
+    "stage",
+    "attempt",
+)
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -66,7 +77,6 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("title")
     add.add_argument("--brief", type=Path, help="file with the task brief")
     add.add_argument("--priority", type=positive_int, default=DEFAULT_PRIORITY, help="1 is highest")
-    add.add_argument("--gate", type=Gate, choices=list(Gate), help="default: gate_default")
 
     status = commands.add_parser("status", help="list tasks")
     status.add_argument("--json", action="store_true", dest="as_json")
@@ -84,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     for name, help_text in (
-        ("approve", "approve a spec awaiting approval"),
+        ("approve", "approve the artifact waiting at a human gate"),
         ("hold", "park a task so tick leaves it alone"),
         ("resume", "hand a held task back"),
         ("cancel", "cancel a non-terminal task"),
@@ -95,8 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
     reject.add_argument("task_id")
     reject.add_argument("--notes", required=True, help="appended to brief.md")
     reject.add_argument(
-        "--respec", action="store_true", help="from awaiting_review: back to queued, spec was wrong"
+        "--respec",
+        action="store_true",
+        help="restart from the first pipeline stage (spec was wrong)",
     )
+
+    lifecycle = commands.add_parser("lifecycle", help="inspect the stage pipeline")
+    lifecycle_commands = lifecycle.add_subparsers(dest="lifecycle_command", required=True)
+    lifecycle_commands.add_parser("dump", help="print the shipped default pipeline")
+    lifecycle_commands.add_parser("check", help="validate the configured pipeline")
     return parser
 
 
@@ -121,9 +138,14 @@ def handle_add(operations: Operations, args: argparse.Namespace) -> int:
         except (OSError, UnicodeDecodeError) as error:
             print(f"code-factory: cannot read brief {args.brief}: {error}", file=sys.stderr)
             return EXIT_OPERATION_ERROR
-    task = operations.add(args.title, brief=brief, priority=args.priority, gate=args.gate)
-    print(f"{task.id} {task.state} {task.title}")
+    task = operations.add(args.title, brief=brief, priority=args.priority)
+    print(f"{task.id} {describe_position(task.stage, task.status)} {task.title}")
     return EXIT_OK
+
+
+def gate_kind_value(task: Task, report: StatusReport) -> str | None:
+    kind = waiting_gate_kind(task, report.pipelines[task.id])
+    return kind.value if kind else None
 
 
 def status_as_json(report: StatusReport) -> str:
@@ -135,9 +157,10 @@ def status_as_json(report: StatusReport) -> str:
                 "slug": task.slug,
                 "kind": task.kind.value,
                 "priority": task.priority,
-                "gate": task.gate.value,
-                "state": task.state.value,
-                "resume_state": task.resume_state.value if task.resume_state else None,
+                "stage": task.stage,
+                "status": task.status.value,
+                "resume_status": task.resume_status.value if task.resume_status else None,
+                "waiting_gate_kind": gate_kind_value(task, report),
                 "attempt": task.attempt,
                 "created_at": task.created_at.isoformat(),
                 "pr_url": task.pr_url,
@@ -153,7 +176,8 @@ def status_as_json(report: StatusReport) -> str:
 
 def status_as_text(report: StatusReport) -> str:
     lines = [
-        f"{task.id} {task.state} {task.kind} p{task.priority} attempt {task.attempt} {task.title}"
+        f"{task.id} {describe_position(task.stage, task.status)} {task.kind} p{task.priority} "
+        f"attempt {task.attempt} {task.title}"
         for task in report.tasks
     ]
     lines.extend(f"{error.path.name} load error: {error.message}" for error in report.errors)
@@ -176,10 +200,17 @@ def section(name: str, text: str | None) -> str:
     return f"{name}: none" if text is None else f"{name}:\n{text.rstrip()}"
 
 
+def journal_origin(entry: JournalEntry) -> str:
+    if entry.from_status is None:
+        return "-"
+    return describe_position(entry.from_stage, entry.from_status)
+
+
 def show_as_text(details: TaskDetails) -> str:
     record = details.task.model_dump(mode="json")
     journal = [
-        f"{entry.at.isoformat()}  {entry.from_state or '-'} -> {entry.to_state}  {entry.reason}"
+        f"{entry.at.isoformat()}  {journal_origin(entry)} -> "
+        f"{describe_position(entry.to_stage, entry.to_status)}  {entry.reason}"
         for entry in details.journal
     ]
     parts = [
@@ -221,7 +252,10 @@ def handle_tick(operations: Operations, _args: argparse.Namespace) -> int:
 
 
 def print_state_change(change: StateChange) -> int:
-    print(f"{change.task.id}: {change.from_state} -> {change.task.state}")
+    origin = describe_position(change.from_stage, change.from_status)
+    print(
+        f"{change.task.id}: {origin} -> {describe_position(change.task.stage, change.task.status)}"
+    )
     return EXIT_OK
 
 
@@ -245,6 +279,14 @@ def handle_cancel(operations: Operations, args: argparse.Namespace) -> int:
     return print_state_change(operations.cancel(args.task_id))
 
 
+def handle_lifecycle_check(operations: Operations, _args: argparse.Namespace) -> int:
+    check = operations.check_pipeline()
+    source = "override" if check.is_override else "default"
+    names = ", ".join(stage.name for stage in check.pipeline.stages)
+    print(f"pipeline ok ({source}): {names}")
+    return EXIT_OK
+
+
 HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "init": handle_init,
     "add": handle_add,
@@ -256,12 +298,16 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "cancel": handle_cancel,
     "show": handle_show,
     "tick": handle_tick,
+    "lifecycle": handle_lifecycle_check,
 }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging()
+    if args.command == "lifecycle" and args.lifecycle_command == "dump":
+        print(default_pipeline_text(), end="")
+        return EXIT_OK
     tasks_dir = resolve_tasks_dir(args.tasks_dir)
     if tasks_dir is None:
         print(
@@ -272,6 +318,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     operations = Operations(TaskStore(tasks_dir), now=lambda: datetime.now(UTC))
     try:
         return HANDLERS[args.command](operations, args)
+    except PipelineError as error:
+        for problem in error.problems:
+            print(f"code-factory: {problem}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
     except (StoreError, InvalidInputError, IllegalTransitionError) as error:
         print(f"code-factory: {error}", file=sys.stderr)
         return EXIT_OPERATION_ERROR

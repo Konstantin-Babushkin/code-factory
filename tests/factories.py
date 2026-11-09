@@ -6,16 +6,17 @@ import pytest
 from code_factory import cli
 from code_factory.models import (
     FactoryConfig,
-    Gate,
     JournalEntry,
+    Pipeline,
     RunLease,
-    Stage,
+    StageSpec,
     TargetConfig,
     Task,
     TaskKind,
-    TaskState,
 )
 from code_factory.operations import Operations
+from code_factory.pipeline import default_pipeline
+from code_factory.status import FINISHED_STATUSES, Status
 from code_factory.task_store import TaskStore
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
@@ -23,18 +24,18 @@ REPO_URL = "git@github.com:o/r.git"
 
 
 def make_task(
-    state: TaskState = TaskState.QUEUED,
+    status: Status = Status.QUEUED,
     *,
+    stage: str = "discuss",
     task_id: str = "T-0001",
     slug: str = "sample-task",
     title: str = "Sample task",
     kind: TaskKind = TaskKind.FEATURE,
     priority: int = 2,
-    gate: Gate = Gate.HUMAN,
     created_at: datetime = FIXED_NOW,
-    resume_state: TaskState | None = None,
+    resume_status: Status | None = None,
     attempt: int = 0,
-    stage_attempts: dict[Stage, int] | None = None,
+    stage_attempts: dict[str, int] | None = None,
     run: RunLease | None = None,
     last_error: str | None = None,
 ) -> Task:
@@ -44,11 +45,11 @@ def make_task(
         title=title,
         kind=kind,
         priority=priority,
-        gate=gate,
-        state=state,
+        stage=None if status in FINISHED_STATUSES else stage,
+        status=status,
         created_at=created_at,
         base_ref="main",
-        resume_state=resume_state,
+        resume_status=resume_status,
         attempt=attempt,
         stage_attempts=stage_attempts or {},
         run=run,
@@ -60,9 +61,8 @@ def make_config(
     *,
     max_running: int = 3,
     wip_review_cap: int = 5,
-    stage_caps: dict[Stage, int] | None = None,
+    stage_caps: dict[str, int] | None = None,
     max_attempts_per_stage: int = 3,
-    gate_default: Gate = Gate.HUMAN,
 ) -> FactoryConfig:
     return FactoryConfig(
         target=TargetConfig(repo_url="git@github.com:o/r.git"),
@@ -70,8 +70,11 @@ def make_config(
         wip_review_cap=wip_review_cap,
         stage_caps=stage_caps or {},
         max_attempts_per_stage=max_attempts_per_stage,
-        gate_default=gate_default,
     )
+
+
+def make_pipeline(*stages: StageSpec) -> Pipeline:
+    return Pipeline(stages=list(stages), prompts={})
 
 
 def init_store(root: Path) -> TaskStore:
@@ -80,9 +83,18 @@ def init_store(root: Path) -> TaskStore:
     return store
 
 
-def seed_task(store: TaskStore, task: Task, brief: str = "brief") -> None:
-    entry = JournalEntry(at=FIXED_NOW, from_state=None, to_state=task.state, reason="seeded")
-    store.create_task(task, brief, entry)
+def seed_task(
+    store: TaskStore, task: Task, brief: str = "brief", pipeline: Pipeline | None = None
+) -> None:
+    entry = JournalEntry(
+        at=FIXED_NOW,
+        from_stage=None,
+        from_status=None,
+        to_stage=task.stage,
+        to_status=task.status,
+        reason="seeded",
+    )
+    store.create_task(task, brief, entry, pipeline or default_pipeline())
 
 
 def snapshot_store(root: Path) -> dict[str, bytes]:

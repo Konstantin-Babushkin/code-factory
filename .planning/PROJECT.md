@@ -17,6 +17,7 @@ Queued tasks come back as verified, spec-matching draft PRs ready for human revi
 - ✓ Container `factory` (M0, pre-roadmap): Docker image running `t3 serve`, claude, codex, gsd-core (pinned), git, uv, gh; compose with named volumes and explicit secrets; linked into the operator's host T3 (`infra/factory/`, commits 9d1920a, 4234a95)
 - ✓ Design spikes resolved (O7 thread liveness/completion signals, O8 headless `t3 serve` + linking): findings recorded in `docs/design/v0.md` section 15
 - ✓ Locked decisions L01-L15 and project coding standard (`docs/architecture/decision_log.md`, `docs/CODING_VALUES.md`)
+- ✓ Lifecycle rewrite (Phase 1, PIPE-01..06): yaml stage pipeline loaded and validated, task state `(stage, status)`, pure `StageDone(outcome)` interpreter, `lifecycle dump|check`, AST naming guard. Validated in Phase 1: Lifecycle Rewrite
 
 ### Active
 
@@ -110,4 +111,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-06 after roadmap creation from ingested design docs*
+*Last updated: 2026-11-09 after Phase 1 (Lifecycle Rewrite) completion*

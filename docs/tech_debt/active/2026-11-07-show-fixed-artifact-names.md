@@ -1,0 +1,24 @@
+# `show` reads fixed artifact names
+
+Severity: must
+Status: active
+Date: 2026-11-09
+Source: Phase 1 planning
+Related files:
+- src/code_factory/task_store.py (SPEC_FILE, VERDICT_FILE, read_latest_verdict, TaskArtifacts)
+
+## Context
+`show` still reads `spec.md` and `runs/*/verdict.json`. These names belong to the
+old fixed lifecycle; L18 says no core module may treat an artifact name as
+special, because a project can delete or rename the stage that produces it.
+
+## Why it matters
+An overridden pipeline without a `discuss` or `verify_review` stage makes `show`
+print an empty spec and verdict, and a renamed artifact is silently ignored.
+
+## Next step
+Revisit when Phase 3 stores reported artifacts per stage: `show` then lists the
+artifacts of the task's pinned pipeline instead of fixed file names.
+
+<!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
+     git mv into resolved/, move the INDEX row to Resolved — same commit as the fix. -->

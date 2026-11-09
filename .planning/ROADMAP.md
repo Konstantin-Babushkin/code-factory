@@ -13,10 +13,11 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 ## Phases
 
 **Phase Numbering:**
+
 - Integer phases (1, 2, 3): Planned milestone work, one per L20 build-order step
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
-- [ ] **Phase 1: Lifecycle Rewrite** - Move the shipped core onto the yaml stage pipeline: loader/validator, `(stage, status)` state, `StageDone(outcome)`, `lifecycle dump|check`
+- [x] **Phase 1: Lifecycle Rewrite** - Move the shipped core onto the yaml stage pipeline: loader/validator, `(stage, status)` state, `StageDone(outcome)`, `lifecycle dump|check` (completed 2026-11-09)
 - [ ] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake
 - [ ] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports
 - [ ] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder
@@ -25,45 +26,54 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 ## Phase Details
 
 ### Phase 1: Lifecycle Rewrite
+
 **Goal**: The task lifecycle is data. A yaml stage pipeline (shipped default, or a full `lifecycle:` override in `factory.yaml`) is loaded and validated, task state is `(stage, status)`, and the pure lifecycle interpreter routes a generic `StageDone(outcome)`, with no stage or state name hard-coded outside the pipeline file and `lifecycle.py`
 **Depends on**: Nothing (old M1 core is the starting point; M0 container already complete)
 **Decisions**: L18, L20, L04, L05, L14, L15, L16 (D-01 `stage_caps`, D-03 `on_reject`, D-04/D-05 re-expressed on `(stage, status)`)
 **Requirements**: PIPE-01, PIPE-02, PIPE-03, PIPE-04, PIPE-05, PIPE-06 (REQUIREMENTS.md re-mapped by plan 01-01)
 **Success Criteria** (what must be TRUE):
+
   1. `Stage` and `TaskState` enums are gone; `Task` carries `(stage, status)` with stage ids defined by the pipeline; `stage_attempts`, `stage_caps` and `stage_timeout_minutes` key on pipeline stage names; `make verify` passes
   2. `lifecycle.py` stays pure and interprets any valid pipeline through one `StageDone(outcome)` event (`ok|fail|needs_human|questions`) plus operator events; every transition has a named table test, rewritten from the old cases (the old 498-case matrix is not carried over blindly)
   3. The pipeline loader/validator rejects, with a load error rather than a runtime failure: a `consumes` name no earlier stage produces (`brief` is always available), a `gate_field` no consumed or produced schema declares, an unknown prompt placeholder (checked against `consumes` plus `$produces_schema`, `$feedback`, `$task`), an unknown `kind`, a bad `on_reject` / `on_fail` target
   4. `produces.fields` yaml specs build typed report models (`pydantic.create_model`; types `str|int|float|bool|enum|list[str]|path`), every artifact inherits `outcome`, and built-in `verify_log` / `rebase_result` schemas exist
   5. `code-factory lifecycle dump` prints the default pipeline and `lifecycle check` validates an override (a `lifecycle:` list fully replaces the default, no merging) with a nonzero exit and the offending stage on failure
   6. Operator commands, `status --json` and `tick --dry-run` still work against the new state shape; WIP cap and alert hooks read "waiting at a human gate of kind X" from the pipeline, and no module outside `lifecycle.py` names a stage or state (import-linter or AST test enforces it)
-**Plans**: 5 plans (superseded baseline plans are kept in `phases/01-lifecycle-rewrite/baseline-m1/`)
+     Note (L22, plan 01-01): the `Status` enum and its two status sets live in the leaf module `status.py` (imports only `enum`; `models.py` and `lifecycle.py` import it), the one exception to "no stage or state name outside `lifecycle.py`" in the Goal and criterion 6.
+**Plans**: 5/5 plans executed (superseded baseline plans are kept in `phases/01-lifecycle-rewrite/baseline-m1/`)
 
 Plans:
-- [ ] 01-01-PLAN.md — L22 decision checkpoint, spec models, default pipeline + prompts, `lifecycle dump|check`, REQUIREMENTS re-map (wave 1)
-- [ ] 01-02-PLAN.md — switch models, lifecycle operator events, dispatch, store pinning, operations and CLI to `(stage, status)` (wave 2)
-- [ ] 01-03-PLAN.md — typed report models from `produces.fields` and every L18 load-time pipeline rule (wave 2)
-- [ ] 01-04-PLAN.md — `StageDone(outcome)` interpreter, runner events, answer/retry, config stage-key checks (wave 3)
-- [ ] 01-05-PLAN.md — AST guard that only lifecycle names stages/statuses, docs rewrite, docs debt resolved (wave 3)
+
+- [x] 01-01-PLAN.md — L22 decision checkpoint, spec models, default pipeline + prompts, `lifecycle dump|check`, REQUIREMENTS re-map (wave 1)
+- [x] 01-02-PLAN.md — switch models, lifecycle operator events, dispatch, store pinning, operations and CLI to `(stage, status)` (wave 2)
+- [x] 01-03-PLAN.md — typed report models from `produces.fields` and every L18 load-time pipeline rule (wave 2)
+- [x] 01-04-PLAN.md — `StageDone(outcome)` interpreter, runner events, answer/retry, config stage-key checks (wave 3)
+- [x] 01-05-PLAN.md — AST guard that only lifecycle names stages/statuses, docs rewrite, docs debt resolved (wave 3)
 
 ### Phase 2: Clients
+
 **Goal**: Every external tool the conveyor needs (git, T3, GitHub, Telegram) sits behind a typed client with a fake of the same interface, with vendor shapes and secrets contained inside the client
 **Depends on**: Nothing functionally (L20: unaffected by the rewrite); typed models from Phase 1 only if a client result type is shared
 **Decisions**: L08, L11, L12, L17, L18 (clients are what executors call), L03 (clients never write task state)
 **Requirements**: To be re-mapped at discuss/plan
 **Success Criteria** (what must be TRUE):
+
   1. The git client rebases a branch onto `base_ref`, commits leftovers, pushes and cleans up worktree and branch, verified against real temp git repos; clean and conflict outcomes are typed results
   2. The T3 client starts a worktree thread, sends a message and returns a typed `ThreadState` (idle / busy / waiting_for_answer / failed); the GitHub client opens a draft PR and returns PR state; the Telegram client sends an alert; `init` registers the target as a T3 project (L17)
   3. Each client ships a fake with the same interface; no CLI flag, JSON shape or vendor type appears outside its client module
   4. Tokens never appear in task store files, rendered prompts, logs or error text, proven by redaction tests at each client
   5. `make verify` passes with the import-linter contract that `clients/*` never import `lifecycle`, `tick`, or each other; an opt-in smoke run exercises the real `t3` in the container (live `gh` and Telegram smoke stay deferred, tech debt `2026-11-06-gh-telegram-live-smoke-deferred`)
+
 **Plans**: TBD. Previous plans discarded and deleted (see below).
 
 ### Phase 3: Full Tick
+
 **Goal**: `code-factory tick` drives a task through the configured pipeline to a draft PR at the final human gate, using two-phase stage executors and a persisted lease so a crash, stall or bad report never double-dispatches or loses a result
 **Depends on**: Phase 1, Phase 2
 **Decisions**: L18, L03, L05, L07, L08, L09, L12, L14, L16, L19 (the shared pure `health` module is built here; the watchdog consumes it in Phase 4), L11 (journal and structured logs)
 **Requirements**: To be re-mapped at discuss/plan
 **Success Criteria** (what must be TRUE):
+
   1. Stage kinds `agent`, `command`, `rebase`, `publish_pr` are resolved through the closed dict in `stages/registry.py`; executors implement `start(task, spec) -> RunHandle` and `poll(handle) -> Running | Done(StageResult)`, do I/O only through `clients/`, never write task state, and `stages` never imports `task_store` (import-linter)
   2. The `RunHandle` is persisted on the task's `RunLease` keyed `task + stage + attempt`; a tick that crashed after `start` re-attaches instead of dispatching twice; running `tick` twice with no external change dispatches nothing the second time; an overlapping `tick` is refused by the lock
   3. With a fake T3 client, repeated `tick` plus operator `approve` carries a task through the default pipeline to the `publish_pr` gate with a draft PR; gates `human|auto|none` work on any stage, `auto` reads the declared `gate_field` against `auto_gate_max_ambiguity`, and `on_reject` reruns the named stage with `$feedback`
@@ -71,31 +81,38 @@ Plans:
   5. Retry with exponential backoff, attempt count and `last_error` persisted, ending in a failed status when exhausted; a running stage with attempts left and no lease is re-dispatched (closes tech debt `2026-11-06-run-failed-redispatch-gap`); budgets, ESTOP (`stop`/`start`), WIP cap at the final gate, `answer`/`retry`/`hold`/`resume` and PR merged/closed/changes-requested handling behave as in design v0, expressed on the pipeline
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
+
 **Plans**: TBD
 
 ### Phase 4: Watchdog, Alerts and Debt Feeder
+
 **Goal**: The conveyor runs 24/7 without silent failure: a code-only watchdog finds stuck or dead work with evidence and applies a closed runbook, the operator is alerted on every event that needs a human, and an empty feature queue is refilled from the target's tech-debt backlog
 **Depends on**: Phase 3
 **Decisions**: L19, L07, L11, L18 (watchdog and `health` import rules), L03 (watchdog never edits task files), L20
 **Requirements**: To be re-mapped at discuss/plan
 **Success Criteria** (what must be TRUE):
+
   1. `code-factory watchdog` runs the configured checks from the closed registry (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`); every finding is `{check, task, observed, threshold, source}`; thresholds and actions come from `factory.yaml`
   2. Runbook actions are the closed set `alert`, `run_tick`, `retry_task`, invoke runner commands, and leave every task file untouched (test compares the store before and after); the watchdog still reports when `tick` is dead
   3. One Telegram message per task+status for: waiting at a human gate (with PR link at the final gate), blocked (with question), failed (with `last_error`), budget breach, tick silence; repeated runs do not resend
   4. The watchdog adds the cross-process checks (tick silence, T3 reachability, disk) on top of the Phase 3 `health` module; no second copy of the stall logic; `health` / `watchdog` import contracts hold
   5. With no eligible feature task, exactly one `debt` task appears from `docs/tech_debt/active/**/*.md` under the configured gate; a feature task queued later is dispatched ahead of it; the same backlog item is never queued twice
+
 **Plans**: TBD
 
 ### Phase 5: Dogfood
+
 **Goal**: The MVP-done condition from L20 holds: code-factory takes one of its own tech-debt tasks from `queued` to a draft PR unattended, and an overridden pipeline runs
 **Depends on**: Phase 4
 **Decisions**: L06, L20, L10, L12, L13, L18
 **Requirements**: To be re-mapped at discuss/plan
 **Success Criteria** (what must be TRUE):
+
   1. The runner executes from a pinned install, so a task that edits the code-factory working tree cannot change the runner mid-run
   2. code-factory is configured as its own target with `verify_command: make verify`; one of its own tech-debt items, queued by the debt feeder or by the operator, reaches a draft PR with no operator input except gate approvals, answers and the final review; nothing is merged by code-factory and no task file is hand-edited
   3. The draft PR carries every artifact its `publish_pr` stage consumes, a green `make verify` and a passing cross-model verdict (interim verifier is a fresh Claude session while the Codex login stays deferred, tech debt `2026-11-06-codex-verifier-deferred`)
   4. An overridden `lifecycle:` in `factory.yaml` that drops the `plan` gate and adds a stage passes `lifecycle check` and runs a task through the new stage list
+
 **Plans**: TBD
 
 ## Discarded: Phase 2 plans (old scope)
@@ -125,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Lifecycle Rewrite | 0/5 | Planned (old M1 baseline shipped, does not satisfy L18) | - |
+| 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 0/TBD | Not started (old plans discarded; old 02-01 code on main) | - |
 | 3. Full Tick | 0/TBD | Not started | - |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |

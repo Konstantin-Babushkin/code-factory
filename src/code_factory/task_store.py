@@ -11,10 +11,14 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
-from code_factory.models import FactoryConfig, JournalEntry, Task
+from code_factory.lifecycle import unknown_stages
+from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task
+from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
 CONFIG_FILE = "factory.yaml"
 TASK_FILE = "task.yaml"
+PIPELINE_FILE = "pipeline.yaml"
+TEMPLATES_DIR = "templates"
 BRIEF_FILE = "brief.md"
 JOURNAL_FILE = "journal.jsonl"
 SPEC_FILE = "spec.md"
@@ -76,8 +80,15 @@ class TaskArtifacts:
 
 
 @dataclass(frozen=True)
+class PinnedTask:
+    task: Task
+    pipeline: Pipeline
+
+
+@dataclass(frozen=True)
 class LoadedTasks:
     tasks: list[Task]
+    pipelines: dict[str, Pipeline]
     errors: list[TaskLoadError]
 
 
@@ -134,6 +145,46 @@ def read_task(task_dir: Path) -> Task:
     return task
 
 
+def read_pinned_pipeline(task_dir: Path) -> Pipeline:
+    try:
+        raw: object = yaml.safe_load((task_dir / PIPELINE_FILE).read_text(encoding="utf-8"))
+    except OSError as error:
+        detail = f"cannot read {PIPELINE_FILE}: {error.strerror}"
+        raise TaskUnreadableError(task_dir, detail) from error
+    except UnicodeDecodeError as error:
+        raise TaskUnreadableError(task_dir, f"{PIPELINE_FILE} is not valid UTF-8") from error
+    except yaml.YAMLError as error:
+        detail = f"{PIPELINE_FILE} is not valid YAML: {error}"
+        raise TaskUnreadableError(task_dir, detail) from error
+    try:
+        return parse_pinned(raw)
+    except PipelineError as error:
+        raise TaskUnreadableError(task_dir, f"{PIPELINE_FILE} is invalid: {error}") from error
+
+
+def read_pinned_task(task_dir: Path) -> PinnedTask:
+    task = read_task(task_dir)
+    pipeline = read_pinned_pipeline(task_dir)
+    unknown = unknown_stages(task, pipeline)
+    if unknown:
+        raise TaskUnreadableError(task_dir, f"stage {', '.join(unknown)} not in {PIPELINE_FILE}")
+    return PinnedTask(task=task, pipeline=pipeline)
+
+
+def config_problems(error: ValidationError, raw: object) -> str:
+    problems: list[str] = []
+    for detail in error.errors():
+        loc = detail["loc"]
+        if len(loc) >= 2 and loc[0] == "lifecycle" and isinstance(loc[1], int):
+            owner = f"stage {stage_label(raw, 'lifecycle', loc[1])}: "
+            loc = loc[2:]
+        else:
+            owner = ""
+        where = ".".join(str(part) for part in loc)
+        problems.append(f"{owner}{where}: {detail['msg']}" if where else f"{owner}{detail['msg']}")
+    return "; ".join(problems)
+
+
 def read_task_file(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
@@ -175,6 +226,10 @@ class TaskStore:
     def config_path(self) -> Path:
         return self.tasks_dir / CONFIG_FILE
 
+    @property
+    def templates_dir(self) -> Path:
+        return self.tasks_dir / TEMPLATES_DIR
+
     def initialize(self, config: FactoryConfig) -> Path:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         if self.config_path.exists():
@@ -202,11 +257,12 @@ class TaskStore:
             raise ConfigError(path, "missing; run `code-factory init --target <repo_url>` first")
         try:
             raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
-            return FactoryConfig.model_validate(raw)
         except yaml.YAMLError as error:
             raise ConfigError(path, f"not valid YAML: {error}") from error
+        try:
+            return FactoryConfig.model_validate(raw)
         except ValidationError as error:
-            raise ConfigError(path, f"invalid config: {error}") from error
+            raise ConfigError(path, f"invalid config: {config_problems(error, raw)}") from error
 
     def next_task_id(self) -> str:
         highest = 0
@@ -216,11 +272,12 @@ class TaskStore:
                 highest = max(highest, int(match.group(2)))
         return f"T-{highest + 1:04d}"
 
-    def create_task(self, task: Task, brief: str, entry: JournalEntry) -> Path:
+    def create_task(self, task: Task, brief: str, entry: JournalEntry, pipeline: Pipeline) -> Path:
         task_dir = self.tasks_dir / f"{task.id}-{task.slug}"
         task_dir.mkdir(exist_ok=False)
         try:
             (task_dir / BRIEF_FILE).write_text(brief, encoding="utf-8")
+            write_text_atomic(task_dir / PIPELINE_FILE, dump_yaml(pipeline))
             write_text_atomic(task_dir / TASK_FILE, dump_yaml(task))
             # ponytail: task.yaml is written before its journal line, so a crash in between
             # loses one journal line, never task state (D-08); ceiling = reconcile in a later phase.
@@ -266,6 +323,9 @@ class TaskStore:
     def load_task(self, task_id: str) -> Task:
         return read_task(self._task_dir(task_id))
 
+    def load_pinned(self, task_id: str) -> PinnedTask:
+        return read_pinned_task(self._task_dir(task_id))
+
     def read_artifacts(self, task_id: str) -> TaskArtifacts:
         task_dir = self._task_dir(task_id)
         return TaskArtifacts(
@@ -276,12 +336,16 @@ class TaskStore:
 
     def load_tasks(self) -> LoadedTasks:
         tasks: list[Task] = []
+        pipelines: dict[str, Pipeline] = {}
         errors: list[TaskLoadError] = []
         for entry in sorted(self.tasks_dir.iterdir()):
             if not (TASK_DIR_PATTERN.match(entry.name) and entry.is_dir()):
                 continue
             try:
-                tasks.append(read_task(entry))
+                pinned = read_pinned_task(entry)
             except TaskUnreadableError as error:
                 errors.append(TaskLoadError(path=entry, message=error.detail))
-        return LoadedTasks(tasks=tasks, errors=errors)
+                continue
+            tasks.append(pinned.task)
+            pipelines[pinned.task.id] = pinned.pipeline
+        return LoadedTasks(tasks=tasks, pipelines=pipelines, errors=errors)

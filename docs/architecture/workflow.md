@@ -1,6 +1,6 @@
 # Workflow diagrams
 
-How code-factory works once M1-M5 are done. Source of truth for rules and
+How code-factory works once the roadmap phases are done (`.planning/ROADMAP.md`). Source of truth for rules and
 fields: `docs/design/v0.md`; decisions: `decision_log.md`. Diagrams are Mermaid
 (rendered by GitHub and most editors).
 
@@ -20,12 +20,12 @@ flowchart LR
 
     subgraph box["factory container (L10) — laptop now, dedicated box later"]
         t3["t3 serve"]
-        wd["watchdog<br/>(T3 scheduled task, L07)"]
+        wd["code watchdog<br/>(external scheduler, L19)"]
         tick["code-factory tick<br/>(deterministic, L07)"]
         cli["code-factory CLI<br/>add / approve / reject / answer / report"]
         store[("task store<br/>/factory/tasks (L13)<br/>task.yaml = runner only (L03)")]
         subgraph threads["one T3 thread per task (L08)"]
-            agent["thread agent (Claude)<br/>align / implement (gsd)"]
+            agent["thread agent (Claude)<br/>discuss / plan / implement (gsd)"]
             verifier["verifier subagent<br/>(Codex; Claude until O9)"]
         end
         wt[("worktrees<br/>cf/&lt;task&gt; branches")]
@@ -48,54 +48,45 @@ flowchart LR
 
 ## 2. Task state machine
 
+A task carries `(stage, status)`. Stage ids come from the task's pinned
+pipeline (L18, L22); the eight statuses are fixed in code (`status.py`, L21).
+The diagram shows the statuses; the stage advances on the "next stage queued"
+edge.
+
 ```mermaid
 stateDiagram-v2
-    [*] --> queued: operator add / debt feeder
+    [*] --> queued: operator add / debt feeder (first stage)
 
-    queued --> aligning: slot free
-    aligning --> awaiting_approval: spec valid (gate=human, or auto with high ambiguity)
-    aligning --> approved: spec valid, gate=auto, ambiguity ≤ threshold
-    aligning --> blocked: agent asks a question
+    queued --> running: dispatch (slot free, caps and WIP cap respected)
+    running --> waiting: ok, stage gate is human
+    running --> queued: ok, no gate (next stage queued)
+    running --> queued: fail, on_fail stage or same stage, attempts left
+    running --> failed: failure count reaches max_attempts_per_stage / budget
+    running --> blocked: needs_human or questions
+    running --> done: ok on the last stage, no gate
 
-    awaiting_approval --> approved: operator approve
-    awaiting_approval --> queued: operator reject + notes
+    waiting --> queued: approve (next stage) / reject (on_reject stage, or first stage with --respec)
+    waiting --> done: approve on the last stage
 
-    approved --> implementing: implement slot free AND review queue < WIP cap (L05)
-    implementing --> verifying: run reported ok
-    implementing --> blocked: agent asks a question
+    blocked --> queued: operator answer (same stage reruns)
+    failed --> queued: operator retry (first stage, counters reset)
 
-    verifying --> rebasing: verify_command green AND verdict pass
-    verifying --> implementing: red or verdict fail (issues fed back)
-    verifying --> blocked: verdict needs_human
-
-    rebasing --> awaiting_review: base unchanged → push + draft PR (L12)
-    rebasing --> verifying: rebased onto moved base
-    rebasing --> blocked: conflict (branch kept)
-
-    awaiting_review --> done: PR merged by operator
-    awaiting_review --> implementing: changes requested / reject + notes
-    awaiting_review --> cancelled: PR closed unmerged
-
-    blocked --> queued: operator answer (spec stage)
-    blocked --> implementing: operator answer (impl stage)
-
-    aligning --> failed: attempts exhausted / budget
-    implementing --> failed: attempts exhausted / budget
-    verifying --> failed: attempts exhausted / budget
-    failed --> queued: operator retry
+    queued --> held: operator hold
+    running --> held: operator hold
+    waiting --> held: operator hold
+    failed --> held: operator hold
+    held --> queued: operator resume (back to the status it was held from)
 
     queued --> cancelled: operator cancel
-
-    implementing --> held: operator hold
-    held --> implementing: operator resume
+    waiting --> cancelled: operator cancel / PR closed unmerged
     done --> [*]
     cancelled --> [*]
 ```
 
-Running states (`aligning`, `implementing`, `verifying`) retry on crash or
-stall with backoff before reaching `failed`; those self-loops are omitted.
-`held` can be entered from any non-terminal state (operator `hold`) and returns
-to that state on `resume`; only the `implementing` edge is drawn.
+Rules not drawn, to keep the picture readable: `running` retries on crash or
+stall with backoff (each failed run counts toward `stage_attempts`, L22);
+`hold` and `cancel` are accepted from every status where they apply (v0 §6
+table); the first `running` of a task creates its thread and worktree.
 
 ## 3. One task, end to end (happy path)
 
@@ -116,37 +107,39 @@ sequenceDiagram
     CLI-->>Op: T-0007 queued
 
     Tick->>T3: thread start --worktree main --branch cf/T-0007
-    Tick->>T3: send(align prompt)
-    T3->>Ag: align stage
-    Ag->>CLI: report T-0007 align --file spec.md
+    Tick->>T3: send(discuss prompt)
+    T3->>Ag: discuss stage
+    Ag->>CLI: report T-0007 discuss --file spec.json
     CLI-->>Ag: valid
-    Tick->>Tick: aligning → awaiting_approval
-    Tick->>TG: "T-0007 awaiting approval"
+    Tick->>Tick: discuss running → discuss waiting
+    Tick->>TG: "T-0007 waiting at the discuss gate"
 
     Op->>CLI: show T-0007 (reads spec)
     Op->>CLI: approve T-0007
+    Note over Tick,Ag: plan runs and is approved the same way
+    Tick->>Tick: plan approved → implement queued
 
-    Tick->>T3: send(implement prompt: /gsd-quick + spec)
-    T3->>Ag: implement stage
+    Tick->>T3: send(implement prompt: /gsd-quick + spec + plan)
+    T3->>Ag: implement running
     Ag->>Git: tests first, code, atomic commits
     Ag->>CLI: report T-0007 implement
-    Tick->>Git: commit leftovers, run verify_command
+    Tick->>Git: commit leftovers, verify_cmd runs verify_command
     Git-->>Tick: green
 
-    Tick->>T3: send(verify prompt)
-    T3->>Ver: delegate verify (read-only)
-    Ver->>CLI: report T-0007 verify --file verdict.json
+    Tick->>T3: send(verify_review prompt)
+    T3->>Ver: delegate verify_review (read-only)
+    Ver->>CLI: report T-0007 verify_review --file verdict.json
     CLI-->>Ver: valid (pass)
 
-    Tick->>Git: rebase onto origin/main
+    Tick->>Git: rebase stage: rebase onto origin/main
     Git-->>Tick: base unchanged since verified_base_sha
-    Tick->>GH: push cf/T-0007, open draft PR (spec, verdict, verify log, cost)
+    Tick->>GH: review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, cost)
     Tick->>TG: "T-0007 ready for review" + PR link
 
     Op->>GH: review + merge
     Tick->>GH: poll PR state → merged
     Tick->>Git: remove worktree
-    Tick->>Tick: awaiting_review → done
+    Tick->>Tick: review waiting → done (approve)
 ```
 
 ## 4. One tick
@@ -154,7 +147,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant WD as watchdog (T3 schedule)
+    participant WD as external scheduler
     participant Tick as tick
     participant Store as task store
     participant T3 as t3 CLI
@@ -181,9 +174,9 @@ sequenceDiagram
                 Note over Tick: leave it
             end
         end
-        loop each awaiting_review task
+        loop each task waiting at the publish_pr gate
             Tick->>GH: PR state
-            Tick->>Store: merged → done / closed → cancelled / changes → implementing
+            Tick->>Store: merged → approve (done) / closed → cancel / changes → reject (on_reject stage)
         end
         Tick->>Tick: decide dispatches (pure): caps, WIP, budget, priority
         opt no feature task eligible
@@ -193,11 +186,11 @@ sequenceDiagram
             Tick->>T3: thread start (first stage) / send(stage prompt)
             Tick->>Store: write lease
         end
-        Tick->>TG: new alerts (deduped by task+state)
+        Tick->>TG: new alerts (deduped by task + (stage, status))
         Tick->>Store: last_tick_at
     end
-    WD->>Tick: status --json
-    WD->>TG: escalate anomalies (stuck, tick silent)
+    WD->>Tick: code-factory watchdog (L19: checks, then runbook action)
+    WD->>TG: alert with evidence (stuck, tick silent)
 ```
 
 ## 5. Failure paths
@@ -211,13 +204,13 @@ sequenceDiagram
     participant Ag as Agent
     participant TG as Telegram
 
-    Note over Tick,Ag: verify fails
+    Note over Tick,Ag: verify_cmd or verify_review fails (on_fail: implement)
     Tick->>T3: send(implement prompt + verdict issues)
     T3->>Ag: fix
     Ag-->>Tick: report (attempt 2)
 
-    Note over Tick,Ag: attempts exhausted
-    Tick->>Tick: → failed, last_error set
+    Note over Tick,Ag: failure count reaches max_attempts_per_stage (L22)
+    Tick->>Tick: → failed at that stage, last_error set
     Tick->>TG: "T-0007 failed: <last_error>"
     Op->>Tick: code-factory retry T-0007 (or cancel)
 
@@ -230,7 +223,7 @@ sequenceDiagram
 
     Note over Tick,Ag: red base before implement
     Tick->>Tick: verify_command on base sha is red
-    Tick->>TG: "base is red, implement paused"
+    Tick->>TG: "base is red, implement blocked"
 
     Note over Tick,Ag: usage limit hit
     T3-->>Tick: usage-limit text in output
@@ -243,15 +236,15 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["Write brief<br/>goal, constraints, done-when"] --> B["code-factory add"]
-    B --> C{"Telegram:<br/>awaiting approval"}
+    B --> C{"Telegram:<br/>waiting at a gate"}
     C --> D["Read spec in T3 thread<br/>or code-factory show"]
     D -->|clear| E["approve"]
-    D -->|wrong| F["reject --notes"] --> C
+    D -->|wrong| F["reject --notes<br/>(--respec for a wrong spec)"] --> C
     E --> G["(optional) watch thread live in T3"]
     G --> H{"Telegram"}
     H -->|blocked| I["answer"] --> G
     H -->|failed| J["retry / cancel / fix brief"]
     H -->|ready for review| K["Review draft PR on GitHub"]
     K -->|good| L["Merge → done"]
-    K -->|changes| M["Request changes → back to implement"] --> G
+    K -->|changes| M["Request changes → on_reject stage (implement)"] --> G
 ```

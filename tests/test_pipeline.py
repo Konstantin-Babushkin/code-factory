@@ -1,0 +1,488 @@
+from importlib import resources
+from pathlib import Path
+
+import pytest
+import yaml
+
+from code_factory.models import (
+    FactoryConfig,
+    FieldSpec,
+    FieldType,
+    GateMode,
+    Pipeline,
+    ProducesSpec,
+    StageKind,
+    StageSpec,
+    TargetConfig,
+)
+from code_factory.pipeline import (
+    PipelineError,
+    check_pipeline,
+    default_pipeline,
+    parse_pinned,
+    read_prompt,
+    resolve_pipeline,
+    unknown_config_stage_keys,
+)
+from code_factory.task_store import dump_yaml
+
+AGENT_STAGES = {"discuss", "plan", "implement", "verify_review"}
+
+
+def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
+    return FactoryConfig(
+        target=TargetConfig(repo_url="git@github.com:o/r.git"), lifecycle=lifecycle
+    )
+
+
+def test_default_pipeline_has_seven_stages_and_four_prompts() -> None:
+    pipeline = default_pipeline()
+
+    assert len(pipeline.stages) == 7
+    assert set(pipeline.prompts) == AGENT_STAGES
+
+
+def test_shipped_files_are_package_resources() -> None:
+    package = resources.files("code_factory")
+
+    assert (package / "default_pipeline.yaml").is_file()
+    for prompt in ("discuss", "plan", "implement", "verify_review"):
+        assert (package / "prompts" / f"{prompt}.md").is_file()
+
+
+def test_read_prompt_prefers_templates_dir_over_shipped_file(tmp_path: Path) -> None:
+    (tmp_path / "discuss.md").write_text("custom discuss", encoding="utf-8")
+
+    assert read_prompt("discuss.md", tmp_path) == "custom discuss"
+    assert read_prompt("discuss.md", None) != "custom discuss"
+    assert read_prompt("nope.md", tmp_path) is None
+
+
+def test_duplicate_stage_names_name_the_stage() -> None:
+    stage = StageSpec(name="build", kind=StageKind.COMMAND)
+
+    problems = check_pipeline(Pipeline(stages=[stage, stage]))
+
+    assert [problem.stage for problem in problems] == ["build"]
+
+
+def test_resolve_pipeline_raises_on_duplicate_stage_names() -> None:
+    stage = StageSpec(name="build", kind=StageKind.COMMAND)
+
+    with pytest.raises(PipelineError, match="stage build"):
+        resolve_pipeline(config_with([stage, stage]), None)
+
+
+def test_resolve_pipeline_reports_every_missing_prompt() -> None:
+    stages = [
+        StageSpec(name="think", kind=StageKind.AGENT, prompt="nope.md"),
+        StageSpec(name="act", kind=StageKind.AGENT, prompt="gone.md"),
+    ]
+
+    with pytest.raises(PipelineError) as raised:
+        resolve_pipeline(config_with(stages), None)
+
+    assert [problem.stage for problem in raised.value.problems] == ["think", "act"]
+
+
+def test_parse_pinned_round_trips_the_default_pipeline() -> None:
+    pipeline = default_pipeline()
+
+    assert parse_pinned(yaml.safe_load(dump_yaml(pipeline))) == pipeline
+
+
+def test_parse_pinned_rejects_agent_stage_without_prompt_text() -> None:
+    raw = {"stages": [{"name": "think", "kind": "agent", "prompt": "think.md"}], "prompts": {}}
+
+    with pytest.raises(PipelineError, match="stage think"):
+        parse_pinned(raw)
+
+
+def test_parse_pinned_names_the_stage_of_a_shape_error() -> None:
+    raw = {"stages": [{"name": "ship", "kind": "deploy"}]}
+
+    with pytest.raises(PipelineError, match="stage ship"):
+        parse_pinned(raw)
+
+
+def agent(
+    name: str,
+    *,
+    produces: ProducesSpec | None = None,
+    consumes: list[str] | None = None,
+    gate: GateMode = GateMode.NONE,
+    gate_field: str | None = None,
+) -> StageSpec:
+    return StageSpec(
+        name=name,
+        kind=StageKind.AGENT,
+        prompt=f"{name}.md",
+        consumes=consumes or [],
+        produces=produces,
+        gate=gate,
+        gate_field=gate_field,
+    )
+
+
+def idea_of(field_type: FieldType) -> ProducesSpec:
+    return ProducesSpec(name="idea", fields={"score": FieldSpec(type=field_type)})
+
+
+def pipeline_of(*stages: StageSpec, prompts: dict[str, str] | None = None) -> Pipeline:
+    default_prompts = {
+        stage.name: "$task" for stage in stages if stage.kind is StageKind.AGENT and stage.prompt
+    }
+    return Pipeline(stages=list(stages), prompts={**default_prompts, **(prompts or {})})
+
+
+def test_gate_field_of_a_consumed_artifact_passes() -> None:
+    pipeline = pipeline_of(
+        agent("think", produces=idea_of(FieldType.FLOAT)),
+        agent("judge", consumes=["idea"], gate=GateMode.AUTO, gate_field="score"),
+    )
+
+    assert check_pipeline(pipeline) == []
+
+
+def test_gate_field_of_the_stage_own_schema_passes() -> None:
+    pipeline = pipeline_of(
+        agent("think", produces=idea_of(FieldType.INT), gate=GateMode.AUTO, gate_field="score")
+    )
+
+    assert check_pipeline(pipeline) == []
+
+
+@pytest.mark.parametrize(
+    ("produces", "gate_field", "expected"),
+    [
+        pytest.param(idea_of(FieldType.FLOAT), "confidence", "not declared", id="undeclared"),
+        pytest.param(idea_of(FieldType.STR), "score", "not numeric", id="str field"),
+        pytest.param(idea_of(FieldType.BOOL), "score", "not numeric", id="bool field"),
+        pytest.param(idea_of(FieldType.FLOAT), "outcome", "not numeric", id="outcome"),
+    ],
+)
+def test_auto_gate_field_must_be_a_declared_numeric_field(
+    produces: ProducesSpec, gate_field: str, expected: str
+) -> None:
+    pipeline = pipeline_of(
+        agent("think", produces=produces, gate=GateMode.AUTO, gate_field=gate_field)
+    )
+
+    problems = check_pipeline(pipeline)
+
+    assert [problem.stage for problem in problems] == ["think"]
+    assert gate_field in problems[0].message
+    assert expected in problems[0].message
+
+
+def think_stage(**changes: object) -> StageSpec:
+    return agent("think", produces=idea_of(FieldType.FLOAT)).model_copy(update=changes)
+
+
+def ship_stage(**changes: object) -> StageSpec:
+    return StageSpec(name="ship", kind=StageKind.PUBLISH_PR, consumes=["idea"]).model_copy(
+        update=changes
+    )
+
+
+def with_fields(**fields: FieldSpec) -> StageSpec:
+    return think_stage(produces=ProducesSpec(name="idea", fields=fields))
+
+
+def enum_spec(**changes: object) -> FieldSpec:
+    return FieldSpec(type=FieldType.ENUM, values=["a", "b"]).model_copy(update=changes)
+
+
+def two_stages(think: StageSpec | None = None, ship: StageSpec | None = None) -> Pipeline:
+    return pipeline_of(think or think_stage(), ship or ship_stage())
+
+
+def test_a_valid_two_stage_pipeline_has_no_problems() -> None:
+    assert check_pipeline(two_stages()) == []
+
+
+RULE_ROWS = [
+    pytest.param(
+        two_stages(ship=ship_stage(consumes=["idea", "ghost"])),
+        "ship",
+        "ghost",
+        id="consumes an artifact no stage produces",
+    ),
+    pytest.param(
+        pipeline_of(agent("early", consumes=["idea"]), think_stage()),
+        "early",
+        "idea",
+        id="consumes an artifact produced by a later stage",
+    ),
+    pytest.param(
+        two_stages(think=think_stage(on_fail="ghost")),
+        "think",
+        "ghost",
+        id="on_fail names an unknown stage",
+    ),
+    pytest.param(
+        two_stages(ship=ship_stage(on_reject="ghost")),
+        "ship",
+        "ghost",
+        id="on_reject names an unknown stage",
+    ),
+    pytest.param(
+        pipeline_of(think_stage(), ship_stage(), prompts={"think": "Do $nope."}),
+        "think",
+        "nope",
+        id="unknown prompt placeholder",
+    ),
+    pytest.param(
+        pipeline_of(think_stage(), ship_stage(), prompts={"think": "Cost: $1"}),
+        "think",
+        "placeholder",
+        id="invalid prompt placeholder syntax",
+    ),
+    pytest.param(
+        two_stages(ship=ship_stage(produces=ProducesSpec(name="idea"))),
+        "ship",
+        "idea",
+        id="duplicate artifact name",
+    ),
+    pytest.param(
+        two_stages(ship=ship_stage(produces=ProducesSpec(name="task"))),
+        "ship",
+        "task",
+        id="reserved artifact name",
+    ),
+    pytest.param(
+        two_stages(think=think_stage(prompt=None)),
+        "think",
+        "prompt",
+        id="agent stage without prompt",
+    ),
+    pytest.param(
+        two_stages(ship=StageSpec(name="ship", kind=StageKind.COMMAND, prompt="ship.md")),
+        "ship",
+        "prompt",
+        id="command stage with prompt",
+    ),
+    pytest.param(
+        two_stages(think=think_stage(run="make")),
+        "think",
+        "run",
+        id="run on an agent stage",
+    ),
+    pytest.param(
+        two_stages(
+            ship=StageSpec(
+                name="ship",
+                kind=StageKind.COMMAND,
+                produces=ProducesSpec(name="log", fields={"x": FieldSpec(type=FieldType.STR)}),
+            )
+        ),
+        "ship",
+        "fields",
+        id="fields on a command stage",
+    ),
+    pytest.param(
+        two_stages(think=think_stage(gate=GateMode.AUTO)),
+        "think",
+        "gate_field",
+        id="gate auto without gate_field",
+    ),
+    pytest.param(
+        two_stages(ship=ship_stage(gate=GateMode.HUMAN, gate_field="score")),
+        "ship",
+        "gate_field",
+        id="gate_field with gate human",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(outcome=FieldSpec(type=FieldType.STR))),
+        "think",
+        "outcome",
+        id="field named outcome",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(**{"class": FieldSpec(type=FieldType.STR)})),
+        "think",
+        "class",
+        id="field named after a keyword",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(schema=FieldSpec(type=FieldType.STR))),
+        "think",
+        "schema",
+        id="field named after a BaseModel attribute",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(kind=FieldSpec(type=FieldType.ENUM))),
+        "think",
+        "values",
+        id="enum without values",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(kind=enum_spec(values=["a", "a"]))),
+        "think",
+        "values",
+        id="enum with duplicate values",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(note=FieldSpec(type=FieldType.STR, values=["a"]))),
+        "think",
+        "values",
+        id="values on a str field",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(note=FieldSpec(type=FieldType.STR, default="x"))),
+        "think",
+        "default",
+        id="required field with default",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(n=FieldSpec(type=FieldType.INT, required=False, default="x"))),
+        "think",
+        "default",
+        id="int field with a str default",
+    ),
+    pytest.param(
+        two_stages(
+            think=with_fields(flag=FieldSpec(type=FieldType.BOOL, required=False, default=1))
+        ),
+        "think",
+        "default",
+        id="bool field with an int default",
+    ),
+    pytest.param(
+        two_stages(think=with_fields(kind=enum_spec(required=False, default="z"))),
+        "think",
+        "default",
+        id="enum default not in values",
+    ),
+]
+
+
+@pytest.mark.parametrize(("pipeline", "stage", "fragment"), RULE_ROWS)
+def test_each_rule_reports_one_problem_naming_the_stage(
+    pipeline: Pipeline, stage: str, fragment: str
+) -> None:
+    problems = check_pipeline(pipeline)
+
+    assert [problem.stage for problem in problems] == [stage]
+    assert fragment in problems[0].message
+
+
+def test_consuming_brief_is_always_allowed() -> None:
+    pipeline = pipeline_of(agent("first", consumes=["brief"]))
+
+    assert check_pipeline(pipeline) == []
+
+
+def test_a_consumed_artifact_is_a_valid_placeholder() -> None:
+    pipeline = pipeline_of(
+        think_stage(),
+        agent("judge", consumes=["idea"]),
+        prompts={"judge": "Judge $idea for $task, $feedback, $produces_schema."},
+    )
+
+    assert check_pipeline(pipeline) == []
+
+
+def test_an_unconsumed_artifact_is_not_a_valid_placeholder() -> None:
+    pipeline = pipeline_of(think_stage(), agent("judge"), prompts={"judge": "Judge $idea."})
+
+    assert [problem.stage for problem in check_pipeline(pipeline)] == ["judge"]
+
+
+def test_all_problems_of_one_pipeline_are_reported_together() -> None:
+    pipeline = pipeline_of(
+        think_stage(on_fail="ghost", run="make"),
+        ship_stage(consumes=["idea", "phantom"]),
+        prompts={"think": "Do $nope."},
+    )
+
+    problems = check_pipeline(pipeline)
+
+    assert sorted(problem.stage or "" for problem in problems) == [
+        "ship",
+        "think",
+        "think",
+        "think",
+    ]
+    with pytest.raises(PipelineError) as raised:
+        parse_pinned(pipeline.model_dump(mode="json"))
+    assert len(raised.value.problems) >= 3
+
+
+def test_parse_pinned_rechecks_the_prompts_of_a_pinned_copy() -> None:
+    raw = yaml.safe_load(dump_yaml(default_pipeline()))
+    raw["prompts"]["plan"] += "\nAlso $nope."
+
+    with pytest.raises(PipelineError, match="nope"):
+        parse_pinned(raw)
+
+
+def config_with_keys(
+    *, caps: dict[str, int] | None = None, timeouts: dict[str, int] | None = None
+) -> FactoryConfig:
+    return FactoryConfig(
+        target=TargetConfig(repo_url="git@github.com:o/r.git"),
+        stage_caps=caps or {},
+        stage_timeout_minutes=timeouts or {},
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        pytest.param(
+            config_with_keys(caps={"deploy": 1}),
+            "pipeline: stage_caps names unknown stage deploy",
+            id="stage_caps",
+        ),
+        pytest.param(
+            config_with_keys(timeouts={"align": 20}),
+            "pipeline: stage_timeout_minutes names unknown stage align",
+            id="stage_timeout_minutes",
+        ),
+    ],
+)
+def test_resolve_pipeline_rejects_config_keys_naming_no_stage(
+    config: FactoryConfig, message: str
+) -> None:
+    with pytest.raises(PipelineError) as raised:
+        resolve_pipeline(config, None)
+
+    assert [str(problem) for problem in raised.value.problems] == [message]
+
+
+def test_resolve_pipeline_accepts_config_keys_naming_stages() -> None:
+    config = config_with_keys(caps={"implement": 2}, timeouts={"discuss": 20})
+
+    assert resolve_pipeline(config, None) == default_pipeline()
+
+
+def test_config_keys_are_checked_against_the_resolved_pipeline() -> None:
+    stages = [
+        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
+    ]
+    config = config_with_keys(caps={"implement": 2}).model_copy(update={"lifecycle": stages})
+
+    with pytest.raises(PipelineError, match="stage_caps names unknown stage implement"):
+        resolve_pipeline(config, None)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(config_with_keys(caps={"implement": 1}), [], id="no unknown key"),
+        pytest.param(
+            config_with_keys(caps={"deploy": 1}, timeouts={"align": 5}),
+            [
+                "pipeline: stage_caps names unknown stage deploy",
+                "pipeline: stage_timeout_minutes names unknown stage align",
+            ],
+            id="one unknown key in each field",
+        ),
+    ],
+)
+def test_unknown_config_stage_keys(config: FactoryConfig, expected: list[str]) -> None:
+    problems = unknown_config_stage_keys(config, frozenset({"implement", "discuss"}))
+
+    assert [str(problem) for problem in problems] == expected

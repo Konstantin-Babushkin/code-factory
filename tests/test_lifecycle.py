@@ -1,50 +1,71 @@
 from dataclasses import dataclass
 
 import pytest
-from factories import FIXED_NOW, make_task
+from factories import FIXED_NOW, make_pipeline, make_task
 
 from code_factory.lifecycle import (
     Answer,
     Approve,
     BudgetExceeded,
     Cancel,
-    ChangesRequested,
     Dispatch,
     Event,
     Hold,
     IllegalTransitionError,
-    ImplementDone,
-    NeedsHuman,
-    PrClosed,
-    PrMerged,
-    Published,
-    QuestionsAsked,
-    RebaseConflict,
-    RebasedClean,
+    Position,
     Reject,
     Resume,
     Retry,
     RunFailed,
-    SpecReady,
-    VerifyFailed,
-    VerifyPassed,
+    StageDone,
+    describe_position,
     event_kind,
+    initial_position,
     transition,
+    unknown_stages,
+    waiting_gate_kind,
 )
 from code_factory.models import (
-    PARKED_STATES,
-    Gate,
-    ResumeStateError,
+    GateMode,
+    Outcome,
+    Pipeline,
+    ResumeStatusError,
     RunLease,
-    Stage,
+    StageKind,
+    StageSpec,
     Task,
-    TaskState,
 )
+from code_factory.pipeline import default_pipeline
+from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
 RUN = RunLease(id="run-1", sent_at=FIXED_NOW)
+S = Status
+PIPELINE = default_pipeline()
+FAILURES = {"verify_cmd": 1, "verify_review": 2}
 MAX_ATTEMPTS = 3
-RUNNING = [TaskState.ALIGNING, TaskState.IMPLEMENTING, TaskState.VERIFYING]
-S = TaskState
+MAX_AMBIGUITY = 0.2
+
+
+AUTO_PIPELINE = make_pipeline(
+    StageSpec(
+        name="spec",
+        kind=StageKind.AGENT,
+        prompt="spec.md",
+        gate=GateMode.AUTO,
+        gate_field="ambiguity",
+    ),
+    StageSpec(name="build", kind=StageKind.COMMAND),
+)
+
+
+def done(
+    outcome: Outcome = Outcome.OK,
+    *,
+    max_attempts: int = MAX_ATTEMPTS,
+    gate_value: float | None = None,
+    error: str | None = None,
+) -> StageDone:
+    return StageDone(outcome, max_attempts, MAX_AMBIGUITY, gate_value, error)
 
 
 @dataclass(frozen=True)
@@ -53,320 +74,250 @@ class Case:
     task: Task
     event: Event
     expected: Task
+    pipeline: Pipeline = PIPELINE
 
 
-def at(
-    state: TaskState,
-    *,
-    resume_state: TaskState = S.IMPLEMENTING,
-    **fields: object,
-) -> Task:
-    is_parked = state in PARKED_STATES
-    base = make_task(state, resume_state=resume_state if is_parked else None)
+def at(stage: str, status: Status, **fields: object) -> Task:
+    resume_status = S.RUNNING if status in PARKED_STATUSES else None
+    base = make_task(status, stage=stage, resume_status=resume_status)
     return base.model_copy(update=fields)
 
 
-def case(case_id: str, task: Task, event: Event, to: TaskState, **fields: object) -> Case:
-    expected = task.model_copy(update={"state": to, **fields})
-    return Case(case_id, task, event, expected)
-
-
-def entered(task: Task, stage: Stage) -> dict[str, object]:
-    stage_attempts = {**task.stage_attempts, stage: task.stage_attempts.get(stage, 0) + 1}
-    return {"attempt": 1, "stage_attempts": stage_attempts, "run": None}
+def case(
+    case_id: str,
+    task: Task,
+    event: Event,
+    to_stage: str | None,
+    to: Status,
+    *,
+    pipeline: Pipeline = PIPELINE,
+    **fields: object,
+) -> Case:
+    expected = task.model_copy(update={"stage": to_stage, "status": to, **fields})
+    return Case(case_id, task, event, expected, pipeline)
 
 
 def build_cases() -> list[Case]:
     cases: list[Case] = []
 
-    queued = at(S.QUEUED)
     cases.append(
         case(
-            "queued + dispatch -> aligning",
-            queued,
+            "discuss:queued + dispatch -> discuss:running",
+            at("discuss", S.QUEUED),
             Dispatch(RUN),
-            S.ALIGNING,
-            **{**entered(queued, Stage.ALIGN), "run": RUN},
+            "discuss",
+            S.RUNNING,
+            attempt=1,
+            run=RUN,
         )
     )
-    approved = at(S.APPROVED, stage_attempts={Stage.ALIGN: 1})
     cases.append(
         case(
-            "approved + dispatch -> implementing",
-            approved,
+            "implement:queued + dispatch -> implement:running, failure count kept",
+            at("implement", S.QUEUED, stage_attempts=FAILURES),
             Dispatch(RUN),
-            S.IMPLEMENTING,
-            **{**entered(approved, Stage.IMPLEMENT), "run": RUN},
-        )
-    )
-
-    aligning_human = at(S.ALIGNING, run=RUN, attempt=1)
-    cases.append(
-        case(
-            "aligning + spec ready, gate human -> awaiting_approval",
-            aligning_human,
-            SpecReady(ambiguity=0.0, max_ambiguity=0.2),
-            S.AWAITING_APPROVAL,
-            run=None,
-        )
-    )
-    aligning_auto = at(S.ALIGNING, run=RUN, attempt=1, gate=Gate.AUTO)
-    for label, ambiguity in (("below", 0.1), ("equal", 0.2)):
-        cases.append(
-            case(
-                f"aligning + spec ready, gate auto, ambiguity {label} threshold -> approved",
-                aligning_auto,
-                SpecReady(ambiguity=ambiguity, max_ambiguity=0.2),
-                S.APPROVED,
-                run=None,
-            )
-        )
-    cases.append(
-        case(
-            "aligning + spec ready, gate auto, ambiguity above threshold -> awaiting_approval",
-            aligning_auto,
-            SpecReady(ambiguity=0.3, max_ambiguity=0.2),
-            S.AWAITING_APPROVAL,
-            run=None,
-        )
-    )
-
-    for state in (S.ALIGNING, S.IMPLEMENTING):
-        asking = at(state, run=RUN, attempt=1)
-        cases.append(
-            case(
-                f"{state} + questions asked -> blocked",
-                asking,
-                QuestionsAsked(),
-                S.BLOCKED,
-                resume_state=state,
-                run=None,
-            )
-        )
-
-    cases.append(
-        case(
-            "awaiting_approval + approve -> approved",
-            at(S.AWAITING_APPROVAL),
-            Approve(),
-            S.APPROVED,
-        )
-    )
-    for needs_respec in (False, True):
-        cases.append(
-            case(
-                f"awaiting_approval + reject, needs_respec {needs_respec} -> queued",
-                at(S.AWAITING_APPROVAL),
-                Reject(needs_respec=needs_respec),
-                S.QUEUED,
-            )
-        )
-
-    implementing = at(S.IMPLEMENTING, run=RUN, attempt=2, stage_attempts={Stage.IMPLEMENT: 1})
-    cases.append(
-        case(
-            "implementing + implement done -> verifying",
-            implementing,
-            ImplementDone(),
-            S.VERIFYING,
-            **entered(implementing, Stage.VERIFY),
-        )
-    )
-
-    verifying = at(S.VERIFYING, run=RUN, attempt=1, stage_attempts={Stage.IMPLEMENT: 1})
-    cases.append(
-        case(
-            "verifying + verify passed -> rebasing",
-            verifying,
-            VerifyPassed(base_sha="abc123"),
-            S.REBASING,
-            verified_base_sha="abc123",
-            run=None,
+            "implement",
+            S.RUNNING,
+            attempt=1,
+            run=RUN,
         )
     )
     cases.append(
         case(
-            "verifying + verify failed, attempts left -> implementing",
-            verifying,
-            VerifyFailed(error="red", max_attempts=MAX_ATTEMPTS),
-            S.IMPLEMENTING,
-            **entered(verifying, Stage.IMPLEMENT),
-            last_error="red",
-        )
-    )
-    exhausted = at(S.VERIFYING, run=RUN, stage_attempts={Stage.IMPLEMENT: MAX_ATTEMPTS})
-    cases.append(
-        case(
-            "verifying + verify failed, attempts exhausted -> failed",
-            exhausted,
-            VerifyFailed(error="red", max_attempts=MAX_ATTEMPTS),
-            S.FAILED,
-            last_error="red",
-            run=None,
-        )
-    )
-    cases.append(
-        case(
-            "verifying + needs human -> blocked",
-            verifying,
-            NeedsHuman(),
-            S.BLOCKED,
-            resume_state=S.VERIFYING,
-            run=None,
-        )
-    )
-
-    rebasing = at(S.REBASING, verified_base_sha="abc123")
-    cases.append(
-        case(
-            "rebasing + published -> awaiting_review",
-            rebasing,
-            Published(pr_url="https://github.com/o/r/pull/1"),
-            S.AWAITING_REVIEW,
-            pr_url="https://github.com/o/r/pull/1",
-        )
-    )
-    cases.append(
-        case(
-            "rebasing + rebased clean -> verifying",
-            rebasing,
-            RebasedClean(),
-            S.VERIFYING,
-            **entered(rebasing, Stage.VERIFY),
-        )
-    )
-    cases.append(
-        case(
-            "rebasing + rebase conflict -> blocked",
-            rebasing,
-            RebaseConflict(),
-            S.BLOCKED,
-            resume_state=S.REBASING,
-        )
-    )
-
-    review = at(S.AWAITING_REVIEW, stage_attempts={Stage.IMPLEMENT: 1}, pr_url="u")
-    cases.append(case("awaiting_review + pr merged -> done", review, PrMerged(), S.DONE))
-    cases.append(
-        case(
-            "awaiting_review + reject -> implementing",
-            review,
-            Reject(needs_respec=False),
-            S.IMPLEMENTING,
-            **entered(review, Stage.IMPLEMENT),
-        )
-    )
-    cases.append(
-        case(
-            "awaiting_review + reject needing respec -> queued",
-            review,
-            Reject(needs_respec=True),
+            "implement:running + stage_done ok -> verify_cmd:queued",
+            at("implement", S.RUNNING, run=RUN),
+            done(),
+            "verify_cmd",
             S.QUEUED,
+            run=None,
         )
     )
     cases.append(
         case(
-            "awaiting_review + changes requested -> implementing",
-            review,
-            ChangesRequested(),
-            S.IMPLEMENTING,
-            **entered(review, Stage.IMPLEMENT),
+            "discuss:running + stage_done ok -> discuss:waiting (gate human)",
+            at("discuss", S.RUNNING, run=RUN),
+            done(),
+            "discuss",
+            S.WAITING,
+            run=None,
         )
     )
-    cases.append(case("awaiting_review + pr closed -> cancelled", review, PrClosed(), S.CANCELLED))
 
-    for state in RUNNING:
-        retrying = at(state, run=RUN, attempt=1)
+    for value, target, label in (
+        (0.1, ("build", S.QUEUED), "below"),
+        (MAX_AMBIGUITY, ("build", S.QUEUED), "equal to"),
+        (0.3, ("spec", S.WAITING), "above"),
+        (None, ("spec", S.WAITING), "missing against"),
+    ):
         cases.append(
             case(
-                f"{state} + run failed, attempts left -> {state}",
-                retrying,
-                RunFailed(error="crash", max_attempts=MAX_ATTEMPTS),
-                state,
-                attempt=2,
+                f"spec:running + stage_done ok, value {label} threshold -> {target[0]}:{target[1]}",
+                at("spec", S.RUNNING, run=RUN),
+                done(gate_value=value),
+                target[0],
+                target[1],
+                pipeline=AUTO_PIPELINE,
                 run=None,
-                last_error="crash",
-            )
-        )
-        spent = at(state, run=RUN, attempt=MAX_ATTEMPTS)
-        cases.append(
-            case(
-                f"{state} + run failed, attempts exhausted -> failed",
-                spent,
-                RunFailed(error="crash", max_attempts=MAX_ATTEMPTS),
-                S.FAILED,
-                run=None,
-                last_error="crash",
-            )
-        )
-        cases.append(
-            case(
-                f"{state} + budget exceeded -> failed",
-                retrying,
-                BudgetExceeded(error="over budget"),
-                S.FAILED,
-                run=None,
-                last_error="over budget",
             )
         )
 
-    holdable = [
-        S.QUEUED,
-        S.ALIGNING,
-        S.AWAITING_APPROVAL,
-        S.APPROVED,
-        S.IMPLEMENTING,
-        S.VERIFYING,
-        S.REBASING,
-        S.AWAITING_REVIEW,
-        S.FAILED,
-    ]
-    for state in holdable:
-        running = RUN if state in RUNNING else None
-        cases.append(
-            case(
-                f"{state} + hold -> held",
-                at(state, run=running),
-                Hold(),
-                S.HELD,
-                resume_state=state,
-            )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done fail -> implement:queued (on_fail)",
+            at("verify_cmd", S.RUNNING, run=RUN),
+            done(Outcome.FAIL, error="tests red"),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"verify_cmd": 1},
+            last_error="tests red",
         )
-
-    for prior in (S.QUEUED, S.IMPLEMENTING, S.AWAITING_REVIEW, S.FAILED):
-        cases.append(
-            case(
-                f"held + resume -> {prior}",
-                at(S.HELD, resume_state=prior),
-                Resume(),
-                prior,
-                resume_state=None,
-            )
-        )
-
-    for prior in (S.ALIGNING, S.IMPLEMENTING, S.VERIFYING, S.REBASING):
-        cases.append(
-            case(
-                f"blocked + answer -> {prior}",
-                at(S.BLOCKED, resume_state=prior),
-                Answer(),
-                prior,
-                resume_state=None,
-            )
-        )
-
-    failed = at(
-        S.FAILED,
-        attempt=3,
-        stage_attempts={Stage.IMPLEMENT: 3},
-        last_error="crash",
-        run=RUN,
     )
     cases.append(
         case(
-            "failed + retry -> queued",
-            failed,
+            "implement:running + stage_done fail -> implement:queued (no on_fail)",
+            at("implement", S.RUNNING, run=RUN, stage_attempts={"implement": 1}),
+            done(Outcome.FAIL, error="no diff"),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"implement": 2},
+            last_error="no diff",
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done fail, second failure -> implement:queued",
+            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 1}),
+            done(Outcome.FAIL, error="tests red"),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"verify_cmd": 2},
+            last_error="tests red",
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done fail, third failure -> verify_cmd:failed",
+            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 2}),
+            done(Outcome.FAIL, error="tests red"),
+            "verify_cmd",
+            S.FAILED,
+            run=None,
+            stage_attempts={"verify_cmd": 3},
+            last_error="tests red",
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:running + stage_done fail, target count does not gate",
+            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"implement": 5}),
+            done(Outcome.FAIL, error="tests red"),
+            "implement",
+            S.QUEUED,
+            run=None,
+            stage_attempts={"implement": 5, "verify_cmd": 1},
+            last_error="tests red",
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + stage_done fail at its cap, no on_fail -> implement:failed",
+            at("implement", S.RUNNING, run=RUN, stage_attempts={"implement": 2}),
+            done(Outcome.FAIL, error="no diff"),
+            "implement",
+            S.FAILED,
+            run=None,
+            stage_attempts={"implement": 3},
+            last_error="no diff",
+        )
+    )
+
+    for outcome in (Outcome.NEEDS_HUMAN, Outcome.QUESTIONS):
+        cases.append(
+            case(
+                f"implement:running + stage_done {outcome} -> implement:blocked",
+                at("implement", S.RUNNING, run=RUN, stage_attempts=FAILURES),
+                done(outcome),
+                "implement",
+                S.BLOCKED,
+                resume_status=S.QUEUED,
+                run=None,
+            )
+        )
+
+    cases.append(
+        case(
+            "implement:running + run_failed -> implement:running, relaunch in place",
+            at("implement", S.RUNNING, run=RUN, attempt=1),
+            RunFailed("crash", MAX_ATTEMPTS),
+            "implement",
+            S.RUNNING,
+            attempt=2,
+            run=None,
+            last_error="crash",
+            stage_attempts={"implement": 1},
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_failed at the cap -> implement:failed",
+            at("implement", S.RUNNING, run=RUN, attempt=3, stage_attempts={"implement": 2}),
+            RunFailed("crash", MAX_ATTEMPTS),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="crash",
+            stage_attempts={"implement": 3},
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_failed shares the budget with stage_done fail",
+            at("implement", S.RUNNING, run=RUN, attempt=1, stage_attempts={"implement": 1}),
+            RunFailed("stalled", 2),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="stalled",
+            stage_attempts={"implement": 2},
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + budget_exceeded -> implement:failed, failure count kept",
+            at("implement", S.RUNNING, run=RUN, stage_attempts=FAILURES),
+            BudgetExceeded("over budget"),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="over budget",
+        )
+    )
+
+    cases.append(
+        case(
+            "implement:blocked + answer -> implement:queued, failure count kept",
+            at("implement", S.BLOCKED, resume_status=S.QUEUED, stage_attempts=FAILURES),
+            Answer(),
+            "implement",
+            S.QUEUED,
+            resume_status=None,
+        )
+    )
+    cases.append(
+        case(
+            "verify_cmd:failed + retry -> discuss:queued, budget restored",
+            at(
+                "verify_cmd",
+                S.FAILED,
+                attempt=3,
+                stage_attempts={"verify_cmd": 3},
+                last_error="tests red",
+            ),
             Retry(),
+            "discuss",
             S.QUEUED,
             attempt=0,
             stage_attempts={},
@@ -375,17 +326,88 @@ def build_cases() -> list[Case]:
         )
     )
 
-    for state in TaskState:
-        if state in (S.DONE, S.CANCELLED):
-            continue
-        running = RUN if state in RUNNING else None
+    for stage, next_stage in (("discuss", "plan"), ("plan", "implement")):
+        waiting = at(stage, S.WAITING, run=RUN, stage_attempts=FAILURES)
         cases.append(
             case(
-                f"{state} + cancel -> cancelled",
-                at(state, run=running),
+                f"{stage}:waiting + approve -> {next_stage}:queued",
+                waiting,
+                Approve(),
+                next_stage,
+                S.QUEUED,
+                run=None,
+            )
+        )
+    last = at("review", S.WAITING, stage_attempts=FAILURES)
+    cases.append(case("review:waiting + approve -> done", last, Approve(), None, S.DONE))
+
+    plan_waiting = at("plan", S.WAITING, stage_attempts=FAILURES)
+    cases.append(
+        case(
+            "plan:waiting + reject -> plan:queued, failure count kept",
+            plan_waiting,
+            Reject(),
+            "plan",
+            S.QUEUED,
+        )
+    )
+    review_waiting = at("review", S.WAITING, stage_attempts=FAILURES)
+    cases.append(
+        case(
+            "review:waiting + reject -> implement:queued, failure count kept",
+            review_waiting,
+            Reject(),
+            "implement",
+            S.QUEUED,
+        )
+    )
+    for waiting in (plan_waiting, review_waiting):
+        cases.append(
+            case(
+                f"{waiting.stage}:waiting + reject respec -> discuss:queued, failure count kept",
+                waiting,
+                Reject(needs_respec=True),
+                "discuss",
+                S.QUEUED,
+            )
+        )
+
+    for status in (S.QUEUED, S.RUNNING, S.WAITING, S.FAILED):
+        running = RUN if status is S.RUNNING else None
+        cases.append(
+            case(
+                f"implement:{status} + hold -> implement:held, resume_status {status}",
+                at("implement", status, run=running, stage_attempts=FAILURES),
+                Hold(),
+                "implement",
+                S.HELD,
+                resume_status=status,
+            )
+        )
+
+    for status in (S.QUEUED, S.RUNNING, S.WAITING, S.FAILED):
+        held = at("implement", S.HELD, resume_status=status, run=RUN, stage_attempts=FAILURES)
+        cases.append(
+            case(
+                f"implement:held + resume -> implement:{status}",
+                held,
+                Resume(),
+                "implement",
+                status,
+                resume_status=None,
+            )
+        )
+
+    for status in (S.QUEUED, S.RUNNING, S.WAITING, S.BLOCKED, S.FAILED, S.HELD):
+        running = RUN if status is S.RUNNING else None
+        cases.append(
+            case(
+                f"implement:{status} + cancel -> cancelled",
+                at("implement", status, run=running, stage_attempts=FAILURES),
                 Cancel(),
+                None,
                 S.CANCELLED,
-                resume_state=None,
+                resume_status=None,
                 run=None,
             )
         )
@@ -397,110 +419,93 @@ CASES = build_cases()
 
 ONE_OF_EACH: list[Event] = [
     Dispatch(RUN),
-    SpecReady(ambiguity=0.1, max_ambiguity=0.2),
-    QuestionsAsked(),
+    done(),
     Approve(),
     Reject(),
-    ImplementDone(),
-    VerifyPassed(base_sha="abc123"),
-    VerifyFailed(error="red", max_attempts=MAX_ATTEMPTS),
-    NeedsHuman(),
-    Published(pr_url="u"),
-    RebasedClean(),
-    RebaseConflict(),
-    PrMerged(),
-    ChangesRequested(),
-    PrClosed(),
-    RunFailed(error="crash", max_attempts=MAX_ATTEMPTS),
-    BudgetExceeded(error="over budget"),
     Hold(),
     Resume(),
+    Cancel(),
+    RunFailed("crash", MAX_ATTEMPTS),
+    BudgetExceeded("over budget"),
     Answer(),
     Retry(),
-    Cancel(),
 ]
-
-NON_TERMINAL: list[TaskState] = [state for state in TaskState if state not in (S.DONE, S.CANCELLED)]
-LEGAL_STATES: dict[str, set[TaskState]] = {
-    "dispatch": {S.QUEUED, S.APPROVED},
-    "spec_ready": {S.ALIGNING},
-    "questions_asked": {S.ALIGNING, S.IMPLEMENTING},
-    "approve": {S.AWAITING_APPROVAL},
-    "reject": {S.AWAITING_APPROVAL, S.AWAITING_REVIEW},
-    "implement_done": {S.IMPLEMENTING},
-    "verify_passed": {S.VERIFYING},
-    "verify_failed": {S.VERIFYING},
-    "needs_human": {S.VERIFYING},
-    "published": {S.REBASING},
-    "rebased_clean": {S.REBASING},
-    "rebase_conflict": {S.REBASING},
-    "pr_merged": {S.AWAITING_REVIEW},
-    "changes_requested": {S.AWAITING_REVIEW},
-    "pr_closed": {S.AWAITING_REVIEW},
-    "run_failed": set(RUNNING),
-    "budget_exceeded": set(RUNNING),
-    "hold": set(NON_TERMINAL) - {S.HELD, S.BLOCKED},
+LEGAL_STATUSES: dict[str, set[Status]] = {
+    "dispatch": {S.QUEUED},
+    "stage_done": {S.RUNNING},
+    "run_failed": {S.RUNNING},
+    "budget_exceeded": {S.RUNNING},
+    "approve": {S.WAITING},
+    "reject": {S.WAITING},
+    "hold": {S.QUEUED, S.RUNNING, S.WAITING, S.FAILED},
     "resume": {S.HELD},
     "answer": {S.BLOCKED},
     "retry": {S.FAILED},
-    "cancel": set(NON_TERMINAL),
+    "cancel": set(Status) - FINISHED_STATUSES,
 }
 ILLEGAL_PAIRS = [
-    (state, event)
-    for state in TaskState
+    (status, event)
+    for status in Status
     for event in ONE_OF_EACH
-    if state not in LEGAL_STATES[event_kind(event)]
+    if status not in LEGAL_STATUSES[event_kind(event)]
 ]
+
+
+def position_of(status: Status) -> tuple[str | None, Status]:
+    return (None if status in FINISHED_STATUSES else "implement", status)
 
 
 @pytest.mark.parametrize("c", CASES, ids=lambda c: c.case_id)
 def test_transition_table_row(c: Case) -> None:
-    assert transition(c.task, c.event) == c.expected
+    assert transition(c.task, c.event, c.pipeline) == c.expected
 
 
 @pytest.mark.parametrize("c", CASES, ids=lambda c: c.case_id)
 def test_transition_does_not_mutate_input(c: Case) -> None:
     before = c.task.model_dump()
 
-    transition(c.task, c.event)
+    transition(c.task, c.event, c.pipeline)
 
     assert c.task.model_dump() == before
 
 
 @pytest.mark.parametrize("c", CASES, ids=lambda c: c.case_id)
 def test_result_is_validated(c: Case) -> None:
-    result = transition(c.task, c.event)
+    result = transition(c.task, c.event, c.pipeline)
 
     assert Task.model_validate(result.model_dump()) == result
 
 
 @pytest.mark.parametrize("c", CASES, ids=lambda c: c.case_id)
 def test_every_table_row_is_in_legal_set(c: Case) -> None:
-    assert c.task.state in LEGAL_STATES[event_kind(c.event)]
+    assert c.task.status in LEGAL_STATUSES[event_kind(c.event)]
 
 
 def test_legal_set_covers_every_event_kind() -> None:
-    assert {event_kind(event) for event in ONE_OF_EACH} == set(LEGAL_STATES)
+    assert {event_kind(event) for event in ONE_OF_EACH} == set(LEGAL_STATUSES)
 
 
 @pytest.mark.parametrize(
-    ("state", "event"),
+    ("status", "event"),
     ILLEGAL_PAIRS,
-    ids=[f"{state} + {event_kind(event)}" for state, event in ILLEGAL_PAIRS],
+    ids=[f"{status} + {event_kind(event)}" for status, event in ILLEGAL_PAIRS],
 )
-def test_illegal_pairs_raise(state: TaskState, event: Event) -> None:
-    task = at(state)
+def test_illegal_pairs_raise(status: Status, event: Event) -> None:
+    stage, _ = position_of(status)
+    task = at(stage, status) if stage else make_task(status)
     before = task.model_dump()
 
     with pytest.raises(IllegalTransitionError) as raised:
-        transition(task, event)
+        transition(task, event, PIPELINE)
 
-    assert str(raised.value) == f"illegal transition: {state} + {event_kind(event)}"
+    position = describe_position(stage, status)
+    assert str(raised.value) == f"illegal transition: {position} + {event_kind(event)}"
+    assert (raised.value.stage, raised.value.status, raised.value.event) == (stage, status, event)
     assert task.model_dump() == before
 
 
 @pytest.mark.parametrize(
-    ("state", "event_name"),
+    ("status", "event_name"),
     [
         (S.HELD, "hold"),
         (S.BLOCKED, "hold"),
@@ -509,25 +514,263 @@ def test_illegal_pairs_raise(state: TaskState, event: Event) -> None:
         (S.CANCELLED, "cancel"),
     ],
 )
-def test_named_illegal_pairs_are_in_illegal_set(state: TaskState, event_name: str) -> None:
-    assert any(s == state and event_kind(e) == event_name for s, e in ILLEGAL_PAIRS)
+def test_named_illegal_pairs_are_in_illegal_set(status: Status, event_name: str) -> None:
+    assert any(s == status and event_kind(e) == event_name for s, e in ILLEGAL_PAIRS)
 
 
 @pytest.mark.parametrize(
     ("event", "expected"),
     [
         (Approve(), "approve"),
-        (RunFailed(error="x", max_attempts=1), "run_failed"),
-        (PrMerged(), "pr_merged"),
-        (RebasedClean(), "rebased_clean"),
+        (Reject(), "reject"),
+        (Cancel(), "cancel"),
+        (RunFailed("x", 1), "run_failed"),
+        (BudgetExceeded("x"), "budget_exceeded"),
     ],
 )
 def test_event_kind_is_snake_case(event: Event, expected: str) -> None:
     assert event_kind(event) == expected
 
 
-def test_parked_task_without_resume_state_is_rejected_on_resume() -> None:
-    corrupt = Task.model_construct(**{**at(S.QUEUED).model_dump(), "state": S.HELD})
+def test_held_task_without_resume_status_is_rejected_on_resume() -> None:
+    corrupt = Task.model_construct(**{**at("implement", S.QUEUED).model_dump(), "status": S.HELD})
 
-    with pytest.raises(ResumeStateError):
-        transition(corrupt, Resume())
+    with pytest.raises(ResumeStatusError):
+        transition(corrupt, Resume(), PIPELINE)
+
+
+def test_blocked_task_without_resume_status_is_rejected_on_answer() -> None:
+    corrupt = Task.model_construct(
+        **{**at("implement", S.QUEUED).model_dump(), "status": S.BLOCKED}
+    )
+
+    with pytest.raises(ResumeStatusError):
+        transition(corrupt, Answer(), PIPELINE)
+
+
+def test_approve_on_a_stage_missing_from_the_pipeline_raises() -> None:
+    task = at("deploy", S.WAITING)
+
+    with pytest.raises(ValueError, match="deploy"):
+        transition(task, Approve(), PIPELINE)
+
+
+def test_approve_on_the_last_stage_of_a_one_stage_pipeline_finishes() -> None:
+    only = make_pipeline(StageSpec(name="build", kind=StageKind.COMMAND))
+
+    result = transition(at("build", S.WAITING), Approve(), only)
+
+    assert (result.stage, result.status) == (None, S.DONE)
+
+
+def test_reject_goes_to_the_stage_on_reject_of_a_custom_pipeline() -> None:
+    custom = make_pipeline(
+        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="polish", kind=StageKind.COMMAND),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR, on_reject="polish"),
+    )
+
+    result = transition(at("ship", S.WAITING), Reject(), custom)
+
+    assert (result.stage, result.status) == ("polish", S.QUEUED)
+
+
+def test_initial_position_is_the_first_stage_queued() -> None:
+    assert initial_position(PIPELINE) == Position("discuss", S.QUEUED)
+
+
+def test_initial_position_follows_the_pipeline_not_the_default() -> None:
+    only = make_pipeline(StageSpec(name="build", kind=StageKind.COMMAND))
+
+    assert initial_position(only) == Position("build", S.QUEUED)
+
+
+@pytest.mark.parametrize(
+    ("stage", "status", "expected"),
+    [
+        ("discuss", S.QUEUED, "discuss:queued"),
+        ("review", S.WAITING, "review:waiting"),
+        (None, S.DONE, "done"),
+        (None, S.CANCELLED, "cancelled"),
+    ],
+)
+def test_describe_position(stage: str | None, status: Status, expected: str) -> None:
+    assert describe_position(stage, status) == expected
+
+
+@pytest.mark.parametrize(
+    ("task", "expected"),
+    [
+        pytest.param(at("review", S.WAITING), StageKind.PUBLISH_PR, id="review waiting"),
+        pytest.param(at("discuss", S.WAITING), StageKind.AGENT, id="discuss waiting"),
+        pytest.param(at("discuss", S.QUEUED), None, id="queued"),
+        pytest.param(at("review", S.RUNNING), None, id="running"),
+        pytest.param(make_task(S.DONE), None, id="done"),
+    ],
+)
+def test_waiting_gate_kind(task: Task, expected: StageKind | None) -> None:
+    assert waiting_gate_kind(task, PIPELINE) is expected
+
+
+@pytest.mark.parametrize(
+    ("task", "pipeline", "expected"),
+    [
+        pytest.param(at("implement", S.QUEUED), PIPELINE, [], id="known stage"),
+        pytest.param(make_task(S.DONE), PIPELINE, [], id="finished without stage"),
+        pytest.param(at("deploy", S.QUEUED), PIPELINE, ["deploy"], id="unknown stage"),
+        pytest.param(
+            at("implement", S.QUEUED, stage_attempts={"verify_cmd": 1, "lint": 2}),
+            PIPELINE,
+            ["lint"],
+            id="unknown stage_attempts key",
+        ),
+        pytest.param(
+            at("deploy", S.QUEUED, stage_attempts={"deploy": 1}),
+            PIPELINE,
+            ["deploy"],
+            id="same unknown name reported once",
+        ),
+    ],
+)
+def test_unknown_stages(task: Task, pipeline: Pipeline, expected: list[str]) -> None:
+    assert unknown_stages(task, pipeline) == expected
+
+
+def next_event(task: Task) -> Event:
+    match task.status:
+        case Status.QUEUED:
+            return Dispatch(RUN)
+        case Status.RUNNING:
+            return done()
+        case Status.WAITING:
+            return Approve()
+        case _:
+            pytest.fail(f"walk cannot continue from {task.status}")
+
+
+def walk_to_done(pipeline: Pipeline) -> tuple[list[str], Task]:
+    first = initial_position(pipeline)
+    task = make_task(first.status, stage=first.stage or "")
+    visited = [describe_position(task.stage, task.status)]
+    while task.status is not S.DONE:
+        task = transition(task, next_event(task), pipeline)
+        visited.append(describe_position(task.stage, task.status))
+        assert len(visited) < 100
+    return visited, task
+
+
+def test_default_pipeline_walks_from_queued_to_done() -> None:
+    visited, final = walk_to_done(PIPELINE)
+
+    assert visited == [
+        "discuss:queued",
+        "discuss:running",
+        "discuss:waiting",
+        "plan:queued",
+        "plan:running",
+        "plan:waiting",
+        "implement:queued",
+        "implement:running",
+        "verify_cmd:queued",
+        "verify_cmd:running",
+        "verify_review:queued",
+        "verify_review:running",
+        "rebase:queued",
+        "rebase:running",
+        "review:queued",
+        "review:running",
+        "review:waiting",
+        "done",
+    ]
+    assert final.stage_attempts == {}
+
+
+def test_stage_done_ok_on_the_last_gate_free_stage_finishes() -> None:
+    ship_last = make_pipeline(
+        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
+    )
+
+    result = transition(at("ship", S.RUNNING, run=RUN), done(), ship_last)
+
+    assert (result.stage, result.status, result.run) == (None, S.DONE, None)
+
+
+def advance_until(task: Task, pipeline: Pipeline, stage: str, status: Status) -> Task:
+    for _ in range(100):
+        if (task.stage, task.status) == (stage, status):
+            return task
+        task = transition(task, next_event(task), pipeline)
+    pytest.fail(f"never reached {describe_position(stage, status)}")
+
+
+def test_rejects_do_not_consume_the_failure_budget() -> None:
+    rejected = transition(at("review", S.WAITING), Reject(), PIPELINE)
+    assert (rejected.stage, rejected.status, rejected.stage_attempts) == ("implement", S.QUEUED, {})
+
+    back = advance_until(rejected, PIPELINE, "review", S.WAITING)
+    rejected_again = transition(back, Reject(), PIPELINE)
+    assert (rejected_again.stage, rejected_again.status, rejected_again.stage_attempts) == (
+        "implement",
+        S.QUEUED,
+        {},
+    )
+
+    at_verify = advance_until(rejected_again, PIPELINE, "verify_cmd", S.QUEUED)
+    running = transition(at_verify, Dispatch(RUN), PIPELINE)
+    failed = transition(running, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
+
+    assert (failed.stage, failed.status) == ("implement", S.QUEUED)
+    assert failed.stage_attempts == {"verify_cmd": 1}
+    assert failed.last_error == "tests red"
+
+
+def test_failure_cap_ends_at_failed_and_retry_restores_the_budget() -> None:
+    almost = at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 1})
+
+    failed = transition(almost, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
+    assert (failed.stage, failed.status, failed.stage_attempts) == (
+        "verify_cmd",
+        S.FAILED,
+        {"verify_cmd": 2},
+    )
+
+    retried = transition(failed, Retry(), PIPELINE)
+    assert (retried.stage, retried.status, retried.stage_attempts) == ("discuss", S.QUEUED, {})
+
+    running = advance_until(retried, PIPELINE, "verify_cmd", S.RUNNING)
+    again = transition(running, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
+    assert (again.stage, again.status) == ("implement", S.QUEUED)
+    assert again.stage_attempts == {"verify_cmd": 1}
+
+
+def test_two_stage_pipeline_with_a_human_gate_walks_to_done() -> None:
+    build_ship = make_pipeline(
+        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR, gate=GateMode.HUMAN),
+    )
+
+    visited, final = walk_to_done(build_ship)
+
+    assert visited == [
+        "build:queued",
+        "build:running",
+        "ship:queued",
+        "ship:running",
+        "ship:waiting",
+        "done",
+    ]
+    assert final.stage_attempts == {}
+
+
+def test_gate_free_pipeline_walks_to_done_without_approve() -> None:
+    gate_free = make_pipeline(
+        StageSpec(name="one", kind=StageKind.COMMAND),
+        StageSpec(name="two", kind=StageKind.COMMAND),
+        StageSpec(name="three", kind=StageKind.COMMAND),
+    )
+
+    visited, _ = walk_to_done(gate_free)
+
+    assert not any(position.endswith(":waiting") for position in visited)
+    assert visited[-1] == "done"

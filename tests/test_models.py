@@ -7,31 +7,15 @@ from pydantic import ValidationError
 
 from code_factory.models import (
     FactoryConfig,
-    Gate,
     JournalEntry,
+    ResumeStatusError,
     RunLease,
-    Stage,
+    StagePresenceError,
     Task,
-    TaskState,
 )
+from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
 REPO_URL = "git@github.com:o/r.git"
-
-V0_STATES = {
-    "queued",
-    "aligning",
-    "awaiting_approval",
-    "approved",
-    "implementing",
-    "verifying",
-    "rebasing",
-    "awaiting_review",
-    "blocked",
-    "failed",
-    "held",
-    "done",
-    "cancelled",
-}
 
 
 def valid_task_data() -> dict[str, object]:
@@ -41,8 +25,8 @@ def valid_task_data() -> dict[str, object]:
         "title": "Sample task",
         "kind": "feature",
         "priority": 2,
-        "gate": "human",
-        "state": "queued",
+        "stage": "discuss",
+        "status": "queued",
         "created_at": "2026-11-06T10:00:00Z",
         "base_ref": "main",
     }
@@ -60,13 +44,15 @@ def test_valid_task_data_is_accepted() -> None:
     task = Task.model_validate(valid_task_data())
 
     assert task.id == "T-0001"
-    assert task.state is TaskState.QUEUED
+    assert task.stage == "discuss"
+    assert task.status is Status.QUEUED
 
 
 def test_task_survives_yaml_round_trip() -> None:
     task = make_task(
-        TaskState.IMPLEMENTING,
-        stage_attempts={Stage.ALIGN: 1, Stage.IMPLEMENT: 2},
+        Status.RUNNING,
+        stage="implement",
+        stage_attempts={"discuss": 1, "implement": 2},
         run=RunLease(id="03-implement", sent_at=FIXED_NOW, heartbeat_at=FIXED_NOW),
     ).model_copy(update={"worktree": Path("/abs/wt"), "base_sha": "1e10000"})
 
@@ -91,7 +77,13 @@ def test_task_survives_yaml_round_trip() -> None:
         pytest.param(
             task_data_with(created_at="2026-11-06T10:00:00"), id="naive created_at rejected"
         ),
-        pytest.param(task_data_with(state="bogus"), id="unknown state rejected"),
+        pytest.param(task_data_with(status="bogus"), id="unknown status rejected"),
+        pytest.param(
+            task_data_with(stage="Bad Stage"), id="stage with space and capitals rejected"
+        ),
+        pytest.param(task_data_with(gate="human"), id="old gate key rejected"),
+        pytest.param(task_data_with(state="queued"), id="old state key rejected"),
+        pytest.param(task_data_with(resume_state="queued"), id="old resume_state key rejected"),
         pytest.param(task_data_with(attempt=-1), id="negative attempt rejected"),
         pytest.param(task_data_with(cost_usd=-0.5), id="negative cost rejected"),
         pytest.param(task_data_with(title=""), id="empty title rejected"),
@@ -106,52 +98,71 @@ def test_task_rejects_malformed_input(data: dict[str, object]) -> None:
         Task.model_validate(data)
 
 
-def test_task_states_match_v0_section_6() -> None:
-    assert {state.value for state in TaskState} == V0_STATES
-
-
 @pytest.mark.parametrize(
-    ("state", "resume_state"),
+    ("status", "resume_status"),
     [
-        pytest.param(TaskState.HELD, None, id="held without resume_state rejected"),
-        pytest.param(TaskState.BLOCKED, None, id="blocked without resume_state rejected"),
-        pytest.param(TaskState.QUEUED, TaskState.IMPLEMENTING, id="queued with resume_state"),
-        pytest.param(TaskState.DONE, TaskState.QUEUED, id="done with resume_state rejected"),
-        pytest.param(TaskState.HELD, TaskState.HELD, id="held resuming to held rejected"),
-        pytest.param(TaskState.HELD, TaskState.BLOCKED, id="held resuming to blocked rejected"),
-        pytest.param(TaskState.HELD, TaskState.DONE, id="held resuming to done rejected"),
-        pytest.param(TaskState.HELD, TaskState.CANCELLED, id="held resuming to cancelled rejected"),
-        pytest.param(TaskState.BLOCKED, TaskState.HELD, id="blocked resuming to held rejected"),
+        pytest.param(Status.HELD, None, id="held without resume_status rejected"),
+        pytest.param(Status.BLOCKED, None, id="blocked without resume_status rejected"),
+        pytest.param(Status.QUEUED, Status.RUNNING, id="queued with resume_status rejected"),
+        pytest.param(Status.DONE, Status.QUEUED, id="done with resume_status rejected"),
+        pytest.param(Status.HELD, Status.HELD, id="held resuming to held rejected"),
+        pytest.param(Status.HELD, Status.BLOCKED, id="held resuming to blocked rejected"),
+        pytest.param(Status.HELD, Status.DONE, id="held resuming to done rejected"),
+        pytest.param(Status.HELD, Status.CANCELLED, id="held resuming to cancelled rejected"),
+        pytest.param(Status.BLOCKED, Status.HELD, id="blocked resuming to held rejected"),
     ],
 )
-def test_resume_state_invariant_rejects(state: TaskState, resume_state: TaskState | None) -> None:
+def test_resume_status_invariant_rejects(status: Status, resume_status: Status | None) -> None:
     with pytest.raises(ValidationError):
-        make_task(state, resume_state=resume_state)
+        make_task(status, resume_status=resume_status)
+
+
+def test_resume_status_error_message_names_both_values() -> None:
+    error = ResumeStatusError(Status.HELD, None)
+
+    assert str(error) == "invalid resume_status None for status held (L16 D-04)"
 
 
 @pytest.mark.parametrize(
-    ("state", "resume_state"),
+    ("status", "resume_status"),
     [
-        pytest.param(TaskState.HELD, TaskState.IMPLEMENTING, id="held resuming to implementing"),
-        pytest.param(TaskState.BLOCKED, TaskState.ALIGNING, id="blocked resuming to aligning"),
-        pytest.param(TaskState.FAILED, None, id="failed without resume_state"),
-        pytest.param(TaskState.AWAITING_REVIEW, None, id="awaiting_review without resume_state"),
+        pytest.param(Status.HELD, Status.RUNNING, id="held resuming to running"),
+        pytest.param(Status.BLOCKED, Status.QUEUED, id="blocked resuming to queued"),
+        pytest.param(Status.FAILED, None, id="failed without resume_status"),
+        pytest.param(Status.WAITING, None, id="waiting without resume_status"),
     ],
 )
-def test_resume_state_invariant_accepts(state: TaskState, resume_state: TaskState | None) -> None:
-    assert make_task(state, resume_state=resume_state).resume_state is resume_state
+def test_resume_status_invariant_accepts(status: Status, resume_status: Status | None) -> None:
+    assert make_task(status, resume_status=resume_status).resume_status is resume_status
+
+
+@pytest.mark.parametrize("status", sorted(FINISHED_STATUSES))
+def test_finished_task_with_a_stage_is_rejected(status: Status) -> None:
+    with pytest.raises(ValidationError):
+        Task.model_validate({**make_task().model_dump(), "status": status, "stage": "discuss"})
+
+
+@pytest.mark.parametrize("status", [Status.QUEUED, Status.RUNNING])
+def test_active_task_without_a_stage_is_rejected(status: Status) -> None:
+    with pytest.raises(ValidationError):
+        Task.model_validate({**make_task().model_dump(), "status": status, "stage": None})
+
+
+def test_stage_presence_error_message_names_both_values() -> None:
+    error = StagePresenceError("discuss", Status.DONE)
+
+    assert str(error) == "stage discuss is invalid for status done (L22)"
 
 
 def test_minimal_config_gets_v0_defaults() -> None:
     config = FactoryConfig.model_validate({"target": {"repo_url": REPO_URL}})
 
-    assert config.gate_default is Gate.HUMAN
     assert config.auto_gate_max_ambiguity == 0.2
     assert config.wip_review_cap == 5
     assert config.max_running == 3
     assert config.stage_caps == {}
     assert config.stall_timeout_minutes == 15
-    assert config.stage_timeout_minutes == {Stage.ALIGN: 20, Stage.IMPLEMENT: 90, Stage.VERIFY: 30}
+    assert config.stage_timeout_minutes == {}
     assert config.max_attempts_per_stage == 3
     assert (config.backoff.base_seconds, config.backoff.max_seconds) == (60, 1800)
     assert (config.budget_usd.per_task, config.budget_usd.per_day) == (15, 100)
@@ -176,7 +187,11 @@ def test_wip_review_cap_inside_5_to_10_accepted(cap: int) -> None:
         pytest.param(config_data_with(wip_review_cap=11), id="wip_review_cap 11 rejected"),
         pytest.param({}, id="missing target rejected"),
         pytest.param({"target": {"repo_url": ""}}, id="empty repo_url rejected"),
-        pytest.param(config_data_with(stage_caps={"deploy": 1}), id="unknown stage key"),
+        pytest.param(config_data_with(gate_default="human"), id="gate_default rejected"),
+        pytest.param(
+            config_data_with(debt_feeder={"enabled": True, "source_glob": "x", "gate": "human"}),
+            id="debt_feeder.gate rejected",
+        ),
         pytest.param(config_data_with(stage_caps={"implement": 0}), id="stage cap 0 rejected"),
         pytest.param(config_data_with(max_running=0), id="max_running 0 rejected"),
         pytest.param(config_data_with(auto_gate_max_ambiguity=-0.1), id="ambiguity -0.1 rejected"),
@@ -189,28 +204,62 @@ def test_config_rejects_malformed_input(data: dict[str, object]) -> None:
         FactoryConfig.model_validate(data)
 
 
-def test_config_accepts_stage_cap_for_known_stage() -> None:
+def test_config_accepts_stage_cap_keyed_by_plain_name() -> None:
     config = FactoryConfig.model_validate(config_data_with(stage_caps={"implement": 2}))
 
-    assert config.stage_caps == {Stage.IMPLEMENT: 2}
+    assert config.stage_caps == {"implement": 2}
 
 
 def test_journal_entry_round_trips_through_json() -> None:
     entry = JournalEntry(
-        at=FIXED_NOW, from_state=TaskState.QUEUED, to_state=TaskState.ALIGNING, reason="slot free"
+        at=FIXED_NOW,
+        from_stage="discuss",
+        from_status=Status.WAITING,
+        to_stage="plan",
+        to_status=Status.QUEUED,
+        reason="operator approve",
     )
 
     assert JournalEntry.model_validate_json(entry.model_dump_json()) == entry
 
 
-def test_journal_entry_creation_has_no_from_state() -> None:
-    entry = JournalEntry(at=FIXED_NOW, from_state=None, to_state=TaskState.QUEUED, reason="created")
+def test_journal_entry_creation_has_no_from_position() -> None:
+    entry = JournalEntry(
+        at=FIXED_NOW,
+        from_stage=None,
+        from_status=None,
+        to_stage="discuss",
+        to_status=Status.QUEUED,
+        reason="created",
+    )
 
-    assert entry.from_state is None
+    assert (entry.from_stage, entry.from_status) == (None, None)
 
 
 def test_journal_entry_rejects_naive_timestamp() -> None:
     with pytest.raises(ValidationError):
         JournalEntry.model_validate(
-            {"at": "2026-11-06T10:00:00", "from_state": None, "to_state": "queued", "reason": "x"}
+            {
+                "at": "2026-11-06T10:00:00",
+                "from_stage": None,
+                "from_status": None,
+                "to_stage": "discuss",
+                "to_status": "queued",
+                "reason": "x",
+            }
         )
+
+
+def test_statuses_are_the_fixed_l21_set() -> None:
+    assert {status.value for status in Status} == {
+        "queued",
+        "running",
+        "waiting",
+        "blocked",
+        "failed",
+        "held",
+        "done",
+        "cancelled",
+    }
+    assert {Status.HELD, Status.BLOCKED} == PARKED_STATUSES
+    assert {Status.DONE, Status.CANCELLED} == FINISHED_STATUSES

@@ -3,10 +3,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from factories import init_store, make_task, run_cli, seed_task, snapshot_store
 
-from code_factory.models import Task, TaskKind, TaskState
+from code_factory.models import Task, TaskKind
+from code_factory.status import Status
 from code_factory.task_store import TaskStore
+
+S = Status
 
 BRIEF = "Make the retry cap configurable."
 SPEC = "SPEC: cap lives in factory.yaml"
@@ -30,15 +34,15 @@ def task_dir_of(store: TaskStore, task_id: str) -> Path:
 
 
 def mixed_store(tmp_path: Path) -> TaskStore:
-    review = [make_task(TaskState.AWAITING_REVIEW, task_id=f"T-{n:04d}") for n in range(4, 9)]
+    review = [make_task(S.WAITING, stage="review", task_id=f"T-{n:04d}") for n in range(4, 9)]
     store = store_with(
         tmp_path,
-        make_task(TaskState.QUEUED, task_id="T-0001", priority=2, attempt=2),
-        make_task(TaskState.QUEUED, task_id="T-0002", priority=1, kind=TaskKind.DEBT),
-        make_task(TaskState.APPROVED, task_id="T-0003"),
+        make_task(S.QUEUED, task_id="T-0001", priority=2, attempt=2),
+        make_task(S.QUEUED, task_id="T-0002", priority=1, kind=TaskKind.DEBT),
+        make_task(S.QUEUED, stage="implement", task_id="T-0003"),
         *review,
-        make_task(TaskState.HELD, task_id="T-0009", resume_state=TaskState.QUEUED),
-        make_task(TaskState.DONE, task_id="T-0010"),
+        make_task(S.HELD, task_id="T-0009", resume_status=S.QUEUED),
+        make_task(S.DONE, task_id="T-0010"),
     )
     broken = store.tasks_dir / "T-0011-broken"
     broken.mkdir()
@@ -49,7 +53,7 @@ def mixed_store(tmp_path: Path) -> TaskStore:
 def test_show_prints_record_brief_and_journal(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    task = make_task(TaskState.AWAITING_APPROVAL).model_copy(
+    task = make_task(S.WAITING, stage="discuss").model_copy(
         update={"pr_url": "https://github.com/o/r/pull/7", "cost_usd": 1.25}
     )
     store = store_with(tmp_path, task)
@@ -60,14 +64,14 @@ def test_show_prints_record_brief_and_journal(
     assert code == 0
     for line in (
         "id: T-0001",
-        "state: approved",
-        "gate: human",
+        "stage: plan",
+        "status: queued",
         "priority: 2",
         "pr_url: https://github.com/o/r/pull/7",
         "cost_usd: 1.25",
         BRIEF,
-        "- -> awaiting_approval  seeded",
-        "awaiting_approval -> approved  operator approve",
+        "- -> discuss:waiting  seeded",
+        "discuss:waiting -> plan:queued  operator approve",
     ):
         assert line in out
 
@@ -75,7 +79,7 @@ def test_show_prints_record_brief_and_journal(
 def test_show_includes_spec_and_latest_verdict_when_present(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(TaskState.AWAITING_REVIEW))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
     code, out, _ = run_cli(capsys, *base_args(store), "show", "T-0001")
     assert code == 0
     assert "spec: none" in out
@@ -137,8 +141,8 @@ def test_tick_dry_run_prints_decision_per_task(
 
     assert code == 0
     lines = out.splitlines()
-    feature_line = "T-0001  dispatch  align  slot_free"
-    debt_line = "T-0002  dispatch  align  slot_free"
+    feature_line = "T-0001  dispatch  discuss  slot_free"
+    debt_line = "T-0002  dispatch  discuss  slot_free"
     assert lines.index(feature_line) < lines.index(debt_line)
     assert "T-0003  skip  -  wip_cap" in lines
     assert "T-0009  skip  -  held" in lines
@@ -216,7 +220,7 @@ def test_tick_dry_run_logs_each_decision(
     assert set(decisions) == {f"T-{n:04d}" for n in range(1, 11)}
     first = decisions["T-0001"]
     assert first["decision"] == "dispatch"
-    assert first["stage"] == "align"
+    assert first["stage"] == "discuss"
     assert first["reason"] == "slot_free"
     assert first["attempt"] == 2
     held = decisions["T-0009"]
@@ -246,7 +250,7 @@ def test_show_reports_unreadable_task_files_without_traceback(
     damage: Callable[[Path], object],
     expected: str,
 ) -> None:
-    store = store_with(tmp_path, make_task(TaskState.QUEUED))
+    store = store_with(tmp_path, make_task(S.QUEUED))
     damage(task_dir_of(store, "T-0001"))
     before = snapshot_store(store.tasks_dir)
 
@@ -256,3 +260,54 @@ def test_show_reports_unreadable_task_files_without_traceback(
     assert err.startswith("code-factory: ")
     assert expected in err
     assert snapshot_store(store.tasks_dir) == before
+
+
+def write_stage_caps(store: TaskStore, caps: dict[str, int]) -> None:
+    config: dict[str, object] = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
+    config["stage_caps"] = caps
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+
+def unknown_key_warnings(err: str) -> list[dict[str, str]]:
+    lines = [json.loads(line) for line in err.splitlines() if line.startswith("{")]
+    return [line for line in lines if line["event"] == "config stage key unknown"]
+
+
+def test_tick_dry_run_warns_about_a_config_key_no_pinned_pipeline_defines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task())
+    _, plain_out, _ = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+    write_stage_caps(store, {"deploy": 1})
+
+    code, out, err = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert out == plain_out
+    [warning] = unknown_key_warnings(err)
+    assert warning["level"] == "warning"
+    assert "stage_caps names unknown stage deploy" in warning["reason"]
+
+
+def test_tick_dry_run_does_not_warn_about_a_known_config_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task())
+    write_stage_caps(store, {"implement": 2})
+
+    code, _, err = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert unknown_key_warnings(err) == []
+
+
+def test_tick_dry_run_does_not_warn_without_a_loaded_task(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+    write_stage_caps(store, {"deploy": 1})
+
+    code, _, err = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert unknown_key_warnings(err) == []

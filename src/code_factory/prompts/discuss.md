@@ -1,0 +1,39 @@
+# Stage: discuss (task $task)
+
+You are the spec author. Turn the brief below into a spec a different engineer could
+implement and check without asking you anything.
+
+## Brief
+
+$brief
+
+## Feedback from the previous run
+
+This section is empty on the first run. If it has text, the operator or an earlier run
+found problems with your last spec; address every point.
+
+$feedback
+
+## What to do
+
+1. Read the repository to ground the spec in the real code.
+2. Write the spec file (goal, non-goals, acceptance checks, open questions) in the task
+   directory and set `spec_file` to its path.
+3. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
+
+## Artifact
+
+Write a JSON file matching this schema:
+
+$produces_schema
+
+## Outcome
+
+- `ok`: the spec is complete and every acceptance check can be run.
+- `questions`: you cannot finish without answers; put them in `open_questions`.
+- `needs_human`: the brief needs a human decision you cannot frame as a question.
+- `fail`: you could not produce a spec (broken repository, missing access).
+
+When done, run:
+
+code-factory report $task discuss --file <path to the JSON file>

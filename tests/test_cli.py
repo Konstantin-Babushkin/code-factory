@@ -6,10 +6,16 @@ import yaml
 
 import code_factory
 from code_factory import cli
-from code_factory.models import FactoryConfig, Gate, TargetConfig
+from code_factory.models import FactoryConfig, TargetConfig
+from code_factory.pipeline import default_pipeline, parse_pinned
+from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
 REPO_URL = "git@github.com:o/r.git"
+TWO_STAGE_OVERRIDE = [
+    {"name": "build", "kind": "command"},
+    {"name": "ship", "kind": "publish_pr", "gate": "human"},
+]
 
 
 def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -32,6 +38,15 @@ def task_dirs(store: Path) -> list[str]:
     return sorted(p.name for p in store.iterdir() if p.is_dir())
 
 
+def set_lifecycle_override(store: Path, lifecycle: list[dict[str, str]] | None) -> None:
+    config_path = store / "factory.yaml"
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    raw.pop("lifecycle", None)
+    if lifecycle is not None:
+        raw["lifecycle"] = lifecycle
+    config_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+
 def test_init_add_status_json_shows_new_queued_task(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -42,8 +57,9 @@ def test_init_add_status_json_shows_new_queued_task(
     assert code == 0
     assert (store / "factory.yaml").is_file()
 
-    code, _, _ = run_cli(capsys, *base, "add", "Add retry cap")
+    code, out, _ = run_cli(capsys, *base, "add", "Add retry cap")
     assert code == 0
+    assert out.strip() == "T-0001 discuss:queued Add retry cap"
 
     code, out, _ = run_cli(capsys, *base, "status", "--json")
     assert code == 0
@@ -53,19 +69,32 @@ def test_init_add_status_json_shows_new_queued_task(
     assert task["id"] == "T-0001"
     assert task["slug"] == "add-retry-cap"
     assert task["title"] == "Add retry cap"
-    assert task["state"] == "queued"
+    assert task["stage"] == "discuss"
+    assert task["status"] == "queued"
+    assert task["resume_status"] is None
+    assert task["waiting_gate_kind"] is None
+    assert "gate" not in task
+    assert "state" not in task
     assert task["kind"] == "feature"
-    assert task["gate"] == "human"
     assert task["priority"] == 2
     assert task["attempt"] == 0
 
     task_dir = store / "T-0001-add-retry-cap"
-    assert {p.name for p in task_dir.iterdir()} == {"task.yaml", "brief.md", "journal.jsonl"}
+    assert {p.name for p in task_dir.iterdir()} == {
+        "task.yaml",
+        "brief.md",
+        "journal.jsonl",
+        "pipeline.yaml",
+    }
+    pinned = parse_pinned(yaml.safe_load((task_dir / "pipeline.yaml").read_text(encoding="utf-8")))
+    assert pinned == default_pipeline()
     journal_lines = (task_dir / "journal.jsonl").read_text().splitlines()
     assert len(journal_lines) == 1
     entry = json.loads(journal_lines[0])
-    assert entry["to_state"] == "queued"
-    assert entry["from_state"] is None
+    assert entry["from_stage"] is None
+    assert entry["from_status"] is None
+    assert entry["to_stage"] == "discuss"
+    assert entry["to_status"] == "queued"
 
 
 def test_console_entry_point_is_cli_main() -> None:
@@ -121,16 +150,14 @@ def test_add_with_missing_brief_file_fails_and_creates_nothing(
     assert task_dirs(store) == []
 
 
-def test_add_sets_priority_and_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_add_sets_priority(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     store = tmp_path / "store"
     base = init_store(capsys, store)
 
-    code, _, _ = run_cli(capsys, *base, "add", "Urgent", "--priority", "1", "--gate", "auto")
+    code, _, _ = run_cli(capsys, *base, "add", "Urgent", "--priority", "1")
 
     assert code == 0
-    task = TaskStore(store).load_tasks().tasks[0]
-    assert task.priority == 1
-    assert task.gate == Gate.AUTO
+    assert TaskStore(store).load_tasks().tasks[0].priority == 1
 
 
 @pytest.mark.parametrize(
@@ -139,7 +166,7 @@ def test_add_sets_priority_and_gate(tmp_path: Path, capsys: pytest.CaptureFixtur
         pytest.param(["--priority", "0"], id="priority zero"),
         pytest.param(["--priority", "-3"], id="priority negative"),
         pytest.param(["--priority", "high"], id="priority not a number"),
-        pytest.param(["--gate", "bogus"], id="unknown gate"),
+        pytest.param(["--gate", "human"], id="gate option removed"),
     ],
 )
 def test_add_rejects_invalid_options_without_creating_a_task(
@@ -154,7 +181,56 @@ def test_add_rejects_invalid_options_without_creating_a_task(
     assert task_dirs(store) == []
 
 
-def test_add_uses_config_gate_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_add_starts_at_the_first_stage_of_the_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    set_lifecycle_override(store, TWO_STAGE_OVERRIDE)
+
+    code, out, _ = run_cli(capsys, *base, "add", "Custom flow")
+
+    assert code == 0
+    assert out.strip() == "T-0001 build:queued Custom flow"
+
+
+def test_later_factory_yaml_edits_do_not_change_a_pinned_pipeline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    set_lifecycle_override(store, TWO_STAGE_OVERRIDE)
+    run_cli(capsys, *base, "add", "Pinned flow")
+
+    set_lifecycle_override(store, None)
+    code, out, _ = run_cli(capsys, *base, "add", "Default flow")
+
+    assert code == 0
+    assert out.strip() == "T-0002 discuss:queued Default flow"
+    pinned = TaskStore(store).load_pinned("T-0001").pipeline
+    assert [stage.name for stage in pinned.stages] == ["build", "ship"]
+    assert TaskStore(store).load_pinned("T-0002").pipeline == default_pipeline()
+
+
+def test_add_with_an_invalid_override_exits_1_and_creates_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    set_lifecycle_override(
+        store, [{"name": "build", "kind": "command"}, {"name": "build", "kind": "command"}]
+    )
+
+    code, _, err = run_cli(capsys, *base, "add", "Bad flow")
+
+    assert code == 1
+    assert "duplicate stage name" in err
+    assert task_dirs(store) == []
+
+
+def test_old_gate_default_in_factory_yaml_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     store = tmp_path / "store"
     base = init_store(capsys, store)
     config_path = store / "factory.yaml"
@@ -162,10 +238,11 @@ def test_add_uses_config_gate_default(tmp_path: Path, capsys: pytest.CaptureFixt
     raw["gate_default"] = "auto"
     config_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
-    code, _, _ = run_cli(capsys, *base, "add", "Follows default")
+    code, _, err = run_cli(capsys, *base, "add", "Follows default")
 
-    assert code == 0
-    assert TaskStore(store).load_tasks().tasks[0].gate == Gate.AUTO
+    assert code == 1
+    assert "gate_default" in err
+    assert task_dirs(store) == []
 
 
 def test_ids_are_max_plus_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -274,7 +351,7 @@ def test_tasks_dir_flag_wins_over_env(
     assert [task["slug"] for task in json.loads(out)["tasks"]] == ["in-flag-store"]
 
 
-def test_status_plain_lists_state_kind_priority_attempt(
+def test_status_plain_lists_position_kind_priority_attempt(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = tmp_path / "store"
@@ -284,7 +361,7 @@ def test_status_plain_lists_state_kind_priority_attempt(
     code, out, _ = run_cli(capsys, *base, "status")
 
     assert code == 0
-    assert out.strip() == "T-0001 queued feature p3 attempt 0 Show me"
+    assert out.strip() == "T-0001 discuss:queued feature p3 attempt 0 Show me"
 
 
 def test_status_json_schema_is_stable(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -302,9 +379,10 @@ def test_status_json_schema_is_stable(tmp_path: Path, capsys: pytest.CaptureFixt
         "slug",
         "kind",
         "priority",
-        "gate",
-        "state",
-        "resume_state",
+        "stage",
+        "status",
+        "resume_status",
+        "waiting_gate_kind",
         "attempt",
         "created_at",
         "pr_url",
@@ -323,3 +401,33 @@ def test_add_is_refused_while_lock_held(tmp_path: Path, capsys: pytest.CaptureFi
     assert code == 1
     assert "held" in err
     assert task_dirs(store) == []
+
+
+def test_status_json_reports_the_waiting_gate_kind(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    run_cli(capsys, *base, "add", "At the gate")
+    task_path = next(store.glob("T-0001-*")) / "task.yaml"
+    raw = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    raw |= {"stage": "review", "status": Status.WAITING.value}
+    task_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    _, out, _ = run_cli(capsys, *base, "status", "--json")
+
+    task = json.loads(out)["tasks"][0]
+    assert (task["stage"], task["status"], task["waiting_gate_kind"]) == (
+        "review",
+        "waiting",
+        "publish_pr",
+    )
+
+
+def test_reject_help_describes_respec_as_restart_from_the_first_stage(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, out, _ = run_cli(capsys, "reject", "--help")
+
+    assert code == 0
+    assert "restart from the first pipeline stage" in " ".join(out.split())

@@ -349,3 +349,74 @@ Closes four gaps in L18 found at the Phase 1 discussion:
 
 Reason: simplest, least-coupled option for each gap. Operator decision
 (2026-11-07).
+
+## L22 — Phase 1 representation choices
+
+Closes the layout and representation points of L18/L21 found at Phase 1 planning:
+
+- **Status vocabulary.** The `Status` StrEnum and its two status sets
+  (`PARKED_STATUSES`: held, blocked; `FINISHED_STATUSES`: done, cancelled) live
+  in the leaf module `status.py`, which imports only `enum`. `models.py` imports
+  it to type `Task.status` and keeps the two `Task` invariants (held/blocked
+  carry `resume_status`; done/cancelled carry no stage), written against the two
+  sets, so `models.py` names no status. Every rule that branches on a status
+  lives in `lifecycle.py`. No module under `src/code_factory/` other than
+  `status.py` and `lifecycle.py` names a status. No module at all, `status.py`,
+  `models.py` and `lifecycle.py` included, names a default-pipeline stage id
+  (only the pipeline yaml does; the `StageKind` member `rebase` is kind
+  vocabulary, not a stage id). Vendor wrappers in `clients/` are excepted from
+  both rules. An AST test enforces them. Amends L21 "status names exist only in
+  lifecycle.py".
+- **Stage on a task.** `queued` carries the stage it runs next (a new task: the
+  first pipeline stage); `running`, `waiting`, `blocked`, `failed` and `held`
+  carry their stage; `done` and `cancelled` carry none. `answer` returns a
+  `blocked` task to `queued` (the stage reruns with the answers); `resume`
+  returns a `held` task to the status it was held from.
+- **Pinned pipeline.** `<task dir>/pipeline.yaml` is written once at task
+  creation and never rewritten. It holds the resolved stage list and each agent
+  stage's prompt text, so neither a `factory.yaml` edit nor a package upgrade
+  changes a task in flight. It is re-validated on every load; a missing or
+  invalid copy is a per-task load error.
+- **Modules.** The status vocabulary lives in `status.py`, spec models
+  (`StageSpec`, `Pipeline`, field specs) in `models.py`, loading and validation
+  in `pipeline.py`, report models in `reports.py`. ARCH-01 widens by exactly one
+  leaf: `lifecycle` imports `models` and `status` and no other code_factory
+  module; `status` imports only `enum` (AST test).
+- **Prompt lookup.** A stage `prompt` is a bare `.md` file name, read from
+  `<tasks_dir>/templates/` when that file exists, else from the shipped
+  `code_factory/prompts/` (v0 §8). `$task` renders the task id.
+- **Caps and timeouts.** `stage_caps` and `stage_timeout_minutes` default to
+  `{}`; a stage without an entry is limited only by `max_running` /
+  `stall_timeout_minutes` (as L16 D-01). Keys must name stages of the resolved
+  pipeline.
+- **Retry bound on `on_fail`.** `fail` routes to `on_fail` or the same stage,
+  unless this failure brings the failing stage's failure count to
+  `max_attempts_per_stage`; then the task goes to `failed` at that stage, so a
+  verify -> implement loop is bounded.
+- **Attempt counter counts failed runs.** `stage_attempts[<stage>]` counts
+  failed runs of that stage: `StageDone(fail)` and `RunFailed` (crash, stall,
+  missing report) add 1 to the failing stage's count first, then route; when the
+  new count is `>= max_attempts_per_stage` the task goes to `failed` at that
+  stage (default 3: the first two failures route on, the third fails). Dispatch,
+  `approve`, `reject` (with or without `--respec`), `hold`, `resume` and
+  `answer` leave it unchanged, so operator reruns neither consume nor refill
+  the failure budget. `retry` (failed -> first stage) resets it to `{}`, since a
+  failed task sits at the cap and would fail again on its next failure.
+  `BudgetExceeded` goes to `failed` without counting. `Task.attempt` keeps
+  numbering the runs of the current stage entry (dispatch sets 1, each
+  `RunFailed` adds 1, `retry` sets 0) and caps nothing.
+- **WIP cap (L05) from the pipeline.** The count is the tasks waiting at the
+  gate of a `publish_pr` stage. At the cap, the stage right after the last gated
+  stage before `publish_pr` (default: `implement`) is not dispatched; stages
+  already past it continue.
+- **Operator and PR events.** `approve` / `reject` act on `waiting`;
+  `reject --respec` restarts at the first stage (L16 D-03). Phase 3 maps PR
+  merged / changes requested / closed onto `approve` / `reject` / `cancel` at the
+  final gate; `approve` at the last stage ends the task as `done`. `retry` keeps
+  the old A-1 target (first stage, counters reset); the STATE.md Phase 3 item
+  stays open.
+
+Reason: smallest mechanism for each point (operator priority: simplicity,
+maintainability, low coupling). Operator decision (2026-11-07; the `status.py`
+leaf and failure counting chosen in chat, confirmed at the plan 01-01
+checkpoint).

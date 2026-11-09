@@ -9,13 +9,14 @@ from code_factory import lifecycle
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
-    Gate,
     JournalEntry,
+    Pipeline,
     TargetConfig,
     Task,
     TaskKind,
-    TaskState,
 )
+from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
+from code_factory.status import Status
 from code_factory.task_store import (
     TaskArtifacts,
     TaskLoadError,
@@ -49,13 +50,15 @@ class EmptyNotesError(InvalidInputError):
 @dataclass(frozen=True)
 class StatusReport:
     tasks: list[Task]
+    pipelines: dict[str, Pipeline]
     errors: list[TaskLoadError]
 
 
 @dataclass(frozen=True)
 class StateChange:
     task: Task
-    from_state: TaskState
+    from_stage: str | None
+    from_status: Status
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,12 @@ class TaskDetails:
     task: Task
     artifacts: TaskArtifacts
     journal: list[JournalEntry]
+
+
+@dataclass(frozen=True)
+class PipelineCheck:
+    pipeline: Pipeline
+    is_override: bool
 
 
 @dataclass(frozen=True)
@@ -93,13 +102,26 @@ class Operations:
         title: str,
         brief: str | None = None,
         priority: int = DEFAULT_PRIORITY,
-        gate: Gate | None = None,
     ) -> Task:
         config = self.store.load_config()
+        try:
+            pipeline = resolve_pipeline(config, self.store.templates_dir)
+        except PipelineError as error:
+            logger.warning(
+                "task not created: pipeline invalid",
+                extra={"reason": f"{len(error.problems)} problems"},
+            )
+            raise
+        position = lifecycle.initial_position(pipeline)
         created_at = self.now()
         slug = slug_from_title(title)
         entry = JournalEntry(
-            at=created_at, from_state=None, to_state=TaskState.QUEUED, reason="created"
+            at=created_at,
+            from_stage=None,
+            from_status=None,
+            to_stage=position.stage,
+            to_status=position.status,
+            reason="created",
         )
         with self.store.tick_lock():
             task = Task(
@@ -108,17 +130,19 @@ class Operations:
                 title=title,
                 kind=TaskKind.FEATURE,
                 priority=priority,
-                gate=gate or config.gate_default,
-                state=TaskState.QUEUED,
+                stage=position.stage,
+                status=position.status,
                 created_at=created_at,
                 base_ref=config.target.base_ref,
             )
-            self.store.create_task(task, brief if brief is not None else f"# {title}\n", entry)
+            brief_text = brief if brief is not None else f"# {title}\n"
+            self.store.create_task(task, brief_text, entry, pipeline)
         logger.info(
             "task created",
             extra={
                 "task_id": task.id,
-                "to_state": task.state.value,
+                "to_stage": task.stage,
+                "to_status": task.status.value,
                 "reason": entry.reason,
                 "attempt": task.attempt,
             },
@@ -148,15 +172,17 @@ class Operations:
     ) -> StateChange:
         self.store.load_config()
         with self.store.tick_lock():
-            old = self.store.load_task(task_id)
+            pinned = self.store.load_pinned(task_id)
+            old = pinned.task
             try:
-                new = lifecycle.transition(old, event)
+                new = lifecycle.transition(old, event, pinned.pipeline)
             except lifecycle.IllegalTransitionError:
                 logger.warning(
                     "transition refused",
                     extra={
                         "task_id": old.id,
-                        "from_state": old.state.value,
+                        "from_stage": old.stage,
+                        "from_status": old.status.value,
                         "reason": lifecycle.event_kind(event),
                         "attempt": old.attempt,
                     },
@@ -165,8 +191,10 @@ class Operations:
             at = self.now()
             entry = JournalEntry(
                 at=at,
-                from_state=old.state,
-                to_state=new.state,
+                from_stage=old.stage,
+                from_status=old.status,
+                to_stage=new.stage,
+                to_status=new.status,
                 reason=reason,
                 run_id=old.run.id if old.run else None,
             )
@@ -178,13 +206,15 @@ class Operations:
             "task transition",
             extra={
                 "task_id": new.id,
-                "from_state": old.state.value,
-                "to_state": new.state.value,
+                "from_stage": old.stage,
+                "from_status": old.status.value,
+                "to_stage": new.stage,
+                "to_status": new.status.value,
                 "reason": reason,
                 "attempt": new.attempt,
             },
         )
-        return StateChange(task=new, from_state=old.state)
+        return StateChange(task=new, from_stage=old.stage, from_status=old.status)
 
     def show(self, task_id: str) -> TaskDetails:
         self.store.load_config()
@@ -198,18 +228,38 @@ class Operations:
         self.store.load_config()
         loaded = self.store.load_tasks()
         if task_id is None:
-            return StatusReport(tasks=loaded.tasks, errors=loaded.errors)
+            return StatusReport(
+                tasks=loaded.tasks, pipelines=loaded.pipelines, errors=loaded.errors
+            )
         tasks = [task for task in loaded.tasks if task.id == task_id]
         errors = [e for e in loaded.errors if e.path.name.startswith(f"{task_id}-")]
         if not tasks and not errors:
             raise TaskNotFoundError(task_id)
-        return StatusReport(tasks=tasks, errors=errors)
+        pipelines = {task.id: loaded.pipelines[task.id] for task in tasks}
+        return StatusReport(tasks=tasks, pipelines=pipelines, errors=errors)
+
+    def check_pipeline(self) -> PipelineCheck:
+        config = self.store.load_config()
+        try:
+            pipeline = resolve_pipeline(config, self.store.templates_dir)
+        except PipelineError as error:
+            logger.warning("pipeline rejected", extra={"reason": f"{len(error.problems)} problems"})
+            raise
+        is_override = config.lifecycle is not None
+        logger.info("pipeline checked", extra={"reason": "override" if is_override else "default"})
+        return PipelineCheck(pipeline=pipeline, is_override=is_override)
 
     def plan_tick(self) -> TickPlan:
         config = self.store.load_config()
         with self.store.tick_lock():
             loaded = self.store.load_tasks()
-            decisions = lifecycle.decide_dispatches(loaded.tasks, config)
+            decisions = lifecycle.decide_dispatches(loaded.tasks, loaded.pipelines, config)
+        if loaded.pipelines:
+            pinned_names = frozenset(
+                stage.name for pipeline in loaded.pipelines.values() for stage in pipeline.stages
+            )
+            for problem in unknown_config_stage_keys(config, pinned_names):
+                logger.warning("config stage key unknown", extra={"reason": str(problem)})
         attempts = {task.id: task.attempt for task in loaded.tasks}
         for decision in decisions:
             logger.info(
@@ -217,7 +267,7 @@ class Operations:
                 extra={
                     "task_id": decision.task_id,
                     "decision": "dispatch" if decision.stage else "skip",
-                    "stage": decision.stage.value if decision.stage else None,
+                    "stage": decision.stage,
                     "reason": decision.reason.value,
                     "attempt": attempts[decision.task_id],
                 },
