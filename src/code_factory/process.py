@@ -1,4 +1,6 @@
 import logging
+import os
+import signal
 import subprocess
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -90,6 +92,35 @@ def run(
         stderr=completed.stderr,
         duration_seconds=duration_seconds,
     )
+
+
+def spawn_detached(argv: Sequence[str], *, env: Mapping[str, str]) -> int:
+    program = Path(argv[0]).name
+    null = os.devnull
+    file_actions = [
+        (os.POSIX_SPAWN_OPEN, 0, null, os.O_RDONLY, 0),
+        (os.POSIX_SPAWN_OPEN, 1, null, os.O_WRONLY, 0),
+        (os.POSIX_SPAWN_OPEN, 2, null, os.O_WRONLY, 0),
+    ]
+    try:
+        pid = os.posix_spawnp(
+            argv[0], list(argv), dict(env), setpgroup=0, file_actions=file_actions
+        )
+    except OSError as error:
+        logger.warning("process failed to start", extra={"command": program})
+        raise ProcessStartError(program, error.strerror or type(error).__name__) from None
+    logger.info("process spawned", extra={"command": program, "pid": pid})
+    return pid
+
+
+def kill_group(pid: int) -> bool:
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        logger.info("process group already gone", extra={"pid": pid})
+        return False
+    logger.info("process group signalled", extra={"pid": pid})
+    return True
 
 
 def redact(text: str, secrets: Iterable[str]) -> str:

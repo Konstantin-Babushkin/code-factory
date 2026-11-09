@@ -1,5 +1,7 @@
 import logging
+import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -12,9 +14,11 @@ from code_factory.process import (
     ProcessStartError,
     ProcessTimeoutError,
     failure_detail,
+    kill_group,
     redact,
     run,
     secret_values,
+    spawn_detached,
 )
 
 LOGGER_NAME = "code_factory.process"
@@ -224,3 +228,115 @@ def test_assert_secret_absent_catches_a_secret_in_a_file_under_root(tmp_path: Pa
 
     with pytest.raises(AssertionError):
         assert_secret_absent("S3CR3T", root=tmp_path)
+
+
+WAIT_SECONDS = 5.0
+
+
+def wait_until(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def read_pid(path: Path) -> int | None:
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    return int(text) if text else None
+
+
+def test_spawn_returns_the_pid_of_a_running_child(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+
+    pid = spawn_detached(("sh", "-c", f"echo $$ > {out}; sleep 0.1"), env=stub_env())
+
+    assert wait_until(lambda: read_pid(out) is not None)
+    assert read_pid(out) == pid
+
+
+def test_spawn_puts_the_child_in_its_own_process_group() -> None:
+    pid = spawn_detached(("sleep", "5"), env=stub_env())
+    try:
+        assert os.getpgid(pid) == pid
+        assert os.getpgid(pid) != os.getpgid(0)
+    finally:
+        kill_group(pid)
+
+
+def test_spawn_gives_the_child_a_closed_stdin(tmp_path: Path) -> None:
+    done = tmp_path / "done"
+
+    pid = spawn_detached(("sh", "-c", f"cat; touch {done}"), env=stub_env())
+
+    assert wait_until(done.exists)
+    assert pid > 0
+
+
+def test_spawn_passes_exactly_the_given_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CF_TEST_TOKEN", "s")
+    out = tmp_path / "env.txt"
+
+    spawn_detached(("sh", "-c", f"env > {out}"), env=stub_env())
+
+    assert wait_until(lambda: out.is_file() and "PATH=" in out.read_text(encoding="utf-8"))
+    assert "CF_TEST_TOKEN" not in out.read_text(encoding="utf-8")
+
+
+def test_spawn_of_a_missing_program_raises_with_the_basename_only(tmp_path: Path) -> None:
+    with pytest.raises(ProcessStartError) as raised:
+        spawn_detached((str(tmp_path / "secret-dir" / "nope"), "--token=SECRET-ARG"), env={})
+
+    assert "nope" in str(raised.value)
+    assert "secret-dir" not in str(raised.value)
+    assert "SECRET-ARG" not in str(raised.value)
+
+
+def test_kill_group_stops_the_child_and_its_forked_helper(tmp_path: Path) -> None:
+    helper = tmp_path / "helper.pid"
+    script = f"sleep 30 & echo $! > {helper}; wait"
+    pid = spawn_detached(("sh", "-c", script), env=stub_env())
+    assert wait_until(lambda: read_pid(helper) is not None)
+    helper_pid = read_pid(helper)
+    assert helper_pid is not None
+
+    assert kill_group(pid) is True
+
+    assert wait_until(lambda: not is_alive(helper_pid))
+    assert wait_until(lambda: not is_alive(pid))
+
+
+def test_kill_group_of_a_gone_group_returns_false() -> None:
+    pid = spawn_detached(("true",), env=stub_env())
+    os.waitpid(pid, 0)
+
+    assert kill_group(pid) is False
+
+
+def test_spawn_and_kill_log_the_program_and_never_the_script(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        pid = spawn_detached(("sh", "-c", "sleep 5 # SECRET-SCRIPT"), env=stub_env())
+        kill_group(pid)
+
+    records = [r for r in caplog.records if r.name == LOGGER_NAME]
+    messages = [r.getMessage() for r in records]
+    assert messages[0] == "process spawned"
+    assert records[0].__dict__["command"] == "sh"
+    assert "process group signalled" in messages
+    for record in records:
+        assert "SECRET" not in str(vars(record))
