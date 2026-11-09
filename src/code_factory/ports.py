@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -10,6 +11,7 @@ from code_factory.models import (
     ThreadSpec,
     ThreadStart,
     ThreadState,
+    TokenUsage,
 )
 
 
@@ -76,6 +78,12 @@ class NotifierError(Exception):
         self.detail = detail
 
 
+class UsageFormatError(Exception):
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"usage data unreadable: {detail}")
+        self.detail = detail
+
+
 class ProjectRegistry(Protocol):
     def ensure_project(self, checkout: Path) -> None: ...
 
@@ -112,6 +120,12 @@ class SourceControl(Protocol):
     def push(self, worktree: Path, branch: str) -> None: ...
 
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None: ...
+
+
+class UsageSource(Protocol):
+    def usage_for(self, cwd: Path, since: datetime) -> list[TokenUsage]: ...
+
+    def usage_since(self, since: datetime) -> list[TokenUsage]: ...
 
 
 class Notifier(Protocol):

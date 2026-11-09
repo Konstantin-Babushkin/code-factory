@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakes import FakeAgentIDE
 
-from code_factory import lifecycle, ports, status
+from code_factory import health, lifecycle, ports, status
 from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
@@ -20,7 +20,14 @@ LIFECYCLE_IMPORT_ALLOWLIST = {
     "collections.abc",
 }
 STATUS_IMPORT_ALLOWLIST = {"enum"}
-PORTS_IMPORT_ALLOWLIST = {"code_factory.models", "pathlib", "typing"}
+PORTS_IMPORT_ALLOWLIST = {"code_factory.models", "datetime", "pathlib", "typing"}
+HEALTH_IMPORT_ALLOWLIST = {
+    "code_factory.models",
+    "datetime",
+    "dataclasses",
+    "enum",
+    "collections.abc",
+}
 PACKAGE_DIR = Path(lifecycle.__file__).parent
 NAME_EXEMPT_DIRS = {"clients"}
 STATUS_EXEMPT_FILES = {"status.py", "lifecycle.py"}
@@ -57,6 +64,13 @@ def test_ports_imports_only_models_and_typing() -> None:
 
     assert modules <= PORTS_IMPORT_ALLOWLIST
     assert "typing" in modules
+
+
+def test_health_imports_only_models_and_the_standard_library_it_needs() -> None:
+    modules = imported_modules(Path(health.__file__).read_text())
+
+    assert modules <= HEALTH_IMPORT_ALLOWLIST
+    assert "code_factory.models" in modules
 
 
 def test_import_scan_catches_nested_relative_and_package_imports() -> None:
@@ -209,6 +223,7 @@ SOURCE_CONTROL_METHODS = {
     "push",
     "clean_up",
 }
+USAGE_SOURCE_METHODS = {"usage_for", "usage_since"}
 EXECUTOR_METHODS = ("prepare", "start", "poll", "cancel", "workdir")
 
 
@@ -216,6 +231,19 @@ def test_source_control_port_has_exactly_the_git_client_methods() -> None:
     public = {name for name in ports.SourceControl.__dict__ if not name.startswith("_")}
 
     assert public == SOURCE_CONTROL_METHODS
+
+
+def test_usage_source_port_offers_one_session_view_and_one_all_sessions_view() -> None:
+    public = {name for name in ports.UsageSource.__dict__ if not name.startswith("_")}
+
+    assert public == USAGE_SOURCE_METHODS
+
+
+def test_usage_format_error_names_what_was_unreadable() -> None:
+    error = ports.UsageFormatError("line 3 is not json")
+
+    assert str(error) == "usage data unreadable: line 3 is not json"
+    assert error.detail == "line 3 is not json"
 
 
 def test_executors_are_keyed_by_stage_kind_and_offer_the_full_protocol() -> None:

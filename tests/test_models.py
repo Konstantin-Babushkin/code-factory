@@ -14,6 +14,7 @@ from code_factory.models import (
     Conflict,
     FactoryConfig,
     JournalEntry,
+    ModelPrice,
     PrRef,
     PrState,
     ResumeStatusError,
@@ -28,6 +29,7 @@ from code_factory.models import (
     ThreadState,
     ThreadStatus,
     ThreadTitleError,
+    TokenUsage,
     title_branch,
 )
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
@@ -449,3 +451,68 @@ def test_task_backoff_end_defaults_to_none_and_must_be_timezone_aware() -> None:
 
     with pytest.raises(ValidationError):
         Task.model_validate(task_data_with(not_before="2026-11-06T10:01:00"))
+
+
+PRICE_DATA = {"input": 3, "output": 15, "cache_write": 3.75, "cache_read": 0.3}
+
+
+def test_config_prices_default_to_empty() -> None:
+    assert FactoryConfig.model_validate(config_data_with()).prices == {}
+
+
+def test_config_accepts_a_price_table_keyed_by_model_id() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(prices={"claude-sonnet-5-5": PRICE_DATA})
+    )
+
+    assert config.prices == {
+        "claude-sonnet-5-5": ModelPrice(input=3, output=15, cache_write=3.75, cache_read=0.3)
+    }
+
+
+@pytest.mark.parametrize(
+    "price",
+    [
+        pytest.param({**PRICE_DATA, "input": -1}, id="negative price"),
+        pytest.param({**PRICE_DATA, "bogus": 1}, id="unknown price key"),
+        pytest.param({"input": 3, "output": 15, "cache_write": 3.75}, id="missing price class"),
+    ],
+)
+def test_config_rejects_a_malformed_price(price: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        FactoryConfig.model_validate(config_data_with(prices={"m": price}))
+
+
+def token_usage_data(**changes: object) -> dict[str, object]:
+    return {
+        "message_id": "msg-1",
+        "model": "m",
+        "at": "2026-11-09T10:00:00Z",
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "cache_write_tokens": 3,
+        "cache_read_tokens": 4,
+        **changes,
+    }
+
+
+def test_token_usage_builds_from_valid_data() -> None:
+    usage = TokenUsage.model_validate(token_usage_data())
+
+    assert (usage.input_tokens, usage.cache_read_tokens) == (1, 4)
+    assert usage.at == datetime(2026, 11, 9, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"input_tokens": -1}, id="negative input"),
+        pytest.param({"output_tokens": -1}, id="negative output"),
+        pytest.param({"cache_write_tokens": -1}, id="negative cache write"),
+        pytest.param({"cache_read_tokens": -1}, id="negative cache read"),
+        pytest.param({"at": "2026-11-09T10:00:00"}, id="naive timestamp"),
+    ],
+)
+def test_token_usage_rejects_bad_input(changes: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        TokenUsage.model_validate(token_usage_data(**changes))

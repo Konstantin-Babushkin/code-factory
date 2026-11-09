@@ -186,6 +186,13 @@ class BudgetConfig(FrozenModel):
     per_day: float = 100.0
 
 
+class ModelPrice(FrozenModel):
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    cache_write: float = Field(ge=0)
+    cache_read: float = Field(ge=0)
+
+
 class DebtFeederConfig(FrozenModel):
     enabled: bool
     source_glob: str
@@ -211,6 +218,7 @@ class FactoryConfig(FrozenModel):
     max_attempts_per_stage: int = 3
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
+    prices: dict[str, ModelPrice] = Field(default_factory=dict)
     lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
 
 
@@ -241,6 +249,16 @@ class ThreadState(FrozenModel):
     latest_run_id: str | None
     active_run_id: str | None
     link: str | None
+
+
+class TokenUsage(FrozenModel):
+    message_id: str
+    model: str
+    at: AwareDatetime
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cache_write_tokens: int = Field(ge=0)
+    cache_read_tokens: int = Field(ge=0)
 
 
 class ThreadStart(FrozenModel):

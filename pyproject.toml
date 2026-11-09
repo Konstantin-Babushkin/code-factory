@@ -108,6 +108,7 @@ type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
+    "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
     "code_factory.render",
@@ -152,6 +153,7 @@ type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
+    "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
     "code_factory.render",
@@ -160,6 +162,19 @@ source_modules = [
     "code_factory.task_store",
 ]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]
+
+[[tool.importlinter.contracts]]
+name = "health imports no rules, store or client (L18, ROADMAP SC6)"
+type = "forbidden"
+source_modules = ["code_factory.health"]
+forbidden_modules = [
+    "code_factory.lifecycle",
+    "code_factory.task_store",
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.tick",
+    "code_factory.stages",
+]
 
 [[tool.importlinter.contracts]]
 name = "stages import no store, rules, app layer or client (L18, ROADMAP SC1)"
