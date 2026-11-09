@@ -85,7 +85,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
 - [x] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
 - [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend
-- [ ] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected
+- [x] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected
 
 ### Reports and Prompts (Phase 3)
 
@@ -196,7 +196,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | TICK-07 | Phase 3 | Complete |
 | TICK-08 | Phase 3 | Complete |
 | TICK-09 | Phase 3 | Pending |
-| TICK-10 | Phase 3 | Pending |
+| TICK-10 | Phase 3 | Complete |
 | REPORT-01 | Phase 3 | Complete |
 | REPORT-02 | Phase 3 | Complete |
 | PROMPT-01 | Phase 3 | Complete |
