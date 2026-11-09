@@ -54,7 +54,7 @@ One row per task; the command is the task's `<verify>` `<automated>` block. Ever
 | 02-05-T3 | 02-05 | 2 | CLIENT-01, SEC-01 | real temp repos + stub `git` for redaction | `uv run pytest -q tests/test_git_client.py && make verify` | ⬜ |
 | 02-06-T1 | 02-06 | 3 | CLIENT-05, CLIENT-02 | shared contract: fake vs real T3Client + dispatch stub | `uv run pytest -q tests/test_ports_contract.py && make verify` | ⬜ |
 | 02-06-T2 | 02-06 | 3 | CLIENT-05, CLIENT-03, CLIENT-04 | shared contract: fake vs stub `gh` / local HTTP | `uv run pytest -q tests/test_ports_contract.py && make verify` | ⬜ |
-| 02-07-T1 | 02-07 | 4 | CLIENT-02, CLIENT-01 | smoke collection only (paid run is T3) | `uv run pytest -m smoke --collect-only -q tests/test_smoke_t3.py && ... && make verify` | ⬜ |
+| 02-07-T1 | 02-07 | 4 | CLIENT-02, CLIENT-01, CLIENT-04 | smoke collection only (paid run is T3, Telegram sends one real message) | `uv run pytest -m smoke --collect-only -q tests/test_smoke_t3.py tests/test_smoke_telegram.py && ... && make verify` | ⬜ |
 | 02-07-T2 | 02-07 | 4 | ARCH-03, SEC-01, CLIENT-02 (wording) | docs, CLIENT-02 wording, vendor-leak debt + final gate | `grep -c "^## L23 — Phase 2 client gap resolutions" docs/architecture/decision_log.md && grep -c "find_thread(checkout, branch)" .planning/REQUIREMENTS.md && grep -c "2026-11-09-vendor-leak-guard-not-in-verify.md" docs/tech_debt/INDEX.md && make verify` | ⬜ |
 | 02-07-T3 | 02-07 | 4 | CLIENT-02 | manual (operator `make smoke`) | checkpoint:human-verify | ⬜ |
 
@@ -90,7 +90,8 @@ Wave 0 items are built inside the plans that first need them (each lands with it
 |----------|-------------|------------|-------------------|
 | Real `t3` thread lifecycle in `factory` container | CLIENT-02 | costs one short agent run; operator only | `make smoke` (opt-in, container) |
 | `thread start` on taken branch (server-side failure mode) | P2-D14 | needs a failed agent run | `make smoke`: `test_start_on_taken_branch_fails_inside_t3` (02-07) |
-| Live `gh` and Telegram | CLIENT-03/04 | deferred by operator | tech debt `2026-11-06-gh-telegram-live-smoke-deferred` |
+| Real Telegram send + bad-token error text | CLIENT-04 | operator test bot, creds only in operator shell | `make smoke` (`tests/test_smoke_telegram.py`, skipped when env unset) |
+| Live `gh` and git push | CLIENT-03 | deferred by operator | tech debt `2026-11-06-gh-telegram-live-smoke-deferred` |
 
 ---
 
