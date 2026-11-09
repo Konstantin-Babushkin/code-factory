@@ -1,0 +1,281 @@
+import json
+import logging
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from code_factory.clients.claude_usage import ClaudeUsageReader
+from code_factory.models import TokenUsage
+from code_factory.ports import UsageFormatError, UsageSource
+
+FIXTURE = Path(__file__).parent / "fixtures" / "claude" / "session_sample.jsonl"
+CWD = Path("/home/factory/.t3/worktrees/repo/cf-T-0001-x")
+OTHER_CWD = Path("/home/factory/.t3/worktrees/repo/cf-T-0002-y")
+T0 = datetime(2026, 11, 9, 10, 0, 0, tzinfo=UTC)
+
+
+def assistant_line(
+    message_id: str,
+    cwd: Path,
+    at: datetime,
+    output_tokens: int | str = 10,
+    usage: bool = True,
+) -> str:
+    message: dict[str, object] = {
+        "id": message_id,
+        "model": "claude-sonnet-5-5",
+        "role": "assistant",
+    }
+    if usage:
+        message["usage"] = {
+            "input_tokens": 1,
+            "output_tokens": output_tokens,
+            "cache_creation_input_tokens": 2,
+            "cache_read_input_tokens": 3,
+        }
+    return json.dumps(
+        {"type": "assistant", "cwd": str(cwd), "timestamp": at.isoformat(), "message": message}
+    )
+
+
+def write_transcript(
+    projects: Path, relative: str, lines: list[str], mtime: datetime = T0 + timedelta(days=1)
+) -> Path:
+    path = projects / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.utime(path, (mtime.timestamp(), mtime.timestamp()))
+    return path
+
+
+def install_fixture(projects: Path) -> Path:
+    path = projects / "-encoded-cwd" / "session.jsonl"
+    path.parent.mkdir(parents=True)
+    shutil.copy(FIXTURE, path)
+    stamp = (T0 + timedelta(days=1)).timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def test_reader_satisfies_usage_source(tmp_path: Path) -> None:
+    source: UsageSource = ClaudeUsageReader(tmp_path)
+    assert source.usage_since(T0) == []
+
+
+def test_fixture_usage_maps_every_token_field(tmp_path: Path) -> None:
+    install_fixture(tmp_path)
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert usages == [
+        TokenUsage(
+            message_id="msg_0001",
+            model="claude-sonnet-5-5",
+            at=datetime(2026, 11, 9, 10, 0, 5, tzinfo=UTC),
+            input_tokens=3,
+            output_tokens=150,
+            cache_write_tokens=1200,
+            cache_read_tokens=0,
+        ),
+        TokenUsage(
+            message_id="msg_0002",
+            model="claude-sonnet-5-5",
+            at=datetime(2026, 11, 9, 10, 1, 0, tzinfo=UTC),
+            input_tokens=5,
+            output_tokens=320,
+            cache_write_tokens=40,
+            cache_read_tokens=1200,
+        ),
+    ]
+
+
+def test_repeated_message_id_yields_one_usage_last_line_wins(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            assistant_line("msg_1", CWD, T0 + timedelta(seconds=1), output_tokens=10),
+            assistant_line("msg_1", CWD, T0 + timedelta(seconds=2), output_tokens=99),
+        ],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert [(u.message_id, u.output_tokens) for u in usages] == [("msg_1", 99)]
+
+
+def test_non_usage_lines_are_ignored(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            json.dumps(
+                {
+                    "type": "user",
+                    "cwd": str(CWD),
+                    "timestamp": T0.isoformat(),
+                    "message": {"content": []},
+                }
+            ),
+            json.dumps({"type": "summary", "summary": "x", "leafUuid": "y"}),
+            assistant_line("msg_1", CWD, T0 + timedelta(seconds=1), usage=False),
+            assistant_line("msg_2", CWD, T0 + timedelta(seconds=2)),
+        ],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert [u.message_id for u in usages] == ["msg_2"]
+
+
+def test_lines_before_since_are_dropped(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            assistant_line("old", CWD, T0 - timedelta(seconds=1)),
+            assistant_line("edge", CWD, T0),
+            assistant_line("new", CWD, T0 + timedelta(seconds=1)),
+        ],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert [u.message_id for u in usages] == ["edge", "new"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_file_older_than_since_is_not_opened(tmp_path: Path) -> None:
+    stale = write_transcript(
+        tmp_path,
+        "p/stale.jsonl",
+        [assistant_line("stale", CWD, T0 - timedelta(days=2))],
+        mtime=T0 - timedelta(days=1),
+    )
+    stale.chmod(0)
+    write_transcript(
+        tmp_path, "p/fresh.jsonl", [assistant_line("fresh", CWD, T0 + timedelta(seconds=1))]
+    )
+
+    try:
+        usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+    finally:
+        stale.chmod(0o600)
+
+    assert [u.message_id for u in usages] == ["fresh"]
+
+
+def test_subagent_transcript_with_same_cwd_counts(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path, "p/s.jsonl", [assistant_line("main", CWD, T0 + timedelta(seconds=1))]
+    )
+    write_transcript(
+        tmp_path,
+        "p/s/subagents/agent-1.jsonl",
+        [assistant_line("sub", CWD, T0 + timedelta(seconds=2))],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert [u.message_id for u in usages] == ["main", "sub"]
+
+
+def test_usage_for_excludes_other_cwd_and_usage_since_includes_all(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            assistant_line("late", CWD, T0 + timedelta(seconds=9)),
+            assistant_line("other", OTHER_CWD, T0 + timedelta(seconds=5)),
+            assistant_line("early", CWD, T0 + timedelta(seconds=1)),
+        ],
+    )
+    reader = ClaudeUsageReader(tmp_path)
+
+    assert [u.message_id for u in reader.usage_for(CWD, T0)] == ["early", "late"]
+    assert [u.message_id for u in reader.usage_since(T0)] == ["early", "other", "late"]
+
+
+def test_non_json_line_is_skipped_and_counted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        ["{not json", assistant_line("msg_1", CWD, T0 + timedelta(seconds=1)), "[1, 2", '"text"'],
+    )
+
+    with caplog.at_level(logging.WARNING):
+        usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    assert [u.message_id for u in usages] == ["msg_1"]
+    skipped = [r for r in caplog.records if r.getMessage() == "transcript lines skipped"]
+    assert len(skipped) == 1
+    assert skipped[0].__dict__["count"] == 2
+
+
+def test_unparseable_usage_raises_with_file_and_line_but_no_content(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/session-7.jsonl",
+        [
+            assistant_line("msg_1", CWD, T0 + timedelta(seconds=1)),
+            assistant_line("msg_2", CWD, T0 + timedelta(seconds=2), output_tokens="many"),
+        ],
+    )
+
+    with pytest.raises(UsageFormatError) as raised:
+        ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    text = str(raised.value)
+    assert "session-7.jsonl" in text
+    assert "line 2" in text
+    assert "many" not in text
+    assert "msg_2" not in text
+
+
+def test_negative_token_count_raises(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [assistant_line("msg_1", CWD, T0 + timedelta(seconds=1), output_tokens=-5)],
+    )
+
+    with pytest.raises(UsageFormatError):
+        ClaudeUsageReader(tmp_path).usage_since(T0)
+
+
+def test_assistant_usage_without_timestamp_raises(tmp_path: Path) -> None:
+    line = json.loads(assistant_line("msg_1", CWD, T0))
+    del line["timestamp"]
+    write_transcript(tmp_path, "p/s.jsonl", [json.dumps(line)])
+
+    with pytest.raises(UsageFormatError):
+        ClaudeUsageReader(tmp_path).usage_since(T0)
+
+
+def test_missing_projects_dir_yields_empty(tmp_path: Path) -> None:
+    reader = ClaudeUsageReader(tmp_path / "absent")
+
+    assert reader.usage_for(CWD, T0) == []
+    assert reader.usage_since(T0) == []
+
+
+def test_from_environ_reads_projects_under_home(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path / ".claude" / "projects",
+        "p/s.jsonl",
+        [assistant_line("msg_1", CWD, T0 + timedelta(seconds=1))],
+    )
+
+    reader = ClaudeUsageReader.from_environ({"HOME": str(tmp_path)})
+
+    assert [u.message_id for u in reader.usage_since(T0)] == ["msg_1"]
+
+
+def test_from_environ_without_home_raises() -> None:
+    with pytest.raises(UsageFormatError, match="HOME is not set"):
+        ClaudeUsageReader.from_environ({})

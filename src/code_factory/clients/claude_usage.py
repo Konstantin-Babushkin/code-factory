@@ -1,0 +1,138 @@
+import json
+import logging
+from collections.abc import Iterator, Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Self
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+
+from code_factory.models import TokenUsage
+from code_factory.ports import UsageFormatError
+
+PROJECTS_SUBDIR = (".claude", "projects")
+
+logger = logging.getLogger(__name__)
+
+
+class _VendorModel(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+
+class _Usage(_VendorModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cache_creation_input_tokens: int = Field(default=0, ge=0)
+    cache_read_input_tokens: int = Field(default=0, ge=0)
+
+
+class _Message(_VendorModel):
+    id: str
+    model: str
+    usage: _Usage | None = None
+
+
+class _Line(_VendorModel):
+    type: str
+    cwd: str | None = None
+    timestamp: AwareDatetime | None = None
+    message: _Message | None = None
+
+
+class _Record(_VendorModel):
+    cwd: str | None
+    usage: TokenUsage
+
+
+class ClaudeUsageReader:
+    def __init__(self, projects_dir: Path) -> None:
+        self._projects_dir = projects_dir
+
+    @classmethod
+    def from_environ(cls, environ: Mapping[str, str]) -> Self:
+        home = environ.get("HOME")
+        if not home:
+            raise _home_missing()
+        return cls(Path(home).joinpath(*PROJECTS_SUBDIR))
+
+    def usage_for(self, cwd: Path, since: datetime) -> list[TokenUsage]:
+        return self._collect(since, cwd=str(cwd))
+
+    def usage_since(self, since: datetime) -> list[TokenUsage]:
+        return self._collect(since, cwd=None)
+
+    def _collect(self, since: datetime, cwd: str | None) -> list[TokenUsage]:
+        by_message_id: dict[str, TokenUsage] = {}
+        skipped = 0
+        for path in self._recent_transcripts(since):
+            for line_number, text in enumerate(
+                path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+            ):
+                try:
+                    record = _parse_line(path, line_number, text)
+                except _NotJsonError:
+                    skipped += 1
+                    continue
+                if record is None:
+                    continue
+                if cwd is not None and record.cwd != cwd:
+                    continue
+                if record.usage.at < since:
+                    continue
+                by_message_id[record.usage.message_id] = record.usage
+        if skipped:
+            logger.warning("transcript lines skipped", extra={"count": skipped})
+        return sorted(by_message_id.values(), key=lambda usage: usage.at)
+
+    def _recent_transcripts(self, since: datetime) -> Iterator[Path]:
+        if not self._projects_dir.is_dir():
+            return
+        threshold = since.timestamp()
+        for path in sorted(self._projects_dir.rglob("*.jsonl")):
+            if path.stat().st_mtime >= threshold:
+                yield path
+
+
+def _home_missing() -> UsageFormatError:
+    return UsageFormatError("HOME is not set")
+
+
+def _bad_line(path: Path, line_number: int, reason: str) -> UsageFormatError:
+    return UsageFormatError(f"{path.name} line {line_number}: {reason}")
+
+
+class _NotJsonError(Exception):
+    pass
+
+
+def _parse_line(path: Path, line_number: int, text: str) -> _Record | None:
+    if not text.strip():
+        return None
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError:
+        raise _NotJsonError from None
+    if not isinstance(raw, dict) or raw.get("type") != "assistant":
+        return None
+    message = raw.get("message")
+    if not isinstance(message, dict) or message.get("usage") is None:
+        return None
+    try:
+        line = _Line.model_validate(raw)
+    except ValidationError:
+        raise _bad_line(path, line_number, "invalid usage record") from None
+    if line.message is None or line.message.usage is None or line.timestamp is None:
+        raise _bad_line(path, line_number, "usage record without timestamp")
+    usage = line.message.usage
+    return _Record(
+        cwd=line.cwd,
+        usage=TokenUsage(
+            message_id=line.message.id,
+            model=line.message.model,
+            at=line.timestamp,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_write_tokens=usage.cache_creation_input_tokens,
+            cache_read_tokens=usage.cache_read_input_tokens,
+        ),
+    )
