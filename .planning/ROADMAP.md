@@ -105,12 +105,12 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 15 plans
+**Plans**: 1/15 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 03-01-PLAN.md — tracer: tick dispatches one agent stage, `report` writes the artifact, tick applies StageDone(run_id); lease shape, composition seam, import contracts, log keys (wave 1)
+- [x] 03-01-PLAN.md — tracer: tick dispatches one agent stage, `report` writes the artifact, tick applies StageDone(run_id); lease shape, composition seam, import contracts, log keys (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -204,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 0/15 | Planned | - |
+| 3. Full Tick | 1/15 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

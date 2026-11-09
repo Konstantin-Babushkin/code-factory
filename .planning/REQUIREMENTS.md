@@ -63,7 +63,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 ### Observability (Baseline and Phase 3)
 
 - [x] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
-- [ ] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
+- [x] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
 
 ### Clients (Phase 2)
 
@@ -80,8 +80,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [ ] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
 - [ ] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone
 - [ ] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
-- [ ] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
-- [ ] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
+- [x] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
+- [x] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
 - [ ] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
 - [ ] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
 - [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend
@@ -89,13 +89,13 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Reports and Prompts (Phase 3)
 
-- [ ] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
+- [x] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
 - [ ] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
 - [ ] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
 
 ### Stages (Phase 3)
 
-- [ ] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
+- [x] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
 - [ ] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
 - [ ] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
 - [ ] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12)
@@ -191,22 +191,22 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | TICK-02 | Phase 3 | Pending |
 | TICK-03 | Phase 3 | Pending |
 | TICK-04 | Phase 3 | Pending |
-| TICK-05 | Phase 3 | Pending |
-| TICK-06 | Phase 3 | Pending |
+| TICK-05 | Phase 3 | Complete |
+| TICK-06 | Phase 3 | Complete |
 | TICK-07 | Phase 3 | Pending |
 | TICK-08 | Phase 3 | Pending |
 | TICK-09 | Phase 3 | Pending |
 | TICK-10 | Phase 3 | Pending |
-| REPORT-01 | Phase 3 | Pending |
+| REPORT-01 | Phase 3 | Complete |
 | REPORT-02 | Phase 3 | Pending |
 | PROMPT-01 | Phase 3 | Pending |
-| STAGE-01 | Phase 3 | Pending |
+| STAGE-01 | Phase 3 | Complete |
 | STAGE-02 | Phase 3 | Pending |
 | STAGE-03 | Phase 3 | Pending |
 | STAGE-04 | Phase 3 | Pending |
 | OPS-11 | Phase 3 | Pending |
 | OPS-12 | Phase 3 | Pending |
-| OBS-02 | Phase 3 | Pending |
+| OBS-02 | Phase 3 | Complete |
 | E2E-01 | Phase 3 | Pending |
 | E2E-02 | Phase 3 | Pending |
 | ALERT-01 | Phase 4 | Pending |
