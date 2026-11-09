@@ -7,7 +7,17 @@ from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
-from code_factory.health import HealthVerdict, RunHealth, backoff_end, run_health
+from code_factory.health import (
+    HealthVerdict,
+    RunHealth,
+    UnpricedModelError,
+    backoff_end,
+    day_start,
+    is_over_day_budget,
+    is_over_task_budget,
+    run_cost_usd,
+    run_health,
+)
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
@@ -30,6 +40,7 @@ from code_factory.ports import (
     SourceControl,
     SourceControlError,
     ThreadNotFound,
+    UsageFormatError,
     UsageSource,
 )
 from code_factory.process import ProcessStartError, redact, secret_values
@@ -78,6 +89,8 @@ ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
 REASON_DISPATCH = "dispatch"
 REASON_RUN_FAILED = "run failed"
+REASON_TASK_BUDGET = "task budget reached"
+ERROR_TASK_BUDGET = "task budget {limit:.2f} USD reached"
 CHANGES_REQUESTED_FEEDBACK = (
     "Reviewer requested changes on {pr_url}; read the review comments with gh and address them"
 )
@@ -102,6 +115,18 @@ class GsdVersionMismatchError(TickRefusedError):
         super().__init__(f"gsd_version {pinned} is pinned but {installed or 'no gsd'} is installed")
         self.pinned = pinned
         self.installed = installed
+
+
+class CostUnknownError(TickRefusedError):
+    def __init__(self, cause: UnpricedModelError) -> None:
+        super().__init__(str(cause))
+        self.models = cause.models
+
+
+@dataclass(frozen=True)
+class SpendSnapshot:
+    day_usd: float
+    run_cost: dict[str, float]
 
 
 @dataclass(frozen=True)
@@ -167,6 +192,14 @@ def is_retry_scheduled(after_failure: Task) -> bool:
     return after_failure.not_before is not None
 
 
+def event_cost(event: lifecycle.Event) -> float | None:
+    match event:
+        case lifecycle.StageDone() | lifecycle.RunFailed() | lifecycle.BudgetExceeded():
+            return event.cost_usd
+        case _:
+            return None
+
+
 def pr_reason(event: lifecycle.Event) -> str:
     match event:
         case lifecycle.Approve():
@@ -187,6 +220,7 @@ class Tick:
         self.now = now
         self.secrets = secret_values(collaborators.environ)
         self.gsd_version = collaborators.gsd_version
+        self.usage = collaborators.usage
         self.code_host_for = collaborators.code_host_for
         self.source_control = collaborators.source_control
         self.executors = build_executors(
@@ -226,9 +260,11 @@ class Tick:
         applied: list[AppliedEvent] = []
         before = self.store.load_tasks()
         self._log_unreadable(before.errors)
+        spend = self._spend_snapshot(before, config)
         for task in before.tasks:
             if lifecycle.has_run_in_flight(task):
-                applied.extend(self._reconcile(task, before.pipelines[task.id], config))
+                run_cost = spend.run_cost.get(task.id, 0.0)
+                applied.extend(self._reconcile(task, before.pipelines[task.id], config, run_cost))
         loaded = self.store.load_tasks()
         gated = self._check_publish_gates(loaded, config)
         applied.extend(gated)
@@ -237,8 +273,15 @@ class Tick:
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
+        is_day_over_budget = is_over_day_budget(spend.day_usd, config)
+        if is_day_over_budget:
+            logger.warning("daily budget reached", extra={"cost_usd": spend.day_usd})
         decisions = lifecycle.decide_dispatches(
-            loaded.tasks, loaded.pipelines, config, now=self.now()
+            loaded.tasks,
+            loaded.pipelines,
+            config,
+            now=self.now(),
+            is_day_over_budget=is_day_over_budget,
         )
         by_id = {task.id: task for task in loaded.tasks}
         for decision in decisions:
@@ -253,9 +296,55 @@ class Tick:
                     "attempt": task.attempt,
                 },
             )
-            if decision.stage is not None:
-                applied.extend(self._dispatch(task, loaded.pipelines[task.id], config))
+            pipeline = loaded.pipelines[task.id]
+            if decision.reason is lifecycle.DecisionReason.TASK_BUDGET:
+                applied.extend(self._fail_over_budget(task, pipeline, config, 0.0))
+            elif decision.stage is not None:
+                applied.extend(self._dispatch(task, pipeline, config))
         return TickReport(decisions=decisions, applied=applied, errors=loaded.errors)
+
+    def _spend_snapshot(self, loaded: LoadedTasks, config: FactoryConfig) -> SpendSnapshot:
+        try:
+            run_cost = {
+                task.id: self._run_cost(task, loaded.pipelines[task.id], config)
+                for task in loaded.tasks
+                if lifecycle.has_run_in_flight(task)
+            }
+            day_usages = self.usage.usage_since(day_start(self.now()))
+            return SpendSnapshot(run_cost_usd(day_usages, config.prices), run_cost)
+        except UnpricedModelError as error:
+            logger.exception("tick refused", extra={"reason": str(error)})
+            raise CostUnknownError(error) from error
+        except UsageFormatError as error:
+            logger.exception("tick refused", extra={"reason": str(error)})
+            raise
+
+    def _run_cost(self, task: Task, pipeline: Pipeline, config: FactoryConfig) -> float:
+        run = task.run
+        assert run is not None, "a run in flight has a lease"
+        assert task.stage is not None, "a running task always has a stage (L22)"
+        if run.sent_at is None:
+            return 0.0
+        stage = lifecycle.stage_spec(pipeline, task.stage)
+        run_dir = self.store.run_dir_path(task.id, run.run_dir)
+        ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
+        workdir = self.executors[stage.kind].workdir(ctx)
+        if workdir is None:
+            return 0.0
+        return run_cost_usd(self.usage.usage_for(workdir, run.sent_at), config.prices)
+
+    def _fail_over_budget(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float
+    ) -> list[AppliedEvent]:
+        event = lifecycle.BudgetExceeded(
+            error=ERROR_TASK_BUDGET.format(limit=config.budget_usd.per_task), cost_usd=run_cost
+        )
+        logger.warning(
+            "task budget reached",
+            extra={"task_id": task.id, "cost_usd": round(task.cost_usd + run_cost, 6)},
+        )
+        failed = self._apply(task, pipeline, event, REASON_TASK_BUDGET)
+        return [self._applied(failed, event)]
 
     def _log_unreadable(self, errors: list[TaskLoadError]) -> None:
         for error in errors:
@@ -324,7 +413,7 @@ class Tick:
         return True
 
     def _reconcile(
-        self, task: Task, pipeline: Pipeline, config: FactoryConfig
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float
     ) -> list[AppliedEvent]:
         run = task.run
         assert run is not None, "reconcile needs a lease (D-01)"
@@ -335,6 +424,9 @@ class Tick:
         if run.sent_at is None:
             return self._reattach(task, pipeline, stage, executor, config)
         ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
+        if is_over_task_budget(task.cost_usd + run_cost, config):
+            executor.cancel(ctx)
+            return self._fail_over_budget(task, pipeline, config, run_cost)
         result = self._attempt(ctx, lambda: executor.poll(ctx))
         match result:
             case Deferred():
@@ -342,13 +434,15 @@ class Tick:
             case Running(run=lease, facts=facts):
                 progressed = self._save_progress(task, pipeline, lease, facts)
                 return self._check_health(
-                    replace(ctx, task=progressed, run=lease), pipeline, executor
+                    replace(ctx, task=progressed, run=lease), pipeline, executor, run_cost
                 )
             case Finished(report=report, facts=facts):
                 progressed = self._save_progress(task, pipeline, run, facts)
-                return self._apply_finished(replace(ctx, task=progressed), pipeline, report)
+                return self._apply_finished(
+                    replace(ctx, task=progressed), pipeline, report, run_cost
+                )
             case RunError(error=error):
-                return self._apply_failure(ctx, pipeline, error)
+                return self._apply_failure(ctx, pipeline, error, cost_usd=run_cost)
             case _:
                 assert_never(result)
 
@@ -542,7 +636,7 @@ class Tick:
                 assert_never(started)
 
     def _check_health(
-        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor
+        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor, run_cost: float
     ) -> list[AppliedEvent]:
         verdict = run_health(ctx.run, ctx.stage.name, ctx.config, ctx.now)
         if verdict.health is RunHealth.HEALTHY:
@@ -558,11 +652,11 @@ class Tick:
         )
         executor.cancel(ctx)
         return self._apply_failure(
-            ctx, pipeline, unhealthy_error(verdict), f"run {verdict.health.value}"
+            ctx, pipeline, unhealthy_error(verdict), f"run {verdict.health.value}", run_cost
         )
 
     def _apply_finished(
-        self, ctx: StageContext, pipeline: Pipeline, report: StageReport
+        self, ctx: StageContext, pipeline: Pipeline, report: StageReport, run_cost: float
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         fields = report_fields(report)
@@ -575,6 +669,7 @@ class Tick:
             gate_value=self._gate_value(task, stage, fields),
             error=ERROR_STAGE_FAIL.format(stage=stage.name) if is_fail else None,
             not_before=self._retry_not_before(ctx) if is_fail else None,
+            cost_usd=run_cost,
         )
         after = lifecycle.transition(task, event, pipeline)
         self._write_outputs(task, stage, report, fields, after)
@@ -602,7 +697,12 @@ class Tick:
             self.store.write_feedback(task.id, target, failure_feedback(stage.name, fields))
 
     def _apply_failure(
-        self, ctx: StageContext, pipeline: Pipeline, error: str, reason: str = REASON_RUN_FAILED
+        self,
+        ctx: StageContext,
+        pipeline: Pipeline,
+        error: str,
+        reason: str = REASON_RUN_FAILED,
+        cost_usd: float = 0.0,
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         event = lifecycle.RunFailed(
@@ -610,6 +710,7 @@ class Tick:
             error=error,
             max_attempts=config.max_attempts_per_stage,
             not_before=self._retry_not_before(ctx),
+            cost_usd=cost_usd,
         )
         after = lifecycle.transition(task, event, pipeline)
         if is_retry_scheduled(after):
@@ -636,6 +737,7 @@ class Tick:
             to_status=new.status,
             reason=reason,
             run_id=lease.id if lease else None,
+            cost_usd=event_cost(event),
         )
         self.store.save_transition(new, entry)
         logger.info(
@@ -650,6 +752,7 @@ class Tick:
                 "attempt": new.attempt,
                 "run_id": entry.run_id,
                 "outcome": event.outcome.value if isinstance(event, lifecycle.StageDone) else None,
+                "cost_usd": entry.cost_usd,
                 "not_before": new.not_before.isoformat() if new.not_before else None,
             },
         )

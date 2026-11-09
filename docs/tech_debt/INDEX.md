@@ -46,6 +46,8 @@ Severity (grep-able `Severity:` field):
 - [nice] [The over-budget comparison lives in lifecycle and in health](active/2026-11-09-budget-limit-compare-lives-twice.md)
 - [must] [PR body is not updated when a changes-requested round re-publishes](active/2026-11-09-pr-body-not-updated-on-republish.md)
 - [must] [A second change request without an approval in between is not detected](active/2026-11-09-pr-second-change-request-undetected.md)
+- [must] [Usage-limit detection and global pause are deferred](active/2026-11-09-usage-limit-pause-deferred.md)
+- [must] [tick.py mixes rendering, dispatch, reconcile, PR gates and spend in one class](active/2026-11-09-tick-module-mixes-render-dispatch-and-gates.md)
 - [nice] [T3 operation names are free-text literals duplicated in MUTATING_OPERATIONS](active/2026-11-09-t3-operation-names-are-free-text.md)
 - [nice] [A crash between prompt.md and the intent save leaves an orphan run dir](active/2026-11-09-crash-before-intent-save-orphans-a-run-dir.md)
 

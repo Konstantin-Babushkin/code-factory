@@ -241,6 +241,7 @@ class JournalEntry(FrozenModel):
     to_status: Status
     reason: str
     run_id: str | None = None
+    cost_usd: float | None = None
 
 
 class ThreadStatus(StrEnum):
