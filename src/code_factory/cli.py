@@ -140,8 +140,16 @@ def build_parser() -> argparse.ArgumentParser:
         ("hold", "park a task so tick leaves it alone"),
         ("resume", "hand a held task back"),
         ("cancel", "cancel a non-terminal task"),
+        ("retry", "send a failed task back to the stage that failed"),
     ):
         commands.add_parser(name, help=help_text).add_argument("task_id")
+
+    answer = commands.add_parser("answer", help="answer a blocked task's questions")
+    answer.add_argument("task_id")
+    answer.add_argument("--file", required=True, type=Path, help="file with the answers")
+
+    commands.add_parser("stop", help="halt the conveyor: tick does nothing until start")
+    commands.add_parser("start", help="lift the stop set by code-factory stop")
 
     reject = commands.add_parser("reject", help="send a task back with notes")
     reject.add_argument("task_id")
@@ -331,6 +339,30 @@ def handle_cancel(operations: Operations, args: argparse.Namespace) -> int:
     return print_state_change(operations.cancel(args.task_id))
 
 
+def handle_answer(operations: Operations, args: argparse.Namespace) -> int:
+    try:
+        text = args.file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"code-factory: cannot read answers {args.file}: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    return print_state_change(operations.answer(args.task_id, text))
+
+
+def handle_retry(operations: Operations, args: argparse.Namespace) -> int:
+    return print_state_change(operations.retry(args.task_id))
+
+
+def handle_stop(operations: Operations, _args: argparse.Namespace) -> int:
+    is_new = operations.stop()
+    print("stopped: tick does nothing until code-factory start" if is_new else "already stopped")
+    return EXIT_OK
+
+
+def handle_start(operations: Operations, _args: argparse.Namespace) -> int:
+    print("started" if operations.start() else "not stopped")
+    return EXIT_OK
+
+
 def handle_report(operations: Operations, args: argparse.Namespace) -> int:
     path = operations.report(args.task_id, args.stage, args.file)
     print(f"report saved {path}")
@@ -354,6 +386,10 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "hold": handle_hold,
     "resume": handle_resume,
     "cancel": handle_cancel,
+    "answer": handle_answer,
+    "retry": handle_retry,
+    "stop": handle_stop,
+    "start": handle_start,
     "show": handle_show,
     "tick": handle_tick,
     "report": handle_report,

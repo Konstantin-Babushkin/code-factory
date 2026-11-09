@@ -57,6 +57,11 @@ class EmptyNotesError(InvalidInputError):
         super().__init__("reject needs non-empty --notes")
 
 
+class EmptyAnswerError(InvalidInputError):
+    def __init__(self) -> None:
+        super().__init__("answer needs a non-empty --file")
+
+
 class ReportRejected(InvalidInputError):
     def __init__(self, stage: str, detail: str) -> None:
         super().__init__(f"report for {stage} rejected: {detail}")
@@ -103,6 +108,10 @@ def slug_from_title(title: str) -> str:
     if not slug:
         raise InvalidTitleError(title)
     return slug
+
+
+def utc_stamp(at: datetime) -> str:
+    return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
 
 
 def parse_report(spec: StageSpec, stage: str, file: Path) -> StageReport:
@@ -229,7 +238,37 @@ class Operations:
         if not notes.strip():
             raise EmptyNotesError
         reason = "operator reject respec" if needs_respec else "operator reject"
-        return self._steer(task_id, lifecycle.Reject(needs_respec), reason, notes=notes)
+
+        def write_notes(_old: Task, new: Task, at: datetime) -> None:
+            assert new.stage is not None, "a rejected task is queued at a stage (L22)"
+            self.store.append_brief_notes(new.id, f"## Reject notes {utc_stamp(at)} UTC", notes)
+            self.store.write_feedback(new.id, new.stage, f"Operator reject notes:\n\n{notes}")
+
+        return self._steer(task_id, lifecycle.Reject(needs_respec), reason, writes=write_notes)
+
+    def answer(self, task_id: str, text: str) -> StateChange:
+        if not text.strip():
+            raise EmptyAnswerError
+
+        def write_answers(_old: Task, new: Task, at: datetime) -> None:
+            assert new.stage is not None, "an answered task is queued at a stage (L22)"
+            self.store.append_answers(new.id, f"## Answers {utc_stamp(at)} UTC", text)
+            self.store.write_feedback(new.id, new.stage, f"Operator answers:\n\n{text}")
+
+        return self._steer(task_id, lifecycle.Answer(), "operator answer", writes=write_answers)
+
+    def retry(self, task_id: str) -> StateChange:
+        return self._steer(task_id, lifecycle.Retry(), "operator retry")
+
+    def stop(self) -> bool:
+        is_new = self.store.request_stop()
+        logger.info("estop set" if is_new else "estop unchanged")
+        return is_new
+
+    def start(self) -> bool:
+        was_stopped = self.store.clear_stop()
+        logger.info("estop cleared" if was_stopped else "estop unchanged")
+        return was_stopped
 
     def hold(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Hold(), "operator hold")
@@ -241,7 +280,11 @@ class Operations:
         return self._steer(task_id, lifecycle.Cancel(), "operator cancel")
 
     def _steer(
-        self, task_id: str, event: lifecycle.Event, reason: str, notes: str | None = None
+        self,
+        task_id: str,
+        event: lifecycle.Event,
+        reason: str,
+        writes: Callable[[Task, Task, datetime], None] | None = None,
     ) -> StateChange:
         self.store.load_config()
         with self.store.tick_lock():
@@ -271,9 +314,8 @@ class Operations:
                 reason=reason,
                 run_id=old.run.id if old.run else None,
             )
-            if notes is not None:
-                stamp = at.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
-                self.store.append_brief_notes(task_id, f"## Reject notes {stamp} UTC", notes)
+            if writes is not None:
+                writes(old, new, at)
             self.store.save_transition(new, entry)
         logger.info(
             "task transition",

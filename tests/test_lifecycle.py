@@ -458,10 +458,10 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "implement:failed + retry -> discuss:queued, stale backoff cleared",
+            "implement:failed + retry -> implement:queued, stale backoff cleared",
             at("implement", S.FAILED, attempt=3, not_before=BACKOFF_END),
             Retry(),
-            "discuss",
+            "implement",
             S.QUEUED,
             attempt=0,
             stage_attempts={},
@@ -588,7 +588,7 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "verify_cmd:failed + retry -> discuss:queued, budget restored",
+            "verify_cmd:failed + retry -> verify_cmd:queued, budget restored",
             at(
                 "verify_cmd",
                 S.FAILED,
@@ -597,7 +597,7 @@ def build_cases() -> list[Case]:
                 last_error="tests red",
             ),
             Retry(),
-            "discuss",
+            "verify_cmd",
             S.QUEUED,
             attempt=0,
             stage_attempts={},
@@ -1025,7 +1025,7 @@ def test_failure_cap_ends_at_failed_and_retry_restores_the_budget() -> None:
     )
 
     retried = transition(failed, Retry(), PIPELINE)
-    assert (retried.stage, retried.status, retried.stage_attempts) == ("discuss", S.QUEUED, {})
+    assert (retried.stage, retried.status, retried.stage_attempts) == ("verify_cmd", S.QUEUED, {})
 
     running = advance_until(retried, PIPELINE, "verify_cmd", S.RUNNING)
     again = transition(

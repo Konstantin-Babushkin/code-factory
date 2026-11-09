@@ -390,12 +390,12 @@ def _answer(task: Task, event: Answer) -> Task:
     return _with(task, task.stage, _prior_status(task), resume_status=None, not_before=None)
 
 
-def _retry(task: Task, event: Retry, pipeline: Pipeline) -> Task:
+def _retry(task: Task, event: Retry) -> Task:
     if task.status is not Status.FAILED:
         _illegal(task, event)
     return _with(
         task,
-        pipeline.stages[0].name,
+        task.stage,
         Status.QUEUED,
         attempt=0,
         stage_attempts={},
@@ -436,7 +436,7 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
         case Answer():
             return _answer(task, event)
         case Retry():
-            return _retry(task, event, pipeline)
+            return _retry(task, event)
         case Cancel():
             return _cancel(task, event)
         case _:

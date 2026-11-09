@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 import pytest
-from factories import init_store, make_task, run_cli, seed_task, snapshot_store
+from factories import FIXED_NOW, init_store, make_task, run_cli, seed_task, snapshot_store
 
 from code_factory.models import JournalEntry, Pipeline, StageKind, StageSpec, Task
 from code_factory.status import Status
@@ -300,3 +300,343 @@ def test_refused_transition_logs_attempt(
     assert line["from_status"] == "queued"
     assert line["reason"] == "approve"
     assert line["attempt"] == 2
+
+
+ANSWER_TEXT = "Use SQLite"
+RETRY_REFUSED = [S.QUEUED, S.RUNNING, S.WAITING, S.BLOCKED, S.HELD, S.DONE, S.CANCELLED]
+
+
+def blocked_task() -> Task:
+    return make_task(S.BLOCKED, stage="discuss", resume_status=S.QUEUED)
+
+
+def failed_task() -> Task:
+    return make_task(
+        S.FAILED,
+        stage="verify_cmd",
+        attempt=3,
+        stage_attempts={"verify_cmd": 3},
+        last_error="tests red",
+    )
+
+
+def answers_file(tmp_path: Path, text: str = ANSWER_TEXT) -> Path:
+    path = tmp_path / "answers.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def task_file(store: TaskStore, task_id: str, *parts: str) -> Path:
+    [task_dir] = [p for p in store.tasks_dir.iterdir() if p.name.startswith(f"{task_id}-")]
+    return task_dir.joinpath(*parts)
+
+
+def test_answer_requeues_a_blocked_task_and_records_the_answers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+
+    code, out, _ = run_cli(
+        capsys, *base_args(store), "answer", "T-0001", "--file", str(answers_file(tmp_path))
+    )
+
+    assert code == 0
+    assert out.strip() == "T-0001: discuss:blocked -> discuss:queued"
+    answered = store.load_task("T-0001")
+    assert (answered.stage, answered.status, answered.resume_status) == (
+        "discuss",
+        S.QUEUED,
+        None,
+    )
+    answers = task_file(store, "T-0001", "answers.md").read_text(encoding="utf-8")
+    assert re.search(r"\n## Answers \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\n\n", answers)
+    assert answers.endswith(f"\n\n{ANSWER_TEXT}\n")
+    feedback = store.read_feedback("T-0001", "discuss")
+    assert feedback.startswith("Operator answers:")
+    assert ANSWER_TEXT in feedback
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "operator answer"
+
+
+def test_second_answer_appends_a_second_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+    run_cli(capsys, *base_args(store), "answer", "T-0001", "--file", str(answers_file(tmp_path)))
+    store.save_transition(
+        store.load_task("T-0001").model_copy(
+            update={"status": S.BLOCKED, "resume_status": S.QUEUED}
+        ),
+        JournalEntry(
+            at=FIXED_NOW,
+            from_stage="discuss",
+            from_status=S.QUEUED,
+            to_stage="discuss",
+            to_status=S.BLOCKED,
+            reason="seeded",
+        ),
+    )
+
+    code, _, _ = run_cli(
+        capsys,
+        *base_args(store),
+        "answer",
+        "T-0001",
+        "--file",
+        str(answers_file(tmp_path, "Second answer")),
+    )
+
+    assert code == 0
+    answers = task_file(store, "T-0001", "answers.md").read_text(encoding="utf-8")
+    assert answers.count("## Answers ") == 2
+    assert answers.endswith("Second answer\n")
+    assert ANSWER_TEXT in answers
+
+
+def test_answer_with_an_empty_file_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, err = run_cli(
+        capsys,
+        *base_args(store),
+        "answer",
+        "T-0001",
+        "--file",
+        str(answers_file(tmp_path, "  \n")),
+    )
+
+    assert code == 1
+    assert "answer needs a non-empty --file" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_answer_with_an_unreadable_file_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+    before = snapshot_store(store.tasks_dir)
+    missing = tmp_path / "nope.md"
+
+    code, _, err = run_cli(capsys, *base_args(store), "answer", "T-0001", "--file", str(missing))
+
+    assert code == 1
+    assert f"code-factory: cannot read answers {missing}" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_answer_on_a_task_that_is_not_blocked_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.QUEUED))
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, err = run_cli(
+        capsys, *base_args(store), "answer", "T-0001", "--file", str(answers_file(tmp_path))
+    )
+
+    assert code == 1
+    assert "illegal transition" in err
+    assert snapshot_store(store.tasks_dir) == before
+    assert not task_file(store, "T-0001", "answers.md").exists()
+
+
+def test_answer_while_the_tick_lock_is_held_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+    before = snapshot_store(store.tasks_dir)
+
+    with store.tick_lock():
+        code, _, err = run_cli(
+            capsys, *base_args(store), "answer", "T-0001", "--file", str(answers_file(tmp_path))
+        )
+
+    assert code == 1
+    assert "is held by another process" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_reject_notes_become_feedback_for_the_rerun_stage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
+
+    code, _, _ = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
+
+    assert code == 0
+    feedback = store.read_feedback("T-0001", "implement")
+    assert feedback.startswith("Operator reject notes:")
+    assert NOTES in feedback
+    assert store.read_artifacts("T-0001").brief.endswith(f"\n\n{NOTES}\n")
+
+
+def test_refused_reject_writes_no_feedback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.QUEUED, stage="review"))
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, _ = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
+
+    assert code == 1
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_retry_sends_a_failed_task_back_to_the_failed_stage_with_fresh_counters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, failed_task())
+
+    code, out, _ = run_cli(capsys, *base_args(store), "retry", "T-0001")
+
+    assert code == 0
+    assert out.strip() == "T-0001: verify_cmd:failed -> verify_cmd:queued"
+    retried = store.load_task("T-0001")
+    assert (retried.stage, retried.status) == ("verify_cmd", S.QUEUED)
+    assert retried.stage_attempts == {}
+    assert retried.attempt == 0
+    assert retried.run is None
+    assert retried.last_error is None
+    assert retried.not_before is None
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "operator retry"
+
+
+def test_second_retry_is_refused_and_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, failed_task())
+    run_cli(capsys, *base_args(store), "retry", "T-0001")
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, err = run_cli(capsys, *base_args(store), "retry", "T-0001")
+
+    assert code == 1
+    assert "illegal transition" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+@pytest.mark.parametrize("status", RETRY_REFUSED)
+def test_retry_refused_unless_failed(
+    status: Status, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, parked_or_plain(status))
+    before = snapshot_store(store.tasks_dir)
+
+    code, _, err = run_cli(capsys, *base_args(store), "retry", "T-0001")
+
+    assert code == 1
+    assert "illegal transition" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_retry_while_the_tick_lock_is_held_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, failed_task())
+    before = snapshot_store(store.tasks_dir)
+
+    with store.tick_lock():
+        code, _, err = run_cli(capsys, *base_args(store), "retry", "T-0001")
+
+    assert code == 1
+    assert "is held by another process" in err
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def task_dirs_snapshot(store: TaskStore) -> dict[str, bytes]:
+    return {name: data for name, data in snapshot_store(store.tasks_dir).items() if name != "STOP"}
+
+
+def test_stop_creates_the_sentinel_and_start_removes_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.QUEUED))
+    before = task_dirs_snapshot(store)
+
+    code, out, _ = run_cli(capsys, *base_args(store), "stop")
+    assert code == 0
+    assert out.strip() == "stopped: tick does nothing until code-factory start"
+    assert store.is_stopped()
+
+    code, out, _ = run_cli(capsys, *base_args(store), "start")
+    assert code == 0
+    assert out.strip() == "started"
+    assert not store.is_stopped()
+    assert task_dirs_snapshot(store) == before
+
+
+def test_second_stop_reports_already_stopped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+    run_cli(capsys, *base_args(store), "stop")
+
+    code, out, _ = run_cli(capsys, *base_args(store), "stop")
+
+    assert code == 0
+    assert out.strip() == "already stopped"
+    assert store.is_stopped()
+
+
+def test_start_without_stop_reports_not_stopped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+
+    code, out, _ = run_cli(capsys, *base_args(store), "start")
+
+    assert code == 0
+    assert out.strip() == "not stopped"
+
+
+def test_stop_start_stop_ends_stopped(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = store_with(tmp_path)
+
+    codes = [run_cli(capsys, *base_args(store), name)[0] for name in ("stop", "start", "stop")]
+
+    assert codes == [0, 0, 0]
+    assert store.is_stopped()
+
+
+def test_stop_works_with_a_corrupt_factory_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+    (store.tasks_dir / "factory.yaml").write_text(": : not yaml [", encoding="utf-8")
+
+    code, _, _ = run_cli(capsys, *base_args(store), "stop")
+
+    assert code == 0
+    assert store.is_stopped()
+
+
+def test_stop_and_start_work_while_the_tick_lock_is_held(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+
+    with store.tick_lock():
+        stop_code, _, _ = run_cli(capsys, *base_args(store), "stop")
+        assert store.is_stopped()
+        start_code, _, _ = run_cli(capsys, *base_args(store), "start")
+
+    assert (stop_code, start_code) == (0, 0)
+    assert not store.is_stopped()
+
+
+def test_stop_and_start_log_the_estop_decision(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+
+    _, _, set_err = run_cli(capsys, *base_args(store), "stop")
+    _, _, unchanged_err = run_cli(capsys, *base_args(store), "stop")
+    _, _, cleared_err = run_cli(capsys, *base_args(store), "start")
+
+    assert [log["event"] for log in json_log_lines(set_err)] == ["estop set"]
+    assert [log["event"] for log in json_log_lines(unchanged_err)] == ["estop unchanged"]
+    assert [log["event"] for log in json_log_lines(cleared_err)] == ["estop cleared"]
