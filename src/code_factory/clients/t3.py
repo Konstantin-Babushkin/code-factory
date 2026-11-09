@@ -138,7 +138,8 @@ class T3Client:
         if result.returncode == 0:
             logger.info("t3 project added")
             return
-        if ALREADY_EXISTS_MARKER in result.stderr:
+        # t3 0.1.7 prints this error on stdout, not stderr
+        if ALREADY_EXISTS_MARKER in result.stdout or ALREADY_EXISTS_MARKER in result.stderr:
             logger.info("t3 project already exists")
             return
         error = self._failure("project add", result)

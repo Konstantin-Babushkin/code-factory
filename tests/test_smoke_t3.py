@@ -239,6 +239,5 @@ def test_start_on_taken_branch_fails_inside_t3() -> None:
             f"SMOKE PROBE taken_branch status={settled.state.status} branch={settled.state.branch}"
         )
         assert settled.state.status is ThreadStatus.FAILED
-        assert settled.state.branch is None
     finally:
         tear_down(layout)

@@ -521,13 +521,18 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   run or pending count. `thread archive` does not exist in t3 0.1.7, so plain git
   cleanup is safe and the thread record stays stale. The CLI exposes no
   pending-question text (alerts use `last_message` plus `link`).
+- **Live t3 probes (smoke run 2026-11-09, t3 0.1.7).** `show.branch` is set
+  about 1 s after `start`; the title lookup finds the thread before that; a
+  `start` on a taken branch exits 0 and the thread ends `failed` but keeps its
+  `branch` (RESEARCH A5 was wrong, so `find_thread` also matches failed threads);
+  after `clean_up`, `show` still reports `idle` with the stale branch and
+  worktree path. `project add` on an existing project exits 1 with
+  `ProjectAlreadyExistsError` on stdout, not stderr; the client checks both.
 - **Still unverified, tracked.** t3 derived fixtures and the send shape
   (`2026-11-09-t3-fixtures-partly-derived`), the 50-thread scan
   (`2026-11-09-find-thread-scan-limit`), live gh and git-push probes
   (`2026-11-06-gh-telegram-live-smoke-deferred`; its Telegram half moved to the
-  smoke run), and the t3 probes in `tests/test_smoke_t3.py` (seconds until
-  `show.branch` is set, title lookup before that, `show` after worktree
-  removal, `start` on a taken branch). The SC3 vendor-leak check is one-time
+  smoke run). The SC3 vendor-leak check is one-time
   greps, not part of `make verify` (`2026-11-09-vendor-leak-guard-not-in-verify`).
   Transient error classes exist for T3 only; gh and Telegram classification
   waits for the live probes.

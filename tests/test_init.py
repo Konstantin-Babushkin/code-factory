@@ -92,7 +92,7 @@ def test_init_treats_an_already_registered_project_as_success(
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    install_t3(monkeypatch, tmp_path, stdout="", stderr=ALREADY_EXISTS, exit_code=1)
+    install_t3(monkeypatch, tmp_path, stdout=ALREADY_EXISTS, stderr="", exit_code=1)
     store = tmp_path / "store"
 
     with caplog.at_level(logging.INFO):

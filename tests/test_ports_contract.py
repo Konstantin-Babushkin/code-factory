@@ -41,7 +41,7 @@ CHECKOUT = Path("/factory/repos/spike")
 BRANCH = "cf/T-0001"
 SPEC = ThreadSpec(f"{BRANCH} discuss", "main", BRANCH)
 KNOWN_THREAD_ID = "mcp:00000000-0000-4000-8000-000000000001"
-ALREADY_EXISTS_STDERR = "ProjectAlreadyExistsError: project already exists"
+ALREADY_EXISTS_OUTPUT = "ProjectAlreadyExistsError: project already exists"
 
 
 def t3_fixture(name: str) -> str:
@@ -102,7 +102,7 @@ def build_ide(request: pytest.FixtureRequest, tmp_path: Path) -> IdeBuilder:
             Route("thread start *", stdout=t3_fixture("thread_start.json")),
             Route("thread show nope *", stderr=t3_fixture("err_thread_gone.txt"), exit_code=1),
             Route("thread send nope *", stderr=t3_fixture("err_send_not_found.txt"), exit_code=1),
-            Route("project add *", stderr=ALREADY_EXISTS_STDERR, exit_code=1),
+            Route("project add *", stdout=ALREADY_EXISTS_OUTPUT, exit_code=1),
         ]
         if world.shown is not None:
             routes += [
