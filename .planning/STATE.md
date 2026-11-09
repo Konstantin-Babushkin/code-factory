@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-13-PLAN.md
-last_updated: "2026-11-09T13:33:03.391Z"
+stopped_at: Completed 03-14-PLAN.md
+last_updated: "2026-11-09T13:50:05.312Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 25
+  completed_plans: 26
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 14 of 15
+Plan: 15 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [█████████░] 93%
+Progress: [██████████] 96%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -76,6 +76,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-11] Cost per run = tokens x factory.yaml prices, read once per tick before any write; unpriced model or unreadable usage refuses the tick; JournalEntry gains cost_usd
 - [Phase ?]: [03-12] Verifier gets a different model via a fresh run-scoped T3 thread (option-a, operator-chosen); amends L08, log as L24 in 03-14
 - [Phase ?]: [03-13] A tick step settles runner-owned stages (rebase, command, publish) before the repeat-tick no-op check; log lines gain stage, attempt, run_id and thread_id (no new LOG_FIELDS keys)
+- [Phase ?]: [03-14] L24 logs D-01..D-16 and amends L08/L18/L22/L23 inside the entry; retry target (option-b) and fresh verifier thread (option-a) recorded; TICK-09 deferred to docs/ideas
 
 ### Pending Todos
 
@@ -85,8 +86,6 @@ None yet.
 
 Open design gaps (Phase 1 gaps closed by L16):
 
-- [Phase 3] `retry` target: old M1 implements failed + retry -> queued (A-1, from workflow.md); confirm or log as Lxx when Phase 3 wires retry.
-- [Phase 3] Running task with attempts left is never re-dispatched (tech debt `2026-11-06-run-failed-redispatch-gap`).
 - [Phase 3/5] O9 deferred: Codex login skipped; interim verifier is a fresh Claude session on a different model (tech debt `2026-11-06-codex-verifier-deferred`). `gsd_version` pin vs stale installs: tech debt `2026-11-06-stale-gsd-installs`.
 
 ## Deferred Items
@@ -99,8 +98,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T13:33:03.377Z
-Stopped at: Completed 03-13-PLAN.md
+Last session: 2026-11-09T13:50:05.298Z
+Stopped at: Completed 03-14-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -132,3 +131,4 @@ Resume file: None
 | Phase 03 P11 | 50min | 3 tasks | 16 files |
 | Phase 03 P12 | 40min | 3 tasks | 14 files |
 | Phase 03 P13 | 45min | 2 tasks | 8 files |
+| Phase 03 P14 | 40min | 2 tasks | 7 files |
