@@ -13,6 +13,7 @@ from code_factory.models import (
     ThreadStart,
     ThreadState,
     ThreadStatus,
+    TokenUsage,
 )
 from code_factory.ports import (
     AgentIDEError,
@@ -22,6 +23,7 @@ from code_factory.ports import (
     SourceControlError,
     ThreadBranchTaken,
     ThreadNotFound,
+    UsageFormatError,
 )
 
 BLOCKING_PR_STATES = (PrState.OPEN, PrState.CHANGES_REQUESTED)
@@ -203,6 +205,29 @@ class FakeCodeHost:
     def _current_state(self, pr_url: str) -> PrState | None:
         queued = self.states.get(pr_url)
         return queued[0] if queued else None
+
+    def _raise_scripted_error(self) -> None:
+        if self.error is not None:
+            error, self.error = self.error, None
+            raise error
+
+
+@dataclass
+class FakeUsageSource:
+    by_cwd: dict[Path, list[TokenUsage]] = field(default_factory=dict)
+    extra: list[TokenUsage] = field(default_factory=list)
+    error: UsageFormatError | None = None
+    asked_cwds: list[Path] = field(default_factory=list)
+
+    def usage_for(self, cwd: Path, since: datetime) -> list[TokenUsage]:
+        self._raise_scripted_error()
+        self.asked_cwds.append(cwd)
+        return [usage for usage in self.by_cwd.get(cwd, []) if usage.at >= since]
+
+    def usage_since(self, since: datetime) -> list[TokenUsage]:
+        self._raise_scripted_error()
+        everything = [usage for usages in self.by_cwd.values() for usage in usages] + self.extra
+        return [usage for usage in everything if usage.at >= since]
 
     def _raise_scripted_error(self) -> None:
         if self.error is not None:

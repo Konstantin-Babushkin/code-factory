@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import fakes
-from factories import init_store, make_task, seed_task, snapshot_store
-from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, thread_state
+from factories import init_store, make_task, seed_task, snapshot_store, without_last_tick
+from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, FakeUsageSource, thread_state
 
 from code_factory.models import Pipeline, StageKind, Task, ThreadStatus
 from code_factory.stages.command import CommandExecutor
@@ -94,6 +94,8 @@ class Rig:
     code_host: FakeCodeHost = field(default_factory=FakeCodeHost)
     source_control: FakeSourceControl = field(default_factory=FakeSourceControl)
     processes: ProcessLog = field(default_factory=ProcessLog)
+    usage: FakeUsageSource = field(default_factory=FakeUsageSource)
+    installed_gsd: str | None = None
     environ: dict[str, str] = field(
         default_factory=lambda: {"PATH": "/usr/bin", "HOME": "/home/test"}
     )
@@ -104,6 +106,8 @@ class Rig:
             code_host_for=lambda _checkout: self.code_host,
             source_control=self.source_control,
             environ=self.environ,
+            usage=self.usage,
+            gsd_version=lambda: self.installed_gsd,
         )
         tick = Tick(self.store, collaborators, self.clock)
         tick.executors[StageKind.COMMAND] = CommandExecutor(
@@ -122,7 +126,7 @@ class Rig:
         write_text_atomic(self.store.config_path, dump_yaml(config))
 
     def snapshot(self) -> dict[str, bytes]:
-        return snapshot_store(self.store.tasks_dir)
+        return without_last_tick(snapshot_store(self.store.tasks_dir))
 
     def seed(
         self,

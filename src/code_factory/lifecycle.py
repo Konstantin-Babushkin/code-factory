@@ -22,6 +22,7 @@ from code_factory.status import FINISHED_STATUSES, Status
 
 HOLDABLE_STATUSES = frozenset({Status.QUEUED, Status.RUNNING, Status.WAITING, Status.FAILED})
 BUDGET_STOPPABLE_STATUSES = frozenset({Status.QUEUED, Status.RUNNING})
+UNREADABLE_TASK_STATUS = Status.FAILED
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +181,10 @@ def run_key(stage: str, attempt: int) -> str:
 def next_run_id(task: Task) -> str:
     assert task.stage is not None, "a dispatchable task always has a stage (L22)"
     return run_key(task.stage, task.attempt + 1)
+
+
+def is_finished(task: Task) -> bool:
+    return task.status in FINISHED_STATUSES
 
 
 def has_run_in_flight(task: Task) -> bool:

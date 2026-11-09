@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from factories import init_store, make_task, run_cli, seed_task, snapshot_store
+from factories import init_store, make_task, run_cli, seed_task, snapshot_store, without_last_tick
 
 from code_factory.models import Task, TaskKind
 from code_factory.status import Status
@@ -174,7 +174,8 @@ def test_tick_without_dry_run_on_a_store_without_tasks_exits_zero(
     code, _, _ = run_cli(capsys, *base_args(store), "tick")
 
     assert code == 0
-    assert snapshot_store(store.tasks_dir) == before
+    assert without_last_tick(snapshot_store(store.tasks_dir)) == before
+    assert store.read_last_tick_at() is not None
 
 
 def test_tick_dry_run_with_invalid_config_exits_1(

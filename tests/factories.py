@@ -1,9 +1,10 @@
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
+from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, FakeUsageSource
 
 from code_factory import cli
 from code_factory.models import (
@@ -20,7 +21,7 @@ from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import ProjectRegistry
 from code_factory.status import FINISHED_STATUSES, Status
-from code_factory.task_store import TaskStore
+from code_factory.task_store import LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
@@ -110,12 +111,22 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
     }
 
 
-def fake_collaborators(ide: FakeAgentIDE | None = None) -> Collaborators:
+def without_last_tick(files: dict[str, bytes]) -> dict[str, bytes]:
+    return {name: body for name, body in files.items() if name != LAST_TICK_FILE}
+
+
+def fake_collaborators(
+    ide: FakeAgentIDE | None = None,
+    usage: FakeUsageSource | None = None,
+    gsd_version: Callable[[], str | None] = lambda: None,
+) -> Collaborators:
     return Collaborators(
         ide=ide or FakeAgentIDE(),
         code_host_for=lambda _checkout: FakeCodeHost(),
         source_control=FakeSourceControl(),
         environ={"PATH": os.environ["PATH"], "HOME": str(Path.home())},
+        usage=usage or FakeUsageSource(),
+        gsd_version=gsd_version,
     )
 
 

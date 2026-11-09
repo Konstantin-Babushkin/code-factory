@@ -6,7 +6,7 @@ from pathlib import Path
 
 import fakes
 import pytest
-from factories import fake_collaborators, init_store, run_cli, snapshot_store
+from factories import fake_collaborators, init_store, run_cli, snapshot_store, without_last_tick
 from fakes import FakeAgentIDE, thread_state
 
 from code_factory import cli
@@ -231,12 +231,12 @@ def test_tick_leaves_the_task_alone_while_the_idle_thread_is_an_older_run(
     store, fake = dispatched_store(tmp_path, capsys)
     submit_report(capsys, store, tmp_path)
     fake.states[THREAD] = idle_state("run-0")
-    before = snapshot_store(store.tasks_dir)
+    before = without_last_tick(snapshot_store(store.tasks_dir))
 
     code, _, _ = run_cli(capsys, *store_args(store), "tick", collaborators=fake_collaborators(fake))
 
     assert code == 0
-    assert snapshot_store(store.tasks_dir) == before
+    assert without_last_tick(snapshot_store(store.tasks_dir)) == before
     assert store.load_task("T-0001").status is Status.RUNNING
 
 
@@ -290,13 +290,13 @@ def test_a_second_tick_with_nothing_new_dispatches_and_writes_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store, fake = dispatched_store(tmp_path, capsys)
-    before = snapshot_store(store.tasks_dir)
+    before = without_last_tick(snapshot_store(store.tasks_dir))
 
     report = Tick(store, fake_collaborators(fake), lambda: datetime.now(UTC)).run()
 
     assert [decision for decision in report.decisions if decision.stage] == []
     assert report.applied == []
-    assert snapshot_store(store.tasks_dir) == before
+    assert without_last_tick(snapshot_store(store.tasks_dir)) == before
 
 
 def test_a_tick_while_the_lock_is_held_does_nothing(

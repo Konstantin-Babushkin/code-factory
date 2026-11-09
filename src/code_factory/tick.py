@@ -30,6 +30,7 @@ from code_factory.ports import (
     SourceControl,
     SourceControlError,
     ThreadNotFound,
+    UsageSource,
 )
 from code_factory.process import ProcessStartError, redact, secret_values
 from code_factory.render import (
@@ -51,7 +52,7 @@ from code_factory.stages.registry import (
     Started,
     build_executors,
 )
-from code_factory.task_store import PROMPT_FILE, TaskLoadError, TaskStore
+from code_factory.task_store import PROMPT_FILE, TASK_DIR_PATTERN, TaskLoadError, TaskStore
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,19 @@ class Collaborators:
     code_host_for: Callable[[Path], CodeHost]
     source_control: SourceControl
     environ: Mapping[str, str]
+    usage: UsageSource
+    gsd_version: Callable[[], str | None]
+
+
+class TickRefusedError(Exception):
+    pass
+
+
+class GsdVersionMismatchError(TickRefusedError):
+    def __init__(self, pinned: str, installed: str | None) -> None:
+        super().__init__(f"gsd_version {pinned} is pinned but {installed or 'no gsd'} is installed")
+        self.pinned = pinned
+        self.installed = installed
 
 
 @dataclass(frozen=True)
@@ -93,6 +107,7 @@ class TickReport:
     decisions: list[DispatchDecision]
     applied: list[AppliedEvent]
     errors: list[TaskLoadError]
+    is_stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,6 +165,7 @@ class Tick:
         self.store = store
         self.now = now
         self.secrets = secret_values(collaborators.environ)
+        self.gsd_version = collaborators.gsd_version
         self.executors = build_executors(
             ide=collaborators.ide,
             code_host_for=collaborators.code_host_for,
@@ -158,33 +174,69 @@ class Tick:
         )
 
     def run(self) -> TickReport:
+        if self.store.is_stopped():
+            return self._stopped()
         config = self.store.load_config()
+        self._check_gsd_pin(config)
         with self.store.tick_lock():
-            applied: list[AppliedEvent] = []
-            before = self.store.load_tasks()
-            for task in before.tasks:
-                if lifecycle.has_run_in_flight(task):
-                    applied.extend(self._reconcile(task, before.pipelines[task.id], config))
-            loaded = self.store.load_tasks()
-            decisions = lifecycle.decide_dispatches(
-                loaded.tasks, loaded.pipelines, config, now=self.now()
+            report = self._run_locked(config)
+        self.store.write_last_tick_at(self.now())
+        return report
+
+    def _stopped(self) -> TickReport:
+        logger.info("tick stopped", extra={"reason": "STOP present"})
+        self.store.write_last_tick_at(self.now())
+        return TickReport(decisions=[], applied=[], errors=[], is_stopped=True)
+
+    def _check_gsd_pin(self, config: FactoryConfig) -> None:
+        pinned = config.gsd_version
+        if pinned is None:
+            return
+        installed = self.gsd_version()
+        if installed == pinned:
+            return
+        refusal = GsdVersionMismatchError(pinned, installed)
+        logger.error("tick refused", extra={"reason": str(refusal)})
+        raise refusal
+
+    def _run_locked(self, config: FactoryConfig) -> TickReport:
+        applied: list[AppliedEvent] = []
+        before = self.store.load_tasks()
+        self._log_unreadable(before.errors)
+        for task in before.tasks:
+            if lifecycle.has_run_in_flight(task):
+                applied.extend(self._reconcile(task, before.pipelines[task.id], config))
+        loaded = self.store.load_tasks()
+        if self.store.is_stopped():
+            logger.info("dispatch skipped: STOP present")
+            return TickReport(decisions=[], applied=applied, errors=loaded.errors)
+        decisions = lifecycle.decide_dispatches(
+            loaded.tasks, loaded.pipelines, config, now=self.now()
+        )
+        by_id = {task.id: task for task in loaded.tasks}
+        for decision in decisions:
+            task = by_id[decision.task_id]
+            logger.info(
+                "dispatch decision",
+                extra={
+                    "task_id": task.id,
+                    "decision": "dispatch" if decision.stage else "skip",
+                    "stage": decision.stage,
+                    "reason": decision.reason.value,
+                    "attempt": task.attempt,
+                },
             )
-            by_id = {task.id: task for task in loaded.tasks}
-            for decision in decisions:
-                task = by_id[decision.task_id]
-                logger.info(
-                    "dispatch decision",
-                    extra={
-                        "task_id": task.id,
-                        "decision": "dispatch" if decision.stage else "skip",
-                        "stage": decision.stage,
-                        "reason": decision.reason.value,
-                        "attempt": task.attempt,
-                    },
-                )
-                if decision.stage is not None:
-                    applied.extend(self._dispatch(task, loaded.pipelines[task.id], config))
+            if decision.stage is not None:
+                applied.extend(self._dispatch(task, loaded.pipelines[task.id], config))
         return TickReport(decisions=decisions, applied=applied, errors=loaded.errors)
+
+    def _log_unreadable(self, errors: list[TaskLoadError]) -> None:
+        for error in errors:
+            match = TASK_DIR_PATTERN.match(error.path.name)
+            logger.error(
+                "task unreadable",
+                extra={"task_id": match.group(1) if match else None, "reason": error.message},
+            )
 
     def _reconcile(
         self, task: Task, pipeline: Pipeline, config: FactoryConfig
