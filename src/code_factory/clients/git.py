@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Self
 
 from code_factory.models import Clean, Conflict
+from code_factory.ports import PushRejected, SourceControlError
 from code_factory.process import (
     ProcessError,
     ProcessResult,
@@ -31,17 +32,8 @@ REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
 
 
-class GitError(Exception):
-    def __init__(self, operation: str, detail: str) -> None:
-        super().__init__(f"git {operation} failed: {detail}")
-        self.operation = operation
-        self.detail = detail
-
-
-class PushRejected(GitError):
-    def __init__(self, branch: str, detail: str) -> None:
-        super().__init__("push", detail)
-        self.branch = branch
+def _error(operation: str, detail: str) -> SourceControlError:
+    return SourceControlError(f"git {operation}", detail)
 
 
 class GitClient:
@@ -76,6 +68,18 @@ class GitClient:
                 return True
         return False
 
+    def fetch_base(self, worktree: Path, base_ref: str) -> str:
+        self._ref(base_ref, "fetch")
+        fetched = self._run("fetch", worktree, ["fetch", REMOTE, base_ref])
+        if fetched.returncode != 0:
+            raise self._failure("fetch", fetched)
+        parsed = self._run("rev-parse", worktree, ["rev-parse", "FETCH_HEAD"])
+        if parsed.returncode != 0:
+            raise self._failure("rev-parse", parsed)
+        sha = parsed.stdout.strip()
+        logger.info("base fetched", extra={"base_ref": base_ref, "base_sha": sha})
+        return sha
+
     def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
         self._ref(base_ref, "rebase")
         if self.rebase_in_progress(worktree):
@@ -86,7 +90,7 @@ class GitClient:
 
     def continue_rebase(self, worktree: Path) -> Clean | Conflict:
         if not self.rebase_in_progress(worktree):
-            raise GitError(CONTINUE_OPERATION, NO_REBASE_DETAIL)
+            raise _error(CONTINUE_OPERATION, NO_REBASE_DETAIL)
         candidates = tuple(sorted({*self._unmerged(worktree), *self._staged(worktree)}))
         with_markers = tuple(name for name in candidates if self._has_markers(worktree / name))
         if with_markers:
@@ -134,8 +138,8 @@ class GitClient:
             detail = failure_detail(result, self._secrets)
             if any(marker in result.stderr for marker in PUSH_REJECTED_MARKERS):
                 logger.warning("push rejected", extra={"branch": branch})
-                raise PushRejected(branch, detail)
-            raise GitError("push", detail)
+                raise PushRejected(branch, f"git push: {detail}")
+            raise _error("push", detail)
         logger.info("branch pushed", extra={"branch": branch})
 
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
@@ -218,11 +222,11 @@ class GitClient:
                 timeout=self._timeout_seconds,
             )
         except ProcessError as error:
-            raise GitError(operation, redact(str(error), self._secrets)) from None
+            raise _error(operation, redact(str(error), self._secrets)) from None
 
-    def _failure(self, operation: str, result: ProcessResult) -> GitError:
-        return GitError(operation, failure_detail(result, self._secrets))
+    def _failure(self, operation: str, result: ProcessResult) -> SourceControlError:
+        return _error(operation, failure_detail(result, self._secrets))
 
     def _ref(self, value: str, operation: str) -> None:
         if not value or value.startswith("-"):
-            raise GitError(operation, "invalid ref")
+            raise _error(operation, "invalid ref")

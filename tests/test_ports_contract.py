@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 import pytest
@@ -12,16 +13,27 @@ from fakes import (
     FakeAgentIDE,
     FakeCodeHost,
     FakeNotifier,
+    FakeSourceControl,
     SentMessage,
     StartedThread,
 )
+from gitrepos import Repos, commit_file, git, make_conflict, make_repos, publish_base
 from http_stub import Reply, serve
 from stubs import Route, make_dispatch_stub, stub_env, write_script
 
+from code_factory.clients.git import PROGRAM, GitClient
 from code_factory.clients.github import GitHubClient
 from code_factory.clients.t3 import T3Client
 from code_factory.clients.telegram import TelegramClient
-from code_factory.models import PrRef, PrState, ThreadSpec, ThreadState, ThreadStatus
+from code_factory.models import (
+    Clean,
+    Conflict,
+    PrRef,
+    PrState,
+    ThreadSpec,
+    ThreadState,
+    ThreadStatus,
+)
 from code_factory.ports import (
     AgentIDE,
     AgentIDEOutcomeUnknown,
@@ -31,6 +43,8 @@ from code_factory.ports import (
     Notifier,
     NotifierError,
     PrAlreadyExists,
+    PushRejected,
+    SourceControl,
     ThreadBranchTaken,
     ThreadNotFound,
 )
@@ -400,3 +414,123 @@ def test_notifier_fake_implements_the_port() -> None:
     notifier.send("hello")
 
     assert notifier.sent == ["hello"]
+
+
+SOURCE_BRANCH = "cf/T-0001"
+CONFLICTED_FILE = "a.txt"
+
+
+class SourceWorld(StrEnum):
+    BASE_MOVED = "base_moved"
+    CONFLICTING = "conflicting"
+    STALE_REMOTE = "stale_remote"
+
+
+@dataclass(frozen=True)
+class SourceCase:
+    source_control: SourceControl
+    worktree: Path
+
+
+SourceBuilder = Callable[[SourceWorld], SourceCase]
+
+
+def fake_source(world: SourceWorld) -> SourceCase:
+    fake = FakeSourceControl()
+    worktree = Path("/fake/worktree")
+    match world:
+        case SourceWorld.BASE_MOVED:
+            pass
+        case SourceWorld.CONFLICTING:
+            fake.rebase_outcomes = deque([Conflict((CONFLICTED_FILE,))])
+        case SourceWorld.STALE_REMOTE:
+            fake.error = PushRejected(SOURCE_BRANCH, "stale info")
+    return SourceCase(fake, worktree)
+
+
+@pytest.fixture(params=["fake", "git-repos"])
+def build_source(request: pytest.FixtureRequest, tmp_path: Path) -> SourceBuilder:
+    if request.param == "fake":
+        return fake_source
+
+    def build(world: SourceWorld) -> SourceCase:
+        repos = make_repos(tmp_path)
+        match world:
+            case SourceWorld.BASE_MOVED:
+                commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+                commit_file(repos.checkout, repos.env, "c.txt", "main\n", "feat: main work")
+                publish_base(repos)
+            case SourceWorld.CONFLICTING:
+                make_conflict(repos)
+                publish_base(repos)
+            case SourceWorld.STALE_REMOTE:
+                stale_remote(repos, tmp_path)
+        client = GitClient(PROGRAM, env=repos.env, timeout_seconds=30)
+        return SourceCase(client, repos.worktree)
+
+    return build
+
+
+def stale_remote(repos: Repos, tmp_path: Path) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    GitClient(PROGRAM, env=repos.env, timeout_seconds=30).push(repos.worktree, SOURCE_BRANCH)
+    other = tmp_path / "other"
+    git(tmp_path, repos.env, "clone", "--branch", SOURCE_BRANCH, str(repos.origin), str(other))
+    commit_file(other, repos.env, "x.txt", "someone else\n", "feat: someone else")
+    git(other, repos.env, "push", "origin", SOURCE_BRANCH)
+    git(repos.worktree, repos.env, "commit", "--amend", "--message", "feat: amended")
+
+
+def test_source_control_fetches_a_base_and_rebases_cleanly(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.BASE_MOVED)
+
+    base_sha = case.source_control.fetch_base(case.worktree, "main")
+    outcome = case.source_control.rebase(case.worktree, base_sha)
+
+    assert base_sha != ""
+    assert outcome == Clean()
+    assert not case.source_control.rebase_in_progress(case.worktree)
+
+
+def test_source_control_conflict_stays_in_progress_with_the_files(
+    build_source: SourceBuilder,
+) -> None:
+    case = build_source(SourceWorld.CONFLICTING)
+
+    base_sha = case.source_control.fetch_base(case.worktree, "main")
+    outcome = case.source_control.rebase(case.worktree, base_sha)
+
+    assert outcome == Conflict((CONFLICTED_FILE,))
+    assert case.source_control.rebase_in_progress(case.worktree)
+
+
+def test_source_control_abort_is_safe_to_repeat(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.CONFLICTING)
+    case.source_control.rebase(case.worktree, case.source_control.fetch_base(case.worktree, "main"))
+
+    case.source_control.abort_rebase(case.worktree)
+    case.source_control.abort_rebase(case.worktree)
+
+    assert not case.source_control.rebase_in_progress(case.worktree)
+
+
+def test_source_control_push_of_a_stale_lease_is_rejected(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.STALE_REMOTE)
+
+    with pytest.raises(PushRejected) as rejected:
+        case.source_control.push(case.worktree, SOURCE_BRANCH)
+
+    assert rejected.value.branch == SOURCE_BRANCH
+
+
+def test_source_control_fake_records_fetches_and_tracks_the_rebase_state() -> None:
+    fake = FakeSourceControl(rebase_outcomes=deque([Conflict(("a.py",))]))
+    source_control: SourceControl = fake
+    worktree = Path("/fake/worktree")
+
+    fetched = source_control.fetch_base(worktree, "main")
+    source_control.rebase(worktree, fetched)
+
+    assert fake.fetched == [(worktree, "main")]
+    assert fetched == fake.fetched_sha
+    assert fake.in_progress

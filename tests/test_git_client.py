@@ -2,65 +2,21 @@ import logging
 import os
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from gitrepos import BRANCH, Repos, commit_file, git, make_conflict, make_repos
 from redaction import assert_secret_absent
 from stubs import make_stub, stub_env, write_script
 
-from code_factory.clients.git import PROGRAM, GitClient, GitError, PushRejected
+from code_factory.clients.git import PROGRAM, GitClient
 from code_factory.models import Clean, Conflict
-from code_factory.process import run
-
-BRANCH = "cf/T-0001"
-
-
-@dataclass(frozen=True)
-class Repos:
-    origin: Path
-    checkout: Path
-    worktree: Path
-    env: dict[str, str]
-
-
-def git(path: Path, env: dict[str, str], *args: str) -> str:
-    result = run(("git", "-C", str(path), *args), cwd=None, env=env, timeout=30)
-    assert result.returncode == 0, f"git {args} failed: {result.stderr}"
-    return result.stdout.strip()
-
-
-def commit_file(path: Path, env: dict[str, str], name: str, text: str, message: str) -> None:
-    (path / name).write_text(text, encoding="utf-8")
-    git(path, env, "add", name)
-    git(path, env, "commit", "--message", message)
+from code_factory.ports import PushRejected, SourceControl, SourceControlError
 
 
 @pytest.fixture
 def repos(tmp_path: Path) -> Repos:
-    home = tmp_path / "home"
-    home.mkdir()
-    gitconfig = tmp_path / "gitconfig"
-    gitconfig.write_text(
-        "[user]\n\tname = Factory Test\n\temail = factory@example.test\n"
-        "[init]\n\tdefaultBranch = main\n",
-        encoding="utf-8",
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(home),
-        "GIT_CONFIG_GLOBAL": str(gitconfig),
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
-    origin = tmp_path / "origin.git"
-    checkout = tmp_path / "checkout"
-    worktree = tmp_path / "wt"
-    git(tmp_path, env, "init", "--bare", str(origin))
-    git(tmp_path, env, "clone", str(origin), str(checkout))
-    commit_file(checkout, env, "a.txt", "one\ntwo\n", "chore: seed")
-    git(checkout, env, "push", "origin", "main")
-    git(checkout, env, "worktree", "add", "-b", BRANCH, str(worktree), "main")
-    return Repos(origin=origin, checkout=checkout, worktree=worktree, env=env)
+    return make_repos(tmp_path)
 
 
 @pytest.fixture
@@ -112,11 +68,6 @@ def failing_git(env: dict[str, str], directory: Path, subcommand: str) -> GitCli
         'exec git "$@"',
     )
     return GitClient((str(script),), env=env, timeout_seconds=30)
-
-
-def make_conflict(repos: Repos, name: str = "a.txt") -> None:
-    commit_file(repos.worktree, repos.env, name, "branch\ntwo\n", "feat: branch edit")
-    commit_file(repos.checkout, repos.env, name, "main\ntwo\n", "feat: main edit")
 
 
 def test_conflicting_rebase_returns_conflict_and_stays_in_progress(
@@ -308,12 +259,12 @@ def test_continue_surfaces_a_failing_git_step_as_git_error(
     (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
     broken = failing_git(repos.env, tmp_path, subcommand)
 
-    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+    with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
         broken.continue_rebase(repos.worktree)
 
 
 def test_continue_without_a_rebase_in_progress_raises(repos: Repos, client: GitClient) -> None:
-    with pytest.raises(GitError, match="no rebase in progress"):
+    with pytest.raises(SourceControlError, match="no rebase in progress"):
         client.continue_rebase(repos.worktree)
 
 
@@ -342,7 +293,7 @@ def test_abort_failure_is_a_git_error(repos: Repos, client: GitClient, tmp_path:
     client.rebase(repos.worktree, "main")
     broken = failing_git(repos.env, tmp_path, "rebase --abort")
 
-    with pytest.raises(GitError, match="cannot rebase --abort"):
+    with pytest.raises(SourceControlError, match="cannot rebase --abort"):
         broken.abort_rebase(repos.worktree)
 
 
@@ -354,14 +305,14 @@ def test_failing_state_inspection_is_a_git_error(
     client.rebase(repos.worktree, "main")
     broken = failing_git(repos.env, tmp_path, subcommand)
 
-    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+    with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
         broken.rebase(repos.worktree, "main")
 
 
 def test_rebase_onto_an_unknown_ref_raises_and_leaves_no_rebase(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(GitError, match="rebase failed"):
+    with pytest.raises(SourceControlError, match="rebase failed"):
         client.rebase(repos.worktree, "no-such-ref")
 
     assert not client.rebase_in_progress(repos.worktree)
@@ -370,7 +321,7 @@ def test_rebase_onto_an_unknown_ref_raises_and_leaves_no_rebase(
 def test_rebase_rejects_an_option_like_ref_before_running_git(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(GitError, match="invalid ref"):
+    with pytest.raises(SourceControlError, match="invalid ref"):
         client.rebase(repos.worktree, "-x")
 
 
@@ -379,7 +330,7 @@ def test_rebase_of_a_dirty_worktree_raises(repos: Repos, client: GitClient) -> N
     commit_file(repos.checkout, repos.env, "c.txt", "main\n", "feat: main work")
     (repos.worktree / "b.txt").write_text("dirty\n", encoding="utf-8")
 
-    with pytest.raises(GitError, match="rebase failed"):
+    with pytest.raises(SourceControlError, match="rebase failed"):
         client.rebase(repos.worktree, "main")
 
     assert not client.rebase_in_progress(repos.worktree)
@@ -428,7 +379,7 @@ def test_commit_leftovers_fails_loudly_when_a_commit_hook_rejects(
     assert hook.exists()
     (repos.worktree / "new.txt").write_text("new\n", encoding="utf-8")
 
-    with pytest.raises(GitError, match="hook says no"):
+    with pytest.raises(SourceControlError, match="hook says no"):
         client.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
 
 
@@ -438,7 +389,7 @@ def test_commit_leftovers_surfaces_a_failing_git_step(
 ) -> None:
     broken = failing_git(repos.env, tmp_path, subcommand)
 
-    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+    with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
         broken.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
 
 
@@ -484,12 +435,12 @@ def test_push_with_a_lost_lease_raises_push_rejected(
 def test_push_rejects_an_option_like_branch_before_running_git(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(GitError, match="invalid ref"):
+    with pytest.raises(SourceControlError, match="invalid ref"):
         client.push(repos.worktree, "-x")
 
 
 def test_push_of_an_unknown_branch_is_a_plain_git_error(repos: Repos, client: GitClient) -> None:
-    with pytest.raises(GitError) as raised:
+    with pytest.raises(SourceControlError) as raised:
         client.push(repos.worktree, "cf/no-such-branch")
 
     assert not isinstance(raised.value, PushRejected)
@@ -546,14 +497,14 @@ def test_clean_up_raises_on_any_other_failure(
 ) -> None:
     broken = failing_git(repos.env, tmp_path, subcommand)
 
-    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+    with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
         broken.clean_up(repos.checkout, repos.worktree, BRANCH)
 
 
 def test_clean_up_rejects_an_option_like_branch_before_running_git(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(GitError, match="invalid ref"):
+    with pytest.raises(SourceControlError, match="invalid ref"):
         client.clean_up(repos.checkout, repos.worktree, "-D")
 
     assert repos.worktree.exists()
@@ -596,7 +547,7 @@ def test_from_environ_redacts_secret_environment_values(tmp_path: Path) -> None:
         {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_TOKEN": "SECRET-GIT-0003"}
     )
 
-    with pytest.raises(GitError) as raised:
+    with pytest.raises(SourceControlError) as raised:
         client.push(tmp_path, BRANCH)
 
     assert "SECRET-GIT-0003" not in str(raised.value)
@@ -628,7 +579,7 @@ def test_git_errors_redact_known_secrets(
     )
     caplog.set_level(logging.INFO)
 
-    with pytest.raises(GitError) as raised:
+    with pytest.raises(SourceControlError) as raised:
         operation(client, tmp_path)
 
     assert "***" in str(raised.value)
@@ -638,3 +589,35 @@ def test_git_errors_redact_known_secrets(
         records=caplog.records,
         root=tmp_path / "store",
     )
+
+
+def test_fetch_base_returns_the_sha_the_remote_base_moved_to(
+    repos: Repos, client: GitClient, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, repos.env, "clone", str(repos.origin), str(other))
+    commit_file(other, repos.env, "c.txt", "moved\n", "feat: base moved")
+    git(other, repos.env, "push", "origin", "main")
+    expected = git(other, repos.env, "rev-parse", "HEAD")
+
+    assert client.fetch_base(repos.worktree, "main") == expected
+
+
+def test_fetch_base_of_an_unknown_ref_is_a_source_control_error(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match=r"^git fetch failed:"):
+        client.fetch_base(repos.worktree, "no-such-ref")
+
+
+def test_fetch_base_rejects_an_option_like_ref_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.fetch_base(repos.worktree, "--upload-pack=x")
+
+
+def test_git_client_is_structurally_a_source_control() -> None:
+    source_control: SourceControl = GitClient.from_environ({"PATH": os.environ["PATH"]})
+
+    assert isinstance(source_control, GitClient)

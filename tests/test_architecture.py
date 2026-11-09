@@ -215,6 +215,7 @@ def test_status_scan_still_flags_task_statuses_next_to_thread_status() -> None:
 
 
 SOURCE_CONTROL_METHODS = {
+    "fetch_base",
     "rebase_in_progress",
     "rebase",
     "continue_rebase",

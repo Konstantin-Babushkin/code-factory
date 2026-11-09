@@ -225,7 +225,9 @@ class FakeSourceControl:
     rebase_outcomes: deque[Clean | Conflict] = field(default_factory=lambda: deque([Clean()]))
     continue_outcomes: deque[Clean | Conflict] = field(default_factory=deque)
     in_progress: bool = False
+    fetched_sha: str = "base-sha-1"
     error: SourceControlError | None = None
+    fetched: list[tuple[Path, str]] = field(default_factory=list)
     rebased: list[tuple[Path, str]] = field(default_factory=list)
     continued: list[Path] = field(default_factory=list)
     aborted: list[Path] = field(default_factory=list)
@@ -237,6 +239,11 @@ class FakeSourceControl:
         self._raise_scripted_error()
         del worktree
         return self.in_progress
+
+    def fetch_base(self, worktree: Path, base_ref: str) -> str:
+        self._raise_scripted_error()
+        self.fetched.append((worktree, base_ref))
+        return self.fetched_sha
 
     def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
         self._raise_scripted_error()
