@@ -151,7 +151,7 @@ def test_publish_stage_saves_the_rendered_body_as_review_md_and_opens_one_draft_
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS, cost_usd=1.5)
+    rig.seed("review", artifacts=REVIEW_ARTIFACTS, changes={"cost_usd": 1.5})
     rig.store.create_run_dir(TASK_ID, "discuss")
     rig.store.create_run_dir(TASK_ID, "plan")
 

@@ -9,10 +9,10 @@ import fakes
 from factories import init_store, make_task, seed_task, snapshot_store
 from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, thread_state
 
-from code_factory.models import StageKind, Task, ThreadStatus
+from code_factory.models import Pipeline, StageKind, Task, ThreadStatus
 from code_factory.stages.command import CommandExecutor
 from code_factory.status import Status
-from code_factory.task_store import TaskStore
+from code_factory.task_store import TaskStore, dump_yaml, write_text_atomic
 from code_factory.tick import Collaborators, Tick, TickReport
 
 TASK_ID = "T-0001"
@@ -117,6 +117,10 @@ class Rig:
     def task(self, task_id: str = TASK_ID) -> Task:
         return self.store.load_task(task_id)
 
+    def configure(self, **changes: object) -> None:
+        config = self.store.load_config().model_copy(update=changes)
+        write_text_atomic(self.store.config_path, dump_yaml(config))
+
     def snapshot(self) -> dict[str, bytes]:
         return snapshot_store(self.store.tasks_dir)
 
@@ -129,7 +133,8 @@ class Rig:
         has_thread: bool = True,
         brief: str = BRIEF_TEXT,
         task_id: str = TASK_ID,
-        **changes: object,
+        pipeline: Pipeline | None = None,
+        changes: Mapping[str, object] | None = None,
     ) -> Task:
         branch = f"cf/{task_id}-sample-task"
         facts: dict[str, object] = {}
@@ -141,9 +146,9 @@ class Rig:
             }
             self.idle_thread(branch)
         task = make_task(status, stage=stage, task_id=task_id).model_copy(
-            update={**facts, **changes}
+            update={**facts, **(changes or {})}
         )
-        seed_task(self.store, task, brief=brief)
+        seed_task(self.store, task, brief=brief, pipeline=pipeline)
         for name, body in (artifacts or {}).items():
             self.store.write_artifact(task_id, name, json.dumps(body))
         return task
