@@ -29,7 +29,7 @@ fmt:
 	uv run ruff check --fix .
 
 smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
-	uv run pytest -m smoke
+	uv run pytest -m smoke -rP
 
 # --- Factory container (L10) ---
 
