@@ -65,8 +65,7 @@ target:
   checkout: /factory/repos/<repo>
   base_ref: main
   verify_command: make verify
-t3:
-  project_id: <t3 project for the checkout>
+t3:                                        # optional; provider and model go together; omitted -> the T3 project default model
   provider: claudeAgent
   model: claude-opus-5-5
 verifier: {provider: codex, model: gpt-6.1-sol}
@@ -194,7 +193,7 @@ tick():
 - type: api-contract
 - content:
 ```
-code-factory init --target <repo_url>
+code-factory init --target <repo_url> --checkout <path>   # registers <path> as a T3 project (L17), then writes factory.yaml
 code-factory add "<title>" [--brief file] [--priority N] [--gate human|auto]
 code-factory status [--json] [<id>]
 code-factory show <id>                     # spec, last verdict, diffstat, cost, thread link, PR
