@@ -526,7 +526,8 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   `start` on a taken branch exits 0 and the thread ends `failed` but keeps its
   `branch` (RESEARCH A5 was wrong, so `find_thread` also matches failed threads);
   after `clean_up`, `show` still reports `idle` with the stale branch and
-  worktree path. `project add` on an existing project exits 1 with
+  worktree path. Telegram: `sendMessage` to a group chat succeeds; a bad token
+  gives `HTTP 401: Unauthorized: invalid token specified`. `project add` on an existing project exits 1 with
   `ProjectAlreadyExistsError` on stdout, not stderr; the client checks both.
 - **Still unverified, tracked.** t3 derived fixtures and the send shape
   (`2026-11-09-t3-fixtures-partly-derived`), the 50-thread scan
