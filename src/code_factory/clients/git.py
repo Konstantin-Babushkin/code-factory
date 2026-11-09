@@ -24,6 +24,10 @@ CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>")
 CONTINUE_OPERATION = "rebase --continue"
 ABORT_OPERATION = "rebase --abort"
 NO_REBASE_DETAIL = "no rebase in progress"
+PUSH_REJECTED_MARKERS = ("[rejected]", "stale info")
+WORKTREE_GONE_MARKERS = ("is not a working tree", "No such file or directory")
+BRANCH_GONE_MARKERS = ("not found",)
+REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
 
 
@@ -106,6 +110,71 @@ class GitClient:
         if result.returncode != 0:
             raise self._failure(ABORT_OPERATION, result)
         logger.info("git rebase aborted")
+
+    def commit_leftovers(self, worktree: Path, message: str) -> bool:
+        staged = self._run("add", worktree, ["add", "-A"])
+        if staged.returncode != 0:
+            raise self._failure("add", staged)
+        status = self._run("status", worktree, ["status", "--porcelain"])
+        if status.returncode != 0:
+            raise self._failure("status", status)
+        if not status.stdout.strip():
+            logger.info("no leftovers to commit")
+            return False
+        committed = self._run("commit", worktree, ["commit", f"--message={message}"])
+        if committed.returncode != 0:
+            raise self._failure("commit", committed)
+        logger.info("leftovers committed")
+        return True
+
+    def push(self, worktree: Path, branch: str) -> None:
+        self._ref(branch, "push")
+        result = self._run("push", worktree, ["push", "--force-with-lease", REMOTE, branch])
+        if result.returncode != 0:
+            detail = failure_detail(result, self._secrets)
+            if any(marker in result.stderr for marker in PUSH_REJECTED_MARKERS):
+                logger.warning("push rejected", extra={"branch": branch})
+                raise PushRejected(branch, detail)
+            raise GitError("push", detail)
+        logger.info("branch pushed", extra={"branch": branch})
+
+    def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
+        self._ref(branch, "clean up")
+        self._remove_step(
+            "worktree remove",
+            checkout,
+            ["worktree", "remove", "--force", str(worktree)],
+            WORKTREE_GONE_MARKERS,
+            branch,
+        )
+        self._remove_step("worktree prune", checkout, ["worktree", "prune"], (), branch)
+        self._remove_step(
+            "branch delete", checkout, ["branch", "-D", branch], BRANCH_GONE_MARKERS, branch
+        )
+        self._remove_step(
+            "push delete",
+            checkout,
+            ["push", REMOTE, "--delete", branch],
+            REMOTE_BRANCH_GONE_MARKERS,
+            branch,
+        )
+        logger.info("task git state removed", extra={"branch": branch})
+
+    def _remove_step(
+        self,
+        operation: str,
+        checkout: Path,
+        args: Sequence[str],
+        gone_markers: Sequence[str],
+        branch: str,
+    ) -> None:
+        result = self._run(operation, checkout, args)
+        if result.returncode == 0:
+            return
+        if any(marker in result.stderr for marker in gone_markers):
+            logger.info("git state already gone", extra={"branch": branch, "result": operation})
+            return
+        raise self._failure(operation, result)
 
     def _rebase_outcome(
         self, operation: str, worktree: Path, result: ProcessResult

@@ -1,12 +1,15 @@
 import logging
 import os
+import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from stubs import write_script
+from redaction import assert_secret_absent
+from stubs import make_stub, stub_env, write_script
 
-from code_factory.clients.git import PROGRAM, GitClient, GitError
+from code_factory.clients.git import PROGRAM, GitClient, GitError, PushRejected
 from code_factory.models import Clean, Conflict
 from code_factory.process import run
 
@@ -300,3 +303,258 @@ def test_rebase_of_a_dirty_worktree_raises(repos: Repos, client: GitClient) -> N
         client.rebase(repos.worktree, "main")
 
     assert not client.rebase_in_progress(repos.worktree)
+
+
+def test_commit_leftovers_stages_and_commits_everything(repos: Repos, client: GitClient) -> None:
+    (repos.worktree / "a.txt").write_text("changed\ntwo\n", encoding="utf-8")
+    (repos.worktree / "new.txt").write_text("new\n", encoding="utf-8")
+
+    made_commit = client.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+    assert made_commit is True
+    assert (
+        git(repos.worktree, repos.env, "log", "-1", "--format=%s") == "chore(cf): stage leftovers"
+    )
+    assert git(repos.worktree, repos.env, "status", "--porcelain") == ""
+
+
+def test_commit_leftovers_on_a_clean_worktree_commits_nothing(
+    repos: Repos, client: GitClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    head_before = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    with caplog.at_level(logging.INFO, logger="code_factory"):
+        made_commit = client.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+    assert made_commit is False
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head_before
+    assert "no leftovers to commit" in [r.getMessage() for r in caplog.records]
+
+
+def test_commit_leftovers_treats_a_dash_message_as_text(repos: Repos, client: GitClient) -> None:
+    (repos.worktree / "new.txt").write_text("new\n", encoding="utf-8")
+
+    client.commit_leftovers(repos.worktree, "-m dash first")
+
+    assert git(repos.worktree, repos.env, "log", "-1", "--format=%s") == "-m dash first"
+
+
+def test_commit_leftovers_fails_loudly_when_a_commit_hook_rejects(
+    repos: Repos, client: GitClient
+) -> None:
+    hook = write_script(
+        repos.checkout / ".git" / "hooks" / "pre-commit", "echo hook says no >&2\nexit 1"
+    )
+    assert hook.exists()
+    (repos.worktree / "new.txt").write_text("new\n", encoding="utf-8")
+
+    with pytest.raises(GitError, match="hook says no"):
+        client.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+
+@pytest.mark.parametrize("subcommand", ["add -A", "status --porcelain"])
+def test_commit_leftovers_surfaces_a_failing_git_step(
+    repos: Repos, tmp_path: Path, subcommand: str
+) -> None:
+    broken = failing_git(repos.env, tmp_path, subcommand)
+
+    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+        broken.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+
+def remote_branches(repos: Repos) -> str:
+    return git(repos.checkout, repos.env, "ls-remote", "--heads", "origin", BRANCH)
+
+
+def test_push_creates_the_remote_branch_then_accepts_an_amended_history(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+
+    client.push(repos.worktree, BRANCH)
+    assert BRANCH in remote_branches(repos)
+
+    git(repos.worktree, repos.env, "commit", "--amend", "--message", "feat: amended")
+    client.push(repos.worktree, BRANCH)
+    assert remote_branches(repos).split()[0] == git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+
+def test_push_with_a_lost_lease_raises_push_rejected(
+    repos: Repos, client: GitClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    client.push(repos.worktree, BRANCH)
+    other = tmp_path / "other"
+    git(tmp_path, repos.env, "clone", "--branch", BRANCH, str(repos.origin), str(other))
+    commit_file(other, repos.env, "x.txt", "someone else\n", "feat: someone else")
+    git(other, repos.env, "push", "origin", BRANCH)
+    git(repos.worktree, repos.env, "commit", "--amend", "--message", "feat: amended")
+    remote_before = remote_branches(repos)
+
+    caplog.set_level(logging.INFO, logger="code_factory")
+    with pytest.raises(PushRejected) as raised:
+        client.push(repos.worktree, BRANCH)
+
+    assert raised.value.branch == BRANCH
+    assert remote_branches(repos) == remote_before
+    rejected = [r for r in caplog.records if r.getMessage() == "push rejected"]
+    assert [vars(r)["branch"] for r in rejected] == [BRANCH]
+
+
+def test_push_rejects_an_option_like_branch_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(GitError, match="invalid ref"):
+        client.push(repos.worktree, "-x")
+
+
+def test_push_of_an_unknown_branch_is_a_plain_git_error(repos: Repos, client: GitClient) -> None:
+    with pytest.raises(GitError) as raised:
+        client.push(repos.worktree, "cf/no-such-branch")
+
+    assert not isinstance(raised.value, PushRejected)
+
+
+def test_clean_up_removes_worktree_local_branch_and_remote_branch(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    client.push(repos.worktree, BRANCH)
+
+    client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert not repos.worktree.exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) == ""
+    assert remote_branches(repos) == ""
+
+
+def test_clean_up_twice_succeeds(repos: Repos, client: GitClient) -> None:
+    client.push(repos.worktree, BRANCH)
+    client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert remote_branches(repos) == ""
+
+
+def test_clean_up_after_another_cleaner_deleted_the_worktree_directory(
+    repos: Repos, client: GitClient
+) -> None:
+    client.push(repos.worktree, BRANCH)
+    shutil.rmtree(repos.worktree)
+
+    client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert str(repos.worktree) not in git(repos.checkout, repos.env, "worktree", "list")
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) == ""
+
+
+def test_clean_up_of_a_never_pushed_branch_tolerates_the_missing_remote_branch(
+    repos: Repos, client: GitClient
+) -> None:
+    client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert not repos.worktree.exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) == ""
+
+
+@pytest.mark.parametrize(
+    "subcommand", ["worktree remove", "worktree prune", "branch -D", "push origin --delete"]
+)
+def test_clean_up_raises_on_any_other_failure(
+    repos: Repos, tmp_path: Path, subcommand: str
+) -> None:
+    broken = failing_git(repos.env, tmp_path, subcommand)
+
+    with pytest.raises(GitError, match=f"cannot {subcommand}"):
+        broken.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+
+def test_clean_up_rejects_an_option_like_branch_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(GitError, match="invalid ref"):
+        client.clean_up(repos.checkout, repos.worktree, "-D")
+
+    assert repos.worktree.exists()
+
+
+def test_from_environ_passes_only_path_home_and_non_interactive_git_settings(
+    tmp_path: Path,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    write_script(bin_dir / "git", 'env > "${0%/*}/child.env"')
+    client = GitClient.from_environ(
+        {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "HOME": "/home/factory",
+            "GH_TOKEN": "SECRET-GIT-0002",
+            "LANG": "ru_RU.UTF-8",
+        }
+    )
+
+    client.abort_rebase(tmp_path)
+
+    child_env = dict(
+        line.split("=", 1)
+        for line in (bin_dir / "child.env").read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+    assert child_env["HOME"] == "/home/factory"
+    assert child_env["GIT_TERMINAL_PROMPT"] == "0"
+    assert child_env["GIT_EDITOR"] == "true"
+    assert "PATH" in child_env
+    assert "GH_TOKEN" not in child_env
+    assert "LANG" not in child_env
+
+
+def test_from_environ_redacts_secret_environment_values(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    make_stub(bin_dir, "git", stderr="fatal: bad token SECRET-GIT-0003", exit_code=128)
+    client = GitClient.from_environ(
+        {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_TOKEN": "SECRET-GIT-0003"}
+    )
+
+    with pytest.raises(GitError) as raised:
+        client.push(tmp_path, BRANCH)
+
+    assert "SECRET-GIT-0003" not in str(raised.value)
+    assert "***" in str(raised.value)
+
+
+def push_operation(client: GitClient, tmp_path: Path) -> None:
+    client.push(tmp_path, BRANCH)
+
+
+def clean_up_operation(client: GitClient, tmp_path: Path) -> None:
+    client.clean_up(tmp_path, tmp_path / "wt", BRANCH)
+
+
+@pytest.mark.parametrize("operation", [push_operation, clean_up_operation])
+def test_git_errors_redact_known_secrets(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    operation: Callable[[GitClient, Path], None],
+) -> None:
+    stub = make_stub(
+        tmp_path / "bin",
+        "git",
+        stderr="fatal: could not read from https://x:SECRET-GIT-0001@host/r.git",
+        exit_code=128,
+    )
+    client = GitClient(
+        (str(stub.script),), env=stub_env(), timeout_seconds=5, secrets=("SECRET-GIT-0001",)
+    )
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(GitError) as raised:
+        operation(client, tmp_path)
+
+    assert "***" in str(raised.value)
+    assert_secret_absent(
+        "SECRET-GIT-0001",
+        texts=[str(raised.value)],
+        records=caplog.records,
+        root=tmp_path / "store",
+    )
