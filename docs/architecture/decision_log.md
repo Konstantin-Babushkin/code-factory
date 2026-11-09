@@ -420,3 +420,108 @@ Reason: smallest mechanism for each point (operator priority: simplicity,
 maintainability, low coupling). Operator decision (2026-11-07; the `status.py`
 leaf and failure counting chosen in chat, confirmed at the plan 01-01
 checkpoint).
+
+## L23 — Phase 2 client gap resolutions
+
+Logs P2-D01..P2-D17, the four 2026-11-09 amendments made after research, and the
+planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
+
+- **init (P2-D01, L17).** `init --target <url> --checkout <path>` (both
+  required). `ensure_project` (`t3 project add`, already-exists = success) runs
+  before `factory.yaml` is written; any T3 failure writes nothing and exits 1.
+  No T3 project id is stored; the `t3:` block is optional and holds provider and
+  model together.
+- **Client shape and ports (P2-D02, P2-D17).** One class per client under
+  `clients/`, built at the composition boundary through `from_environ`. Ports
+  `AgentIDE`, `CodeHost`, `Notifier` and the neutral errors live in core
+  `ports.py`; result types in `models.py`. Clients import only `models`,
+  `ports`, `process`. `AgentIDE` extends the one-method `ProjectRegistry`,
+  which `Operations` depends on (init is its only client call). Git has no port
+  and no fake; `GitError` and `PushRejected` live in `clients/git.py`.
+- **Fakes (P2-D03).** `tests/fakes.py` holds recording in-memory fakes;
+  `tests/test_ports_contract.py` runs every scenario on the fake and on the
+  real client behind a stub. The real client is the reference when they
+  disagree.
+- **Process, redaction, env (P2-D04, P2-D05, amendment 1).**
+  `process.secret_values` (env names ending `_TOKEN`, `_KEY`, `_SECRET`,
+  `_PASSWORD`) feeds every client's redaction. Child envs: t3 PATH and HOME; gh
+  PATH and HOME plus `GH_TOKEN` only when set (gh's stored login is the
+  default); git PATH and HOME plus `GIT_TERMINAL_PROMPT=0` and `GIT_EDITOR=true`;
+  the Telegram token comes only from `TELEGRAM_BOT_TOKEN`. CLI JSON logs stay an
+  allowlist (`LOG_FIELDS`) with the client keys added. Clients never add env
+  values to the messages they send.
+- **SC4 narrowing.** Phase 2 proves token redaction for client errors, log
+  records and task-store files. The "rendered prompts" half of ROADMAP SC4 is
+  deferred to Phase 3, where prompts are rendered, and is proven there.
+- **T3 client (P2-D06, P2-D14, P2-D16, amendments 2-3).** Valued flags in
+  `--flag=value` form, message on stdin, never the blocking wait flag.
+  `start_thread` returns `ThreadStart(thread_id, run_id | None)`. A thread
+  title's first word must be its branch. `find_thread(checkout, branch)` (the
+  checkout is added because `thread list` must be scoped with `--project`; this
+  amends P2-D14 and the CLIENT-02 wording, which named a one-argument lookup,
+  and REQUIREMENTS.md CLIENT-02 is updated with this entry) matches the title
+  first, then `show.branch`, over the 50 newest threads. `start_thread` runs
+  that lookup and raises `ThreadBranchTaken` itself, because t3 exits 0 on a
+  taken branch and fails later. `ThreadState` has nullable `branch` and
+  `worktree_path` and a `link`. Status mapping is first-match-wins; an unknown
+  status is an `AgentIDEError`. `ThreadNotFound` and `AgentIDEUnavailable`
+  (server down, timeout, missing binary) are the only classified errors.
+- **GitHub client (P2-D07 amended, P2-D15).** cwd = checkout; the PR body goes
+  through `--body-file=-` on stdin. `PrAlreadyExists` is decided by gh's message
+  text (gh checks open PRs only); `find_pr` uses `--state=all`. `state` is checked
+  before `reviewDecision`. The client validates PR URLs (https, plain host, no
+  userinfo). Core `PrRef` is vendor-neutral.
+- **Import contracts (P2-D08).** ARCH-02 includes `ports`; `clients` are
+  forbidden from lifecycle, tick, operations, cli, task_store, pipeline and
+  reports; core modules import neither clients nor `process`. An AST allowlist
+  pins what `ports` imports. Six contracts in total (ARCH-03).
+- **L22 amendment: ThreadStatus is a core adapter-facing vocabulary, not a task lifecycle status.**
+  Operator decision 2026-11-09 (P2-D17): `ThreadStatus`
+  stays in core `models.py` so clients stay simple. This amends L22 "only
+  status.py/lifecycle.py name statuses; models.py names none" to "models.py names
+  no task lifecycle status". The AST status guard skips `ThreadStatus` member
+  values, as the stage-id guard skips `StageKind` members, and still flags every
+  task status name outside status.py and lifecycle.py, models.py included.
+- **Telegram (P2-D09).** `alerts.destination` (renamed from the chat-id field);
+  POST JSON; `NotifierError` never carries the URL (it holds the token) and is
+  raised `from None`.
+- **Smoke (P2-D10, amended 2026-11-09).** Operator-run, marker `smoke`,
+  deselected by `make verify`. T3 runs inside the container through
+  `docker exec -i ... env -i PATH HOME` (`-i` keeps stdin, which carries the
+  thread message): one short agent run plus one failed-run probe for a taken
+  branch. Telegram runs against the real Bot API with the operator's throwaway
+  test bot: one message and one bad-token call, skipped when
+  `TELEGRAM_BOT_TOKEN` or `CF_SMOKE_TELEGRAM_CHAT_ID` is unset; credentials live
+  only in the operator's shell. `make smoke` prints the probe lines.
+- **Port guardrail.** A port grows a method only when a Phase 3 caller needs it.
+  Vendor-status to `ThreadStatus` mapping stays inside the client. Revisit the
+  port shapes when a second provider is actually added: the swap is a hypothesis
+  today, the proven value is the test seam and the import boundary.
+- **Git client (P2-D11, P2-D12, P2-D13).** Paths go through `git -C`. `rebase`
+  returns `Clean | Conflict` and does no fetch: it rebases onto the local
+  `base_ref` as it is, and keeping the base ref fresh is a Phase 3 executor
+  concern. A conflict stays in progress and a repeated `rebase` returns the
+  current `Conflict`. `continue_rebase` refuses while conflict markers remain,
+  stages, and continues without an editor; `abort_rebase` is idempotent. Push is
+  only `--force-with-lease` (`PushRejected`). `clean_up` runs worktree remove,
+  prune, local branch, remote branch, each already-gone = success.
+  `commit_leftovers` runs the target's hooks.
+- **Research corrections.** `thread list` carries no branch, worktree, active
+  run or pending count. `thread archive` does not exist in t3 0.1.7, so plain git
+  cleanup is safe and the thread record stays stale. The CLI exposes no
+  pending-question text (alerts use `last_message` plus `link`).
+- **Still unverified, tracked.** t3 derived fixtures and the send shape
+  (`2026-11-09-t3-fixtures-partly-derived`), the 50-thread scan
+  (`2026-11-09-find-thread-scan-limit`), live gh and git-push probes
+  (`2026-11-06-gh-telegram-live-smoke-deferred`; its Telegram half moved to the
+  smoke run), and the t3 probes in `tests/test_smoke_t3.py` (seconds until
+  `show.branch` is set, title lookup before that, `show` after worktree
+  removal, `start` on a taken branch). The SC3 vendor-leak check is one-time
+  greps, not part of `make verify` (`2026-11-09-vendor-leak-guard-not-in-verify`).
+  Transient error classes exist for T3 only; gh and Telegram classification
+  waits for the live probes.
+
+Reason: vendor shapes and secrets stop at thin, swappable clients; replay safety
+comes from lookups the client offers (`find_thread`, `find_pr`, `rebase_in_progress`),
+not from t3 or gh behavior. Operator decisions (2026-11-06 and 2026-11-09
+discussions; amendments 2026-11-09 after research).

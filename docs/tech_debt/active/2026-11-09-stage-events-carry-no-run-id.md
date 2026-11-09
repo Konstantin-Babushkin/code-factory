@@ -13,5 +13,8 @@ Both events are legal whenever status is `RUNNING`, with no check of which run t
 ## Why it matters
 Violates the project invariant that re-running `tick` after a crash must not lose or double-apply a result. Phase 3 owns RunLease and replay safety, so the contract (`run_id` on both events, compared to `task.run`) must land with it.
 
+## Progress
+The client half is done in Phase 2 (L23): `SendReceipt.run_id`, `ThreadStart.run_id`, `ThreadState.latest_run_id` / `active_run_id`. The lifecycle half (run id on `StageDone` and `RunFailed`) stays for Phase 3.
+
 ## Next step
 Decide at Phase 3 planning: add `run_id: str` to both events and reject mismatches via `_illegal`, with a replay table test. Revisit when Phase 3 is discussed; do not ship the full tick without it.

@@ -26,6 +26,7 @@ Severity (grep-able `Severity:` field):
 - [must] [Phase 1 code review backlog (WR-03, 05..08, 11 and info items)](active/2026-11-09-phase-1-review-backlog.md)
 - [must] [t3 start, send and non-idle show fixtures are derived, not recorded](active/2026-11-09-t3-fixtures-partly-derived.md)
 - [must] [find_thread scans only the 50 newest threads](active/2026-11-09-find-thread-scan-limit.md)
+- [nice] [SC3 vendor-leak check is one-time greps, not in make verify](active/2026-11-09-vendor-leak-guard-not-in-verify.md)
 
 ## Resolved
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)

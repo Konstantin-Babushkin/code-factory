@@ -42,7 +42,16 @@ Built so far, all under `src/code_factory/`:
 - `task_store`: task dirs, atomic writes, journal, tick lock; written only
   through runner commands (L03).
 - `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl` and the
-  pipeline spec; no rules.
+  pipeline spec, plus the adapter-facing results (`ThreadState`, `PrRef`, rebase
+  outcomes); no rules.
+- `process`: subprocess runner, secret redaction and `secret_values`; holds no
+  vendor knowledge.
+- `ports`: the vendor-neutral `AgentIDE`, `CodeHost` and `Notifier` protocols
+  and their errors (L23).
+- `clients/git`: worktree, rebase, push and cleanup through the `git` CLI.
+- `clients/t3`: project and thread operations through the `t3` CLI.
+- `clients/github`: draft PRs and PR state through the `gh` CLI.
+- `clients/telegram`: alerts through the Telegram Bot API.
 
 Write path: `cli` -> `operations` -> `lifecycle.transition` -> atomic
 `task.yaml` -> one `journal.jsonl` line. Stage ids appear only in the pipeline

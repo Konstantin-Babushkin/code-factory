@@ -7,23 +7,30 @@ Source: Phase 2 planning, operator answer (no throwaway repo, no Telegram bot ye
 Related files:
 - src/code_factory/clients/github.py
 - src/code_factory/clients/telegram.py
+- tests/test_smoke_telegram.py (the Telegram half, operator-run)
 - tests/fixtures/gh/README.md (lists the derived fixtures)
 
 ## Context
 Phase 2 ships the GitHub and Telegram clients tested against stub `gh`
 executables with recorded JSON and a local HTTP server. Nobody has run
-`gh pr create --draft` against a real repo through the client, or sent a real
-Telegram message with the container's bot token.
+`gh pr create --draft` against a real repo through the client. The Telegram
+client now has an operator-run live smoke (see Progress).
 
 ## Why it matters
 Recorded shapes can drift from the live services (gh output format, Telegram
 error bodies, token scope). The first real publish or alert would be the
 first real test.
 
+## Progress
+The Telegram half is covered by `tests/test_smoke_telegram.py` (operator-run
+with a throwaway test bot through `make smoke`): one real message and one
+bad-token call whose error text is recorded. Remaining scope: the gh draft-PR
+create/read/close and the git push probes.
+
 ## Next step
-Revisit before Phase 3 wires publish and alerts: operator provides a throwaway
-repo and a bot token + chat id; extend `make smoke` with one draft-PR
-create/read/close and one alert.
+Revisit before Phase 3 wires publish: operator provides a throwaway repo; extend
+`make smoke` with one draft-PR create/read/close and one `git push` from the
+container.
 
 ## Probes for the first live run
 Facts the clients assume but nobody has executed (02-RESEARCH, Unverified):
@@ -37,7 +44,8 @@ Facts the clients assume but nobody has executed (02-RESEARCH, Unverified):
    `docker exec factory env -i PATH=$PATH HOME=$HOME gh auth status`.
 6. `git push` from the container with PATH, HOME and `GIT_TERMINAL_PROMPT=0`
    finds credentials (gh credential helper or ssh key).
-7. Telegram 4xx body shape and the chat id format for `alerts.destination`.
+7. Telegram 4xx body shape and the chat id format for `alerts.destination`
+   (covered by `tests/test_smoke_telegram.py`; record the result here once run).
 
-Run them before Phase 3 wires publish and alerts, then replace the derived gh
+Run probes 1-6 before Phase 3 wires publish, then replace the derived gh
 fixtures with recorded ones.
