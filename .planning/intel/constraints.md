@@ -84,7 +84,7 @@ debt_feeder:
   source_glob: docs/tech_debt/active/**/*.md
   gate: human
 alerts:
-  telegram_chat_id: <id>                   # bot token from container secret, never in this file
+  destination: <id>                        # bot token from container secret, never in this file
 gsd_version: 1.20.1                        # pinned in the image; mismatch -> tick refuses
 ```
 
