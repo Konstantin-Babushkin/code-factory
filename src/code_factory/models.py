@@ -87,6 +87,7 @@ class StageSpec(FrozenModel):
     gate_field: FieldName | None = None
     on_fail: StageName | None = None
     on_reject: StageName | None = None
+    verifier: bool = False
 
 
 class Pipeline(FrozenModel):
@@ -98,6 +99,12 @@ class PipelineFile(FrozenModel):
     lifecycle: list[StageSpec] = Field(min_length=1)
 
 
+class RunSession(FrozenModel):
+    thread_id: str
+    branch: str
+    worktree: Path | None = None
+
+
 class RunLease(FrozenModel):
     id: str
     run_dir: str = Field(pattern=r"^\d{2,}-[a-z][a-z0-9_]*$")
@@ -107,6 +114,7 @@ class RunLease(FrozenModel):
     agent_run_id: str | None = None
     nudged: bool = False
     rounds: int = Field(default=0, ge=0)
+    session: RunSession | None = None
 
 
 class RunFacts(FrozenModel):

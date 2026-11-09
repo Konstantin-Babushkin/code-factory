@@ -101,6 +101,8 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append(f"prompt {stage.prompt} is only valid on an agent stage")
     if stage.run is not None and stage.kind is not StageKind.COMMAND:
         messages.append("run is only valid on a command stage")
+    if stage.verifier and not is_agent:
+        messages.append("verifier is only valid on an agent stage")
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")
     if stage.gate is GateMode.AUTO and stage.gate_field is None:

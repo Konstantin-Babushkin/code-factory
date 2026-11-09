@@ -22,8 +22,11 @@ from code_factory.models import (
     ResumeStatusError,
     RunFacts,
     RunLease,
+    RunSession,
     SendReceipt,
+    StageKind,
     StagePresenceError,
+    StageSpec,
     T3Config,
     Task,
     ThreadSpec,
@@ -537,3 +540,35 @@ def test_field_spec_bounds_default_to_none() -> None:
 def test_field_spec_rejects_an_unknown_key() -> None:
     with pytest.raises(ValidationError, match="min"):
         FieldSpec.model_validate({"type": "int", "min": 0})
+
+
+def test_stage_spec_verifier_flag_defaults_off_and_can_be_set() -> None:
+    plain = StageSpec(name="v", kind=StageKind.AGENT, prompt="v.md")
+    flagged = StageSpec(name="v", kind=StageKind.AGENT, prompt="v.md", verifier=True)
+
+    assert plain.verifier is False
+    assert flagged.verifier is True
+
+
+def test_run_lease_with_a_session_survives_yaml_round_trip() -> None:
+    session = RunSession(thread_id="t", branch="cf/T-0001-x-05-verify_review")
+    task = make_task(
+        Status.RUNNING,
+        run=RunLease(id="a:1", run_dir="05-verify_review", session=session),
+    )
+
+    text = yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False)
+
+    assert Task.model_validate(yaml.safe_load(text)) == task
+
+
+def test_run_lease_without_a_session_still_validates() -> None:
+    lease = RunLease.model_validate({"id": "a:1", "run_dir": "05-verify_review"})
+
+    assert lease.session is None
+
+
+def test_run_session_worktree_is_optional_and_rejects_unknown_keys() -> None:
+    assert RunSession(thread_id="t", branch="b").worktree is None
+    with pytest.raises(ValidationError):
+        RunSession.model_validate({"thread_id": "t", "branch": "b", "bogus": 1})

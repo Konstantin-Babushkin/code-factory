@@ -47,6 +47,7 @@ lifecycle:
   - name: verify_review
     kind: agent
     prompt: verify_review.md
+    verifier: true
     consumes: [spec, implementation, verify_log]
     produces:
       name: verdict

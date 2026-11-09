@@ -272,6 +272,12 @@ RULE_ROWS = [
         id="command stage with prompt",
     ),
     pytest.param(
+        two_stages(ship=StageSpec(name="ship", kind=StageKind.COMMAND, verifier=True)),
+        "ship",
+        "verifier is only valid on an agent stage",
+        id="verifier on a command stage",
+    ),
+    pytest.param(
         two_stages(think=think_stage(run="make")),
         "think",
         "run",
@@ -616,3 +622,13 @@ def test_pr_body_that_is_not_found_anywhere_is_a_load_error(
 
     with pytest.raises(PipelineError, match=r"gone\.md not found in templates/ or shipped prompts"):
         default_pipeline()
+
+
+def test_only_verify_review_is_a_verifier_in_the_default_pipeline() -> None:
+    verifiers = [stage.name for stage in default_pipeline().stages if stage.verifier]
+
+    assert verifiers == ["verify_review"]
+
+
+def test_a_verifier_on_an_agent_stage_passes() -> None:
+    assert check_pipeline(two_stages(think=think_stage(verifier=True))) == []
