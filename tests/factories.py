@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fakes import FakeAgentIDE
 
 from code_factory import cli
 from code_factory.models import (
@@ -16,11 +17,13 @@ from code_factory.models import (
 )
 from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
+from code_factory.ports import ProjectRegistry
 from code_factory.status import FINISHED_STATUSES, Status
 from code_factory.task_store import TaskStore
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
 REPO_URL = "git@github.com:o/r.git"
+CHECKOUT = Path("/factory/repos/r")
 
 
 def make_task(
@@ -79,7 +82,7 @@ def make_pipeline(*stages: StageSpec) -> Pipeline:
 
 def init_store(root: Path) -> TaskStore:
     store = TaskStore(root)
-    Operations(store, now=lambda: FIXED_NOW).init(REPO_URL)
+    Operations(store, now=lambda: FIXED_NOW, projects=FakeAgentIDE()).init(REPO_URL, CHECKOUT)
     return store
 
 
@@ -105,9 +108,11 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
     }
 
 
-def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+def run_cli(
+    capsys: pytest.CaptureFixture[str], *argv: str, projects: ProjectRegistry | None = None
+) -> tuple[int, str, str]:
     try:
-        code = cli.main(list(argv))
+        code = cli.main(list(argv), projects=FakeAgentIDE() if projects is None else projects)
     except SystemExit as usage_exit:
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()

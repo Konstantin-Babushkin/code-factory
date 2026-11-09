@@ -16,6 +16,7 @@ from code_factory.models import (
     TaskKind,
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
+from code_factory.ports import ProjectRegistry
 from code_factory.status import Status
 from code_factory.task_store import (
     TaskArtifacts,
@@ -89,12 +90,17 @@ def slug_from_title(title: str) -> str:
 
 
 class Operations:
-    def __init__(self, store: TaskStore, now: Callable[[], datetime]) -> None:
+    def __init__(
+        self, store: TaskStore, now: Callable[[], datetime], projects: ProjectRegistry
+    ) -> None:
         self.store = store
         self.now = now
+        self.projects = projects
 
-    def init(self, repo_url: str) -> Path:
-        config = FactoryConfig(target=TargetConfig(repo_url=repo_url))
+    def init(self, repo_url: str, checkout: Path) -> Path:
+        config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+        self.projects.ensure_project(checkout)
+        logger.info("agent ide project ensured")
         return self.store.initialize(config)
 
     def add(

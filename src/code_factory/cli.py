@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from code_factory.clients.t3 import T3Client
 from code_factory.lifecycle import IllegalTransitionError, describe_position, waiting_gate_kind
 from code_factory.models import JournalEntry, Task
 from code_factory.operations import (
@@ -19,6 +20,7 @@ from code_factory.operations import (
     TickPlan,
 )
 from code_factory.pipeline import PipelineError, default_pipeline_text
+from code_factory.ports import AgentIDEError, ProjectRegistry
 from code_factory.task_store import LockHeldError, StoreError, TaskStore
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
@@ -35,6 +37,17 @@ LOG_FIELDS = (
     "decision",
     "stage",
     "attempt",
+    "command",
+    "exit_code",
+    "duration_ms",
+    "http_status",
+    "thread_id",
+    "run_id",
+    "delivery",
+    "branch",
+    "pr_url",
+    "result",
+    "count",
 )
 
 
@@ -72,6 +85,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = commands.add_parser("init", help="create factory.yaml in the task store")
     init.add_argument("--target", required=True, help="target repo URL")
+    init.add_argument(
+        "--checkout",
+        required=True,
+        type=Path,
+        help="target checkout inside the container; registered as a T3 project",
+    )
 
     add = commands.add_parser("add", help="queue a new task")
     add.add_argument("title")
@@ -125,7 +144,7 @@ def resolve_tasks_dir(option: Path | None) -> Path | None:
 
 
 def handle_init(operations: Operations, args: argparse.Namespace) -> int:
-    path = operations.init(args.target)
+    path = operations.init(args.target, args.checkout.absolute())
     print(f"created {path}")
     return EXIT_OK
 
@@ -302,7 +321,7 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
 }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, projects: ProjectRegistry | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging()
     if args.command == "lifecycle" and args.lifecycle_command == "dump":
@@ -315,13 +334,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_USAGE_ERROR
-    operations = Operations(TaskStore(tasks_dir), now=lambda: datetime.now(UTC))
+    operations = Operations(
+        TaskStore(tasks_dir),
+        now=lambda: datetime.now(UTC),
+        projects=T3Client.from_environ(os.environ) if projects is None else projects,
+    )
     try:
         return HANDLERS[args.command](operations, args)
     except PipelineError as error:
         for problem in error.problems:
             print(f"code-factory: {problem}", file=sys.stderr)
         return EXIT_OPERATION_ERROR
-    except (StoreError, InvalidInputError, IllegalTransitionError) as error:
+    except (StoreError, InvalidInputError, IllegalTransitionError, AgentIDEError) as error:
         print(f"code-factory: {error}", file=sys.stderr)
         return EXIT_OPERATION_ERROR

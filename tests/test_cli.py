@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fakes import FakeAgentIDE
 
 import code_factory
 from code_factory import cli
@@ -12,6 +13,7 @@ from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
 REPO_URL = "git@github.com:o/r.git"
+CHECKOUT = "/factory/repos/r"
 TWO_STAGE_OVERRIDE = [
     {"name": "build", "kind": "command"},
     {"name": "ship", "kind": "publish_pr", "gate": "human"},
@@ -20,7 +22,7 @@ TWO_STAGE_OVERRIDE = [
 
 def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     try:
-        code = cli.main(list(argv))
+        code = cli.main(list(argv), projects=FakeAgentIDE())
     except SystemExit as usage_exit:
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()
@@ -29,7 +31,7 @@ def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, s
 
 def init_store(capsys: pytest.CaptureFixture[str], store: Path) -> list[str]:
     base = ["--tasks-dir", str(store)]
-    code, _, _ = run_cli(capsys, *base, "init", "--target", REPO_URL)
+    code, _, _ = run_cli(capsys, *base, "init", "--target", REPO_URL, "--checkout", CHECKOUT)
     assert code == 0
     return base
 
@@ -53,7 +55,9 @@ def test_init_add_status_json_shows_new_queued_task(
     store = tmp_path / "store"
     base = ["--tasks-dir", str(store)]
 
-    code, _, _ = run_cli(capsys, *base, "init", "--target", "git@github.com:o/r.git")
+    code, _, _ = run_cli(
+        capsys, *base, "init", "--target", "git@github.com:o/r.git", "--checkout", CHECKOUT
+    )
     assert code == 0
     assert (store / "factory.yaml").is_file()
 
@@ -106,7 +110,9 @@ def test_init_refuses_existing_config(tmp_path: Path, capsys: pytest.CaptureFixt
     base = init_store(capsys, store)
     before = (store / "factory.yaml").read_bytes()
 
-    code, _, err = run_cli(capsys, *base, "init", "--target", "git@github.com:other/repo.git")
+    code, _, err = run_cli(
+        capsys, *base, "init", "--target", "git@github.com:other/repo.git", "--checkout", CHECKOUT
+    )
 
     assert code == 1
     assert "already exists" in err
@@ -119,7 +125,7 @@ def test_init_writes_loadable_config(tmp_path: Path, capsys: pytest.CaptureFixtu
     init_store(capsys, store)
 
     config = TaskStore(store).load_config()
-    assert config == FactoryConfig(target=TargetConfig(repo_url=REPO_URL))
+    assert config == FactoryConfig(target=TargetConfig(repo_url=REPO_URL, checkout=Path(CHECKOUT)))
 
 
 def test_add_reads_brief_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -53,6 +53,7 @@ select = [
   "PT",
   "RUF",
 ]
+ignore = ["N818"]
 external = []
 
 [tool.mypy]
