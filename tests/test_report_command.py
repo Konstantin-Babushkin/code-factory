@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from factories import init_store, make_task, run_cli, seed_task, snapshot_store
 
-from code_factory.models import RunLease
+from code_factory.models import RunLease, RunSession
 from code_factory.operations import MAX_COPY_BYTES, MAX_REPORT_BYTES
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
@@ -253,3 +253,56 @@ def test_report_is_accepted_while_the_tick_lock_is_held(
         code, _, _ = scene.submit(capsys, "spec.md")
 
     assert code == 0
+
+
+def make_session_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Scene, Path]:
+    store = init_store(tmp_path / "tasks")
+    task_worktree = tmp_path / "wt"
+    session_worktree = tmp_path / "verifier-wt"
+    task_worktree.mkdir()
+    session_worktree.mkdir()
+    session = RunSession(thread_id="t-2", branch="b-05-discuss", worktree=session_worktree)
+    task = make_task(
+        Status.RUNNING, run=RunLease(id="discuss:1", run_dir=RUN_DIR, session=session)
+    ).model_copy(update={"worktree": task_worktree})
+    seed_task(store, task)
+    store.create_run_dir(TASK_ID, "discuss")
+    monkeypatch.chdir(session_worktree)
+    return Scene(tmp_path, store, session_worktree), task_worktree
+
+
+def test_path_inside_the_run_session_worktree_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scene, _ = make_session_scene(tmp_path, monkeypatch)
+    source = scene.agent_file("spec.md")
+
+    code, _, _ = scene.submit(capsys, str(source))
+
+    assert code == 0
+    assert (scene.run_dir / "spec_file-spec.md").is_file()
+
+
+def test_path_inside_the_task_worktree_is_still_accepted_with_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scene, task_worktree = make_session_scene(tmp_path, monkeypatch)
+    source = task_worktree / "spec.md"
+    source.write_text("# spec\n", encoding="utf-8")
+
+    code, _, _ = scene.submit(capsys, str(source))
+
+    assert code == 0
+
+
+def test_path_outside_both_worktrees_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scene, _ = make_session_scene(tmp_path, monkeypatch)
+    (tmp_path / "outside.md").write_text("secret", encoding="utf-8")
+
+    code, _, err = scene.submit(capsys, "../outside.md")
+
+    assert code == 1
+    assert "outside the task worktree" in err
+    assert scene.run_dir_names() == []

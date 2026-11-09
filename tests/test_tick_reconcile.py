@@ -17,7 +17,14 @@ from tick_harness import (
 )
 
 from code_factory import lifecycle
-from code_factory.models import Conflict, GateMode, Pipeline, ThreadStatus
+from code_factory.models import (
+    Conflict,
+    GateMode,
+    Pipeline,
+    T3Config,
+    ThreadStatus,
+    VerifierConfig,
+)
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import AgentIDEUnavailable
 from code_factory.status import Status
@@ -328,6 +335,10 @@ def test_a_failing_review_verdict_feeds_its_issues_to_the_next_implement_message
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
+    rig.configure(
+        t3=T3Config(provider="claudeAgent", model="claude-opus-5-5"),
+        verifier=VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5"),
+    )
     artifacts = {k: v for k, v in REVIEW_ARTIFACTS.items() if k != "verdict"}
     rig.seed("verify_review", artifacts={**artifacts, "plan": PLAN})
     rig.tick()
@@ -339,7 +350,7 @@ def test_a_failing_review_verdict_feeds_its_issues_to_the_next_implement_message
             "issues": ["cap ignored"],
         }
     )
-    rig.settle_thread()
+    rig.ide.finish(SECOND_THREAD)
 
     rig.tick()
 

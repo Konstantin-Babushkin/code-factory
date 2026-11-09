@@ -91,7 +91,7 @@ def build_executors(
     from code_factory.stages.rebase import RebaseExecutor
 
     return {
-        StageKind.AGENT: AgentExecutor(ide),
+        StageKind.AGENT: AgentExecutor(ide, source_control),
         StageKind.COMMAND: CommandExecutor(environ=environ),
         StageKind.REBASE: RebaseExecutor(ide, source_control),
         StageKind.PUBLISH_PR: PublishExecutor(source_control, code_host_for),

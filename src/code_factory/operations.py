@@ -1,6 +1,6 @@
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -133,7 +133,9 @@ def parse_report(spec: StageSpec, stage: str, file: Path) -> StageReport:
         raise ReportRejected(stage, problems) from error
 
 
-def reported_files(spec: StageSpec, report: StageReport, worktree: Path | None) -> dict[str, Path]:
+def reported_files(
+    spec: StageSpec, report: StageReport, worktrees: Sequence[Path]
+) -> dict[str, Path]:
     path_fields = [
         name
         for name, field in (spec.produces.fields if spec.produces else {}).items()
@@ -141,20 +143,20 @@ def reported_files(spec: StageSpec, report: StageReport, worktree: Path | None) 
     ]
     if not path_fields:
         return {}
-    if worktree is None:
+    if not worktrees:
         raise ReportRejected(spec.name, "the task has no worktree to take path fields from")
-    root = worktree.resolve()
+    roots = [worktree.resolve() for worktree in worktrees]
     files: dict[str, Path] = {}
     for name in path_fields:
         value: Path | None = getattr(report, name)
         if value is not None:
-            files[name] = checked_source(spec.name, name, value, root)
+            files[name] = checked_source(spec.name, name, value, roots)
     return files
 
 
-def checked_source(stage: str, field: str, value: Path, worktree_root: Path) -> Path:
+def checked_source(stage: str, field: str, value: Path, worktree_roots: Sequence[Path]) -> Path:
     resolved = (Path.cwd() / value).resolve()
-    if not resolved.is_relative_to(worktree_root):
+    if not any(resolved.is_relative_to(root) for root in worktree_roots):
         raise ReportRejected(stage, f"{field}: {value} is outside the task worktree")
     if not resolved.exists():
         raise ReportRejected(stage, f"{field}: {value} not found")
@@ -163,6 +165,12 @@ def checked_source(stage: str, field: str, value: Path, worktree_root: Path) -> 
     if resolved.stat().st_size > MAX_COPY_BYTES:
         raise ReportRejected(stage, f"{field}: {value} is too large (over {MAX_COPY_BYTES} bytes)")
     return resolved
+
+
+def report_worktrees(task: Task) -> list[Path]:
+    session = task.run.session if task.run else None
+    candidates = [task.worktree, session.worktree if session else None]
+    return [worktree for worktree in candidates if worktree is not None]
 
 
 class Operations:
@@ -386,7 +394,7 @@ class Operations:
                 f"{field}-{NON_FILE_NAME_CHAR.sub('_', source.name)}",
                 source,
             )
-            for field, source in reported_files(spec, report, task.worktree).items()
+            for field, source in reported_files(spec, report, report_worktrees(task)).items()
         }
         path = self.store.write_run_file(
             task.id,
