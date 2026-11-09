@@ -2,8 +2,12 @@ import ast
 from collections.abc import Callable
 from pathlib import Path
 
+from fakes import FakeAgentIDE
+
 from code_factory import lifecycle, ports, status
+from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
+from code_factory.stages.registry import build_executors
 from code_factory.status import Status
 
 LIFECYCLE_IMPORT_ALLOWLIST = {
@@ -193,3 +197,30 @@ def test_status_scan_still_flags_task_statuses_next_to_thread_status() -> None:
     )
 
     assert status_findings(source) == ["4: 'blocked'", "5: 'failed'", "6: Status.QUEUED"]
+
+
+SOURCE_CONTROL_METHODS = {
+    "rebase_in_progress",
+    "rebase",
+    "continue_rebase",
+    "abort_rebase",
+    "commit_leftovers",
+    "push",
+    "clean_up",
+}
+EXECUTOR_METHODS = ("prepare", "start", "poll", "cancel", "workdir")
+
+
+def test_source_control_port_has_exactly_the_git_client_methods() -> None:
+    public = {name for name in ports.SourceControl.__dict__ if not name.startswith("_")}
+
+    assert public == SOURCE_CONTROL_METHODS
+
+
+def test_executors_are_keyed_by_stage_kind_and_offer_the_full_protocol() -> None:
+    executors = build_executors(ide=FakeAgentIDE())
+
+    assert set(executors) <= set(StageKind)
+    for executor in executors.values():
+        for method in EXECUTOR_METHODS:
+            assert callable(getattr(executor, method))

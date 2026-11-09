@@ -1,15 +1,21 @@
 import json
+import logging
 from collections import deque
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from factories import fake_collaborators, init_store, run_cli, snapshot_store
 from fakes import FakeAgentIDE, thread_state
 
+from code_factory import cli
+from code_factory.clients.git import GitClient
+from code_factory.clients.github import GitHubClient
 from code_factory.models import ThreadState, ThreadStatus
 from code_factory.ports import AgentIDEUnavailable
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
+from code_factory.tick import Tick
 
 TITLE = "Make retry cap configurable"
 BRANCH = "cf/T-0001-make-retry-cap-configurable"
@@ -242,3 +248,67 @@ def test_tick_on_a_store_without_tasks_exits_zero(
     code, _, _ = run_cli(capsys, *store_args(store), "tick")
 
     assert code == 0
+
+
+def test_a_second_tick_with_nothing_new_dispatches_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, fake = dispatched_store(tmp_path, capsys)
+    before = snapshot_store(store.tasks_dir)
+
+    report = Tick(store, fake_collaborators(fake), lambda: datetime.now(UTC)).run()
+
+    assert [decision for decision in report.decisions if decision.stage] == []
+    assert report.applied == []
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_a_tick_while_the_lock_is_held_does_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = queued_store(tmp_path, capsys)
+    before = snapshot_store(store.tasks_dir)
+
+    with store.tick_lock():
+        code, out, _ = run_cli(capsys, *store_args(store), "tick")
+
+    assert code == 0
+    assert out.strip() == "tick skipped: lock held"
+    assert snapshot_store(store.tasks_dir) == before
+
+
+PHASE_LOG_KEYS = (
+    "agent_run_id",
+    "outcome",
+    "run_dir",
+    "health",
+    "observed_minutes",
+    "threshold_minutes",
+    "not_before",
+    "cost_usd",
+    "model",
+    "pr_state",
+    "kind",
+)
+
+
+def test_log_formatter_keeps_every_key_the_phase_logs_and_drops_the_rest() -> None:
+    record = logging.LogRecord("code_factory.tick", logging.INFO, __file__, 1, "msg", None, None)
+    for key in PHASE_LOG_KEYS:
+        setattr(record, key, f"value-{key}")
+    record.prompt = "secret prompt text"
+
+    payload = json.loads(cli.JsonLogFormatter().format(record))
+
+    assert {key: payload[key] for key in PHASE_LOG_KEYS} == {
+        key: f"value-{key}" for key in PHASE_LOG_KEYS
+    }
+    assert "prompt" not in payload
+
+
+def test_default_collaborators_construct_every_client_without_running_a_process() -> None:
+    collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"})
+
+    assert isinstance(collaborators.code_host_for(Path("/r")), GitHubClient)
+    assert isinstance(collaborators.source_control, GitClient)
+    assert collaborators.environ == {"PATH": "/bin", "HOME": "/h"}

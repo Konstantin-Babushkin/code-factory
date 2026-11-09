@@ -1,7 +1,8 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
@@ -16,7 +17,7 @@ from code_factory.models import (
     StageSpec,
     Task,
 )
-from code_factory.ports import AgentIDE
+from code_factory.ports import AgentIDE, CodeHost, SourceControl
 from code_factory.render import PromptInputs, produces_schema_text, render_stage_message
 from code_factory.reports import StageReport
 from code_factory.stages.registry import (
@@ -38,6 +39,9 @@ PROMPT_FILE = "prompt.md"
 @dataclass(frozen=True)
 class Collaborators:
     ide: AgentIDE
+    code_host_for: Callable[[Path], CodeHost]
+    source_control: SourceControl
+    environ: Mapping[str, str]
 
 
 @dataclass(frozen=True)

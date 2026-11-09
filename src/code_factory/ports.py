@@ -1,7 +1,16 @@
 from pathlib import Path
 from typing import Protocol
 
-from code_factory.models import PrRef, PrState, SendReceipt, ThreadSpec, ThreadStart, ThreadState
+from code_factory.models import (
+    Clean,
+    Conflict,
+    PrRef,
+    PrState,
+    SendReceipt,
+    ThreadSpec,
+    ThreadStart,
+    ThreadState,
+)
 
 
 class AgentIDEError(Exception):
@@ -48,6 +57,19 @@ class PrAlreadyExists(CodeHostError):
         self.url = url
 
 
+class SourceControlError(Exception):
+    def __init__(self, operation: str, detail: str) -> None:
+        super().__init__(f"{operation} failed: {detail}")
+        self.operation = operation
+        self.detail = detail
+
+
+class PushRejected(SourceControlError):
+    def __init__(self, branch: str, detail: str) -> None:
+        super().__init__("push", detail)
+        self.branch = branch
+
+
 class NotifierError(Exception):
     def __init__(self, detail: str) -> None:
         super().__init__(f"notification failed: {detail}")
@@ -74,6 +96,22 @@ class CodeHost(Protocol):
     def find_pr(self, head: str) -> PrRef | None: ...
 
     def pr_state(self, pr_url: str) -> PrState: ...
+
+
+class SourceControl(Protocol):
+    def rebase_in_progress(self, worktree: Path) -> bool: ...
+
+    def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict: ...
+
+    def continue_rebase(self, worktree: Path) -> Clean | Conflict: ...
+
+    def abort_rebase(self, worktree: Path) -> None: ...
+
+    def commit_leftovers(self, worktree: Path, message: str) -> bool: ...
+
+    def push(self, worktree: Path, branch: str) -> None: ...
+
+    def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None: ...
 
 
 class Notifier(Protocol):

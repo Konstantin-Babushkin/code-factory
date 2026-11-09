@@ -1,8 +1,9 @@
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fakes import FakeAgentIDE
+from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
 from code_factory import cli
 from code_factory.models import (
@@ -110,7 +111,12 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
 
 
 def fake_collaborators(ide: FakeAgentIDE | None = None) -> Collaborators:
-    return Collaborators(ide=ide or FakeAgentIDE())
+    return Collaborators(
+        ide=ide or FakeAgentIDE(),
+        code_host_for=lambda _checkout: FakeCodeHost(),
+        source_control=FakeSourceControl(),
+        environ={"PATH": os.environ["PATH"], "HOME": str(Path.home())},
+    )
 
 
 def run_cli(

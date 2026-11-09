@@ -7,6 +7,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from code_factory.clients.git import GitClient
+from code_factory.clients.github import GitHubClient
 from code_factory.clients.t3 import T3Client
 from code_factory.lifecycle import (
     DispatchDecision,
@@ -24,7 +26,7 @@ from code_factory.operations import (
     TaskDetails,
 )
 from code_factory.pipeline import PipelineError, default_pipeline_text
-from code_factory.ports import AgentIDEError, ProjectRegistry
+from code_factory.ports import AgentIDEError, CodeHostError, ProjectRegistry, SourceControlError
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick
 
@@ -53,6 +55,17 @@ LOG_FIELDS = (
     "pr_url",
     "result",
     "count",
+    "agent_run_id",
+    "outcome",
+    "run_dir",
+    "health",
+    "observed_minutes",
+    "threshold_minutes",
+    "not_before",
+    "cost_usd",
+    "model",
+    "pr_state",
+    "kind",
 )
 
 
@@ -348,7 +361,12 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
 
 
 def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
-    return Collaborators(ide=T3Client.from_environ(environ))
+    return Collaborators(
+        ide=T3Client.from_environ(environ),
+        code_host_for=lambda checkout: GitHubClient.from_environ(environ, checkout=checkout),
+        source_control=GitClient.from_environ(environ),
+        environ=environ,
+    )
 
 
 def main(
@@ -383,6 +401,13 @@ def main(
         for problem in error.problems:
             print(f"code-factory: {problem}", file=sys.stderr)
         return EXIT_OPERATION_ERROR
-    except (StoreError, InvalidInputError, IllegalTransitionError, AgentIDEError) as error:
+    except (
+        StoreError,
+        InvalidInputError,
+        IllegalTransitionError,
+        AgentIDEError,
+        CodeHostError,
+        SourceControlError,
+    ) as error:
         print(f"code-factory: {error}", file=sys.stderr)
         return EXIT_OPERATION_ERROR

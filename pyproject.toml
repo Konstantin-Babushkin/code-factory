@@ -110,6 +110,7 @@ source_modules = [
     "code_factory.lifecycle",
     "code_factory.pipeline",
     "code_factory.ports",
+    "code_factory.render",
     "code_factory.reports",
     "code_factory.task_store",
 ]
@@ -142,6 +143,7 @@ forbidden_modules = [
     "code_factory.task_store",
     "code_factory.pipeline",
     "code_factory.reports",
+    "code_factory.stages",
 ]
 
 [[tool.importlinter.contracts]]
@@ -152,8 +154,34 @@ source_modules = [
     "code_factory.lifecycle",
     "code_factory.pipeline",
     "code_factory.ports",
+    "code_factory.render",
     "code_factory.reports",
     "code_factory.operations",
     "code_factory.task_store",
 ]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]
+
+[[tool.importlinter.contracts]]
+name = "stages import no store, rules, app layer or client (L18, ROADMAP SC1)"
+type = "forbidden"
+source_modules = ["code_factory.stages"]
+forbidden_modules = [
+    "code_factory.task_store",
+    "code_factory.lifecycle",
+    "code_factory.tick",
+    "code_factory.cli",
+    "code_factory.operations",
+    "code_factory.pipeline",
+    "code_factory.render",
+    "code_factory.clients",
+]
+
+[[tool.importlinter.contracts]]
+name = "tick composes nothing: no client, cli or operations (L23 composition root is cli)"
+type = "forbidden"
+source_modules = ["code_factory.tick"]
+forbidden_modules = [
+    "code_factory.clients",
+    "code_factory.cli",
+    "code_factory.operations",
+]

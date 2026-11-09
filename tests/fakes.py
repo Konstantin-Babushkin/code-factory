@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from code_factory.models import (
+    Clean,
+    Conflict,
     PrRef,
     PrState,
     SendReceipt,
@@ -17,6 +19,7 @@ from code_factory.ports import (
     CodeHostError,
     NotifierError,
     PrAlreadyExists,
+    SourceControlError,
     ThreadBranchTaken,
     ThreadNotFound,
 )
@@ -192,3 +195,63 @@ class FakeNotifier:
             error, self.error = self.error, None
             raise error
         self.sent.append(text)
+
+
+@dataclass
+class FakeSourceControl:
+    rebase_outcomes: deque[Clean | Conflict] = field(default_factory=lambda: deque([Clean()]))
+    continue_outcomes: deque[Clean | Conflict] = field(default_factory=deque)
+    in_progress: bool = False
+    error: SourceControlError | None = None
+    rebased: list[tuple[Path, str]] = field(default_factory=list)
+    continued: list[Path] = field(default_factory=list)
+    aborted: list[Path] = field(default_factory=list)
+    committed: list[tuple[Path, str]] = field(default_factory=list)
+    pushed: list[tuple[Path, str]] = field(default_factory=list)
+    cleaned: list[tuple[Path, Path, str]] = field(default_factory=list)
+
+    def rebase_in_progress(self, worktree: Path) -> bool:
+        self._raise_scripted_error()
+        del worktree
+        return self.in_progress
+
+    def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
+        self._raise_scripted_error()
+        self.rebased.append((worktree, base_ref))
+        return self._settle(self.rebase_outcomes)
+
+    def continue_rebase(self, worktree: Path) -> Clean | Conflict:
+        self._raise_scripted_error()
+        self.continued.append(worktree)
+        return self._settle(self.continue_outcomes)
+
+    def abort_rebase(self, worktree: Path) -> None:
+        self._raise_scripted_error()
+        self.aborted.append(worktree)
+        self.in_progress = False
+
+    def commit_leftovers(self, worktree: Path, message: str) -> bool:
+        self._raise_scripted_error()
+        self.committed.append((worktree, message))
+        return True
+
+    def push(self, worktree: Path, branch: str) -> None:
+        self._raise_scripted_error()
+        self.pushed.append((worktree, branch))
+
+    def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
+        self._raise_scripted_error()
+        self.cleaned.append((checkout, worktree, branch))
+
+    def _settle(self, outcomes: deque[Clean | Conflict]) -> Clean | Conflict:
+        if not outcomes:
+            outcome: Clean | Conflict = Clean()
+        else:
+            outcome = outcomes.popleft() if len(outcomes) > 1 else outcomes[0]
+        self.in_progress = isinstance(outcome, Conflict)
+        return outcome
+
+    def _raise_scripted_error(self) -> None:
+        if self.error is not None:
+            error, self.error = self.error, None
+            raise error
