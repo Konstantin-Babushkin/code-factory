@@ -62,6 +62,7 @@ class TelegramClient:
         )
 
     def send(self, text: str) -> None:
+        failure: NotifierError | None = None
         try:
             request = Request(
                 f"{self._base_url}/bot{self._token}/sendMessage",
@@ -74,21 +75,20 @@ class TelegramClient:
                 body: bytes = response.read()
         except HTTPError as error:
             failure = self._http_failure(error)
-            raise failure from None
         except TimeoutError:
             failure = self._failure(f"telegram timed out after {self._timeout_seconds}s")
-            raise failure from None
         except URLError as error:
             failure = self._failure(self._unreachable_detail(error.reason))
-            raise failure from None
         except (OSError, HTTPException, ValueError) as error:
             # these carry the URL with the token repr-escaped, which redact cannot match
             failure = self._failure(f"{REQUEST_FAILED}: {type(error).__name__}")
-            raise failure from None
-        reply_failure = self._reply_failure(body, status)
-        if reply_failure is not None:
-            raise reply_failure from None
-        logger.info("telegram message sent", extra={"http_status": status})
+        else:
+            failure = self._reply_failure(body, status)
+            if failure is None:
+                logger.info("telegram message sent", extra={"http_status": status})
+        # raised outside the handlers: inside one, __context__ would keep the token-bearing error
+        if failure is not None:
+            raise failure
 
     def _reply_failure(self, body: bytes, status: int) -> NotifierError | None:
         try:

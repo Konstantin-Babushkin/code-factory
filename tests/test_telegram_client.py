@@ -148,7 +148,7 @@ def assert_no_leak(error: NotifierError, caplog: pytest.LogCaptureFixture, tmp_p
         root=tmp_path / "store",
     )
     assert error.__cause__ is None
-    assert error.__suppress_context__ is True
+    assert error.__context__ is None
 
 
 def test_from_environ_builds_a_client_from_the_token_variable() -> None:
@@ -208,7 +208,7 @@ def test_send_with_a_malformed_token_is_a_notifier_error_without_the_token(
         "SECRET", texts=[str(raised.value), repr(raised.value)], records=caplog.records
     )
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__ is True
+    assert raised.value.__context__ is None
 
 
 def test_send_to_a_bad_base_url_is_a_notifier_error_without_the_token(
