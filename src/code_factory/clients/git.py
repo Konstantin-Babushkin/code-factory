@@ -21,6 +21,9 @@ CHILD_ENV_KEYS = ("PATH", "HOME")
 NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
 REMOTE = "origin"
 CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>")
+CONTINUE_OPERATION = "rebase --continue"
+ABORT_OPERATION = "rebase --abort"
+NO_REBASE_DETAIL = "no rebase in progress"
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
 
 
@@ -71,11 +74,62 @@ class GitClient:
 
     def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
         self._ref(base_ref, "rebase")
+        if self.rebase_in_progress(worktree):
+            logger.info("git rebase already in progress")
+            return Conflict(self._unmerged(worktree))
         result = self._run("rebase", worktree, ["rebase", base_ref])
+        return self._rebase_outcome("rebase", worktree, result)
+
+    def continue_rebase(self, worktree: Path) -> Clean | Conflict:
+        if not self.rebase_in_progress(worktree):
+            raise GitError(CONTINUE_OPERATION, NO_REBASE_DETAIL)
+        files = self._unmerged(worktree)
+        with_markers = tuple(name for name in files if self._has_markers(worktree / name))
+        if with_markers:
+            logger.info(
+                "git rebase has unresolved markers",
+                extra={"result": "conflict", "count": len(with_markers)},
+            )
+            return Conflict(with_markers)
+        if files:
+            staged = self._run("add", worktree, ["add", "-A", "--", *files])
+            if staged.returncode != 0:
+                raise self._failure("add", staged)
+        result = self._run(CONTINUE_OPERATION, worktree, ["rebase", "--continue"])
+        return self._rebase_outcome(CONTINUE_OPERATION, worktree, result)
+
+    def abort_rebase(self, worktree: Path) -> None:
+        if not self.rebase_in_progress(worktree):
+            logger.info("no rebase to abort")
+            return
+        result = self._run(ABORT_OPERATION, worktree, ["rebase", "--abort"])
         if result.returncode != 0:
-            raise self._failure("rebase", result)
-        logger.info("git rebase finished", extra={"result": "clean"})
-        return Clean()
+            raise self._failure(ABORT_OPERATION, result)
+        logger.info("git rebase aborted")
+
+    def _rebase_outcome(
+        self, operation: str, worktree: Path, result: ProcessResult
+    ) -> Clean | Conflict:
+        if result.returncode == 0:
+            logger.info("git rebase finished", extra={"result": "clean"})
+            return Clean()
+        files = self._unmerged(worktree) if self.rebase_in_progress(worktree) else ()
+        if not files:
+            raise self._failure(operation, result)
+        logger.info("git rebase finished", extra={"result": "conflict", "count": len(files)})
+        return Conflict(files)
+
+    def _unmerged(self, worktree: Path) -> tuple[str, ...]:
+        result = self._run("diff", worktree, ["diff", "--name-only", "--diff-filter=U"])
+        if result.returncode != 0:
+            raise self._failure("diff", result)
+        return tuple(sorted({line for line in result.stdout.splitlines() if line}))
+
+    def _has_markers(self, path: Path) -> bool:
+        if not path.is_file():
+            return False
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return any(line.startswith(CONFLICT_MARKERS) for line in text.splitlines())
 
     def _run(self, operation: str, path: Path, args: Sequence[str]) -> ProcessResult:
         try:
