@@ -19,6 +19,7 @@ from code_factory.reports import (
     VerifyLog,
     build_report_model,
     numeric_field_names,
+    report_command,
     report_model_for,
     report_model_name,
 )
@@ -176,7 +177,7 @@ def test_report_model_for_agent_builds_from_produces_fields() -> None:
 
     model = report_model_for(agent_stage(produces))
 
-    assert sorted(model.model_fields) == ["outcome", "score"]
+    assert sorted(model.model_fields) == ["outcome", "questions", "score"]
 
 
 def test_report_model_for_agent_without_produces_is_the_bare_report() -> None:
@@ -186,9 +187,13 @@ def test_report_model_for_agent_without_produces_is_the_bare_report() -> None:
 @pytest.mark.parametrize(
     ("kind", "field_names"),
     [
-        pytest.param(StageKind.COMMAND, ["exit_code", "outcome", "output_tail"], id="command"),
-        pytest.param(StageKind.REBASE, ["base_sha", "conflicted_files", "outcome"], id="rebase"),
-        pytest.param(StageKind.PUBLISH_PR, ["outcome"], id="publish_pr"),
+        pytest.param(
+            StageKind.COMMAND, ["exit_code", "outcome", "output_tail", "questions"], id="command"
+        ),
+        pytest.param(
+            StageKind.REBASE, ["base_sha", "conflicted_files", "outcome", "questions"], id="rebase"
+        ),
+        pytest.param(StageKind.PUBLISH_PR, ["outcome", "questions"], id="publish_pr"),
     ],
 )
 def test_report_model_for_non_agent_kinds_uses_the_builtin(
@@ -221,3 +226,25 @@ def test_numeric_field_names(spec: FieldSpec, is_numeric: bool) -> None:
 
     assert ("value" in names) is is_numeric
     assert "outcome" not in names
+
+
+def test_report_questions_default_to_none_and_carry_the_text() -> None:
+    assert StageReport.model_validate({"outcome": "ok"}).questions is None
+    asked = StageReport.model_validate({"outcome": "questions", "questions": "Which DB?"})
+    assert asked.questions == "Which DB?"
+
+
+@pytest.mark.parametrize(("model", "fields"), BUILT_MODELS)
+def test_every_report_model_accepts_questions(
+    model: type[StageReport], fields: dict[str, object]
+) -> None:
+    report = model.model_validate({"outcome": "questions", "questions": "Which DB?", **fields})
+    assert report.questions == "Which DB?"
+    assert model.model_validate({"outcome": "ok", **fields}).questions is None
+
+
+def test_report_command_is_the_one_call_text() -> None:
+    assert (
+        report_command("T-0007", "plan")
+        == "code-factory report T-0007 plan --file <path to the JSON file>"
+    )

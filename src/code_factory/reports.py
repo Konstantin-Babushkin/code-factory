@@ -22,6 +22,7 @@ FIELD_ANNOTATIONS: dict[FieldType, object] = {
 
 class StageReport(FrozenModel):
     outcome: Outcome
+    questions: str | None = None
 
 
 class VerifyLog(StageReport):
@@ -39,6 +40,10 @@ BUILTIN_REPORTS: dict[StageKind, type[StageReport]] = {
     StageKind.REBASE: RebaseResult,
     StageKind.PUBLISH_PR: StageReport,
 }
+
+
+def report_command(task_id: str, stage: str) -> str:
+    return f"code-factory report {task_id} {stage} --file <path to the JSON file>"
 
 
 def report_model_name(stage_name: str) -> str:

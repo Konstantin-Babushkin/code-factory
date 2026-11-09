@@ -79,6 +79,7 @@ class FakeAgentIDE:
     states: dict[str, deque[ThreadState]] = field(default_factory=dict)
     started: list[StartedThread] = field(default_factory=list)
     sent: list[SentMessage] = field(default_factory=list)
+    latest_runs: dict[str, str] = field(default_factory=dict)
     error: AgentIDEError | None = None
     _run_count: int = 0
 
@@ -110,6 +111,7 @@ class FakeAgentIDE:
                 )
             ]
         )
+        self.latest_runs[thread_id] = run_id
         self.started.append(StartedThread(checkout, message, spec))
         return ThreadStart(thread_id=thread_id, run_id=run_id)
 
@@ -119,7 +121,28 @@ class FakeAgentIDE:
             error = ThreadNotFound("thread send", thread_id)
             raise error
         self.sent.append(SentMessage(thread_id, message))
-        return SendReceipt(run_id=self._next_run_id())
+        run_id = self._next_run_id()
+        self.latest_runs[thread_id] = run_id
+        return SendReceipt(run_id=run_id)
+
+    def finish(
+        self,
+        thread_id: str,
+        status: ThreadStatus = ThreadStatus.IDLE,
+        last_message: str | None = None,
+    ) -> None:
+        branch = next(branch for branch, known in self.threads.items() if known == thread_id)
+        self.states[thread_id] = deque(
+            [
+                thread_state(
+                    thread_id,
+                    status,
+                    branch=branch,
+                    last_message=last_message,
+                    latest_run_id=self.latest_runs[thread_id],
+                )
+            ]
+        )
 
     def show(self, thread_id: str) -> ThreadState:
         self._raise_scripted_error()

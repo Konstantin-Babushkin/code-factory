@@ -553,11 +553,10 @@ def hanging_client(tmp_path: Path, hung_call: str) -> T3Client:
 @pytest.mark.parametrize(
     ("operation", "attempt"),
     [
-        ("project add", lambda client: client.ensure_project(CHECKOUT)),
         ("thread start", lambda client: client.start_thread(CHECKOUT, MESSAGE, spec())),
         ("thread send", lambda client: client.send(THREAD_ID, MESSAGE)),
     ],
-    ids=["project-add", "thread-start", "thread-send"],
+    ids=["thread-start", "thread-send"],
 )
 def test_a_timeout_on_a_mutating_call_is_outcome_unknown(
     tmp_path: Path,
@@ -576,6 +575,17 @@ def test_a_timeout_on_a_mutating_call_is_outcome_unknown(
     assert len(unknown) == 1
     assert vars(unknown[0])["result"] == operation
     assert_secret_absent(MESSAGE, records=caplog.records)
+
+
+def test_a_timeout_on_project_add_is_unavailable_because_it_is_safe_to_repeat(
+    tmp_path: Path,
+) -> None:
+    client = hanging_client(tmp_path, "project add")
+
+    with pytest.raises(AgentIDEUnavailable) as caught:
+        client.ensure_project(CHECKOUT)
+
+    assert not isinstance(caught.value, AgentIDEOutcomeUnknown)
 
 
 def test_a_timeout_on_thread_list_stays_unavailable(tmp_path: Path) -> None:
