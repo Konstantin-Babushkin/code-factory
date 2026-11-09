@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 1/15 plans executed
+**Plans**: 2/15 plans executed
 
 Plans:
 **Wave 1**
@@ -114,7 +114,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 03-02-PLAN.md — pure core: run-id replay, failed runs to queued with backoff (D-03), budget/backoff skips, PR-state events, the `health` module (wave 2)
+- [x] 03-02-PLAN.md — pure core: run-id replay, failed runs to queued with backoff (D-03), budget/backoff skips, PR-state events, the `health` module (wave 2)
 - [ ] 03-03-PLAN.md — agent executor: replay-safe start, adopt-or-send, nudge once, questions, `agent_run` primitives (wave 2)
 - [ ] 03-04-PLAN.md — command executor: detached file-based run with one retry (D-04) (wave 2)
 
@@ -204,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 1/15 | In Progress|  |
+| 3. Full Tick | 2/15 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

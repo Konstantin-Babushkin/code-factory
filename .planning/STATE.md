@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-11-09T10:16:27.590Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-11-09T10:30:18.134Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 2 of 15
+Plan: 3 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [█████░░░░░] 48%
+Progress: [█████░░░░░] 52%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -61,6 +61,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 02-06: fakes are recording dataclasses; real client is the reference on fake/real disagreement; FakeCodeHost blocks only OPEN/CHANGES_REQUESTED heads
 - [Phase ?]: 02-08: Telegram send errors name only the exception class; timeouts on mutating T3 calls are AgentIDEOutcomeUnknown; continue_rebase scans unmerged plus staged files
 - [Phase ?]: 03-01: lease key is <stage>:<attempt> with task-wide attempt; AgentExecutor.start seeds heartbeat and worktree via show() so idle ticks write nothing
+- [Phase ?]: 03-02: failed run goes to queued with Task.not_before; run-end events carry run_id; PR-state guard stops reject loops
 
 ### Pending Todos
 
@@ -84,8 +85,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T10:16:27.577Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-11-09T10:30:18.119Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -105,3 +106,4 @@ Resume file: None
 | Phase 02-clients P07 | 24min | 3 tasks | 11 files |
 | Phase 02 P08 | 25min | 3 tasks | 24 files |
 | Phase 03-full-tick P01 | 35min | 2 tasks | 25 files |
+| Phase 03 P02 | 40min | 3 tasks | 15 files |

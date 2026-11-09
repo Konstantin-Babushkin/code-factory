@@ -42,6 +42,7 @@ Severity (grep-able `Severity:` field):
 - [must] [continue_rebase scan and staging cover every path of the replayed commit](active/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
 - [must] [AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add](active/2026-11-09-t3-outcome-unknown-has-no-consumer.md)
 - [nice] [02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log](active/2026-11-09-gap-closure-test-hygiene.md)
+- [nice] [The over-budget comparison lives in lifecycle and in health](active/2026-11-09-budget-limit-compare-lives-twice.md)
 
 ## Resolved
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)

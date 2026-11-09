@@ -79,11 +79,11 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [ ] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
 - [ ] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
 - [ ] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone
-- [ ] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
+- [x] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
 - [x] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
 - [x] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
-- [ ] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
-- [ ] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
+- [x] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
+- [x] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause)
 - [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend
 - [ ] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected
 
@@ -190,11 +190,11 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | TICK-01 | Phase 3 | Pending |
 | TICK-02 | Phase 3 | Pending |
 | TICK-03 | Phase 3 | Pending |
-| TICK-04 | Phase 3 | Pending |
+| TICK-04 | Phase 3 | Complete |
 | TICK-05 | Phase 3 | Complete |
 | TICK-06 | Phase 3 | Complete |
-| TICK-07 | Phase 3 | Pending |
-| TICK-08 | Phase 3 | Pending |
+| TICK-07 | Phase 3 | Complete |
+| TICK-08 | Phase 3 | Complete |
 | TICK-09 | Phase 3 | Pending |
 | TICK-10 | Phase 3 | Pending |
 | REPORT-01 | Phase 3 | Complete |
