@@ -69,8 +69,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 - [ ] **CLIENT-01**: `clients/git.py` rebases onto `base_ref` (clean or conflict outcome; a conflict leaves the rebase in progress, with `continue_rebase` / `abort_rebase` / `rebase_in_progress`), commits leftovers with a caller-supplied message (`chore(cf): stage leftovers`), pushes `cf/<task>` with `--force-with-lease`, and removes worktree and branch after a merged PR; results are typed; tested against real git repos in temp dirs
 - [x] **CLIENT-02**: `clients/t3.py` hides `t3 thread start/send/show` flags and JSON and returns a typed `ThreadState` (idle, busy, waiting_for_answer, failed; last activity; last message); thread start takes worktree and branch, `find_thread(branch)` supports replay-safe start, and `send` returns the run id
-- [ ] **CLIENT-03**: `clients/github.py` creates a draft PR (body from a file the `publish_pr` executor renders from the consumed artifacts, L18), finds an existing PR for a branch, and reads PR state (open, merged, closed, changes requested) as a typed result
-- [ ] **CLIENT-04**: `clients/telegram.py` sends an alert to the configured chat; the bot token comes from a container secret, never from `factory.yaml`
+- [x] **CLIENT-03**: `clients/github.py` creates a draft PR (body from a file the `publish_pr` executor renders from the consumed artifacts, L18), finds an existing PR for a branch, and reads PR state (open, merged, closed, changes requested) as a typed result
+- [x] **CLIENT-04**: `clients/telegram.py` sends an alert to the configured chat; the bot token comes from a container secret, never from `factory.yaml`
 - [x] **CLIENT-05**: Vendor and CLI shapes stop at the client: each client returns its own typed models, owns timeouts, env, output parsing and log redaction, and raises typed errors; t3, github and telegram ship fakes implementing the same interface for tests
 - [x] **SEC-01**: Tokens (claude/codex auth, GitHub, Telegram) are never written to the task store, rendered prompts or logs; redaction is tested at each client (L10)
 
@@ -182,8 +182,8 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OBS-01 | Baseline | Kept |
 | CLIENT-01 | Phase 2 | Pending |
 | CLIENT-02 | Phase 2 | Complete |
-| CLIENT-03 | Phase 2 | Pending |
-| CLIENT-04 | Phase 2 | Pending |
+| CLIENT-03 | Phase 2 | Complete |
+| CLIENT-04 | Phase 2 | Complete |
 | CLIENT-05 | Phase 2 | Complete |
 | ARCH-03 | Phase 2 | Complete |
 | SEC-01 | Phase 2 | Complete |

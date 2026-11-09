@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 02
 current_phase_name: clients
 status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-11-09T03:33:42.128Z"
+stopped_at: Completed 02-04-PLAN.md
+last_updated: "2026-11-09T03:43:25.150Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 2
   completed_phases: 1
   total_plans: 11
-  completed_plans: 7
+  completed_plans: 8
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 02 (clients) — EXECUTING
-Plan: 3 of 7
+Plan: 4 of 7
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 02 execution started
 
-Progress: [██████░░░░] 64%
+Progress: [███████░░░] 73%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -56,6 +56,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 02-02: ThreadStatus stays in core models.py; status guard exempts only its members (L22 amendment, plan 02-07 records in L23)
 - [Phase ?]: 02-02: ruff N818 ignored project-wide; planned port errors lack Error suffix
 - [Phase ?]: 02-03: find_thread skips a thread that vanishes between list and show; unknown t3 status is clipped to 40 chars and redacted
+- [Phase ?]: 02-04: already-exists classified on gh stderr text, not exit code; Telegram URL built only inside send and errors raised from None
 
 ### Pending Todos
 
@@ -79,8 +80,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T03:33:42.115Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-11-09T03:43:25.137Z
+Stopped at: Completed 02-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -94,3 +95,4 @@ Resume file: None
 | Phase 01 P05 | 25min | 2 tasks | 8 files |
 | Phase 02 P02 | 30min | 3 tasks | 18 files |
 | Phase 02-clients P03 | 35min | 3 tasks | 20 files |
+| Phase 02-clients P04 | 30min | 3 tasks | 16 files |
