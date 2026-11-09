@@ -51,7 +51,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
 - [x] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing — superseded by PIPE-06 (L18/L21)
 - [x] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
-- [ ] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
+- [x] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
 - [ ] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
 
 ### Architecture Contracts (Baseline and Phase 2)
@@ -76,7 +76,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Tick Engine (Phase 3)
 
-- [ ] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
+- [x] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
 - [x] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
 - [x] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone
 - [x] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`
@@ -187,7 +187,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | CLIENT-05 | Phase 2 | Complete |
 | ARCH-03 | Phase 2 | Complete |
 | SEC-01 | Phase 2 | Complete |
-| TICK-01 | Phase 3 | Pending |
+| TICK-01 | Phase 3 | Complete |
 | TICK-02 | Phase 3 | Complete |
 | TICK-03 | Phase 3 | Complete |
 | TICK-04 | Phase 3 | Complete |
@@ -204,7 +204,7 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | STAGE-02 | Phase 3 | Complete |
 | STAGE-03 | Phase 3 | Complete |
 | STAGE-04 | Phase 3 | Complete |
-| OPS-11 | Phase 3 | Pending |
+| OPS-11 | Phase 3 | Complete |
 | OPS-12 | Phase 3 | Pending |
 | OBS-02 | Phase 3 | Complete |
 | E2E-01 | Phase 3 | Pending |

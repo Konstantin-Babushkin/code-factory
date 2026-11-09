@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-06-PLAN.md
-last_updated: "2026-11-09T11:12:43.806Z"
+stopped_at: Completed 03-07-PLAN.md
+last_updated: "2026-11-09T11:22:41.980Z"
 last_activity: 2026-11-09
 last_activity_desc: Phase 01 complete, transitioned to Phase 02
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 27
-  completed_plans: 18
+  completed_plans: 19
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 7 of 15
+Plan: 8 of 15
 Status: Ready to execute
 Last activity: 2026-11-09 — Phase 03 execution started
 
-Progress: [███████░░░] 67%
+Progress: [███████░░░] 70%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -67,6 +67,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 03-04: spawn_detached uses posix_spawnp setpgroup=0 (setsid unavailable in this interpreter); failed spawn rolls back command.started
 - [Phase ?]: 03-05: each task is one commit (tests+impl) because pre-commit runs make verify and --no-verify is forbidden; claude transcript fixture is derived (debt filed)
 - [Phase ?]: [03-06] Rebase/publish validate worktree, thread, branch, checkout in prepare (tick catches StageSetupError only there); conflict turn settled by continue_rebase, bounded by max_attempts_per_stage then abort to needs_human
+- [Phase ?]: [03-07] report copies path fields only from inside the resolved task worktree (symlinks resolved), 1 MB report and 10 MB file caps; store owns every runner-written task file via atomic helpers
 
 ### Pending Todos
 
@@ -90,8 +91,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-09T11:12:43.793Z
-Stopped at: Completed 03-06-PLAN.md
+Last session: 2026-11-09T11:22:41.962Z
+Stopped at: Completed 03-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -116,3 +117,4 @@ Resume file: None
 | Phase 03 P04 | 14min | 2 tasks | 5 files |
 | Phase 03 P05 | 20min | 2 tasks | 8 files |
 | Phase 03 P06 | 30min | 3 tasks | 14 files |
+| Phase 03 P07 | 25min | 2 tasks | 7 files |
