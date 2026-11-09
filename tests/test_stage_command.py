@@ -1,0 +1,384 @@
+import logging
+import os
+import time
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from factories import make_task
+from fakes import FAKE_NOW
+
+from code_factory.models import (
+    FactoryConfig,
+    Outcome,
+    RunFacts,
+    RunLease,
+    StageKind,
+    StageSpec,
+    TargetConfig,
+    Task,
+)
+from code_factory.process import ProcessStartError, spawn_detached
+from code_factory.reports import VerifyLog
+from code_factory.stages.command import (
+    EXIT_FILE,
+    LOG_FILE,
+    PID_FILE,
+    RETRY_MARKER,
+    STARTED_FILE,
+    CommandExecutor,
+)
+from code_factory.stages.registry import (
+    Finished,
+    PollResult,
+    RunError,
+    RunIntent,
+    Running,
+    StageContext,
+    StageSetupError,
+    Started,
+)
+from code_factory.status import Status
+
+LOGGER_NAME = "code_factory.stages.command"
+WAIT_SECONDS = 5.0
+HOME = "/home/factory"
+BASE_ENVIRON = {"PATH": os.environ["PATH"], "HOME": HOME, "LANG": "C.UTF-8"}
+
+
+def command_stage(run: str | None) -> StageSpec:
+    return StageSpec(name="check", kind=StageKind.COMMAND, run=run)
+
+
+def ctx_of(
+    run_dir: Path,
+    worktree: Path | None,
+    *,
+    run: str | None = "echo ok",
+    verify_command: str = "make verify",
+) -> StageContext:
+    task: Task = make_task(Status.RUNNING, stage="check", task_id="T-0001")
+    task = task.model_copy(update={"worktree": worktree})
+    lease = RunLease(id="check:1", run_dir="01-check", sent_at=FAKE_NOW)
+    config = FactoryConfig(
+        target=TargetConfig(repo_url="git@github.com:o/r.git", verify_command=verify_command)
+    )
+    return StageContext(
+        task=task,
+        stage=command_stage(run),
+        run=lease,
+        run_dir=run_dir,
+        message="",
+        config=config,
+        now=FAKE_NOW,
+    )
+
+
+def setup_dirs(tmp_path: Path) -> tuple[Path, Path]:
+    worktree = tmp_path / "worktree"
+    run_dir = tmp_path / "runs" / "01-check"
+    worktree.mkdir()
+    run_dir.mkdir(parents=True)
+    return run_dir, worktree
+
+
+def wait_for_result(executor: CommandExecutor, ctx: StageContext) -> PollResult:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        result = executor.poll(ctx)
+        if not isinstance(result, Running):
+            return result
+        time.sleep(0.05)
+    pytest.fail("command did not finish in time")
+
+
+def wait_until(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+def finished_log(result: PollResult) -> VerifyLog:
+    assert isinstance(result, Finished)
+    assert isinstance(result.report, VerifyLog)
+    return result.report
+
+
+def run_to_end(
+    tmp_path: Path,
+    run: str | None,
+    *,
+    environ: Mapping[str, str] = BASE_ENVIRON,
+    verify_command: str = "make verify",
+) -> tuple[VerifyLog, Path, Path]:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree, run=run, verify_command=verify_command)
+    executor = CommandExecutor(environ=environ)
+    executor.start(ctx)
+    return finished_log(wait_for_result(executor, ctx)), run_dir, worktree
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_prepare_has_no_baseline(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+
+    assert CommandExecutor(environ=BASE_ENVIRON).prepare(ctx_of(run_dir, worktree)) == RunIntent()
+
+
+def test_a_passing_command_finishes_with_ok_evidence(tmp_path: Path) -> None:
+    log, run_dir, _ = run_to_end(tmp_path, "echo ok")
+
+    assert (log.outcome, log.exit_code, log.output_tail) == (Outcome.OK, 0, "ok\n")
+    assert (run_dir / STARTED_FILE).is_file()
+    assert (run_dir / PID_FILE).read_text(encoding="utf-8").strip().isdigit()
+
+
+def test_a_stage_without_run_uses_the_target_verify_command(tmp_path: Path) -> None:
+    log, _, _ = run_to_end(tmp_path, None, verify_command="echo from-config")
+
+    assert "from-config" in log.output_tail
+
+
+def test_a_failing_command_runs_twice_and_reports_the_second_exit_code(tmp_path: Path) -> None:
+    log, run_dir, _ = run_to_end(tmp_path, "echo fail; exit 3")
+
+    assert (log.outcome, log.exit_code) == (Outcome.FAIL, 3)
+    assert log.output_tail == f"fail\n\n{RETRY_MARKER}\nfail\n"
+    assert (run_dir / LOG_FILE).read_text(encoding="utf-8") == log.output_tail
+
+
+def test_a_flaky_command_passes_on_the_built_in_retry(tmp_path: Path) -> None:
+    flaky = "if [ -f counter ]; then exit 0; fi; touch counter; exit 1"
+
+    log, _, _ = run_to_end(tmp_path, flaky)
+
+    assert (log.outcome, log.exit_code) == (Outcome.OK, 0)
+
+
+def test_the_command_reaches_sh_unchanged_and_runs_in_the_worktree(tmp_path: Path) -> None:
+    command = 'printf \'%s\' "a b" > q.txt; echo "$HOME"'
+
+    log, _, worktree = run_to_end(tmp_path, command)
+
+    assert (worktree / "q.txt").read_text(encoding="utf-8") == "a b"
+    assert log.output_tail == f"{HOME}\n"
+
+
+def test_the_child_env_holds_only_path_home_and_lang(tmp_path: Path) -> None:
+    environ = {**BASE_ENVIRON, "GH_TOKEN": "SECRET-1", "OTHER": "x"}
+
+    log, _, _ = run_to_end(tmp_path, "env | sort", environ=environ)
+
+    names = {line.split("=", 1)[0] for line in log.output_tail.splitlines()}
+    assert {"PATH", "HOME", "LANG"} <= names
+    assert "GH_TOKEN" not in names
+    assert "OTHER" not in names
+    assert "SECRET-1" not in log.output_tail
+
+
+def test_container_secret_values_are_redacted_from_the_tail(tmp_path: Path) -> None:
+    environ = {**BASE_ENVIRON, "GH_TOKEN": "SECRET-1"}
+
+    log, _, _ = run_to_end(tmp_path, "echo SECRET-1", environ=environ)
+
+    assert "SECRET-1" not in log.output_tail
+    assert "***" in log.output_tail
+
+
+def test_the_tail_keeps_only_the_last_4000_characters(tmp_path: Path) -> None:
+    log, run_dir, _ = run_to_end(tmp_path, "yes x | head -c 9000; echo END")
+
+    assert len(log.output_tail) == 4000
+    assert log.output_tail.endswith("END\n")
+    assert len((run_dir / LOG_FILE).read_text(encoding="utf-8")) > 4000
+
+
+def test_start_twice_spawns_once(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    calls: list[Sequence[str]] = []
+
+    def counting_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        calls.append(argv)
+        return spawn_detached(argv, env=env)
+
+    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=counting_spawn)
+    ctx = ctx_of(run_dir, worktree, run="echo once >> out.txt")
+
+    first = executor.start(ctx)
+    second = executor.start(ctx)
+
+    assert len(calls) == 1
+    assert first == second == Started(ctx.run, RunFacts())
+    finished_log(wait_for_result(executor, ctx))
+    assert (worktree / "out.txt").read_text(encoding="utf-8") == "once\n"
+
+
+def test_start_with_only_an_exit_file_launches_nothing_and_poll_finishes(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (run_dir / EXIT_FILE).write_text("0\n", encoding="utf-8")
+    (run_dir / LOG_FILE).write_text("earlier output\n", encoding="utf-8")
+
+    calls: list[Sequence[str]] = []
+
+    def recording_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        calls.append(argv)
+        return spawn_detached(argv, env=env)
+
+    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=recording_spawn)
+    ctx = ctx_of(run_dir, worktree)
+
+    executor.start(ctx)
+
+    log = finished_log(executor.poll(ctx))
+    assert calls == []
+    assert (log.outcome, log.exit_code, log.output_tail) == (Outcome.OK, 0, "earlier output\n")
+
+
+def test_a_failed_spawn_rolls_back_the_started_marker(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+
+    def failing_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        return spawn_detached(("/nonexistent/sh", *argv[1:]), env=env)
+
+    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=failing_spawn)
+
+    with pytest.raises(ProcessStartError):
+        executor.start(ctx_of(run_dir, worktree))
+
+    assert not (run_dir / STARTED_FILE).exists()
+
+
+def test_poll_before_the_exit_reports_running_with_the_log_mtime(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree, run="echo begun; sleep 30")
+    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor.start(ctx)
+    log_path = run_dir / LOG_FILE
+    try:
+        assert wait_until(lambda: log_path.is_file() and log_path.stat().st_size > 0)
+
+        result = executor.poll(ctx)
+
+        assert isinstance(result, Running)
+        expected = datetime.fromtimestamp(log_path.stat().st_mtime, UTC)
+        assert result.run.heartbeat_at == expected
+        assert result.facts == RunFacts()
+    finally:
+        executor.cancel(ctx)
+
+
+def test_poll_without_a_log_yet_uses_the_lease_send_time(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree)
+
+    result = CommandExecutor(environ=BASE_ENVIRON).poll(ctx)
+
+    assert isinstance(result, Running)
+    assert result.run.heartbeat_at == ctx.run.sent_at
+
+
+def test_cancel_kills_the_whole_process_group(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree, run="sleep 30 & echo $! > helper.pid; wait")
+    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor.start(ctx)
+    helper_file = worktree / "helper.pid"
+    assert wait_until(lambda: helper_file.is_file() and helper_file.stat().st_size > 0)
+    helper = int(helper_file.read_text(encoding="utf-8"))
+    wrapper = int((run_dir / PID_FILE).read_text(encoding="utf-8"))
+
+    executor.cancel(ctx)
+
+    assert wait_until(lambda: not is_alive(helper))
+    assert wait_until(lambda: not is_alive(wrapper))
+
+
+def test_cancel_without_a_pid_file_logs_and_does_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+
+    killed: list[int] = []
+
+    def recording_kill(pid: int) -> bool:
+        killed.append(pid)
+        return True
+
+    executor = CommandExecutor(environ=BASE_ENVIRON, kill=recording_kill)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        executor.cancel(ctx_of(run_dir, worktree))
+
+    assert [r.getMessage() for r in caplog.records if r.name == LOGGER_NAME] == ["no pid to signal"]
+    assert killed == []
+
+
+def test_start_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, _ = setup_dirs(tmp_path)
+
+    with pytest.raises(StageSetupError, match="no worktree yet"):
+        CommandExecutor(environ=BASE_ENVIRON).start(ctx_of(run_dir, None))
+
+
+def test_workdir_is_the_task_worktree(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+
+    assert CommandExecutor(environ=BASE_ENVIRON).workdir(ctx_of(run_dir, worktree)) == worktree
+
+
+def test_garbage_in_the_exit_file_is_a_run_error(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (run_dir / EXIT_FILE).write_text("not a number", encoding="utf-8")
+
+    result = CommandExecutor(environ=BASE_ENVIRON).poll(ctx_of(run_dir, worktree))
+
+    assert result == RunError("unreadable exit code")
+
+
+def test_an_unreachable_worktree_ends_with_exit_code_127(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, tmp_path / "missing")
+    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor.start(ctx)
+
+    log = finished_log(wait_for_result(executor, ctx))
+
+    assert (log.outcome, log.exit_code) == (Outcome.FAIL, 127)
+    assert worktree.is_dir()
+
+
+def test_logs_carry_ids_and_never_the_command_or_output(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree, run="echo SECRET-OUT")
+    executor = CommandExecutor(environ=BASE_ENVIRON)
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        executor.start(ctx)
+        executor.start(ctx)
+        finished_log(wait_for_result(executor, ctx))
+
+    records = [r for r in caplog.records if r.name == LOGGER_NAME]
+    assert [r.getMessage() for r in records] == [
+        "command started",
+        "command re-attached",
+        "command finished",
+    ]
+    assert records[2].__dict__["exit_code"] == 0
+    for record in records:
+        assert record.__dict__["task_id"] == "T-0001"
+        assert record.__dict__["run_id"] == "check:1"
+        assert "SECRET-OUT" not in str(vars(record))
+        assert "echo" not in str(vars(record))

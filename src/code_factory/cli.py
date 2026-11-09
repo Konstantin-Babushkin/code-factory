@@ -66,6 +66,7 @@ LOG_FIELDS = (
     "model",
     "pr_state",
     "kind",
+    "pid",
 )
 
 
