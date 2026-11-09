@@ -6,7 +6,7 @@ from typing import Self
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from code_factory.models import ThreadState, ThreadStatus
-from code_factory.ports import AgentIDEError, AgentIDEUnavailable
+from code_factory.ports import AgentIDEError, AgentIDEUnavailable, ThreadNotFound
 from code_factory.process import (
     ProcessError,
     ProcessResult,
@@ -23,6 +23,7 @@ PROGRAM = ("t3",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 UNAVAILABLE_MARKERS = ("No running T3 Code server", "Could not reach the T3 Code server")
 ALREADY_EXISTS_MARKER = "ProjectAlreadyExistsError"
+THREAD_GONE_MARKERS = ("is no longer available", "was not found")
 UNKNOWN_STATUS_CLIP = 40
 WAITING_STATUSES = frozenset({"waiting"})
 FAILED_STATUSES = frozenset({"failed", "interrupted", "cancelled", "rolled_back"})
@@ -113,7 +114,7 @@ class T3Client:
         operation = "thread show"
         result = self._run(operation, ["thread", "show", thread_id, "--json", "--messages=1"])
         if result.returncode != 0:
-            error = self._failure(operation, result)
+            error = self._failure(operation, result, thread_id)
             raise error
         try:
             reply = _ShowReply.model_validate_json(result.stdout)
@@ -153,8 +154,12 @@ class T3Client:
         except ProcessError as error:
             raise AgentIDEUnavailable(operation, str(error)) from None
 
-    def _failure(self, operation: str, result: ProcessResult) -> AgentIDEError:
+    def _failure(
+        self, operation: str, result: ProcessResult, thread_id: str | None = None
+    ) -> AgentIDEError:
         detail = failure_detail(result, self._secrets)
         if any(marker in result.stderr for marker in UNAVAILABLE_MARKERS):
             return AgentIDEUnavailable(operation, detail)
+        if thread_id is not None and any(marker in result.stderr for marker in THREAD_GONE_MARKERS):
+            return ThreadNotFound(operation, thread_id)
         return AgentIDEError(operation, detail)
