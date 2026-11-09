@@ -9,6 +9,7 @@ from code_factory.models import (
     Outcome,
     Pipeline,
     ResumeStatusError,
+    RunFacts,
     RunLease,
     StageKind,
     StageSpec,
@@ -41,11 +42,19 @@ class Dispatch:
 
 @dataclass(frozen=True, slots=True)
 class StageDone:
+    run_id: str
     outcome: Outcome
     max_attempts: int
     max_ambiguity: float
     gate_value: float | None = None
     error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunProgress:
+    run_id: str
+    run: RunLease
+    facts: RunFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +106,7 @@ class Cancel:
 type Event = (
     Dispatch
     | StageDone
+    | RunProgress
     | RunFailed
     | BudgetExceeded
     | Approve
@@ -143,6 +153,23 @@ def _stage(pipeline: Pipeline, name: str) -> StageSpec:
     raise StageNotInPipelineError(name)
 
 
+def stage_spec(pipeline: Pipeline, name: str) -> StageSpec:
+    return _stage(pipeline, name)
+
+
+def run_key(stage: str, attempt: int) -> str:
+    return f"{stage}:{attempt}"
+
+
+def next_run_id(task: Task) -> str:
+    assert task.stage is not None, "a dispatchable task always has a stage (L22)"
+    return run_key(task.stage, task.attempt + 1)
+
+
+def has_run_in_flight(task: Task) -> bool:
+    return task.status is Status.RUNNING and task.run is not None
+
+
 def _next_stage_name(pipeline: Pipeline, name: str) -> str | None:
     _stage(pipeline, name)
     names = [stage.name for stage in pipeline.stages]
@@ -166,9 +193,9 @@ def _advance(task: Task, pipeline: Pipeline) -> Task:
 
 
 def _dispatch(task: Task, event: Dispatch) -> Task:
-    if task.status is not Status.QUEUED:
+    if task.status is not Status.QUEUED or event.run.id != next_run_id(task):
         _illegal(task, event)
-    return _with(task, task.stage, Status.RUNNING, run=event.run, attempt=1)
+    return _with(task, task.stage, Status.RUNNING, run=event.run, attempt=task.attempt + 1)
 
 
 def _count_failure(task: Task) -> dict[str, int]:
@@ -224,7 +251,7 @@ def _stage_done_blocked(task: Task) -> Task:
 
 
 def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
-    if task.status is not Status.RUNNING:
+    if task.status is not Status.RUNNING or task.run is None or task.run.id != event.run_id:
         _illegal(task, event)
     match event.outcome:
         case Outcome.OK:
@@ -235,6 +262,15 @@ def _stage_done(task: Task, event: StageDone, pipeline: Pipeline) -> Task:
             return _stage_done_blocked(task)
         case _:
             assert_never(event.outcome)
+
+
+def _run_progress(task: Task, event: RunProgress) -> Task:
+    lease = task.run
+    is_current = lease is not None and lease.id == event.run_id == event.run.id
+    if task.status is not Status.RUNNING or not is_current:
+        _illegal(task, event)
+    known_facts = {name: value for name, value in event.facts if value is not None}
+    return _with(task, task.stage, Status.RUNNING, run=event.run, **known_facts)
 
 
 def _run_failed(task: Task, event: RunFailed) -> Task:
@@ -324,6 +360,8 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             return _dispatch(task, event)
         case StageDone():
             return _stage_done(task, event, pipeline)
+        case RunProgress():
+            return _run_progress(task, event)
         case RunFailed():
             return _run_failed(task, event)
         case BudgetExceeded():

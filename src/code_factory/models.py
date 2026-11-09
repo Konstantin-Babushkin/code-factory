@@ -91,8 +91,21 @@ class PipelineFile(FrozenModel):
 
 class RunLease(FrozenModel):
     id: str
-    sent_at: AwareDatetime
+    run_dir: str = Field(pattern=r"^\d{2,}-[a-z][a-z0-9_]*$")
+    sent_at: AwareDatetime | None = None
     heartbeat_at: AwareDatetime | None = None
+    baseline_run_id: str | None = None
+    agent_run_id: str | None = None
+    nudged: bool = False
+    rounds: int = Field(default=0, ge=0)
+
+
+class RunFacts(FrozenModel):
+    thread_id: str | None = None
+    branch: str | None = None
+    worktree: Path | None = None
+    base_sha: str | None = None
+    pr_url: str | None = None
 
 
 class ResumeStatusError(ValueError):

@@ -17,10 +17,16 @@ from code_factory.lifecycle import (
     Resume,
     Retry,
     RunFailed,
+    RunProgress,
     StageDone,
+    StageNotInPipelineError,
     describe_position,
     event_kind,
+    has_run_in_flight,
     initial_position,
+    next_run_id,
+    run_key,
+    stage_spec,
     transition,
     unknown_stages,
     waiting_gate_kind,
@@ -30,6 +36,7 @@ from code_factory.models import (
     Outcome,
     Pipeline,
     ResumeStatusError,
+    RunFacts,
     RunLease,
     StageKind,
     StageSpec,
@@ -38,7 +45,8 @@ from code_factory.models import (
 from code_factory.pipeline import default_pipeline
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
-RUN = RunLease(id="run-1", sent_at=FIXED_NOW)
+DISCUSS_RUN = RunLease(id="discuss:1", run_dir="01-discuss")
+RUN = RunLease(id="implement:1", run_dir="01-implement")
 S = Status
 PIPELINE = default_pipeline()
 FAILURES = {"verify_cmd": 1, "verify_review": 2}
@@ -61,11 +69,21 @@ AUTO_PIPELINE = make_pipeline(
 def done(
     outcome: Outcome = Outcome.OK,
     *,
+    run_id: str = RUN.id,
     max_attempts: int = MAX_ATTEMPTS,
     gate_value: float | None = None,
     error: str | None = None,
 ) -> StageDone:
-    return StageDone(outcome, max_attempts, MAX_AMBIGUITY, gate_value, error)
+    return StageDone(run_id, outcome, max_attempts, MAX_AMBIGUITY, gate_value, error)
+
+
+def lease_for(task: Task) -> RunLease:
+    return RunLease(id=next_run_id(task), run_dir=f"01-{task.stage}")
+
+
+def lease_id_of(task: Task) -> str:
+    assert task.run is not None
+    return task.run.id
 
 
 @dataclass(frozen=True)
@@ -104,11 +122,11 @@ def build_cases() -> list[Case]:
         case(
             "discuss:queued + dispatch -> discuss:running",
             at("discuss", S.QUEUED),
-            Dispatch(RUN),
+            Dispatch(DISCUSS_RUN),
             "discuss",
             S.RUNNING,
             attempt=1,
-            run=RUN,
+            run=DISCUSS_RUN,
         )
     )
     cases.append(
@@ -420,6 +438,7 @@ CASES = build_cases()
 ONE_OF_EACH: list[Event] = [
     Dispatch(RUN),
     done(),
+    RunProgress(RUN.id, RUN, RunFacts()),
     Approve(),
     Reject(),
     Hold(),
@@ -433,6 +452,7 @@ ONE_OF_EACH: list[Event] = [
 LEGAL_STATUSES: dict[str, set[Status]] = {
     "dispatch": {S.QUEUED},
     "stage_done": {S.RUNNING},
+    "run_progress": {S.RUNNING},
     "run_failed": {S.RUNNING},
     "budget_exceeded": {S.RUNNING},
     "approve": {S.WAITING},
@@ -639,9 +659,9 @@ def test_unknown_stages(task: Task, pipeline: Pipeline, expected: list[str]) -> 
 def next_event(task: Task) -> Event:
     match task.status:
         case Status.QUEUED:
-            return Dispatch(RUN)
+            return Dispatch(lease_for(task))
         case Status.RUNNING:
-            return done()
+            return done(run_id=lease_id_of(task))
         case Status.WAITING:
             return Approve()
         case _:
@@ -717,8 +737,12 @@ def test_rejects_do_not_consume_the_failure_budget() -> None:
     )
 
     at_verify = advance_until(rejected_again, PIPELINE, "verify_cmd", S.QUEUED)
-    running = transition(at_verify, Dispatch(RUN), PIPELINE)
-    failed = transition(running, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
+    running = transition(at_verify, Dispatch(lease_for(at_verify)), PIPELINE)
+    failed = transition(
+        running,
+        done(Outcome.FAIL, run_id=lease_id_of(running), max_attempts=2, error="tests red"),
+        PIPELINE,
+    )
 
     assert (failed.stage, failed.status) == ("implement", S.QUEUED)
     assert failed.stage_attempts == {"verify_cmd": 1}
@@ -739,7 +763,11 @@ def test_failure_cap_ends_at_failed_and_retry_restores_the_budget() -> None:
     assert (retried.stage, retried.status, retried.stage_attempts) == ("discuss", S.QUEUED, {})
 
     running = advance_until(retried, PIPELINE, "verify_cmd", S.RUNNING)
-    again = transition(running, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
+    again = transition(
+        running,
+        done(Outcome.FAIL, run_id=lease_id_of(running), max_attempts=2, error="tests red"),
+        PIPELINE,
+    )
     assert (again.stage, again.status) == ("implement", S.QUEUED)
     assert again.stage_attempts == {"verify_cmd": 1}
 
@@ -774,3 +802,110 @@ def test_gate_free_pipeline_walks_to_done_without_approve() -> None:
 
     assert not any(position.endswith(":waiting") for position in visited)
     assert visited[-1] == "done"
+
+
+def test_next_run_id_is_the_stage_and_the_next_attempt() -> None:
+    assert run_key("implement", 3) == "implement:3"
+    assert next_run_id(at("implement", S.QUEUED, attempt=2)) == "implement:3"
+    assert next_run_id(at("discuss", S.QUEUED)) == "discuss:1"
+
+
+def test_dispatch_with_a_lease_key_that_is_not_the_next_one_is_illegal() -> None:
+    task = at("discuss", S.QUEUED)
+    stale = RunLease(id="discuss:2", run_dir="01-discuss")
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, Dispatch(stale), PIPELINE)
+
+
+def test_dispatch_counts_one_more_attempt_than_the_task_had() -> None:
+    task = at("implement", S.QUEUED, attempt=2)
+
+    running = transition(task, Dispatch(lease_for(task)), PIPELINE)
+
+    assert (running.attempt, running.run) == (3, lease_for(task))
+
+
+def test_a_replayed_stage_done_with_an_old_run_id_is_illegal() -> None:
+    running = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1)
+    waiting = transition(running, done(run_id=DISCUSS_RUN.id), PIPELINE)
+    next_up = transition(waiting, Approve(), PIPELINE)
+    second_run = transition(next_up, Dispatch(lease_for(next_up)), PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(second_run, done(run_id=DISCUSS_RUN.id), PIPELINE)
+
+
+def test_stage_done_for_another_run_is_illegal() -> None:
+    task = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, done(run_id="discuss:2"), PIPELINE)
+
+
+def test_stage_done_on_a_running_task_without_a_lease_is_illegal() -> None:
+    task = at("discuss", S.RUNNING, run=None, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, done(run_id="discuss:1"), PIPELINE)
+
+
+def test_run_progress_replaces_the_lease_and_copies_the_facts() -> None:
+    task = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1)
+    progressed = DISCUSS_RUN.model_copy(update={"agent_run_id": "run-1", "sent_at": FIXED_NOW})
+    facts = RunFacts(thread_id="thread-1", branch="cf/T-0001-x")
+
+    result = transition(task, RunProgress(DISCUSS_RUN.id, progressed, facts), PIPELINE)
+
+    assert result == task.model_copy(
+        update={"run": progressed, "thread_id": "thread-1", "branch": "cf/T-0001-x"}
+    )
+
+
+def test_run_progress_keeps_known_facts_when_the_new_ones_are_empty() -> None:
+    task = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1, thread_id="thread-1")
+
+    result = transition(task, RunProgress(DISCUSS_RUN.id, DISCUSS_RUN, RunFacts()), PIPELINE)
+
+    assert result == task
+
+
+def test_run_progress_on_a_waiting_task_is_illegal() -> None:
+    task = at("discuss", S.WAITING)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, RunProgress(DISCUSS_RUN.id, DISCUSS_RUN, RunFacts()), PIPELINE)
+
+
+@pytest.mark.parametrize(
+    ("event_run_id", "lease"),
+    [
+        pytest.param("discuss:2", DISCUSS_RUN, id="event names another run"),
+        pytest.param(
+            DISCUSS_RUN.id, DISCUSS_RUN.model_copy(update={"id": "discuss:2"}), id="lease"
+        ),
+    ],
+)
+def test_run_progress_for_another_run_is_illegal(event_run_id: str, lease: RunLease) -> None:
+    task = at("discuss", S.RUNNING, run=DISCUSS_RUN, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, RunProgress(event_run_id, lease, RunFacts()), PIPELINE)
+
+
+@pytest.mark.parametrize(
+    ("task", "expected"),
+    [
+        pytest.param(at("discuss", S.RUNNING, run=DISCUSS_RUN), True, id="running with lease"),
+        pytest.param(at("discuss", S.RUNNING, run=None), False, id="running without lease"),
+        pytest.param(at("discuss", S.QUEUED), False, id="queued"),
+    ],
+)
+def test_has_run_in_flight(task: Task, expected: bool) -> None:
+    assert has_run_in_flight(task) is expected
+
+
+def test_stage_spec_finds_a_stage_by_name_or_raises() -> None:
+    assert stage_spec(PIPELINE, "plan").name == "plan"
+    with pytest.raises(StageNotInPipelineError):
+        stage_spec(PIPELINE, "deploy")

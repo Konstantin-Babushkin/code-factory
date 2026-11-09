@@ -17,6 +17,7 @@ from code_factory.models import (
     PrRef,
     PrState,
     ResumeStatusError,
+    RunFacts,
     RunLease,
     SendReceipt,
     StagePresenceError,
@@ -69,7 +70,16 @@ def test_task_survives_yaml_round_trip() -> None:
         Status.RUNNING,
         stage="implement",
         stage_attempts={"discuss": 1, "implement": 2},
-        run=RunLease(id="03-implement", sent_at=FIXED_NOW, heartbeat_at=FIXED_NOW),
+        run=RunLease(
+            id="implement:3",
+            run_dir="03-implement",
+            sent_at=FIXED_NOW,
+            heartbeat_at=FIXED_NOW,
+            baseline_run_id="run-1",
+            agent_run_id="run-2",
+            nudged=True,
+            rounds=2,
+        ),
     ).model_copy(update={"worktree": Path("/abs/wt"), "base_sha": "1e10000"})
 
     text = yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False)
@@ -104,7 +114,9 @@ def test_task_survives_yaml_round_trip() -> None:
         pytest.param(task_data_with(cost_usd=-0.5), id="negative cost rejected"),
         pytest.param(task_data_with(title=""), id="empty title rejected"),
         pytest.param(
-            task_data_with(run={"id": "r", "sent_at": "2026-11-06T10:00:00"}),
+            task_data_with(
+                run={"id": "r", "run_dir": "01-discuss", "sent_at": "2026-11-06T10:00:00"}
+            ),
             id="naive run.sent_at rejected",
         ),
     ],
@@ -395,3 +407,35 @@ def test_alerts_config_holds_only_a_destination() -> None:
     ):
         with pytest.raises(ValidationError):
             AlertsConfig.model_validate(bad)
+
+
+def test_run_lease_defaults_describe_a_lease_that_was_not_sent_yet() -> None:
+    lease = RunLease(id="x:1", run_dir="01-discuss")
+
+    assert lease.sent_at is None
+    assert lease.heartbeat_at is None
+    assert lease.baseline_run_id is None
+    assert lease.agent_run_id is None
+    assert lease.nudged is False
+    assert lease.rounds == 0
+
+
+@pytest.mark.parametrize("run_dir", ["discuss", "1-discuss", "01-Discuss", "01-", "../01-discuss"])
+def test_run_lease_rejects_a_malformed_run_dir(run_dir: str) -> None:
+    with pytest.raises(ValidationError):
+        RunLease(id="x:1", run_dir=run_dir)
+
+
+def test_run_lease_rejects_negative_rounds() -> None:
+    with pytest.raises(ValidationError):
+        RunLease(id="x:1", run_dir="01-discuss", rounds=-1)
+
+
+def test_run_facts_start_empty() -> None:
+    assert RunFacts().model_dump() == {
+        "thread_id": None,
+        "branch": None,
+        "worktree": None,
+        "base_sha": None,
+        "pr_url": None,
+    }

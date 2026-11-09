@@ -28,6 +28,7 @@ LOCK_FILE = ".tick.lock"
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
 TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
+RUN_DIR_PATTERN = re.compile(r"^(\d{2,})-")
 
 
 class StoreError(Exception):
@@ -294,6 +295,33 @@ class TaskStore:
         # ponytail: task.yaml is written before its journal line, so a crash in between
         # loses one journal line, never task state (D-08); ceiling = reconcile in a later phase.
         append_journal_line(task_dir / JOURNAL_FILE, entry)
+
+    def save_task(self, task: Task) -> None:
+        write_text_atomic(self._task_dir(task.id) / TASK_FILE, dump_yaml(task))
+
+    def create_run_dir(self, task_id: str, stage: str) -> str:
+        runs_dir = self._task_dir(task_id) / RUNS_DIR
+        runs_dir.mkdir(exist_ok=True)
+        numbers = [
+            int(match.group(1))
+            for entry in runs_dir.iterdir()
+            if (match := RUN_DIR_PATTERN.match(entry.name))
+        ]
+        name = f"{max(numbers, default=0) + 1:02d}-{stage}"
+        (runs_dir / name).mkdir()
+        fsync_directory(runs_dir)
+        return name
+
+    def run_dir_path(self, task_id: str, run_dir: str) -> Path:
+        return self._task_dir(task_id) / RUNS_DIR / run_dir
+
+    def write_run_file(self, task_id: str, run_dir: str, name: str, text: str) -> Path:
+        target = self.run_dir_path(task_id, run_dir) / name
+        write_text_atomic(target, text)
+        return target
+
+    def read_brief(self, task_id: str) -> str:
+        return read_task_file(self._task_dir(task_id) / BRIEF_FILE)
 
     def append_brief_notes(self, task_id: str, heading: str, notes: str) -> None:
         brief = self._task_dir(task_id) / BRIEF_FILE

@@ -515,3 +515,43 @@ def test_pipeline_yaml_that_is_not_utf8_is_a_load_error(tmp_path: Path) -> None:
 
     assert loaded.tasks == [good]
     assert [error.message for error in loaded.errors] == ["pipeline.yaml is not valid UTF-8"]
+
+
+def test_create_run_dir_numbers_runs_after_the_highest_existing_one(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    first = store.create_run_dir(task.id, "discuss")
+    second = store.create_run_dir(task.id, "plan")
+
+    assert (first, second) == ("01-discuss", "02-plan")
+    assert store.run_dir_path(task.id, second).is_dir()
+
+
+def test_write_run_file_is_atomic_and_stays_inside_the_run_dir(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    run_dir = store.create_run_dir(task.id, "discuss")
+
+    path = store.write_run_file(task.id, run_dir, "prompt.md", "hello")
+
+    assert path == store.run_dir_path(task.id, run_dir) / "prompt.md"
+    assert path.read_text(encoding="utf-8") == "hello"
+    assert [entry.name for entry in path.parent.iterdir()] == ["prompt.md"]
+
+
+def test_save_task_rewrites_task_yaml_without_a_journal_line(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.save_task(task.model_copy(update={"thread_id": "thread-1"}))
+
+    assert store.load_task(task.id).thread_id == "thread-1"
+    assert len(store.read_journal(task.id)) == 1
+
+
+def test_read_brief_returns_the_brief_text(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.read_brief(task.id) == "# brief\n"

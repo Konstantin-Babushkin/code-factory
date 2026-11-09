@@ -7,6 +7,7 @@ from pydantic.fields import FieldInfo
 
 from code_factory.models import FieldSpec, FieldType, FrozenModel, Outcome, StageKind, StageSpec
 
+REPORT_FILE = "report.json"
 NUMERIC_ANNOTATIONS: tuple[object, ...] = (int, float)
 
 FIELD_ANNOTATIONS: dict[FieldType, object] = {

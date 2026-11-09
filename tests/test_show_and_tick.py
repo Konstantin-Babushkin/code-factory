@@ -165,15 +165,15 @@ def test_tick_dry_run_leaves_store_byte_identical(
     assert snapshot_store(store.tasks_dir) == before
 
 
-def test_tick_without_dry_run_is_usage_error(
+def test_tick_without_dry_run_on_a_store_without_tasks_exits_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = mixed_store(tmp_path)
+    store = init_store(tmp_path / "store")
     before = snapshot_store(store.tasks_dir)
 
     code, _, _ = run_cli(capsys, *base_args(store), "tick")
 
-    assert code == 2
+    assert code == 0
     assert snapshot_store(store.tasks_dir) == before
 
 

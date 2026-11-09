@@ -5,18 +5,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from code_factory import lifecycle
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
     JournalEntry,
     Pipeline,
+    StageKind,
     TargetConfig,
     Task,
     TaskKind,
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import ProjectRegistry
+from code_factory.reports import REPORT_FILE, report_model_for
 from code_factory.status import Status
 from code_factory.task_store import (
     TaskArtifacts,
@@ -46,6 +50,13 @@ class InvalidTitleError(InvalidInputError):
 class EmptyNotesError(InvalidInputError):
     def __init__(self) -> None:
         super().__init__("reject needs non-empty --notes")
+
+
+class ReportRejected(InvalidInputError):
+    def __init__(self, stage: str, detail: str) -> None:
+        super().__init__(f"report for {stage} rejected: {detail}")
+        self.stage = stage
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -243,6 +254,39 @@ class Operations:
             raise TaskNotFoundError(task_id)
         pipelines = {task.id: loaded.pipelines[task.id] for task in tasks}
         return StatusReport(tasks=tasks, pipelines=pipelines, errors=errors)
+
+    def report(self, task_id: str, stage: str, file: Path) -> Path:
+        self.store.load_config()
+        pinned = self.store.load_pinned(task_id)
+        task = pinned.task
+        if not lifecycle.has_run_in_flight(task) or task.stage != stage:
+            raise ReportRejected(stage, "no run of this stage is in flight")
+        spec = lifecycle.stage_spec(pinned.pipeline, stage)
+        if spec.kind is not StageKind.AGENT:
+            raise ReportRejected(stage, "only agent stages take a report")
+        assert task.run is not None, "has_run_in_flight guarantees a lease"
+        try:
+            report = report_model_for(spec).model_validate_json(file.read_text(encoding="utf-8"))
+        except OSError as error:
+            raise ReportRejected(stage, f"cannot read {file}: {error.strerror}") from error
+        except UnicodeDecodeError as error:
+            raise ReportRejected(stage, f"{file} is not valid UTF-8") from error
+        except ValidationError as error:
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+                if problem["loc"]
+                else problem["msg"]
+                for problem in error.errors()
+            )
+            raise ReportRejected(stage, problems) from error
+        path = self.store.write_run_file(
+            task.id, task.run.run_dir, REPORT_FILE, report.model_dump_json(indent=2)
+        )
+        logger.info(
+            "report accepted",
+            extra={"task_id": task.id, "stage": stage, "run_id": task.run.id},
+        )
+        return path
 
     def check_pipeline(self) -> PipelineCheck:
         config = self.store.load_config()

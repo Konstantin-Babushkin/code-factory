@@ -20,6 +20,7 @@ from code_factory.pipeline import default_pipeline
 from code_factory.ports import ProjectRegistry
 from code_factory.status import FINISHED_STATUSES, Status
 from code_factory.task_store import TaskStore
+from code_factory.tick import Collaborators
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
 REPO_URL = "git@github.com:o/r.git"
@@ -108,11 +109,22 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
     }
 
 
+def fake_collaborators(ide: FakeAgentIDE | None = None) -> Collaborators:
+    return Collaborators(ide=ide or FakeAgentIDE())
+
+
 def run_cli(
-    capsys: pytest.CaptureFixture[str], *argv: str, projects: ProjectRegistry | None = None
+    capsys: pytest.CaptureFixture[str],
+    *argv: str,
+    projects: ProjectRegistry | None = None,
+    collaborators: Collaborators | None = None,
 ) -> tuple[int, str, str]:
     try:
-        code = cli.main(list(argv), projects=FakeAgentIDE() if projects is None else projects)
+        code = cli.main(
+            list(argv),
+            projects=FakeAgentIDE() if projects is None else projects,
+            collaborators=collaborators or fake_collaborators(),
+        )
     except SystemExit as usage_exit:
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()

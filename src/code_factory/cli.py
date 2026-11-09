@@ -3,12 +3,17 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from code_factory.clients.t3 import T3Client
-from code_factory.lifecycle import IllegalTransitionError, describe_position, waiting_gate_kind
+from code_factory.lifecycle import (
+    DispatchDecision,
+    IllegalTransitionError,
+    describe_position,
+    waiting_gate_kind,
+)
 from code_factory.models import JournalEntry, Task
 from code_factory.operations import (
     DEFAULT_PRIORITY,
@@ -17,11 +22,11 @@ from code_factory.operations import (
     StateChange,
     StatusReport,
     TaskDetails,
-    TickPlan,
 )
 from code_factory.pipeline import PipelineError, default_pipeline_text
 from code_factory.ports import AgentIDEError, ProjectRegistry
-from code_factory.task_store import LockHeldError, StoreError, TaskStore
+from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
+from code_factory.tick import Collaborators, Tick
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 EXIT_OK = 0
@@ -108,9 +113,13 @@ def build_parser() -> argparse.ArgumentParser:
     tick.add_argument(
         "--dry-run",
         action="store_true",
-        required=True,
-        help="print dispatch decisions without acting; the only mode in M1",
+        help="print dispatch decisions without acting",
     )
+
+    report = commands.add_parser("report", help="submit the artifact of the running stage")
+    report.add_argument("task_id")
+    report.add_argument("stage")
+    report.add_argument("--file", required=True, type=Path, help="JSON file with the stage report")
 
     for name, help_text in (
         ("approve", "approve the artifact waiting at a human gate"),
@@ -247,16 +256,14 @@ def handle_show(operations: Operations, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def tick_as_lines(plan: TickPlan) -> list[str]:
+def tick_as_lines(decisions: list[DispatchDecision], errors: list[TaskLoadError]) -> list[str]:
     lines = [
         f"{d.task_id}  dispatch  {d.stage}  {d.reason}"
         if d.stage
         else f"{d.task_id}  skip  -  {d.reason}"
-        for d in plan.decisions
+        for d in decisions
     ]
-    lines.extend(
-        f"{error.path.name}  skip  -  load_error: {error.message}" for error in plan.errors
-    )
+    lines.extend(f"{error.path.name}  skip  -  load_error: {error.message}" for error in errors)
     return lines
 
 
@@ -266,7 +273,19 @@ def handle_tick(operations: Operations, _args: argparse.Namespace) -> int:
     except LockHeldError:
         print("tick skipped: lock held")
         return EXIT_OK
-    print("\n".join(tick_as_lines(plan)))
+    print("\n".join(tick_as_lines(plan.decisions, plan.errors)))
+    return EXIT_OK
+
+
+def handle_tick_run(tick: Tick) -> int:
+    try:
+        report = tick.run()
+    except LockHeldError:
+        print("tick skipped: lock held")
+        return EXIT_OK
+    lines = [f"{a.task_id}  {a.event}  {a.position}" for a in report.applied]
+    lines.extend(tick_as_lines(report.decisions, report.errors))
+    print("\n".join(lines))
     return EXIT_OK
 
 
@@ -298,6 +317,12 @@ def handle_cancel(operations: Operations, args: argparse.Namespace) -> int:
     return print_state_change(operations.cancel(args.task_id))
 
 
+def handle_report(operations: Operations, args: argparse.Namespace) -> int:
+    path = operations.report(args.task_id, args.stage, args.file)
+    print(f"report saved {path}")
+    return EXIT_OK
+
+
 def handle_lifecycle_check(operations: Operations, _args: argparse.Namespace) -> int:
     check = operations.check_pipeline()
     source = "override" if check.is_override else "default"
@@ -317,11 +342,21 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "cancel": handle_cancel,
     "show": handle_show,
     "tick": handle_tick,
+    "report": handle_report,
     "lifecycle": handle_lifecycle_check,
 }
 
 
-def main(argv: Sequence[str] | None = None, *, projects: ProjectRegistry | None = None) -> int:
+def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
+    return Collaborators(ide=T3Client.from_environ(environ))
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    projects: ProjectRegistry | None = None,
+    collaborators: Collaborators | None = None,
+) -> int:
     args = build_parser().parse_args(argv)
     configure_logging()
     if args.command == "lifecycle" and args.lifecycle_command == "dump":
@@ -340,6 +375,9 @@ def main(argv: Sequence[str] | None = None, *, projects: ProjectRegistry | None 
         projects=T3Client.from_environ(os.environ) if projects is None else projects,
     )
     try:
+        if args.command == "tick" and not args.dry_run:
+            collaborators = collaborators or default_collaborators(os.environ)
+            return handle_tick_run(Tick(operations.store, collaborators, operations.now))
         return HANDLERS[args.command](operations, args)
     except PipelineError as error:
         for problem in error.problems:
