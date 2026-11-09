@@ -228,3 +228,20 @@ New behavior must ship with its tests.
 _Reviewed: 2026-11-09_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+---
+
+# Gap-closure re-review (3a8b61c, ca8bb8b, c2396f9) — 2026-11-09
+
+Reviewer: gsd-code-reviewer, deep. `make verify` green. Status: issues_found, 0 critical, 3 warning, 5 info.
+
+CR-01, WR-03 (staged markers) and WR-05 (T3 timeout) confirmed closed on the main path. No path found where the raw, stripped, repr-escaped or URL-encoded token reaches a message, log line, or str/repr of the raised error.
+
+| ID | Finding | Disposition |
+|----|---------|-------------|
+| WR-01 | Token reachable via `NotifierError.__context__` (`raise ... from None` inside `except` keeps `__context__`) | Fixed: failures are raised outside the handlers; tests assert `__context__ is None` |
+| WR-02 | `continue_rebase` scan/staging covers every path of the replayed commit (non-UTF-8 paths, argv size, quoted vs raw names) | Filed `must`: `docs/tech_debt/active/2026-11-09-continue-rebase-scans-whole-replayed-commit.md` |
+| WR-03 | `AgentIDEOutcomeUnknown` has no consumer; covers idempotent `project add`; log lacks ids | Filed `must`: `docs/tech_debt/active/2026-11-09-t3-outcome-unknown-has-no-consumer.md` |
+| IN-01..03 | Tautological fake case, timing-dependent socket helpers, thin Telegram failure log | Filed `nice`: `docs/tech_debt/active/2026-11-09-gap-closure-test-hygiene.md` |
+| IN-04 | `MUTATING_OPERATIONS` couples to free-text operation strings | Filed with WR-03 item |
+| IN-05 | `_run` handler order decides timeout vs start-error classification | Accepted as is |

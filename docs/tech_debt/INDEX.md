@@ -40,6 +40,9 @@ Severity (grep-able `Severity:` field):
 - [nice] [gh-stub contract cases for open vs closed PR only test the stub](active/2026-11-09-gh-contract-cases-test-the-stub.md)
 - [nice] [Telegram bad-token smoke test requires a real token it does not use](active/2026-11-09-telegram-bad-token-smoke-needs-token.md)
 - [nice] [continue_rebase flags intended conflict-marker lines in staged files](active/2026-11-09-marker-scan-flags-intended-marker-lines.md)
+- [must] [continue_rebase scan and staging cover every path of the replayed commit](active/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
+- [must] [AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add](active/2026-11-09-t3-outcome-unknown-has-no-consumer.md)
+- [nice] [02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log](active/2026-11-09-gap-closure-test-hygiene.md)
 
 ## Resolved
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
