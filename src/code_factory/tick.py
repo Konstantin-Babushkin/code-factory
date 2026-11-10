@@ -33,13 +33,13 @@ from code_factory.models import (
 from code_factory.pipeline import BRIEF
 from code_factory.ports import (
     AgentIDE,
+    AgentIDEError,
     AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     CodeHost,
     CodeHostError,
     SourceControl,
     SourceControlError,
-    ThreadNotFound,
     UsageFormatError,
     UsageSource,
 )
@@ -75,7 +75,7 @@ logger = logging.getLogger(__name__)
 
 TRANSIENT_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown)
 PERMANENT_RUN_ERRORS = (
-    ThreadNotFound,
+    AgentIDEError,
     SourceControlError,
     CodeHostError,
     ProcessStartError,
@@ -89,6 +89,7 @@ ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
 REASON_DISPATCH = "dispatch"
 REASON_RUN_FAILED = "run failed"
+REASON_CANNOT_START = "stage cannot start"
 REASON_TASK_BUDGET = "task budget reached"
 ERROR_TASK_BUDGET = "task budget {limit:.2f} USD reached"
 CHANGES_REQUESTED_FEEDBACK = (
@@ -147,6 +148,11 @@ class TickReport:
 @dataclass(frozen=True)
 class Deferred:
     pass
+
+
+@dataclass(frozen=True)
+class CannotStart:
+    error: str
 
 
 def numeric_value(value: object) -> float | None:
@@ -492,13 +498,19 @@ class Tick:
         assert task.stage is not None, "a dispatchable task always has a stage (L22)"
         stage = lifecycle.stage_spec(pipeline, task.stage)
         executor = self.executors[stage.kind]
-        ctx = self._prepare(task, pipeline, stage, executor, config)
-        if ctx is None:
-            return []
-        event = lifecycle.Dispatch(ctx.run)
-        dispatched = self._apply(task, pipeline, event, REASON_DISPATCH)
-        started = self._start(replace(ctx, task=dispatched), pipeline, executor)
-        return [self._applied(dispatched, event), *started]
+        prepared = self._prepare(task, pipeline, stage, executor, config)
+        match prepared:
+            case Deferred():
+                return []
+            case CannotStart(error=error):
+                return self._fail_setup(task, pipeline, stage, config, error)
+            case StageContext() as ctx:
+                event = lifecycle.Dispatch(ctx.run)
+                dispatched = self._apply(task, pipeline, event, REASON_DISPATCH)
+                started = self._start(replace(ctx, task=dispatched), pipeline, executor)
+                return [self._applied(dispatched, event), *started]
+            case _:
+                assert_never(prepared)
 
     def _prepare(
         self,
@@ -507,22 +519,17 @@ class Tick:
         stage: StageSpec,
         executor: StageExecutor,
         config: FactoryConfig,
-    ) -> StageContext | None:
+    ) -> StageContext | CannotStart | Deferred:
         try:
             message = self._render(task, pipeline, stage)
         except StageSetupError as error:
-            self._log_cannot_start(task, stage, error)
-            return None
+            return CannotStart(str(error))
         run_dir_name = self.store.create_run_dir(task.id, stage.name)
         lease = RunLease(id=lifecycle.next_run_id(task), run_dir=run_dir_name)
         run_dir = self.store.run_dir_path(task.id, run_dir_name)
         ctx = StageContext(task, stage, lease, run_dir, message, config, self.now())
         try:
             intent = executor.prepare(ctx)
-        except (StageSetupError, ThreadNotFound) as error:
-            self.store.remove_empty_run_dir(task.id, run_dir_name)
-            self._log_cannot_start(task, stage, error)
-            return None
         except TRANSIENT_ERRORS as error:
             self.store.remove_empty_run_dir(task.id, run_dir_name)
             logger.warning(
@@ -534,23 +541,35 @@ class Tick:
                     "reason": str(error),
                 },
             )
-            return None
+            return Deferred()
+        except PERMANENT_RUN_ERRORS as error:
+            self.store.remove_empty_run_dir(task.id, run_dir_name)
+            return CannotStart(str(error))
         lease = lease.model_copy(update={"baseline_run_id": intent.baseline_run_id})
         self.store.write_run_file(task.id, lease.run_dir, PROMPT_FILE, message)
         if stage.kind is StageKind.PUBLISH_PR:
             self.store.write_review(task.id, message)
         return replace(ctx, run=lease)
 
-    def _log_cannot_start(self, task: Task, stage: StageSpec, error: Exception) -> None:
+    def _fail_setup(
+        self, task: Task, pipeline: Pipeline, stage: StageSpec, config: FactoryConfig, error: str
+    ) -> list[AppliedEvent]:
         logger.warning(
-            "stage cannot start",
+            REASON_CANNOT_START,
             extra={
                 "task_id": task.id,
                 "stage": stage.name,
                 "attempt": task.attempt,
-                "reason": str(error),
+                "reason": error,
             },
         )
+        event = lifecycle.SetupFailed(
+            error=error,
+            max_attempts=config.max_attempts_per_stage,
+            not_before=self._backoff_end(task, stage.name, config),
+        )
+        failed = self._apply(task, pipeline, event, REASON_CANNOT_START)
+        return [self._applied(failed, event)]
 
     def _render(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
         match stage.kind:
@@ -752,8 +771,11 @@ class Tick:
         return [self._applied(committed, event)]
 
     def _retry_not_before(self, ctx: StageContext) -> datetime:
-        failures = ctx.task.stage_attempts.get(ctx.stage.name, 0) + 1
-        return backoff_end(ctx.config.backoff, failures, self.now())
+        return self._backoff_end(ctx.task, ctx.stage.name, ctx.config)
+
+    def _backoff_end(self, task: Task, stage_name: str, config: FactoryConfig) -> datetime:
+        failures = task.stage_attempts.get(stage_name, 0) + 1
+        return backoff_end(config.backoff, failures, self.now())
 
     def _apply(self, task: Task, pipeline: Pipeline, event: lifecycle.Event, reason: str) -> Task:
         return self._commit(task, lifecycle.transition(task, event, pipeline), event, reason)

@@ -17,8 +17,8 @@ from tick_harness import (
     rig_for,
 )
 
-from code_factory.models import PrState, SendReceipt
-from code_factory.ports import AgentIDEUnavailable, PushRejected
+from code_factory.models import PrState, SendReceipt, ThreadState
+from code_factory.ports import AgentIDEError, AgentIDEUnavailable, PushRejected, ThreadNotFound
 from code_factory.reports import report_command
 from code_factory.status import Status
 
@@ -54,21 +54,98 @@ def test_agent_message_holds_the_brief_the_artifact_block_the_feedback_and_the_r
     assert rig.read("runs/01-plan/prompt.md") == message
 
 
-def test_missing_consumed_artifact_changes_nothing_and_names_the_artifact(
+def test_missing_consumed_artifact_counts_a_failed_start_and_names_the_artifact(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = rig_for(tmp_path)
     rig.seed("plan")
-    before = rig.snapshot()
 
     with caplog.at_level(logging.WARNING):
         rig.tick()
 
-    assert rig.snapshot() == before
-    assert rig.task().status is Status.QUEUED
+    task = rig.task()
+    assert (task.status, task.stage, task.run) == (Status.QUEUED, "plan", None)
+    assert task.stage_attempts == {"plan": 1}
+    assert task.last_error is not None
+    assert "spec" in task.last_error
+    assert task.not_before == rig.clock.current + timedelta(seconds=60)
+    assert rig.store.read_journal(TASK_ID)[-1].reason == "stage cannot start"
+    assert not list(rig.task_dir().glob("runs/*"))
     assert rig.ide.sent == []
     (record,) = warnings_named(caplog, "stage cannot start")
     assert "spec" in record.__dict__["reason"]
+
+
+def test_a_task_that_cannot_start_fails_when_its_attempts_run_out(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("plan")
+
+    for _ in range(3):
+        rig.tick()
+        rig.clock.advance(minutes=30)
+
+    task = rig.task()
+    assert (task.status, task.stage_attempts, task.not_before) == (
+        Status.FAILED,
+        {"plan": 3},
+        None,
+    )
+    assert task.last_error is not None
+    assert "spec" in task.last_error
+
+
+class VanishedThread(FakeAgentIDE):
+    def show(self, thread_id: str) -> ThreadState:
+        error = ThreadNotFound("thread show", thread_id)
+        raise error
+
+
+class OddShape(FakeAgentIDE):
+    def show(self, thread_id: str) -> ThreadState:
+        del thread_id
+        error = AgentIDEError("thread show", "unexpected output shape")
+        raise error
+
+
+@pytest.mark.parametrize(
+    ("ide", "expected_error"),
+    [
+        (VanishedThread(), "thread thread-1 not found"),
+        (OddShape(), "unexpected output shape"),
+    ],
+    ids=["thread gone", "bare ide error"],
+)
+def test_an_ide_error_while_preparing_is_counted_and_backed_off(
+    tmp_path: Path, ide: FakeAgentIDE, expected_error: str
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.ide = ide
+    rig.seed("plan", artifacts={"spec": SPEC})
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.run, task.stage_attempts) == (Status.QUEUED, None, {"plan": 1})
+    assert task.last_error is not None
+    assert expected_error in task.last_error
+    assert task.not_before == rig.clock.current + timedelta(seconds=60)
+    assert not list(rig.task_dir().glob("runs/*"))
+
+
+def test_a_backed_off_task_takes_no_slot_from_a_healthy_task(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.configure(max_running=1)
+    rig.seed("plan")
+    rig.seed("discuss", task_id="T-0002", has_thread=False)
+
+    rig.tick()
+
+    assert rig.task().stage_attempts == {"plan": 1}
+    assert rig.task("T-0002").status is Status.QUEUED
+
+    rig.tick()
+
+    assert rig.task("T-0002").status is Status.RUNNING
 
 
 def test_a_task_that_cannot_start_does_not_block_the_next_task(tmp_path: Path) -> None:

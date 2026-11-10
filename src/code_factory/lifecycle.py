@@ -73,6 +73,13 @@ class RunFailed:
 
 
 @dataclass(frozen=True, slots=True)
+class SetupFailed:
+    error: str
+    max_attempts: int
+    not_before: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BudgetExceeded:
     error: str
     cost_usd: float = 0.0
@@ -124,6 +131,7 @@ type Event = (
     | StageDone
     | RunProgress
     | RunFailed
+    | SetupFailed
     | BudgetExceeded
     | PrObserved
     | Approve
@@ -345,6 +353,30 @@ def _run_failed(task: Task, event: RunFailed) -> Task:
     )
 
 
+def _setup_failed(task: Task, event: SetupFailed) -> Task:
+    if task.status is not Status.QUEUED:
+        _illegal(task, event)
+    assert task.stage is not None, "a queued task always has a stage (L22)"
+    failures = _count_failure(task)
+    if failures[task.stage] >= event.max_attempts:
+        return _with(
+            task,
+            task.stage,
+            Status.FAILED,
+            stage_attempts=failures,
+            last_error=event.error,
+            not_before=None,
+        )
+    return _with(
+        task,
+        task.stage,
+        Status.QUEUED,
+        stage_attempts=failures,
+        last_error=event.error,
+        not_before=event.not_before,
+    )
+
+
 def _budget_exceeded(task: Task, event: BudgetExceeded) -> Task:
     if task.status not in BUDGET_STOPPABLE_STATUSES:
         _illegal(task, event)
@@ -426,6 +458,8 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             return _run_progress(task, event)
         case RunFailed():
             return _run_failed(task, event)
+        case SetupFailed():
+            return _setup_failed(task, event)
         case BudgetExceeded():
             return _budget_exceeded(task, event)
         case PrObserved():

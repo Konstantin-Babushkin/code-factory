@@ -20,6 +20,7 @@ from code_factory.lifecycle import (
     Retry,
     RunFailed,
     RunProgress,
+    SetupFailed,
     StageDone,
     StageNotInPipelineError,
     describe_position,
@@ -299,6 +300,35 @@ def build_cases() -> list[Case]:
             run=None,
             last_error="crash",
             stage_attempts={"implement": 3},
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued + setup_failed with attempts left -> implement:queued with backoff",
+            at("implement", S.QUEUED, attempt=1, cost_usd=0.5),
+            SetupFailed("no spec", MAX_ATTEMPTS, not_before=BACKOFF_END),
+            "implement",
+            S.QUEUED,
+            last_error="no spec",
+            stage_attempts={"implement": 1},
+            not_before=BACKOFF_END,
+        )
+    )
+    cases.append(
+        case(
+            "implement:queued + setup_failed at the cap -> implement:failed without backoff",
+            at(
+                "implement",
+                S.QUEUED,
+                stage_attempts={"implement": 2},
+                not_before=BACKOFF_END,
+            ),
+            SetupFailed("no spec", MAX_ATTEMPTS, not_before=BACKOFF_END),
+            "implement",
+            S.FAILED,
+            last_error="no spec",
+            stage_attempts={"implement": 3},
+            not_before=None,
         )
     )
     cases.append(
@@ -707,6 +737,7 @@ ONE_OF_EACH: list[Event] = [
     Resume(),
     Cancel(),
     RunFailed(RUN.id, "crash", MAX_ATTEMPTS),
+    SetupFailed("no spec", MAX_ATTEMPTS),
     BudgetExceeded("over budget"),
     PrObserved(PrState.OPEN),
     Answer(),
@@ -717,6 +748,7 @@ LEGAL_STATUSES: dict[str, set[Status]] = {
     "stage_done": {S.RUNNING},
     "run_progress": {S.RUNNING},
     "run_failed": {S.RUNNING},
+    "setup_failed": {S.QUEUED},
     "budget_exceeded": {S.QUEUED, S.RUNNING},
     "pr_observed": {S.WAITING},
     "approve": {S.WAITING},
@@ -809,6 +841,7 @@ def test_named_illegal_pairs_are_in_illegal_set(status: Status, event_name: str)
         (Reject(), "reject"),
         (Cancel(), "cancel"),
         (RunFailed("implement:1", "x", 1), "run_failed"),
+        (SetupFailed("x", 1), "setup_failed"),
         (BudgetExceeded("x"), "budget_exceeded"),
         (PrObserved(PrState.OPEN), "pr_observed"),
     ],
@@ -1200,6 +1233,32 @@ def test_dispatching_a_failed_run_with_the_old_lease_key_is_illegal() -> None:
 
     with pytest.raises(IllegalTransitionError):
         transition(queued, Dispatch(RUN), PIPELINE)
+
+
+def test_setup_failed_never_touches_the_attempt_the_cost_or_the_next_run_id() -> None:
+    queued = at("implement", S.QUEUED, attempt=2, cost_usd=1.5)
+
+    after = transition(
+        queued, SetupFailed("no spec", MAX_ATTEMPTS, not_before=BACKOFF_END), PIPELINE
+    )
+
+    assert (after.attempt, after.cost_usd, after.run) == (2, 1.5, None)
+    assert next_run_id(after) == next_run_id(queued)
+
+
+def test_retry_recovers_a_task_failed_by_setup_failed() -> None:
+    queued = at("implement", S.QUEUED, stage_attempts={"implement": 2})
+    failed = transition(queued, SetupFailed("no spec", MAX_ATTEMPTS), PIPELINE)
+
+    retried = transition(failed, Retry(), PIPELINE)
+
+    assert (failed.status, failed.last_error) == (S.FAILED, "no spec")
+    assert (retried.status, retried.stage, retried.stage_attempts, retried.attempt) == (
+        S.QUEUED,
+        "implement",
+        {},
+        0,
+    )
 
 
 def test_run_failed_for_another_run_is_illegal() -> None:

@@ -135,7 +135,7 @@ def test_changes_requested_rejects_to_the_on_reject_stage_with_a_pointer(tmp_pat
         PrState.CHANGES_REQUESTED,
     )
     assert rig.read("feedback/implement.md") == NOTE.format(pr_url=PR_URL)
-    assert journal_reasons(rig)[-1] == "pr changes requested"
+    assert journal_reasons(rig)[-2:] == ["pr changes requested", "stage cannot start"]
 
 
 def test_the_requested_changes_reach_the_rerun_prompt(tmp_path: Path) -> None:
