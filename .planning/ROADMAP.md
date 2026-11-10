@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 14/15 plans executed
+**Plans**: 15/15 plans executed
 
 Plans:
 **Wave 1**
@@ -142,7 +142,7 @@ Plans:
 **Wave 7** *(blocked on Wave 6 completion)*
 
 - [x] 03-14-PLAN.md — L24, design v0, overview, requirements amendments, red-base idea (wave 7)
-- [ ] 03-15-PLAN.md — opt-in SC7 smoke in the container, operator merge, UAT and gsd probe record (wave 7)
+- [x] 03-15-PLAN.md — opt-in SC7 smoke in the container, operator merge, UAT and gsd probe record (wave 7)
 
 ### Phase 4: Watchdog, Alerts and Debt Feeder
 
@@ -204,6 +204,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 14/15 | In Progress|  |
+| 3. Full Tick | 15/15 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
