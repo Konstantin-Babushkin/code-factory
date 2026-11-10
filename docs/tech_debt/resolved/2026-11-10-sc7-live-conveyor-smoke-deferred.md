@@ -1,7 +1,8 @@
 # SC7 live conveyor smoke not yet run
 
 Severity: must
-Status: active
+Status: resolved
+Resolved in: operator `make smoke` run 2026-11-10 against HEAD 2db633b, 5 passed in 708 s (no code change); results in 03-UAT.md
 Date: 2026-11-10
 Source: plan 03-15 Task 2, operator answered "skip" (paid run left for later)
 Related files:

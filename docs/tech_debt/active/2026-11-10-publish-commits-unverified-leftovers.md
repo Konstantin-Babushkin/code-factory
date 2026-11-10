@@ -18,3 +18,5 @@ Unverified content and agent scratch files reach a human reviewer's PR, and a se
 
 ## Next step
 Fail or warn at publish when leftovers exist, or commit them before `verify_cmd`. Name a scratch dir in the prompts (a file under `.cf/` in the worktree) and exclude it through the worktree's `info/exclude`. When the SC7 smoke runs, check its PR for `spec.md` and `plan.md`.
+
+Seen again 2026-11-10 (SC7 smoke): a leftovers commit (705b14c) put `.planning/T-0001/SPEC.md` and `PLAN.md` on the task branch, and the first verify_review failed on it. The retry converged only because the implementer reset the branch and deleted the worktree's `.planning/` itself. The PR that was finally opened held only `HELLO.md`.

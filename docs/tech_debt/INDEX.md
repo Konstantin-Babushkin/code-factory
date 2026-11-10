@@ -51,7 +51,6 @@ Severity (grep-able `Severity:` field):
 - [must] [tick.py mixes rendering, dispatch, reconcile, PR gates and spend in one class](active/2026-11-09-tick-module-mixes-render-dispatch-and-gates.md)
 - [nice] [T3 operation names are free-text literals duplicated in MUTATING_OPERATIONS](active/2026-11-09-t3-operation-names-are-free-text.md)
 - [must] [A crash between prompt.md and the intent save leaves an orphan run dir](active/2026-11-09-crash-before-intent-save-orphans-a-run-dir.md)
-- [must] [SC7 live conveyor smoke not yet run](active/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 - [must] [Rebase settle and poll-time sends are not replay-safe](active/2026-11-10-poll-time-side-effects-not-replay-safe.md)
 - [must] [Publish commits unverified leftovers and steers spec and plan files into the PR](active/2026-11-10-publish-commits-unverified-leftovers.md)
 - [must] [Command cancel can signal a reused pid](active/2026-11-10-command-cancel-signals-reused-pid.md)
@@ -63,8 +62,10 @@ Severity (grep-able `Severity:` field):
 - [must] [implement.md runs /gsd-quick, which only Claude can run](active/2026-11-10-implement-prompt-claude-only.md)
 - [must] [A malformed foreign transcript line refuses every tick](active/2026-11-10-foreign-transcript-line-refuses-tick.md)
 - [must] [An unclassified exception in a tick step is logged but never counted](active/2026-11-10-unclassified-tick-error-not-counted.md)
+- [must] [The implement stage skips /gsd-quick when the target has no ROADMAP.md](active/2026-11-10-gsd-quick-needs-target-roadmap.md)
 
 ## Resolved
+- [must] [SC7 live conveyor smoke not yet run](resolved/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
 - [blocker] [`gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim](resolved/2026-11-06-gsd-tools-path-shadow.md)
 - [must] [Crashed run with attempts left is never re-dispatched](resolved/2026-11-06-run-failed-redispatch-gap.md)
