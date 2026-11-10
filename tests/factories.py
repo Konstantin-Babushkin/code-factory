@@ -147,12 +147,21 @@ def fake_collaborators(
     )
 
 
+PLENTY_OF_DISK_MB = 10**6
+
+
 def watchdog_collaborators(
-    notifier: FakeNotifier | None = None, run_tick: FakeTickRunner | None = None
+    notifier: FakeNotifier | None = None,
+    run_tick: FakeTickRunner | None = None,
+    ide: FakeAgentIDE | None = None,
+    free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
 ) -> WatchdogCollaborators:
     channel = NoNotifier("alerts not configured") if notifier is None else notifier
     return WatchdogCollaborators(
-        notifier_for=lambda _config: channel, run_tick=run_tick or FakeTickRunner()
+        notifier_for=lambda _config: channel,
+        run_tick=run_tick or FakeTickRunner(),
+        ide=ide or FakeAgentIDE(),
+        free_disk_mb=free_disk_mb,
     )
 
 

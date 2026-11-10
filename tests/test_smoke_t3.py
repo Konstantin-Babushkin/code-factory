@@ -241,3 +241,14 @@ def test_start_on_taken_branch_fails_inside_t3() -> None:
         assert settled.state.status is ThreadStatus.FAILED
     finally:
         tear_down(layout)
+
+
+def test_ping_reaches_the_container_server() -> None:
+    layout = make_layout()
+    try:
+        t3 = t3_client()
+        t3.ensure_project(layout.checkout)
+
+        t3.ping(layout.checkout)
+    finally:
+        tear_down(layout)

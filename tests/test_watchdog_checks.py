@@ -18,16 +18,20 @@ from code_factory.status import Status
 from code_factory.watchdog_checks import (
     CheckName,
     Finding,
+    T3Probe,
     UnreadableTask,
     WatchdogSnapshot,
     alerts_to_send,
     budget_breach,
+    disk_low,
     entered_at,
     needs_tick,
     retry_loop,
     run_stalled,
     stuck_in_state,
+    t3_unreachable,
     task_event_alerts,
+    thread_missing,
     wip_over_cap,
 )
 
@@ -505,3 +509,88 @@ def test_budget_breach_task_skips_failed_and_finished_tasks(status: Status) -> N
     task = make_task(status, stage="implement").model_copy(update={"cost_usd": 50.0})
 
     assert budget_breach(snapshot_with(task)) == []
+
+
+def snapshot_probed(
+    t3: T3Probe | None = None,
+    missing_threads: dict[str, str] | None = None,
+    free_mb: dict[str, int] | None = None,
+) -> WatchdogSnapshot:
+    return WatchdogSnapshot(
+        now=FIXED_NOW,
+        config=CONFIG,
+        last_tick_at=FIXED_NOW,
+        t3=t3,
+        missing_threads=missing_threads or {},
+        free_mb=free_mb or {},
+    )
+
+
+def test_t3_unreachable_reports_a_down_server_once_per_utc_day() -> None:
+    probe = T3Probe(is_reachable=False, detail="thread list failed: server down")
+
+    [finding] = t3_unreachable(snapshot_probed(t3=probe))
+
+    assert finding.check is CheckName.T3_UNREACHABLE
+    assert finding.task_id is None
+    assert finding.observed == "t3 unreachable: thread list failed: server down"
+    assert finding.threshold == "reachable"
+    assert finding.source == "t3 thread list"
+    assert finding.key == "t3_unreachable:2026-11-06"
+
+
+def test_t3_unreachable_clips_the_detail_to_200_characters() -> None:
+    probe = T3Probe(is_reachable=False, detail="x" * 500)
+
+    [finding] = t3_unreachable(snapshot_probed(t3=probe))
+
+    assert finding.observed == "t3 unreachable: " + "x" * 200
+
+
+@pytest.mark.parametrize("probe", [None, T3Probe(is_reachable=True, detail="")])
+def test_t3_unreachable_is_silent_when_not_probed_or_reachable(probe: T3Probe | None) -> None:
+    assert t3_unreachable(snapshot_probed(t3=probe)) == []
+
+
+def test_thread_missing_reports_one_finding_per_task() -> None:
+    findings = thread_missing(snapshot_probed(missing_threads={"T-0002": "th-b", "T-0001": "th-a"}))
+
+    assert [finding.key for finding in findings] == [
+        "thread_missing:T-0001:th-a",
+        "thread_missing:T-0002:th-b",
+    ]
+    assert findings[0].task_id == "T-0001"
+    assert findings[0].observed == "thread th-a not found"
+    assert findings[0].threshold == "thread exists while a run is in flight"
+    assert findings[0].source == "t3 thread show"
+
+
+@pytest.mark.parametrize(("free", "finding_count"), [(1023, 1), (1024, 0), (1025, 0)])
+def test_disk_low_fires_only_below_the_minimum(free: int, finding_count: int) -> None:
+    assert len(disk_low(snapshot_probed(free_mb={"/factory/tasks": free}))) == finding_count
+
+
+def test_disk_low_reports_each_path_once_per_utc_day() -> None:
+    findings = disk_low(snapshot_probed(free_mb={"/b": 10, "/a": 20, "/c": 5000}))
+
+    assert [finding.key for finding in findings] == [
+        "disk_low:/a:2026-11-06",
+        "disk_low:/b:2026-11-06",
+    ]
+    assert findings[0].observed == "20 MiB free on /a"
+    assert findings[0].threshold == "min_free_mb 1024"
+    assert findings[0].source == "disk usage"
+
+
+def test_disk_low_uses_the_configured_minimum() -> None:
+    config = FactoryConfig.model_validate(
+        {
+            "target": {"repo_url": "git@github.com:o/r.git"},
+            "watchdog": {"checks": {"disk_low": {"min_free_mb": 50}}},
+        }
+    )
+    snapshot = WatchdogSnapshot(
+        now=FIXED_NOW, config=config, last_tick_at=FIXED_NOW, free_mb={"/a": 49, "/b": 50}
+    )
+
+    assert [finding.key for finding in disk_low(snapshot)] == ["disk_low:/a:2026-11-06"]

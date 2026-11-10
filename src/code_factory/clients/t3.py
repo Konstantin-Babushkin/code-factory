@@ -145,6 +145,14 @@ class T3Client:
         error = self._failure("project add", result)
         raise error
 
+    def ping(self, checkout: Path) -> None:
+        operation = "thread list"
+        result = self._run(operation, ["thread", "list", f"--project={checkout}", "--json"])
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        logger.info("t3 reachable")
+
     def find_thread(self, checkout: Path, branch: str) -> str | None:
         operation = "thread list"
         result = self._run(operation, ["thread", "list", f"--project={checkout}", "--json"])

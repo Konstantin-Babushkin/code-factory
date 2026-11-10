@@ -301,4 +301,4 @@ def test_watchdog_store_view_has_only_readers() -> None:
     public = [name for name in vars(StoreView) if not name.startswith("_")]
 
     assert public
-    assert all(name.startswith(("load_", "read_")) for name in public)
+    assert all(name.startswith(("load_", "read_")) or name == "tasks_dir" for name in public)

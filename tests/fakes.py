@@ -93,6 +93,7 @@ class FakeAgentIDE:
     states: dict[str, deque[ThreadState]] = field(default_factory=dict)
     started: list[StartedThread] = field(default_factory=list)
     sent: list[SentMessage] = field(default_factory=list)
+    pings: list[Path] = field(default_factory=list)
     latest_runs: dict[str, str] = field(default_factory=dict)
     error: AgentIDEError | None = None
     worktree_root: Path | None = None
@@ -102,6 +103,10 @@ class FakeAgentIDE:
     def ensure_project(self, checkout: Path) -> None:
         self._raise_scripted_error()
         self.projects.append(checkout)
+
+    def ping(self, checkout: Path) -> None:
+        self._raise_scripted_error()
+        self.pings.append(checkout)
 
     def find_thread(self, checkout: Path, branch: str) -> str | None:
         self._raise_scripted_error()

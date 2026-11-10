@@ -1,11 +1,12 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
-from code_factory.lifecycle import NeedsHuman, is_finished, needs_human
+from code_factory.lifecycle import NeedsHuman, has_run_in_flight, is_finished, needs_human
 from code_factory.models import (
     DEFAULT_MAX_SEND_ATTEMPTS,
     DaySpend,
@@ -14,11 +15,18 @@ from code_factory.models import (
     Task,
     WatchdogAction,
 )
-from code_factory.ports import Notifier
+from code_factory.ports import (
+    AgentIDE,
+    AgentIDEError,
+    AgentIDEUnavailable,
+    Notifier,
+    ThreadNotFound,
+)
 from code_factory.task_store import DAY_SPEND_FILE, LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
+    T3Probe,
     UnreadableTask,
     WatchdogSnapshot,
     action_of,
@@ -32,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 
 class StoreView(Protocol):
+    @property
+    def tasks_dir(self) -> Path: ...
+
     def load_config(self) -> FactoryConfig: ...
 
     def read_last_tick_at(self) -> datetime | None: ...
@@ -59,6 +70,8 @@ class TickRun:
 class WatchdogCollaborators:
     notifier_for: Callable[[FactoryConfig], Notifier | NoNotifier]
     run_tick: Callable[[FactoryConfig], TickRun]
+    ide: AgentIDE
+    free_disk_mb: Callable[[Path], int]
 
 
 @dataclass(frozen=True)
@@ -167,7 +180,9 @@ class Watchdog:
                 if needs_human(task) is NeedsHuman.BLOCKED
             },
             day_spend=self._day_spend(),
+            free_mb=self._free_mb(config),
         )
+        base = self._with_t3_probes(base, config)
         try:
             return replace(base, last_tick_at=self._store.read_last_tick_at())
         except StoreError as error:
@@ -176,6 +191,58 @@ class Watchdog:
                 extra={"source": LAST_TICK_SOURCE, "reason": str(error)},
             )
             return replace(base, is_tick_time_readable=False)
+
+    def _with_t3_probes(self, base: WatchdogSnapshot, config: FactoryConfig) -> WatchdogSnapshot:
+        checkout = config.target.checkout
+        if checkout is None:
+            logger.info("t3 probe skipped", extra={"reason": "target.checkout is not set"})
+            return base
+        try:
+            self._collaborators.ide.ping(checkout)
+        except AgentIDEUnavailable as error:
+            return replace(base, t3=T3Probe(is_reachable=False, detail=str(error)))
+        except AgentIDEError as error:
+            logger.warning("t3 probe failed", extra={"reason": str(error)})
+        missing, outage = self._missing_threads(base.tasks)
+        probe = T3Probe(is_reachable=outage is None, detail=outage or "")
+        return replace(base, t3=probe, missing_threads=missing)
+
+    def _missing_threads(self, tasks: Sequence[Task]) -> tuple[dict[str, str], str | None]:
+        missing: dict[str, str] = {}
+        for task in tasks:
+            thread_id = _thread_in_flight(task)
+            if thread_id is None:
+                continue
+            try:
+                self._collaborators.ide.show(thread_id)
+            except ThreadNotFound:
+                missing[task.id] = thread_id
+            except AgentIDEUnavailable as error:
+                logger.warning(
+                    "t3 probe failed",
+                    extra={"task_id": task.id, "thread_id": thread_id, "reason": str(error)},
+                )
+                return missing, str(error)
+            except AgentIDEError as error:
+                logger.warning(
+                    "t3 probe failed",
+                    extra={"task_id": task.id, "thread_id": thread_id, "reason": str(error)},
+                )
+        return missing, None
+
+    def _free_mb(self, config: FactoryConfig) -> dict[str, int]:
+        paths = [self._store.tasks_dir]
+        if config.target.checkout is not None:
+            paths.append(config.target.checkout)
+        free: dict[str, int] = {}
+        for path in paths:
+            try:
+                free[str(path)] = self._collaborators.free_disk_mb(path)
+            except OSError as error:
+                logger.exception(
+                    "disk probe failed", extra={"path": str(path), "reason": str(error)}
+                )
+        return free
 
     def _day_spend(self) -> DaySpend | None:
         try:
@@ -215,3 +282,9 @@ class Watchdog:
             "watchdog input unreadable",
             extra={"task_id": task.id, "source": source, "reason": str(error)},
         )
+
+
+def _thread_in_flight(task: Task) -> str | None:
+    if not has_run_in_flight(task) or task.run is None or task.run.sent_at is None:
+        return None
+    return task.run.session.thread_id if task.run.session else task.thread_id

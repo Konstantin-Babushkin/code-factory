@@ -2,12 +2,16 @@ import dataclasses
 import json
 import logging
 import os
+from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from factories import (
+    CHECKOUT,
     FIXED_NOW,
+    PLENTY_OF_DISK_MB,
     init_store,
     make_task,
     resume_for,
@@ -17,12 +21,22 @@ from factories import (
     snapshot_store,
     watchdog_collaborators,
 )
-from fakes import FakeNotifier, FakeTickRunner
+from fakes import FakeAgentIDE, FakeNotifier, FakeTickRunner, thread_state
 from stubs import write_script
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
 from code_factory.cli import default_watchdog_collaborators, without_alert_token
-from code_factory.models import DaySpend, FactoryConfig, JournalEntry, RunLease, Task
+from code_factory.models import (
+    DaySpend,
+    FactoryConfig,
+    JournalEntry,
+    RunLease,
+    RunSession,
+    Task,
+    ThreadState,
+    ThreadStatus,
+)
+from code_factory.ports import AgentIDEError, AgentIDEUnavailable
 from code_factory.status import Status
 from code_factory.task_store import (
     DAY_SPEND_FILE,
@@ -31,12 +45,18 @@ from code_factory.task_store import (
     TASK_FILE,
     TaskStore,
 )
-from code_factory.watchdog import TickRun, Watchdog, WatchdogReport
+from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators, WatchdogReport
 
 DESTINATION = "chat-1"
 SUMMARY_ONE_SENT = (
     "watchdog: 1 findings, 1 sent, 0 already sent, 0 failed, 0 abandoned, 0 undeliverable"
 )
+
+
+def offline(collaborators: WatchdogCollaborators) -> WatchdogCollaborators:
+    return dataclasses.replace(
+        collaborators, ide=FakeAgentIDE(), free_disk_mb=lambda _path: PLENTY_OF_DISK_MB
+    )
 
 
 def alerting_store(tmp_path: Path) -> TaskStore:
@@ -61,10 +81,12 @@ def watchdog_at(
     notifier: FakeNotifier,
     now: datetime = FIXED_NOW,
     run_tick: FakeTickRunner | None = None,
+    ide: FakeAgentIDE | None = None,
+    free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
 ) -> Watchdog:
     return Watchdog(
         store,
-        watchdog_collaborators(notifier, run_tick),
+        watchdog_collaborators(notifier, run_tick, ide, free_disk_mb),
         AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
         lambda: now,
     )
@@ -75,8 +97,10 @@ def run_at(
     notifier: FakeNotifier,
     now: datetime = FIXED_NOW,
     run_tick: FakeTickRunner | None = None,
+    ide: FakeAgentIDE | None = None,
+    free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
 ) -> WatchdogReport:
-    return watchdog_at(store, notifier, now, run_tick).run()
+    return watchdog_at(store, notifier, now, run_tick, ide, free_disk_mb).run()
 
 
 def test_tracer_watchdog_alerts_a_silent_tick_once(
@@ -238,7 +262,7 @@ def test_a_missing_bot_token_is_undeliverable_not_a_failed_attempt(
             "--tasks-dir",
             str(store.tasks_dir),
             "watchdog",
-            watchdog=default_watchdog_collaborators({}, Path("/unused")),
+            watchdog=offline(default_watchdog_collaborators({}, Path("/unused"))),
         )
 
     assert code == 0
@@ -565,7 +589,8 @@ def test_tracer_watchdog_runs_tick_once_and_leaves_the_store_unchanged(
     before = snapshot_store(store.tasks_dir)
     fake = FakeNotifier()
     collaborators = dataclasses.replace(
-        default_watchdog_collaborators(environ, store.tasks_dir), notifier_for=lambda _c: fake
+        offline(default_watchdog_collaborators(environ, store.tasks_dir)),
+        notifier_for=lambda _c: fake,
     )
 
     code, _, _ = run_cli(
@@ -596,7 +621,7 @@ def test_a_missing_tick_program_is_logged_at_error_and_the_stall_is_still_alerte
     seeded_running(store, now)
     fake = FakeNotifier()
     collaborators = dataclasses.replace(
-        default_watchdog_collaborators({"PATH": str(empty)}, store.tasks_dir),
+        offline(default_watchdog_collaborators({"PATH": str(empty)}, store.tasks_dir)),
         notifier_for=lambda _c: fake,
     )
 
@@ -678,3 +703,194 @@ def test_a_malformed_day_spend_file_is_logged_and_skips_the_day_check(
     assert report.findings == []
     [unreadable] = [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
     assert vars(unreadable)["source"] == DAY_SPEND_FILE
+
+
+THREAD = "thread-7"
+
+
+def seeded_in_flight(
+    store: TaskStore, now: datetime = FIXED_NOW, thread: str | None = THREAD
+) -> Task:
+    session = None if thread is None else RunSession(thread_id=thread, branch="cf/T-0001")
+    lease = running_lease(now, heartbeat_minutes_ago=1).model_copy(update={"session": session})
+    task = make_task(Status.RUNNING, stage="implement", run=lease)
+    seed_task(store, task)
+    return task
+
+
+def check_names(report: WatchdogReport) -> list[str]:
+    return [finding.check.value for finding in report.findings]
+
+
+def unavailable_ide() -> FakeAgentIDE:
+    return FakeAgentIDE(error=AgentIDEUnavailable("thread list", "server down"))
+
+
+def test_t3_down_is_a_finding_and_no_thread_is_probed(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_in_flight(store)
+    fake = FakeNotifier()
+
+    report = run_at(store, fake, ide=unavailable_ide())
+
+    assert check_names(report) == ["t3_unreachable"]
+    assert "server down" in fake.sent[0]
+
+
+def test_a_t3_outage_is_alerted_once_per_utc_day(tmp_path: Path) -> None:
+    store = alerting_store(tmp_path)
+    fake = FakeNotifier()
+    reports = []
+    for hours in (0, 2, 24):
+        now = FIXED_NOW + timedelta(hours=hours)
+        set_last_tick(store, now)
+        reports.append(run_at(store, fake, now, ide=unavailable_ide()))
+
+    assert [report.delivery.sent for report in reports] == [1, 0, 1]
+    assert reports[1].delivery.already_sent == 1
+    assert len(fake.sent) == 2
+
+
+def test_a_reachable_t3_pings_the_target_checkout_and_finds_a_known_thread(
+    tmp_path: Path,
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_in_flight(store)
+    ide = FakeAgentIDE()
+    ide.states[THREAD] = deque([thread_state(THREAD, ThreadStatus.BUSY, branch="cf/T-0001")])
+
+    report = run_at(store, FakeNotifier(), ide=ide)
+
+    assert ide.pings == [CHECKOUT]
+    assert report.findings == []
+
+
+def test_a_vanished_thread_of_a_run_in_flight_is_alerted_once(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_in_flight(store)
+    fake = FakeNotifier()
+
+    first = run_at(store, fake, ide=FakeAgentIDE())
+    second = run_at(store, fake, ide=FakeAgentIDE())
+
+    assert check_names(first) == ["thread_missing"]
+    assert "thread thread-7 not found" in fake.sent[0]
+    assert second.delivery.already_sent == 1
+    assert len(fake.sent) == 1
+
+
+def test_a_run_in_flight_without_a_session_uses_the_task_thread(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    task = seeded_in_flight(store, thread=None)
+    store.save_transition(
+        task.model_copy(update={"thread_id": "thread-task"}),
+        journal_entry_at(task, FIXED_NOW),
+    )
+
+    report = run_at(store, FakeNotifier(), ide=FakeAgentIDE())
+
+    [finding] = report.findings
+    assert finding.key == "thread_missing:T-0001:thread-task"
+
+
+def test_a_run_not_yet_sent_is_not_probed(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    lease = RunLease(
+        id="run-1", run_dir="01-implement", session=RunSession(thread_id=THREAD, branch="b")
+    )
+    seed_task(store, make_task(Status.RUNNING, stage="implement", run=lease))
+
+    assert run_at(store, FakeNotifier(), ide=FakeAgentIDE()).findings == []
+
+
+def test_an_ide_that_drops_out_while_showing_threads_is_reported_unreachable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_in_flight(store)
+    ide = FakeAgentIDE()
+    dropped = AgentIDEUnavailable("thread show", "connection reset")
+
+    def failing_show(thread_id: str) -> ThreadState:
+        del thread_id
+        raise dropped
+
+    monkeypatch.setattr(ide, "show", failing_show)
+
+    report = run_at(store, FakeNotifier(), ide=ide)
+
+    assert check_names(report) == ["t3_unreachable"]
+
+
+def test_a_plain_ide_error_on_ping_is_a_warning_and_no_finding(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+    ide = FakeAgentIDE(error=AgentIDEError("thread list", "project not found"))
+
+    with caplog.at_level(logging.INFO):
+        report = run_at(store, FakeNotifier(), ide=ide)
+
+    assert report.findings == []
+    warned = [r for r in caplog.records if r.getMessage() == "t3 probe failed"]
+    assert [r.levelno for r in warned] == [logging.WARNING]
+
+
+def test_without_a_target_checkout_the_t3_probe_is_skipped_with_an_info_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+    set_config_block(store, target={"repo_url": "git@github.com:o/r.git"})
+    seeded_in_flight(store)
+    ide = FakeAgentIDE()
+
+    with caplog.at_level(logging.INFO):
+        report = run_at(store, FakeNotifier(), ide=ide)
+
+    assert ide.pings == []
+    assert report.findings == []
+    [skipped] = [r for r in caplog.records if r.getMessage() == "t3 probe skipped"]
+    assert skipped.levelno == logging.INFO
+
+
+@pytest.mark.parametrize(("free", "finding_count"), [(1023, 2), (1024, 0)])
+def test_low_disk_on_the_store_and_the_checkout_is_one_finding_per_path(
+    tmp_path: Path, free: int, finding_count: int
+) -> None:
+    store = fresh_store(tmp_path)
+
+    report = run_at(store, FakeNotifier(), free_disk_mb=lambda _path: free)
+
+    assert len(report.findings) == finding_count
+    assert {finding.check.value for finding in report.findings} <= {"disk_low"}
+
+
+def test_a_low_disk_alert_names_the_path_and_is_sent_once_per_day(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    fake = FakeNotifier()
+
+    run_at(store, fake, free_disk_mb=lambda _path: 10)
+    run_at(store, fake, free_disk_mb=lambda _path: 10)
+
+    assert len(fake.sent) == 2
+    assert any(f"10 MiB free on {store.tasks_dir}" in message for message in fake.sent)
+    assert any(f"10 MiB free on {CHECKOUT}" in message for message in fake.sent)
+
+
+def test_a_disk_probe_that_fails_is_logged_and_the_path_is_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+
+    def probe(path: Path) -> int:
+        if path == CHECKOUT:
+            raise FileNotFoundError(str(path))
+        return 10
+
+    with caplog.at_level(logging.INFO):
+        report = run_at(store, FakeNotifier(), free_disk_mb=probe)
+
+    assert [finding.key.split(":")[1] for finding in report.findings] == [str(store.tasks_dir)]
+    [failed] = [r for r in caplog.records if r.getMessage() == "disk probe failed"]
+    assert failed.levelno == logging.ERROR
+    assert vars(failed)["path"] == str(CHECKOUT)

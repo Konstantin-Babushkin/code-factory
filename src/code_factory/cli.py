@@ -2,6 +2,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -49,6 +50,7 @@ from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 CLI_PROGRAM = "code-factory"
+BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
@@ -101,6 +103,7 @@ LOG_FIELDS = (
     "original_chars",
     "kept_chars",
     "line",
+    "path",
 )
 
 
@@ -499,7 +502,12 @@ def default_watchdog_collaborators(
             return TickRun(None, str(error))
         return TickRun(exit_code, None)
 
-    return WatchdogCollaborators(notifier_for=notifier_for, run_tick=run_tick)
+    return WatchdogCollaborators(
+        notifier_for=notifier_for,
+        run_tick=run_tick,
+        ide=T3Client.from_environ(environ),
+        free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
+    )
 
 
 def main(

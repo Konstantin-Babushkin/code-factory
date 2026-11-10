@@ -33,6 +33,7 @@ from code_factory.models import (
 
 LAST_TICK_SOURCE = "last_tick_at"
 JOURNAL_SOURCE = "journal.jsonl"
+T3_DETAIL_CHARS = 200
 
 
 class CheckName(StrEnum):
@@ -64,6 +65,12 @@ class UnreadableTask:
 
 
 @dataclass(frozen=True)
+class T3Probe:
+    is_reachable: bool
+    detail: str
+
+
+@dataclass(frozen=True)
 class WatchdogSnapshot:
     now: datetime
     config: FactoryConfig
@@ -75,6 +82,9 @@ class WatchdogSnapshot:
     entered: Mapping[str, datetime | None] = field(default_factory=dict)
     questions: Mapping[str, str | None] = field(default_factory=dict)
     day_spend: DaySpend | None = None
+    t3: T3Probe | None = None
+    missing_threads: Mapping[str, str] = field(default_factory=dict)
+    free_mb: Mapping[str, int] = field(default_factory=dict)
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -224,6 +234,56 @@ def budget_breach(snapshot: WatchdogSnapshot) -> list[Finding]:
     return _day_budget_finding(snapshot) + _task_budget_findings(snapshot)
 
 
+def _utc_day(snapshot: WatchdogSnapshot) -> str:
+    return day_start(snapshot.now).date().isoformat()
+
+
+def t3_unreachable(snapshot: WatchdogSnapshot) -> list[Finding]:
+    probe = snapshot.t3
+    if probe is None or probe.is_reachable:
+        return []
+    return [
+        Finding(
+            CheckName.T3_UNREACHABLE,
+            None,
+            f"t3 unreachable: {probe.detail[:T3_DETAIL_CHARS]}",
+            "reachable",
+            "t3 thread list",
+            f"{CheckName.T3_UNREACHABLE}:{_utc_day(snapshot)}",
+        )
+    ]
+
+
+def thread_missing(snapshot: WatchdogSnapshot) -> list[Finding]:
+    return [
+        Finding(
+            CheckName.THREAD_MISSING,
+            task_id,
+            f"thread {thread_id} not found",
+            "thread exists while a run is in flight",
+            "t3 thread show",
+            f"{CheckName.THREAD_MISSING}:{task_id}:{thread_id}",
+        )
+        for task_id, thread_id in sorted(snapshot.missing_threads.items())
+    ]
+
+
+def disk_low(snapshot: WatchdogSnapshot) -> list[Finding]:
+    minimum = snapshot.config.watchdog.checks.disk_low.min_free_mb
+    return [
+        Finding(
+            CheckName.DISK_LOW,
+            None,
+            f"{free} MiB free on {path}",
+            f"min_free_mb {minimum}",
+            "disk usage",
+            f"{CheckName.DISK_LOW}:{path}:{_utc_day(snapshot)}",
+        )
+        for path, free in sorted(snapshot.free_mb.items())
+        if free < minimum
+    ]
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
     tick = tick_silent(snapshot)
     return (
@@ -233,6 +293,9 @@ def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
         + retry_loop(snapshot)
         + wip_over_cap(snapshot)
         + budget_breach(snapshot)
+        + t3_unreachable(snapshot)
+        + thread_missing(snapshot)
+        + disk_low(snapshot)
     )
 
 

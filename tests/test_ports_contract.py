@@ -82,6 +82,7 @@ class IdeWorld:
     branch_holder: str | None = None
     shown: ThreadState | None = None
     is_send_timing_out: bool = False
+    is_server_down: bool = False
 
 
 IdeBuilder = Callable[[IdeWorld], AgentIDE]
@@ -95,6 +96,8 @@ def fake_ide(world: IdeWorld) -> FakeAgentIDE:
         ide.states[world.shown.thread_id] = deque([world.shown])
     if world.is_send_timing_out:
         ide.error = AgentIDEOutcomeUnknown("thread send", "timed out")
+    if world.is_server_down:
+        ide.error = AgentIDEUnavailable("thread list", "server down")
     return ide
 
 
@@ -108,6 +111,13 @@ def build_ide(request: pytest.FixtureRequest, tmp_path: Path) -> IdeBuilder:
             (tmp_path / "bin").mkdir()
             hang = write_script(tmp_path / "bin" / "t3-hang", "exec sleep 30")
             return T3Client((str(hang),), env=stub_env(), timeout_seconds=0.5)
+        if world.is_server_down:
+            down = make_dispatch_stub(
+                tmp_path / "bin",
+                "t3",
+                [Route("*", stderr=t3_fixture("err_server_down.txt"), exit_code=1)],
+            )
+            return T3Client((str(down.script),), env=stub_env(), timeout_seconds=5)
         listed = (
             [{"threadId": world.branch_holder, "title": SPEC.title}] if world.branch_holder else []
         )
@@ -190,6 +200,19 @@ def test_send_to_a_known_thread_returns_a_run_id(build_ide: IdeBuilder) -> None:
     receipt = ide.send(KNOWN_THREAD_ID, "continue")
 
     assert receipt.run_id != ""
+
+
+def test_ping_succeeds_while_the_server_runs(build_ide: IdeBuilder) -> None:
+    ide = build_ide(IdeWorld())
+
+    ide.ping(CHECKOUT)
+
+
+def test_ping_with_the_server_down_is_unavailable(build_ide: IdeBuilder) -> None:
+    ide = build_ide(IdeWorld(is_server_down=True))
+
+    with pytest.raises(AgentIDEUnavailable):
+        ide.ping(CHECKOUT)
 
 
 def test_ensure_project_is_safe_to_repeat(build_ide: IdeBuilder) -> None:

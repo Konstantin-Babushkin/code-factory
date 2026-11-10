@@ -602,3 +602,40 @@ def test_send_with_a_missing_binary_is_unavailable(tmp_path: Path) -> None:
 
     with pytest.raises(AgentIDEUnavailable):
         client.send(THREAD_ID, MESSAGE)
+
+
+def test_ping_runs_the_recorded_thread_list_and_ignores_the_body(tmp_path: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "t3", stdout=fixture_text("thread_list.json"))
+
+    client_with(stub).ping(Path("/factory/repos/r"))
+
+    assert stub.argv() == ["thread", "list", "--project=/factory/repos/r", "--json"]
+
+
+def test_ping_with_the_server_down_is_unavailable(tmp_path: Path) -> None:
+    stub = make_stub(
+        tmp_path / "bin", "t3", stderr=fixture_text("err_server_down.txt"), exit_code=1
+    )
+
+    with pytest.raises(AgentIDEUnavailable):
+        client_with(stub).ping(Path("/factory/repos/r"))
+
+
+def test_ping_timeout_is_unavailable(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    script = write_script(tmp_path / "bin" / "t3", "exec sleep 30")
+    client = T3Client((str(script),), env=stub_env(), timeout_seconds=0.5)
+
+    with pytest.raises(AgentIDEUnavailable):
+        client.ping(Path("/factory/repos/r"))
+
+
+def test_ping_with_a_missing_project_is_a_plain_ide_error(tmp_path: Path) -> None:
+    stub = make_stub(
+        tmp_path / "bin", "t3", stderr=fixture_text("err_project_missing.txt"), exit_code=1
+    )
+
+    with pytest.raises(AgentIDEError) as caught:
+        client_with(stub).ping(Path("/factory/repos/r"))
+
+    assert not isinstance(caught.value, AgentIDEUnavailable)
