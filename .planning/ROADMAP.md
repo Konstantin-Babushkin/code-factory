@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 19/20 plans executed (03-16..03-20 are gap closure)
+**Plans**: 20/20 plans executed (03-16..03-20 are gap closure)
 
 Plans:
 **Wave 1**
@@ -150,7 +150,7 @@ Plans:
 - [x] 03-17-PLAN.md — boundary validation: zero-token `<synthetic>` records dropped (CR-02), verifier ok needs goal_met (WR-09) (gap wave 1)
 - [x] 03-18-PLAN.md — usage read per agent provider via CompositeUsage, cost-unknown never refuses the tick (L25) (gap wave 2)
 - [x] 03-19-PLAN.md — destructive git ops guarded by runner branch name plus worktree check (WR-05, decision checkpoint) (gap wave 3)
-- [ ] 03-20-PLAN.md — L25 and L24 amendments, tech debt for unfixed findings, `make verify` evidence; SC7 stays operator's (gap wave 4)
+- [x] 03-20-PLAN.md — L25 and L24 amendments, tech debt for unfixed findings, `make verify` evidence; SC7 stays operator's (gap wave 4)
 
 ### Phase 4: Watchdog, Alerts and Debt Feeder
 
@@ -212,6 +212,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 19/20 | In Progress|  |
+| 3. Full Tick | 20/20 | In Progress|  |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |

@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
 status: executing
-stopped_at: Completed 03-19-PLAN.md
-last_updated: "2026-11-10T02:28:24.331Z"
+stopped_at: Completed 03-20-PLAN.md
+last_updated: "2026-11-10T02:43:35.219Z"
 last_activity: 2026-11-10
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 32
-  completed_plans: 31
+  completed_plans: 32
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 19 of 20 complete (03-16..03-20 are gap closure)
+Plan: 20 of 20 complete (03-16..03-20 are gap closure)
 Status: Executing gap closure
 Last activity: 2026-11-10 — Phase 03 execution started
 
-Progress: [██████████] 97%
+Progress: [██████████] 100%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -81,6 +81,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-17] Zero-token transcript records dropped in the reader only; verifier goal_met rule lives in the stage report model (VerifierReport) plus a loader rule, covering the report command and agent poll
 - [Phase ?]: [03-18] Usage read per run provider via CompositeUsage (claudeAgent default); unread provider = cost unknown (None), logged and journaled null, never a tick refusal; budgets cannot cap unread providers
 - [Phase ?]: [03-19] Worktree bound to the guarded branch inside GitClient via git worktree list --porcelain -z (operator chose option-c); no config key
+- [Phase ?]: [03-20] L25: token usage read per agent provider (option 1); L24 amended for CR-01, CR-02, WR-01, WR-03, WR-05, WR-09
 
 ### Pending Todos
 
@@ -102,8 +103,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T02:28:24.316Z
-Stopped at: Completed 03-19-PLAN.md
+Last session: 2026-11-10T02:43:35.200Z
+Stopped at: Completed 03-20-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -141,3 +142,4 @@ Resume file: None
 | Phase 03 P17 | 25min | 2 tasks | 8 files |
 | Phase 03 P18 | 40min | 2 tasks | 13 files |
 | Phase 03 P19 | 35min | 3 tasks | 10 files |
+| Phase 03 P20 | 25min | 3 tasks | 25 files |
