@@ -65,6 +65,7 @@ Severity (grep-able `Severity:` field):
 - [must] [The implement stage skips /gsd-quick when the target has no ROADMAP.md](active/2026-11-10-gsd-quick-needs-target-roadmap.md)
 - [must] [An invalid factory.yaml silences alerts](active/2026-11-10-invalid-config-silences-alerts.md)
 - [must] [A dead daemon is not detected or restarted inside the container](active/2026-11-10-daemon-death-undetected.md)
+- [nice] [workflow.md diagrams show tick sending alerts and an external scheduler](active/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md)
 
 ## Resolved
 - [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)

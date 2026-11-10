@@ -39,6 +39,27 @@ worktree и ветку. Откажет, если что-то не закомми
 `gsd-verify-work`. Проверь, что сделано то, что просили. Не так — назад к
 обсуждению, не патчи вслепую.
 
+## Алерты и планировщик (Фаза 4)
+Алерты шлёт только watchdog (L26), планировщик в контейнере — `code-factory daemon`.
+
+- **Включить алерты.** Токен бота — в файл `infra/factory/secrets/telegram_token`
+  (права 600, в git не попадает). В `factory.yaml` хранилища задач добавь
+  `alerts: {destination: <id чата>}`. В `infra/factory/.env` задай
+  `CODE_FACTORY_TASKS_DIR=/factory/tasks/<repo>`. Без блока `alerts:` находки
+  попадают только в лог.
+- **Запустить планировщик.** Образ пока не содержит code-factory (Фаза 5):
+  поставь сборку в контейнер и выполни `make factory.daemon`. Демон запускает
+  `tick` и `watchdog` с интервалами из `factory.yaml` (`tick.every_minutes`,
+  `watchdog.check_every_minutes`); после правки конфига перезапусти демон.
+  Токен Telegram видят только демон и его запуски watchdog.
+- **Где смотреть.** `docker logs factory` (запуски и таймауты), `code-factory
+  status`, `code-factory show <id>`.
+- **Подпитка долгом.** Нужен блок `debt_feeder: {enabled: true}`. Когда нет задач
+  в `queued` и `running`, `tick` берёт один пункт из `docs/tech_debt/active/`;
+  порядок задают `Severity:` и необязательное `Effort: low|high` в пункте.
+- **Не проверено вживую.** Запуск демона, изоляция токена и живой алерт в
+  контейнере ещё не прогнаны (долг `2026-11-06-gh-telegram-live-smoke-deferred`).
+
 ## Параллельные циклы
 Независимые задачи (разные модули) — каждая в свой worktree сразу. Две задачи
 в одном модуле столкнутся при вливании; не уверен — спроси агента.

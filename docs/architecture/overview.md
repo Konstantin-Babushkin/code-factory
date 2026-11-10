@@ -11,8 +11,9 @@ rebase → verify_cmd → verify_review → review (draft PR, L12), with human g
 on discuss, plan and review (order and Phase 3 behavior: L24). Each task is one
 T3 Code thread with its own worktree (L08); tick sends one message per agent
 stage, and the verifier stage runs in a short-lived thread on another model. Everything runs inside the
-`factory` container (L10). A code watchdog (L19), run by an external scheduler,
-checks health and runs a closed runbook; alerts go to Telegram (L11). Full design:
+`factory` container (L10). A code watchdog (L19), run by `code-factory daemon`
+inside the container next to `tick`, checks health and runs a closed runbook;
+the watchdog is the only alert sender, to Telegram (L11, L26). Full design:
 `docs/design/v0.md`. Diagrams (components, state machine, sequences,
 operator flow): `docs/architecture/workflow.md`.
 
@@ -46,7 +47,20 @@ Built so far, all under `src/code_factory/`:
   in flight, follow PRs at the final gate, decide and dispatch; the only module
   that applies lifecycle events to the store (L24).
 - `health`: pure stall, timeout, backoff and cost rules over parameters; used by
-  `tick`, later by the watchdog (L18). Imports neither `lifecycle` nor the store.
+  `tick` and the watchdog (L18). Imports neither `lifecycle` nor the store.
+- `alerts`: the typed `Alert`, text clip, the `alerts.jsonl` dedupe ledger and
+  `deliver()` (send, then record, bounded retries); imports `models` and `ports`
+  only (L26).
+- `watchdog_checks`: the pure closed set of nine checks over a snapshot, findings
+  `{check, task, observed, threshold, source}` and the task events that need a
+  human; no store, client, process or tick.
+- `watchdog`: the `code-factory watchdog` shell. Reads the store through a
+  reader-only view, probes t3 and disk, runs `tick` once for a `run_tick`
+  finding, alerts what survived; writes only `alerts.jsonl`.
+- `debt_feeder`: inside `tick` on an idle conveyor, reads the tech-debt backlog at
+  the fetched base and creates one `debt` task per backlog path, forever.
+- `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
+  subprocesses on the intervals in `factory.yaml`; imports `process` only.
 - `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
   provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks
@@ -61,8 +75,9 @@ Built so far, all under `src/code_factory/`:
   outcomes); no rules.
 - `process`: subprocess runner, secret redaction and `secret_values`; holds no
   vendor knowledge.
-- `ports`: the vendor-neutral `AgentIDE`, `CodeHost`, `SourceControl`,
-  `UsageSource` and `Notifier` protocols and their errors (L23, L24).
+- `ports`: the vendor-neutral `AgentIDE` (incl. `ping`), `CodeHost`,
+  `SourceControl` (incl. `list_files_at_ref` and `read_file_at_ref`),
+  `UsageSource` and `Notifier` protocols and their errors (L23, L24, L26).
 - `clients/git`: fetch, rebase, push and cleanup through the `git` CLI
   (the `SourceControl` port).
 - `clients/t3`: project and thread operations through the `t3` CLI.
