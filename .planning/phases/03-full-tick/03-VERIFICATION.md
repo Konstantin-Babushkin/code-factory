@@ -1,48 +1,58 @@
 ---
 phase: 03-full-tick
-verified: 2026-11-10T12:00:00Z
-status: gaps_found
-score: 5/7 must-haves verified
+verified: 2026-11-10T18:00:00Z
+status: human_needed
+score: 6/7 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
-re_verification: false
-gaps:
-  - truth: "SC5: retry with backoff, attempt count and last_error persisted, ending in failed when exhausted; a bad run never wedges the conveyor"
-    status: failed
-    reason: "CR-01 confirmed in code. T3Client raises plain AgentIDEError (unrecognised non-zero exit, 'unexpected output shape', 'unknown thread status'). tick._attempt catches only TRANSIENT_ERRORS (AgentIDEUnavailable, AgentIDEOutcomeUnknown) and PERMANENT_RUN_ERRORS (no AgentIDEError base). Tick._run_locked has no per-task try/except, so the exception unwinds Tick.run(). The task stays RUNNING, no attempt is counted, no last_error is written, and the next tick re-raises on the same task first: unbounded, other tasks starved. No test feeds a generic AgentIDEError through tick (only tests/test_fakes.py and tests/test_init.py construct one)."
-    artifacts:
-      - path: "src/code_factory/tick.py"
-        issue: "PERMANENT_RUN_ERRORS lacks AgentIDEError; _run_locked has no per-task isolation; _prepare re-queues silently (WR-03)"
-      - path: "src/code_factory/clients/t3.py"
-        issue: "_failure/show/start_thread/send raise bare AgentIDEError on unrecognised output"
-    missing:
-      - "Classify bare AgentIDEError as a permanent run error (counted, backed off) after the transient subclasses in except order"
-      - "Isolate each task's reconcile/dispatch in _run_locked so one task's exception cannot abort the tick; log task_id with traceback"
-      - "Table test: generic AgentIDEError from show/send/start through tick ends in failed after max_attempts and does not starve a second task"
-  - truth: "SC5: budgets (per-task, per-day) behave as in design v0 on real data"
-    status: failed
-    reason: "CR-02 reproduced. Claude Code writes assistant records with model '<synthetic>' and an all-zero usage block (found in ~/.claude/projects on this machine). ClaudeUsageReader.usage_since keeps them; run_cost_usd raises UnpricedModelError('<synthetic>') because it is not in config.prices; Tick._spend_snapshot turns that into CostUnknownError and refuses the whole tick before reconcile and dispatch. I reproduced it with a one-line synthetic transcript: usage_since returned the record, run_cost_usd(..., {}) raised UnpricedModelError. grep for 'synthetic' in src and tests finds nothing. In the factory container the claude home holds the factory's own sessions, so any interrupted or errored turn can brick every later tick that UTC day. This also puts the SC7 live run at risk."
-    artifacts:
-      - path: "src/code_factory/clients/claude_usage.py"
-        issue: "_parse_line keeps zero-token records"
-      - path: "src/code_factory/health.py"
-        issue: "run_cost_usd demands a price for every model seen, including zero-usage ones"
-    missing:
-      - "Drop zero-token records in the usage reader (or ignore them in run_cost_usd unpriced detection)"
-      - "Test with a '<synthetic>' zero-usage record: tick still runs and cost is 0"
-      - "Decide whether a malformed foreign transcript line (missing timestamp) should refuse the tick or be skipped and counted"
+re_verification:
+  previous_status: gaps_found
+  previous_score: 5/7
+  gaps_closed:
+    - "SC5 gap 1: bare AgentIDEError, per-task isolation, WR-03 silent re-queue, WR-01 budget-before-poll (plans 03-16)"
+    - "SC5 gap 2: zero-token / <synthetic> transcript records refuse every tick, CR-02 (plan 03-17, 03-18)"
+  gaps_remaining: []
+  regressions: []
+gaps: []
 human_verification:
   - test: "SC7 / E2E-02: run `make smoke` with CF_SMOKE_TARGET_REPO, CF_SMOKE_VERIFIER, CF_SMOKE_PRICES set in the factory container"
     expected: "A trivial task reaches a draft PR; operator merges it by hand; the task reaches done and the worktree is gone. Fill 03-UAT.md tests 1-7 from the smoke's probe: lines"
-    why_human: "Paid live run against T3, GitHub and a real model; the operator skipped it at the 03-15 checkpoint. Fix CR-02 first or the run may refuse to tick."
+    why_human: "Paid live run against T3, GitHub and a real model; the operator's run. Filed as docs/tech_debt/active/2026-11-10-sc7-live-conveyor-smoke-deferred.md. CR-02 and WR-05, the two defects that put the run at risk, are now fixed."
 ---
 
-# Phase 3: Full Tick Verification Report
+# Phase 3: Full Tick Verification Report (re-verification)
 
 **Phase Goal:** `code-factory tick` drives a task through the configured pipeline to a draft PR at the final human gate, using two-phase stage executors and a persisted lease so a crash, stall or bad report never double-dispatches or loses a result.
 **Verified:** 2026-11-10
-**Status:** gaps_found (SC7 additionally needs the operator's paid run)
-**Re-verification:** No, initial verification
+**Status:** human_needed (SC7 only: the operator's paid live run)
+**Re-verification:** Yes, after gap closure plans 03-16..03-20. Previous: gaps_found, 5/7. Now: human_needed, 6/7 verified, 1 awaiting the operator.
+
+## Gap Re-check
+
+### Gap 1: SC5 poison pill (bare AgentIDEError, isolation, WR-03, WR-01) - CLOSED
+
+Verified in code, not from the summary:
+
+- `tick.py:79-85`: `PERMANENT_RUN_ERRORS` now begins with `AgentIDEError`. In `_attempt` (tick.py:713-724) and `_prepare` (tick.py:594-613) the `TRANSIENT_ERRORS` clause comes first, so `AgentIDEUnavailable` and `AgentIDEOutcomeUnknown` still defer, and any other `AgentIDEError` becomes `RunError` (poll/start) or `CannotStart` (prepare).
+- WR-03: `CannotStart` goes to `_fail_setup`, which applies the new `lifecycle.SetupFailed` event (lifecycle.py:76, `_setup_failed` at 358-379, legal only from `queued`). It increments `stage_attempts`, sets `last_error` and `not_before` (backoff), and moves to `FAILED` at `max_attempts`. The silent unbounded re-queue is gone.
+- Isolation: `_run_locked` wraps reconcile, the PR gate and dispatch in `_isolated` (tick.py:346-365). An unexpected exception logs `task step failed` with `task_id`, stage, attempt and traceback, writes nothing, and the loop continues. `AssertionError` is re-raised on purpose.
+- WR-01: `_reconcile` (tick.py:507-538) polls first and only checks the budget on `Running`; `Finished` and `RunError` carry their cost. Tests at `tests/test_tick_budget.py:159-232` cover finished-over-budget keeps its result, gated run keeps its artifact, errored run is counted, busy run is cancelled.
+- Test: `tests/test_tick_errors.py::test_a_bare_ide_error_ends_in_failed_and_starves_no_other_task` is parametrized over show-while-preparing, show-while-polling, send, and start_thread; asserts `FAILED`, `last_error` contains the detail, `stage_attempts == {stage: 3}`, and a second task stays `RUNNING` and is dispatched. Three isolation tests (poll, dispatch, PR gate) assert byte-identical files for the broken task and a log record with `task_id` and `exc_info`. Assertion-propagation test present. All pass in my run (`test_tick_errors.py ........`).
+- Residual (accepted, filed): an unclassified non-`AgentIDEError` exception repeats every tick, is never counted, and a RUNNING task can keep its WIP slot. Filed as `docs/tech_debt/active/2026-11-10-unclassified-tick-error-not-counted.md` (Severity must, trigger named). Other tasks are not starved, which is what the SC5 wording "a bad run never wedges the conveyor" needs; the filed debt covers the remainder. Not raised as a gap per the instruction.
+
+### Gap 2: zero-token `<synthetic>` records (CR-02) - CLOSED
+
+- `claude_usage.py:127-136`: `_parse_line` drops a record whose four token fields sum to 0 and returns `None`. A record with only cache-read tokens is kept (test `test_record_with_only_cache_read_tokens_is_kept`).
+- I re-ran my earlier reproduction against the current code: a `<synthetic>` zero-usage line gives `usage_since(...) == []` and `run_cost_usd([], {}) == 0`. Before: `UnpricedModelError`. On this machine, 200 real `<synthetic>` records in `~/.claude/projects` all carry a timestamp, so they hit the drop path rather than the missing-timestamp error path.
+- Tests: `tests/test_claude_usage.py:284-330` (synthetic dropped, cost 0; zero usage with a real model dropped; synthetic next to a priced line leaves only the priced one) and `tests/test_tick_budget.py:488` (real `ClaudeUsageReader` with a synthetic record: the tick runs, task WAITING, `cost_usd == 0.0`, journal cost 0.0).
+- Plan 03-18 (per-provider usage, `usage.CompositeUsage`, `UsageUnknown` is cost-unknown not a refusal) is wired: `Collaborators.usage: CompositeUsage`, `_run_cost` uses `run_provider`, `_spend_snapshot` sums distinct readers. An unpriced real model still refuses the tick (fail closed, L25).
+- Missing-item 3 of the old gap (malformed foreign transcript line): the operator has not decided; filed as `docs/tech_debt/active/2026-11-10-foreign-transcript-line-refuses-tick.md` (Severity must). Behavior is unchanged and test-pinned (`test_assistant_usage_without_timestamp_raises`). Not a must_have, so not a gap.
+
+### Other review items weighed in the earlier report
+
+- WR-09 (`outcome: ok` with `goal_met: false` passed the cross-model check): fixed by `reports.VerifierReport.ok_needs_goal_met` (reports.py:36-44), plan 03-17.
+- WR-05 (destructive git on a branch the runner did not choose): fixed by `stages/branches.py` (`checked_task_branch`, `checked_verifier_branch`, `ForeignBranchError`), used in `publish_pr.py:63`, `agent.py:236` and `tick._clean_up` (tick.py:495), plan 03-19.
+- WR-02, 04, 06, 07, 08, 10, 11, 12 and IN items: filed under `docs/tech_debt/active/` (poll-time-side-effects, invalid-utf8, command-cancel-signals-reused-pid, find-thread, show-fixed-artifact-names, marker-scan, etc.). All exist; INDEX.md present. No must_have is violated by them.
 
 ## Goal Achievement
 
@@ -50,99 +60,97 @@ human_verification:
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | Closed registry for `agent`/`command`/`rebase`/`publish_pr`; executors do I/O only through ports, never write task state; `stages` never imports `task_store` | VERIFIED | `stages/registry.py` `build_executors` returns a closed `dict[StageKind, StageExecutor]` with exactly the four kinds. The protocol is `prepare/start/poll/cancel/workdir` (start returns `Started`, poll returns `Running\|Finished\|RunError`), a refinement of the roadmap's `start/poll` wording. Import-linter contract "stages import no store, rules, app layer or client" is in `pyproject.toml` and KEPT in my `make verify` run. |
-| 2 | RunHandle persisted on the lease keyed task+stage+attempt; crash after start re-attaches; second tick dispatches nothing; overlapping tick refused by the lock | VERIFIED (with warning WR-02) | `RunLease` (models.py:108) with `run_id = run_key(stage, attempt+1)` (lifecycle.py:181). `tests/test_tick_crash.py` has 11 crash-window tests (after intent save, after start_thread, after send, unknown outcome before/after record, after artifact write, before/inside StageDone save, after command spawn, after PR create, two idle ticks change no file). `LockHeldError` tested in test_task_store.py:199 and test_tick_guards.py:282. E2E test asserts `replays_checked >= 7` and unique run ids. Poll-time crash windows (rebase settle, nudge/send) are not replay-safe per review WR-02; not reproduced by me, code read only. |
-| 3 | Fake-T3 repeated tick plus `approve` carries a task through the default pipeline to the publish gate with a draft PR; gates human/auto/none; `on_reject` reruns with `$feedback` | VERIFIED | `tests/test_e2e_pipeline.py`: dispatched stages `discuss, plan, implement, rebase, verify_cmd, verify_review, review`; one draft PR whose body equals `review.md`; auto gate advances on low ambiguity and waits on high; reject reruns implement with notes; merged PR ends the task. Passed in my `make verify` run. |
-| 4 | `report <task> <stage> --file` validates against `produces` schema, runner writes, invalid rejected with the error; `path` fields copied into the store; prompts render `$produces_schema`, consumed artifacts, `$feedback` | VERIFIED | `tests/test_report_command.py` (path copy, rewrite, outside-worktree and symlink rejection, size caps, invalid-report rejection, accepted while tick lock held), `tests/test_reports.py`, `tests/test_render.py`; `render.py` carries `feedback` and `produces_schema` inputs. All pass. |
-| 5 | Retry with exponential backoff, attempt count and `last_error` persisted, failed when exhausted; running stage with attempts left and no lease is re-dispatched; budgets, ESTOP, WIP cap, answer/retry/hold/resume, PR merged/closed/changes-requested | FAILED | Core rules exist and pass tests: `health.backoff_seconds` (exponential, capped), `tests/test_tick_budget.py`, `test_tick_gates.py`, `test_tick_guards.py` (STOP), `test_operator_commands.py`, debt `run-failed-redispatch-gap` is in `docs/tech_debt/resolved/`. But two defects break it on real data: CR-01 (poison-pill AgentIDEError, no bounded retry) and CR-02 (`<synthetic>` zero-usage records refuse every tick). Both confirmed, see gaps. WR-01 also confirmed at tick.py:446-452: over-budget check runs before `poll`, so a finished run's report is discarded and `retry` cannot recover (cost_usd never reset). |
-| 6 | Stall/health in one pure `health` module over a read-only view, used by tick reconcile; imports neither `lifecycle` nor the store writer; no subprocess/network | VERIFIED | `health.py` (97 lines) imports only `models`; contracts "health imports no rules, store or client" and ARCH-02 forbidden-modules include `code_factory.health`; both KEPT. `Tick._check_health` consumes it. `tests/test_health.py` passes. |
-| 7 | One real run in the `factory` container takes a trivial task to a draft PR the operator merges by hand | UNCERTAIN (human) | `tests/test_smoke_tick.py` exists and is deselected from `make verify` (5 deselected). `03-UAT.md` status partial, 7 of 7 pending; operator skipped the paid run. No evidence a real draft PR was produced. Tracked in `docs/tech_debt/active/2026-11-10-sc7-live-conveyor-smoke-deferred.md`. Not a code defect, needs the operator. |
+| 1 | Closed registry for `agent`/`command`/`rebase`/`publish_pr`; executors do I/O only through ports and never write task state; `stages` never imports `task_store` | VERIFIED (regression check) | `stages/registry.py` closed dict; import-linter `Contracts: 9 kept, 0 broken.` I ran it myself. `stages/branches.py` (new) imports only `models` and `ports`. |
+| 2 | RunHandle persisted on the lease; crash after start re-attaches; second tick dispatches nothing; overlapping tick refused | VERIFIED (regression check; WR-02 poll-time windows filed as debt) | `tests/test_tick_crash.py` 11 tests pass in my run. |
+| 3 | Fake-T3 repeated tick plus `approve` carries a task to the publish gate with a draft PR; gates human/auto/none; `on_reject` reruns with `$feedback` | VERIFIED (regression check) | `tests/test_e2e_pipeline.py` passes in my `make verify`. |
+| 4 | `report` validates against `produces`, runner writes; `path` fields copied; prompts render schema, consumed artifacts, `$feedback` | VERIFIED (regression check) | `test_report_command.py`, `test_reports.py`, `test_render.py` pass. `reports.py` gained the verifier `goal_met` rule. |
+| 5 | Retry with exponential backoff, `attempt` and `last_error` persisted, `failed` when exhausted; budgets, ESTOP, WIP cap, answer/retry/hold/resume, PR merged/closed/changes-requested | VERIFIED | Both gaps closed above. Classified failures (including bare `AgentIDEError`) are counted, backed off and end `failed`; one task's exception no longer aborts the tick; zero-token records no longer brick cost accounting; finished runs are applied before the budget cancel. |
+| 6 | Stall/health in one pure `health` module over a read-only view, used by tick reconcile; no subprocess/network | VERIFIED (regression check) | Import-linter contracts KEPT; `tests/test_health.py` passes. |
+| 7 | One real run in the `factory` container takes a trivial task to a draft PR the operator merges by hand | HUMAN NEEDED | `tests/test_smoke_tick.py` exists and is deselected from `make verify` (5 deselected). Paid live run is the operator's. Accepted state, debt file exists. |
 
-**Score:** 5/7 truths verified (SC5 failed, SC7 awaits the operator)
+**Score:** 6/7 truths verified; SC7 awaits the operator.
 
 ### Required Artifacts
 
-| Artifact | Expected | Status | Details |
-|----------|----------|--------|---------|
-| `src/code_factory/tick.py` (816 lines) | Reconcile + dispatch for every kind | VERIFIED, one wiring gap | Substantive and wired through `cli.py:457-459` (`Tick(operations.store, collaborators, ...)`). Missing per-task isolation (CR-01). |
-| `src/code_factory/stages/{agent,agent_run,command,rebase,publish_pr,registry,worktree}.py` | Four executors | VERIFIED | Real implementations, covered by test_stage_*.py. |
-| `src/code_factory/health.py` | Pure health + cost + backoff | VERIFIED | Pure; cost helper fails on `<synthetic>` (CR-02). |
-| `src/code_factory/clients/claude_usage.py` | D-13 token reader | HOLLOW on real data | Works on fixtures; keeps zero-usage `<synthetic>` records (CR-02). Also debt `claude-transcript-fixture-derived`. |
-| `src/code_factory/clients/gsd.py`, `reports.py`, `render.py`, `task_store.py` writers | Version pin, schema, rendering, artifact writers | VERIFIED | Tests pass. |
-| `tests/test_e2e_pipeline.py`, `tests/test_smoke_tick.py` | E2E-01 fake run; E2E-02 opt-in smoke | E2E-01 VERIFIED; smoke exists, never run | See SC7. |
+| Artifact | Status | Details |
+|----------|--------|---------|
+| `src/code_factory/tick.py` (908 lines) | VERIFIED | `_isolated`, `_fail_setup`, poll-first `_reconcile`, wired from `cli.py` through `Tick(...)`. |
+| `src/code_factory/lifecycle.py` `SetupFailed` | VERIFIED | Event, handler, dispatch in `transition`, in the `Event` union. |
+| `src/code_factory/clients/claude_usage.py` | VERIFIED | Zero-token drop; works on real `<synthetic>` shape. |
+| `src/code_factory/usage.py` | VERIFIED | `CompositeUsage` wired into `Collaborators`; `DefaultReaderMissing` guard. |
+| `src/code_factory/stages/branches.py` | VERIFIED | Wired in `publish_pr`, `agent`, `tick._clean_up`. |
+| `src/code_factory/reports.py` `VerifierReport` | VERIFIED | `ok_needs_goal_met` validator. |
+| `tests/test_tick_errors.py`, `test_claude_usage.py`, `test_tick_budget.py`, `test_usage.py` | VERIFIED | Behavioral, exercise the invariants that were broken. |
+| Earlier-phase artifacts (stages, health, gsd, render, task_store, e2e) | VERIFIED (regression) | Covered by the green suite. |
 
 ### Key Link Verification
 
 | From | To | Via | Status |
 |------|----|-----|--------|
-| `cli.py` | `Tick` | `handle_tick_run(Tick(...))` when `tick` without `--dry-run` | WIRED |
-| `cli.py` | `ClaudeUsageReader` | `usage=ClaudeUsageReader.from_environ(environ)` (cli.py:428) | WIRED |
-| `Tick._spend_snapshot` | `usage_since` / `run_cost_usd` | direct | WIRED, breaks on synthetic records |
-| `Tick._attempt` | executor errors | `TRANSIENT_ERRORS` / `PERMANENT_RUN_ERRORS` | PARTIAL: bare `AgentIDEError` unhandled |
+| `Tick._attempt` / `_prepare` | executor errors | `TRANSIENT_ERRORS` then `PERMANENT_RUN_ERRORS` (now includes `AgentIDEError`) | WIRED |
+| `Tick._dispatch` | `lifecycle.SetupFailed` | `CannotStart` -> `_fail_setup` -> `_apply` | WIRED |
+| `Tick._run_locked` | per-task isolation | `_isolated` around reconcile, PR gate, dispatch | WIRED |
+| `Tick._spend_snapshot` | `CompositeUsage.usage_since` / `run_cost_usd` | direct; synthetic records no longer reach pricing | WIRED |
+| `Tick._run_cost` | `CompositeUsage.usage_for` via `run_provider` | per-provider reader; `UsageUnknown` -> None cost | WIRED |
 | `stages` | `task_store` | forbidden by import-linter | NOT IMPORTED (as required) |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Full gate | `make verify` | ruff clean, format clean, mypy 79 files clean, import-linter contracts KEPT, `1514 passed, 5 deselected in 131.57s`, exit 0 | PASS |
-| CR-02 reproduction | `ClaudeUsageReader(tmp).usage_since(...)` on a `<synthetic>` zero-usage line, then `run_cost_usd(u, {})` | usage returned the record; `UnpricedModelError: no price ... for model(s): <synthetic>` | FAIL (defect confirmed) |
-| CR-01 | Code read: `_run_locked` (tick.py:265-311) has no try/except; `_attempt` (tick.py:626-639) excludes `AgentIDEError` | exception escapes `Tick.run()`; `cli.handle_tick_run` catches only `LockHeldError` | FAIL (defect confirmed by reading; not executed) |
+| Full gate | `make verify` | exit 0; `================ 1628 passed, 5 deselected in 121.70s (0:02:01) ================` (previous report: 1514 passed) | PASS |
+| mypy strict | `uv run mypy` | `Success: no issues found in 84 source files` | PASS |
+| import-linter | `uv run lint-imports` | `Contracts: 9 kept, 0 broken.` | PASS |
+| CR-02 reproduction | `ClaudeUsageReader(tmp).usage_since(...)` on a `<synthetic>` zero-usage line, then `run_cost_usd(u, {})` | `[] 0` (was `UnpricedModelError`) | PASS |
+| Real-world shape | 200 `<synthetic>` lines under `~/.claude/projects` | all carry `timestamp`, so none hit the missing-timestamp refusal | PASS |
 
 ### Probe Execution
 
-No phase-declared probes (`scripts/*/tests/probe-*.sh`). Skipped.
+No phase-declared probes. Skipped.
 
 ### Requirements Coverage
 
-All 23 phase IDs appear in at least one PLAN `requirements:` field. No orphans: every ID REQUIREMENTS.md maps to Phase 3 is claimed by a plan.
+All 23 phase IDs appear in at least one PLAN `requirements:` field (03-01..03-20 checked). No orphans. REQUIREMENTS.md checkboxes are left as they are, per instruction.
 
 | Requirement | Source plan(s) | Status | Evidence |
 |-------------|----------------|--------|----------|
-| TICK-01 | 03-07, 03-10, 03-11 | SATISFIED | STOP tests in test_tick_guards.py |
-| TICK-02 | 03-05, 03-11 | SATISFIED | invalid config / gsd mismatch tests |
-| TICK-03 | 03-03, 03-09, 03-14 | SATISFIED | test_tick_reconcile.py (24 tests) |
-| TICK-04 | 03-02, 03-11, 03-13, 03-14 | SATISFIED | PR-state tests, e2e merged path |
-| TICK-05 | 03-01, 03-03, 03-06, 03-09 | SATISFIED | test_tick_dispatch.py, crash tests |
-| TICK-06 | 03-01, 03-02, 03-03, 03-09 | SATISFIED for dispatch; poll-time windows WR-02 | test_tick_crash.py |
-| TICK-07 | 03-02, 03-04, 03-09 | BLOCKED in part | bounded for classified errors only; CR-01 |
-| TICK-08 | 03-02, 03-05, 03-11, 03-14 | BLOCKED in part | usage-limit pause deferred (D-14, accepted); budgets refuse on `<synthetic>` (CR-02) |
+| TICK-01 | 03-07, 03-10, 03-11, 03-20 | SATISFIED | test_tick_guards.py (STOP) |
+| TICK-02 | 03-05, 03-11, 03-20 | SATISFIED | invalid config / gsd pin tests |
+| TICK-03 | 03-03, 03-09, 03-14, 03-16 | SATISFIED | test_tick_reconcile.py (24), test_tick_errors.py |
+| TICK-04 | 03-02, 03-11, 03-13, 03-14, 03-19 | SATISFIED | PR-state tests, e2e merged path, branch guard on cleanup |
+| TICK-05 | 03-01, 03-03, 03-06, 03-09, 03-16 | SATISFIED | test_tick_dispatch.py, crash tests |
+| TICK-06 | 03-01, 03-02, 03-03, 03-09, 03-16 | SATISFIED for dispatch; poll-time windows filed (WR-02 debt) | test_tick_crash.py |
+| TICK-07 | 03-02, 03-04, 03-09, 03-16 | SATISFIED | bare `AgentIDEError` and setup failures bounded; unclassified-exception residual is filed debt |
+| TICK-08 | 03-02, 03-05, 03-11, 03-14, 03-16, 03-17, 03-18 | SATISFIED (usage-limit pause deferred, D-14, accepted) | test_tick_budget.py, test_usage.py, test_claude_usage.py |
 | TICK-09 | none | DEFERRED to idea (D-15), not counted | `docs/ideas/2026-11-09-red-base-check.md` |
-| TICK-10 | 03-11, 03-14 | SATISFIED | test_tick_guards.py:214; WR-04 (invalid UTF-8) is filed debt, not yet fixed |
-| REPORT-01, REPORT-02 | 03-01, 03-07, 03-08 | SATISFIED | test_report_command.py, test_reports.py |
-| PROMPT-01 | 03-08 | SATISFIED | test_render.py |
-| STAGE-01..04 | 03-01 to 03-13 | SATISFIED in fake e2e | STAGE-03 verifier-different-model only exercised with fakes |
-| E2E-01 | 03-13 | SATISFIED | test_e2e_pipeline.py |
-| E2E-02 | 03-15 | NOT SATISFIED | REQUIREMENTS.md correctly leaves `[ ]` / Pending |
-| OBS-02 | 03-01, 03-13 | SATISFIED | test_observability.py; IN-01 (formatter drops extras and tracebacks) is a note |
-| OPS-11, OPS-12 | 03-07, 03-10 | SATISFIED | test_operator_commands.py |
-| ARCH-02 | 03-01, 03-02 | SATISFIED in code | contract KEPT. Bookkeeping: REQUIREMENTS.md line 60 still `[ ]` though the traceability row says Kept |
+| TICK-10 | 03-11, 03-14, 03-20 | SATISFIED (WR-04 invalid UTF-8 filed debt) | test_tick_guards.py |
+| REPORT-01, REPORT-02 | 03-01, 03-07, 03-08, 03-17 | SATISFIED | test_report_command.py, test_reports.py |
+| PROMPT-01 | 03-08, 03-20 | SATISFIED | test_render.py |
+| STAGE-01..04 | 03-01 to 03-19 | SATISFIED in fake e2e; live behavior is SC7 | STAGE-03 `goal_met` rule enforced in the report schema |
+| E2E-01 | 03-13, 03-20 | SATISFIED | test_e2e_pipeline.py |
+| E2E-02 | 03-15, 03-20 | NOT YET SATISFIED, human needed | smoke test exists; never run |
+| OBS-02 | 03-01, 03-13, 03-16, 03-18 | SATISFIED | test_observability.py; traceback key added to the JSON formatter |
+| OPS-11, OPS-12 | 03-07, 03-10, 03-16, 03-20 | SATISFIED | test_operator_commands.py |
+| ARCH-02 | 03-01, 03-02, 03-18 | SATISFIED in code (contract KEPT) | `lint-imports` 9 kept |
+
+Bookkeeping, not a gap: REQUIREMENTS.md checkboxes and the traceability rows still read "Gaps Found" / `[ ]`; updating them is left to the orchestrator after the operator's smoke.
 
 ### Anti-Patterns Found
 
 | File | Pattern | Severity | Impact |
 |------|---------|----------|--------|
-| `src/code_factory/tick.py` | No per-task exception isolation | BLOCKER | CR-01 |
-| `src/code_factory/clients/claude_usage.py` | Zero-usage records kept | BLOCKER | CR-02 |
-| `src/code_factory/tick.py:446-452` | Budget check before poll discards a finished report; cancel is a no-op for agents | WARNING | WR-01, confirmed |
-| `src/code_factory/tick.py:503-542` | Silent unbounded re-queue on setup error/ThreadNotFound, no `last_error` | WARNING | WR-03 |
-| `src/code_factory/task_store.py:166-182` | `read_task` misses `UnicodeDecodeError` | WARNING | WR-04, confirmed; filed as debt (must) |
-| WR-02, 05, 06, 07, 08, 09, 10, 11, 12 | per 03-REVIEW.md | WARNING | Not individually reproduced by me. WR-05 (force-push/delete on a t3-reported branch) and WR-09 (`outcome: ok` with `goal_met: false` passes the cross-model check) are the ones to weigh before the first real run. |
-| TBD/FIXME/XXX | none found in `src/` | clean | |
-
-Process notes: CR-01 and CR-02 are not filed in `docs/tech_debt/` yet. Per CLAUDE.md a blocker is fixed or surfaced, not parked. Plans 03-01..03-12 have no separate RED commits (feat commits carry tests; the hook forbids `--no-verify`); noted, not scored.
+| `src/` | `TBD` / `FIXME` / `XXX` markers | none found | clean |
+| `tick.py` `_isolated` | catch-all writes no state; unclassified exception repeats each tick | INFO (filed debt, must) | does not starve other tasks |
+| `claude_usage.py` | malformed foreign transcript line refuses tick | INFO (filed debt, must, operator undecided) | fail-closed, pinned by test |
+| WR-02 and the other review findings | see `docs/tech_debt/active/` | INFO (filed) | not must_have violations |
 
 ### Human Verification Required
 
-1. **SC7 / E2E-02 live conveyor smoke.** Run `make smoke` with `CF_SMOKE_TARGET_REPO`, `CF_SMOKE_VERIFIER`, `CF_SMOKE_PRICES` set. Expected: draft PR, hand merge, task `done`, worktree gone; then fill 03-UAT.md tests 1-7 (D-13 cost vs hand-summed usage, D-16 gsd probes, PATH for `code-factory report`, verifier model). Why human: paid, external services. Do this after CR-02 is fixed.
+1. **SC7 / E2E-02 live conveyor smoke.** Run `make smoke` with `CF_SMOKE_TARGET_REPO`, `CF_SMOKE_VERIFIER`, `CF_SMOKE_PRICES` set, in the `factory` container. Expected: a trivial task reaches a draft PR, the operator merges it by hand, the task reaches `done`, the worktree is gone. Then fill `03-UAT.md` tests 1-7 (D-13 cost vs hand-summed usage, D-16 gsd probes, PATH for `code-factory report`, verifier model). Why human: paid, external services (T3, GitHub, a real model). Tracked in `docs/tech_debt/active/2026-11-10-sc7-live-conveyor-smoke-deferred.md`.
 
 ### Gaps Summary
 
-The pure core, executors, gates, reports, health module and import contracts are real, wired from the CLI, and covered. `make verify` passes (1514). The fake-T3 end-to-end run to a draft PR holds, so SC1-SC4 and SC6 are met.
-
-Two confirmed defects keep SC5 and the goal's "bad run never wedges the conveyor" from holding on real data. CR-01: one unclassified `AgentIDEError` aborts the tick every time and starves all tasks, with no attempt counted. CR-02: one zero-usage `<synthetic>` Claude record makes cost accounting refuse every tick for the rest of the UTC day. Both are small fixes (add the error to the permanent tuple plus per-task isolation; drop zero-token records) and both need a test. They are also the most likely things to break the SC7 live run, so fix them before spending on it. SC7 itself stays open for the operator.
-
-Suggested closure: `/gsd-plan-phase 03 --gaps` for CR-01, CR-02 and WR-01. WR-03, WR-05 and WR-09 are worth folding into the same plan; the rest can go to the debt backlog.
+Both previous gaps are closed in the code and pinned by behavioral tests that fail without the fix. Previously passed truths (SC1-SC4, SC6) show no regression: `make verify` is green at 1628 tests (up from 1514), mypy strict is clean over 84 files, and all nine import-linter contracts are KEPT. The only open item is SC7 / E2E-02, the operator's paid live run, which is accepted state and filed as debt. Status is `human_needed`.
 
 ---
 
