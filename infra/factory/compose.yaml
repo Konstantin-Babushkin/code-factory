@@ -13,9 +13,11 @@ services:
     environment:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost
+      CODE_FACTORY_TASKS_DIR: ${CODE_FACTORY_TASKS_DIR:-}
     secrets:
       - gh_token
       - claude_token
+      - telegram_token
     volumes:
       - factory-data:/factory
       - t3-home:/home/factory/.t3
@@ -30,6 +32,8 @@ secrets:
     file: ./secrets/gh_token
   claude_token:
     file: ./secrets/claude_token
+  telegram_token:
+    file: ./secrets/telegram_token
 
 volumes:
   factory-data:

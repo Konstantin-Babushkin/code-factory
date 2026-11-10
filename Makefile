@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login
+.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon
 
 install:
 	uv sync
@@ -41,6 +41,7 @@ factory.build:
 factory.up:
 	@test -s infra/factory/secrets/gh_token || { echo "missing infra/factory/secrets/gh_token"; exit 1; }
 	@test -s infra/factory/secrets/claude_token || { echo "missing infra/factory/secrets/claude_token (claude setup-token)"; exit 1; }
+	@test -e infra/factory/secrets/telegram_token || install -m 600 /dev/null infra/factory/secrets/telegram_token
 	$(FACTORY_COMPOSE) up -d
 
 factory.down:
@@ -57,6 +58,9 @@ factory.pair: ## one-time pairing code for linking the container into host T3
 
 factory.codex-login: ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
+
+factory.daemon: ## start the scheduler by hand, e.g. after installing code-factory
+	$(FACTORY_COMPOSE) exec -d factory factory-daemon
 
 # --- Worktrees: isolated, parallel agent work ---
 

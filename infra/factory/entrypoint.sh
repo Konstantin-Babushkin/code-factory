@@ -30,4 +30,7 @@ EOF
 git config --global user.name "${FACTORY_GIT_NAME:-code-factory}"
 git config --global user.email "${FACTORY_GIT_EMAIL:-code-factory@localhost}"
 
+# The daemon gets the Telegram token; t3 serve and the agents it spawns never do.
+factory-daemon &
+
 exec "$@"
