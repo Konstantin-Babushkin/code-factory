@@ -17,3 +17,5 @@ STAGE-02 and the implement prompt promise gsd's quick workflow with `--validate`
 
 ## Next step
 Operator decision: (a) seed a minimal `.planning/ROADMAP.md` in the task worktree and exclude it through `info/exclude`, (b) change the prompt and STAGE-02 to say the validate step is optional when gsd refuses, or (c) require targets to carry a ROADMAP.md. Related: `2026-11-10-implement-prompt-claude-only`.
+
+Seen again 2026-11-10: with the smoke repo seeded (minimal `.planning/` with a one-phase ROADMAP.md, `commit_docs: false`), `/gsd-quick` ran in smoke run 2 and committed only the task's own file. The open decision is for real targets without a ROADMAP.md.
