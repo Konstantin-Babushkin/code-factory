@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 4
-current_phase_name: Watchdog, Alerts and Debt Feeder
+current_phase: 04
+current_phase_name: watchdog-alerts-and-debt-feeder
 status: executing
-stopped_at: Phase 4 context gathered
-last_updated: "2026-11-10T06:27:32.569Z"
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-11-10T10:15:15.284Z"
 last_activity: 2026-11-10
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 37
-  completed_plans: 32
+  completed_plans: 33
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-06)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 03 — full-tick
+**Current focus:** Phase 04 — watchdog-alerts-and-debt-feeder
 
 ## Current Position
 
-Phase: 4 — Watchdog, Alerts and Debt Feeder
-Plan: Not started
+Phase: 04 (watchdog-alerts-and-debt-feeder) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-11-10 — Phase 03 complete, transitioned to Phase 4
+Last activity: 2026-11-10 — Phase 04 execution started
 
-Progress: [██████████] 100%
+Progress: [█████████░] 89%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -82,6 +82,8 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-18] Usage read per run provider via CompositeUsage (claudeAgent default); unread provider = cost unknown (None), logged and journaled null, never a tick refusal; budgets cannot cap unread providers
 - [Phase ?]: [03-19] Worktree bound to the guarded branch inside GitClient via git worktree list --porcelain -z (operator chose option-c); no config key
 - [Phase ?]: [03-20] L25: token usage read per agent provider (option 1); L24 amended for CR-01, CR-02, WR-01, WR-03, WR-05, WR-09
+- [Phase ?]: 04-01: watchdog is the only alert sender; tick never names Notifier (D-01)
+- [Phase ?]: 04-01: missing Telegram token is NoNotifier (undeliverable), retry budget untouched
 
 ### Pending Todos
 
@@ -103,9 +105,9 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T05:44:34.719Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-watchdog-alerts-and-debt-feeder/04-CONTEXT.md
+Last session: 2026-11-10T10:15:15.267Z
+Stopped at: Completed 04-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -143,3 +145,4 @@ Resume file: .planning/phases/04-watchdog-alerts-and-debt-feeder/04-CONTEXT.md
 | Phase 03 P18 | 40min | 2 tasks | 13 files |
 | Phase 03 P19 | 35min | 3 tasks | 10 files |
 | Phase 03 P20 | 25min | 3 tasks | 25 files |
+| Phase 04 P01 | n/a | 3 tasks | 21 files |

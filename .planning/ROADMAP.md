@@ -166,12 +166,12 @@ Plans:
   4. The watchdog adds the cross-process checks (tick silence, T3 reachability, disk) on top of the Phase 3 `health` module; no second copy of the stall logic; `health` / `watchdog` import contracts hold
   5. With no eligible feature task, exactly one `debt` task appears from `docs/tech_debt/active/**/*.md` under the configured gate; a feature task queued later is dispatched ahead of it; the same backlog item is never queued twice
 
-**Plans**: 5 plans (requirements and success criteria are re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
+**Plans**: 1/5 plans executed (requirements and success criteria are re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
 
 Plans:
 **Wave 1**
 
-- [ ] 04-01-PLAN.md — tracer `code-factory watchdog` alerts a silent tick once; alert delivery (ledger, clip, bounded retry, lock); task events for gate, blocked, failed (wave 1)
+- [x] 04-01-PLAN.md — tracer `code-factory watchdog` alerts a silent tick once; alert delivery (ledger, clip, bounded retry, lock); task events for gate, blocked, failed (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -201,6 +201,13 @@ Plans:
   2. code-factory is configured as its own target with `verify_command: make verify`; one of its own tech-debt items, queued by the debt feeder or by the operator, reaches a draft PR with no operator input except gate approvals, answers and the final review; nothing is merged by code-factory and no task file is hand-edited
   3. The draft PR carries every artifact its `publish_pr` stage consumes, a green `make verify` and a passing cross-model verdict (interim verifier is a fresh Claude session while the Codex login stays deferred, tech debt `2026-11-06-codex-verifier-deferred`)
   4. An overridden `lifecycle:` in `factory.yaml` that drops the `plan` gate and adds a stage passes `lifecycle check` and runs a task through the new stage list
+  5. Dogfood runs 5-10 debt tasks, not one, so there is data to measure; criterion 2 still requires only one unattended
+  6. `code-factory stats` is read-only over `journal.jsonl` and `runs/`: attempts per stage, `fail` rate, cycle time and cost per task, typed output plus `--json`, pure aggregation with table tests; it flags a stage that fails at least N times across tasks and the operator files the debt item by hand
+  7. The runner writes a typed per-run score record when a run ends, from mechanical facts only (outcome, attempts, rework count, diff size, cost); no LLM judge, no agent writes it (L03)
+  8. A finished task exports as a replay fixture (brief, base sha, verdict); the replay runner is out of scope
+
+  Scope order: criteria 1-4 are the MVP gate. Criteria 5, 6 and the stats/score decision logged as a new `Lxx` (2-3 options, operator picks) are the minimum of the measurement add-on. Cut first if dogfood slips: 8, then the failure flag in 6, then 7.
+  Deferred to ideas: failure-to-debt-task automation, replay benchmark with model comparison, LLM judge (`docs/ideas/`).
 
 **Plans**: TBD
 
@@ -234,5 +241,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
-| 4. Watchdog, Alerts and Debt Feeder | 0/5 | Planned | - |
+| 4. Watchdog, Alerts and Debt Feeder | 1/5 | In Progress|  |
 | 5. Dogfood | 0/TBD | Not started | - |

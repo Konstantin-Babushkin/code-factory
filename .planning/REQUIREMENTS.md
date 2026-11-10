@@ -107,8 +107,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Alerts and Watchdog (Phase 4)
 
-- [ ] **ALERT-01**: Telegram alerts fire for awaiting_approval, awaiting_review (with PR link), blocked (with question), failed (with last_error), budget breach and global pause, deduped by task+state across ticks (L11)
-- [ ] **ALERT-02**: `tick` writes `last_tick_at`; an alert fires when it is older than 3x the schedule interval
+- [x] **ALERT-01**: Telegram alerts fire for awaiting_approval, awaiting_review (with PR link), blocked (with question), failed (with last_error), budget breach and global pause, deduped by task+state across ticks (L11)
+- [x] **ALERT-02**: `tick` writes `last_tick_at`; an alert fires when it is older than 3x the schedule interval
 - [x] **WATCH-01**: A watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`, diagnoses stuck or failed tasks and escalates; it never edits task files (L07)
 
 ### Debt Feeder (Phase 4)
@@ -209,8 +209,8 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OBS-02 | Phase 3 | Complete |
 | E2E-01 | Phase 3 | Complete |
 | E2E-02 | Phase 3 | Complete |
-| ALERT-01 | Phase 4 | Pending |
-| ALERT-02 | Phase 4 | Pending |
+| ALERT-01 | Phase 4 | Complete |
+| ALERT-02 | Phase 4 | Complete |
 | WATCH-01 | Phase 4 | Complete |
 | DEBT-01 | Phase 4 | Pending |
 | DEBT-02 | Phase 4 | Pending |
