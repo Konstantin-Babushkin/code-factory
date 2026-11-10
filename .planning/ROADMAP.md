@@ -166,7 +166,7 @@ Plans:
   4. The watchdog adds the cross-process checks (tick silence, T3 reachability, disk) on top of the Phase 3 `health` module; no second copy of the stall logic; `health` / `watchdog` import contracts hold
   5. With no eligible feature task, exactly one `debt` task appears from `docs/tech_debt/active/**/*.md` under the configured gate; a feature task queued later is dispatched ahead of it; the same backlog item is never queued twice
 
-**Plans**: 3/5 plans executed (requirements and success criteria are re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
+**Plans**: 4/5 plans executed (requirements and success criteria are re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
 
 Plans:
 **Wave 1**
@@ -183,7 +183,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 04-04-PLAN.md — tracer `code-factory daemon` runs tick and watchdog with timeouts; telegram_token secret, token-scoped start script, entrypoint line (wave 4)
+- [x] 04-04-PLAN.md — tracer `code-factory daemon` runs tick and watchdog with timeouts; telegram_token secret, token-scoped start script, entrypoint line (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -241,5 +241,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
-| 4. Watchdog, Alerts and Debt Feeder | 3/5 | In Progress|  |
+| 4. Watchdog, Alerts and Debt Feeder | 4/5 | In Progress|  |
 | 5. Dogfood | 0/TBD | Not started | - |
