@@ -156,6 +156,7 @@ class Task(FrozenModel):
     verified_base_sha: str | None = None
     thread_id: str | None = None
     pr_url: str | None = None
+    source: str | None = None
     run: RunLease | None = None
     last_error: str | None = None
     cost_usd: float = Field(default=0.0, ge=0)
@@ -213,9 +214,18 @@ class ModelPrice(FrozenModel):
     cache_read: float = Field(ge=0)
 
 
+class DebtPreference(StrEnum):
+    SEVERITY = "severity"
+    EFFORT = "effort"
+
+
 class DebtFeederConfig(FrozenModel):
     enabled: bool
-    source_glob: str
+    source_glob: str = "docs/tech_debt/active/**/*.md"
+    prefer: DebtPreference = DebtPreference.SEVERITY
+    severity_label: str = Field(default="Severity:", min_length=1)
+    effort_label: str = Field(default="Effort:", min_length=1)
+    date_label: str = Field(default="Date:", min_length=1)
 
 
 DEFAULT_MAX_SEND_ATTEMPTS = 5

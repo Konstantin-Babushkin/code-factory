@@ -12,6 +12,7 @@ from code_factory.models import (
     AlertsConfig,
     Clean,
     Conflict,
+    DebtPreference,
     FactoryConfig,
     FieldSpec,
     FieldType,
@@ -653,3 +654,36 @@ def test_a_tick_block_rejects_a_zero_minute_value(key: str) -> None:
 
     with pytest.raises(ValidationError):
         FactoryConfig.model_validate(data)
+
+
+def test_an_enabled_debt_feeder_gets_the_backlog_glob_severity_preference_and_labels() -> None:
+    data = {"target": {"repo_url": "git@github.com:o/r.git"}, "debt_feeder": {"enabled": True}}
+
+    feeder = FactoryConfig.model_validate(data).debt_feeder
+
+    assert feeder is not None
+    assert (
+        feeder.source_glob,
+        feeder.prefer,
+        feeder.severity_label,
+        feeder.effort_label,
+        feeder.date_label,
+    ) == ("docs/tech_debt/active/**/*.md", DebtPreference.SEVERITY, "Severity:", "Effort:", "Date:")
+
+
+@pytest.mark.parametrize("key", ["severity_label", "effort_label", "date_label"])
+def test_a_debt_feeder_label_cannot_be_empty(key: str) -> None:
+    data = {
+        "target": {"repo_url": "git@github.com:o/r.git"},
+        "debt_feeder": {"enabled": True, key: ""},
+    }
+
+    with pytest.raises(ValidationError):
+        FactoryConfig.model_validate(data)
+
+
+def test_a_task_file_without_a_source_key_loads_with_no_source() -> None:
+    raw = make_task().model_dump(mode="json")
+    del raw["source"]
+
+    assert Task.model_validate(raw).source is None

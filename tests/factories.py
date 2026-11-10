@@ -55,6 +55,7 @@ def make_task(
     stage_attempts: dict[str, int] | None = None,
     run: RunLease | None = None,
     last_error: str | None = None,
+    source: str | None = None,
 ) -> Task:
     return Task(
         id=task_id,
@@ -71,6 +72,7 @@ def make_task(
         stage_attempts=stage_attempts or {},
         run=run,
         last_error=last_error,
+        source=source,
     )
 
 
