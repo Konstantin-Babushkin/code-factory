@@ -53,7 +53,7 @@ class StageDone:
     gate_value: float | None = None
     error: str | None = None
     not_before: datetime | None = None
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +69,7 @@ class RunFailed:
     error: str
     max_attempts: int
     not_before: datetime | None = None
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +82,7 @@ class SetupFailed:
 @dataclass(frozen=True, slots=True)
 class BudgetExceeded:
     error: str
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,7 +199,9 @@ def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 
 
-def _with_cost(task: Task, cost_usd: float) -> float:
+def _with_cost(task: Task, cost_usd: float | None) -> float:
+    if cost_usd is None:
+        return task.cost_usd
     return round(task.cost_usd + cost_usd, 6)
 
 

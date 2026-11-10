@@ -114,6 +114,7 @@ source_modules = [
     "code_factory.render",
     "code_factory.reports",
     "code_factory.task_store",
+    "code_factory.usage",
 ]
 forbidden_modules = [
     "subprocess",
@@ -160,6 +161,7 @@ source_modules = [
     "code_factory.reports",
     "code_factory.operations",
     "code_factory.task_store",
+    "code_factory.usage",
 ]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]
 

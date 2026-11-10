@@ -81,7 +81,7 @@ def done(
     gate_value: float | None = None,
     error: str | None = None,
     not_before: datetime | None = None,
-    cost_usd: float = 0.0,
+    cost_usd: float | None = 0.0,
 ) -> StageDone:
     return StageDone(
         run_id, outcome, max_attempts, MAX_AMBIGUITY, gate_value, error, not_before, cost_usd
@@ -404,6 +404,31 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
+            "implement:running + stage_done ok with an unknown run cost keeps the task cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=0.1),
+            done(cost_usd=None),
+            "rebase",
+            S.QUEUED,
+            run=None,
+            cost_usd=0.1,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + run_failed with an unknown run cost keeps the task cost",
+            at("implement", S.RUNNING, run=RUN, attempt=1, cost_usd=0.1),
+            RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END, cost_usd=None),
+            "implement",
+            S.QUEUED,
+            run=None,
+            last_error="stalled",
+            stage_attempts={"implement": 1},
+            not_before=BACKOFF_END,
+            cost_usd=0.1,
+        )
+    )
+    cases.append(
+        case(
             "implement:running + run_failed adds the run cost",
             at("implement", S.RUNNING, run=RUN, attempt=1, cost_usd=0.1),
             RunFailed(RUN.id, "stalled", MAX_ATTEMPTS, not_before=BACKOFF_END, cost_usd=0.2),
@@ -554,6 +579,18 @@ def build_cases() -> list[Case]:
             run=None,
             last_error="task budget 15.00 USD reached",
             cost_usd=15.0,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + budget_exceeded with an unknown run cost keeps the task cost",
+            at("implement", S.RUNNING, run=RUN, cost_usd=14.5),
+            BudgetExceeded("task budget 15.00 USD reached", cost_usd=None),
+            "implement",
+            S.FAILED,
+            run=None,
+            last_error="task budget 15.00 USD reached",
+            cost_usd=14.5,
         )
     )
     cases.append(
