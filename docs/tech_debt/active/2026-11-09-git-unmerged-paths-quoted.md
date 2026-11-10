@@ -10,6 +10,8 @@ Related files:
 ## Context
 `_unmerged` runs `diff --name-only --diff-filter=U` without `-z`, so a conflict on `café.txt` comes back as a quoted octal escape. `Conflict.files` then hands the agent a wrong path, the marker check skips it (the path does not exist) and `git add -A` fails with a pathspec error. Plan 02-08's `_staged` already parses with `-z`.
 
+Seen again 2026-11-10: 03-REVIEW WR-11 (part 1): `_unmerged` still uses `git diff --name-only` without `-z` after the Phase 3 rebase executor landed; a quoted path makes `_has_markers` return False and the file counts as resolved.
+
 ## Why it matters
 The rebase wedges in progress with a `GitError` and the agent is told a file name that does not exist. Any non-ASCII file name in a target repo can trigger it.
 

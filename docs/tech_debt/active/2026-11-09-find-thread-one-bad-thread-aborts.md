@@ -11,6 +11,8 @@ Related files:
 ## Context
 In `_thread_on_branch` only `ThreadNotFound` is skipped. An unknown status or odd `thread show` output from any unrelated thread raises `AgentIDEError`, which fails `find_thread` and so every `start_thread`. Related: `2026-11-09-find-thread-scan-limit`.
 
+Seen again 2026-11-10: 03-REVIEW WR-08: after plan 03-16 a bare `AgentIDEError` from an unrelated thread is counted as a permanent run error instead of wedging the tick, but it still costs the task an attempt; the fallback still runs one `show` subprocess per candidate.
+
 ## Why it matters
 One stale or foreign thread blocks all new work for the project, and no retry fixes it. There is no bound and no signal beyond the failure.
 

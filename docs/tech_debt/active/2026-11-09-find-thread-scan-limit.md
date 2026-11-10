@@ -13,6 +13,8 @@ t3 0.1.7 has no CLI archive, so a project's thread list only grows.
 `thread show` per thread for the branch). A task whose thread is older than
 that is missed.
 
+Seen again 2026-11-10: 03-REVIEW WR-08: the list ordering of `t3 thread list` is still unverified (ASSUMPTION: if it is oldest-first the 50 scanned are the wrong ones), and verifier threads add one thread per verify run, so the 50 are reached sooner.
+
 ## Why it matters
 A missed lookup lets a re-dispatch start a duplicate thread for a branch that
 already has one.

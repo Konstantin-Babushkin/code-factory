@@ -11,6 +11,8 @@ Related files:
 ## Context
 `secret_values` reads the environment only, while in the container the gh token lives in gh's config file. Very short values would redact common characters everywhere, and encoded variants are not matched, which is exactly what CR-01 hit: `InvalidURL` repr-escapes a token with a newline. Plan 02-08 worked around it by making Telegram name only the exception class.
 
+Seen again 2026-11-10: 03-REVIEW IN-02: names such as `*_PAT`, `*_AUTH`, `*_CREDENTIALS` and URLs with embedded passwords are never redacted, and a short value such as `1` is replaced throughout prompts, PR bodies and git output.
+
 ## Why it matters
 SEC-01 rests on the assumption that output never echoes a secret in a form substring redaction misses. Phase 3 puts gh and git output into task files, which widens the exposure.
 

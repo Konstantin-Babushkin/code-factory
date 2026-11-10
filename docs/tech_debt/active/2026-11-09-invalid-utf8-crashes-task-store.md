@@ -12,6 +12,8 @@ Related files:
 ## Context
 `UnicodeDecodeError` is a `ValueError`, so it escapes `read_task`. `status` and `tick` die with a traceback because of one corrupt task. L22 promises per-task load errors. `pipeline.yaml` is already handled and tested; `task.yaml`, `factory.yaml` and prompt templates are not.
 
+Seen again 2026-11-10: 03-REVIEW WR-04: `load_tasks` catches only `TaskUnreadableError`, so the `UnicodeDecodeError` from `read_task` still takes down `tick`, `status` and `plan_tick`; the Phase 3 verifier confirmed it.
+
 ## Why it matters
 One corrupt file stops the whole conveyor instead of parking one task.
 
