@@ -51,6 +51,7 @@ Severity (grep-able `Severity:` field):
 - [must] [tick.py mixes rendering, dispatch, reconcile, PR gates and spend in one class](active/2026-11-09-tick-module-mixes-render-dispatch-and-gates.md)
 - [nice] [T3 operation names are free-text literals duplicated in MUTATING_OPERATIONS](active/2026-11-09-t3-operation-names-are-free-text.md)
 - [nice] [A crash between prompt.md and the intent save leaves an orphan run dir](active/2026-11-09-crash-before-intent-save-orphans-a-run-dir.md)
+- [must] [SC7 live conveyor smoke not yet run](active/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 
 ## Resolved
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
