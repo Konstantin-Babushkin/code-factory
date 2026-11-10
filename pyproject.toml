@@ -108,6 +108,7 @@ type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
+    "code_factory.alerts",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
@@ -115,6 +116,8 @@ source_modules = [
     "code_factory.reports",
     "code_factory.task_store",
     "code_factory.usage",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
 ]
 forbidden_modules = [
     "subprocess",
@@ -154,6 +157,7 @@ type = "forbidden"
 source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
+    "code_factory.alerts",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
@@ -162,6 +166,8 @@ source_modules = [
     "code_factory.operations",
     "code_factory.task_store",
     "code_factory.usage",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
 ]
 forbidden_modules = ["code_factory.clients", "code_factory.process"]
 
@@ -194,11 +200,61 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "tick composes nothing: no client, cli or operations (L23 composition root is cli)"
+name = "tick composes nothing: no client, cli, operations or alert path (L23, D-01)"
 type = "forbidden"
 source_modules = ["code_factory.tick"]
 forbidden_modules = [
     "code_factory.clients",
     "code_factory.cli",
     "code_factory.operations",
+    "code_factory.alerts",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
+]
+
+[[tool.importlinter.contracts]]
+name = "alerts imports only models and ports (D-02)"
+type = "forbidden"
+source_modules = ["code_factory.alerts"]
+forbidden_modules = [
+    "code_factory.lifecycle",
+    "code_factory.task_store",
+    "code_factory.health",
+    "code_factory.pipeline",
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.tick",
+    "code_factory.stages",
+    "code_factory.operations",
+    "code_factory.cli",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
+]
+
+[[tool.importlinter.contracts]]
+name = "watchdog checks are pure: no store, client, process or tick (L18, L19)"
+type = "forbidden"
+source_modules = ["code_factory.watchdog_checks"]
+forbidden_modules = [
+    "code_factory.task_store",
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.tick",
+    "code_factory.stages",
+    "code_factory.operations",
+    "code_factory.cli",
+    "code_factory.watchdog",
+]
+
+[[tool.importlinter.contracts]]
+name = "watchdog composes nothing: no client, process, tick, stages or operations (L19, L03)"
+type = "forbidden"
+source_modules = ["code_factory.watchdog"]
+forbidden_modules = [
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.tick",
+    "code_factory.stages",
+    "code_factory.operations",
+    "code_factory.cli",
 ]

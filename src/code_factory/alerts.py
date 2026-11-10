@@ -1,0 +1,156 @@
+import logging
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from pydantic import AwareDatetime, Field, ValidationError
+
+from code_factory.models import FrozenModel
+from code_factory.ports import Notifier, NotifierError
+
+logger = logging.getLogger(__name__)
+
+ALERTS_LEDGER_FILE = "alerts.jsonl"
+
+
+@dataclass(frozen=True)
+class Alert:
+    key: str
+    subject: str
+    evidence: str
+    task_id: str | None = None
+    stage: str | None = None
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class NoNotifier:
+    reason: str
+
+
+class LedgerRecord(FrozenModel):
+    key: str
+    at: AwareDatetime
+    is_sent: bool
+    attempt: int = Field(ge=1)
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class LedgerState:
+    is_sent: bool
+    failures: int
+    last_error: str | None
+
+
+@dataclass(frozen=True)
+class DeliveryReport:
+    sent: int = 0
+    already_sent: int = 0
+    failed: int = 0
+    abandoned: int = 0
+    undeliverable: int = 0
+
+
+def render_alert(alert: Alert) -> str:
+    lines = [alert.subject]
+    if alert.stage is not None:
+        lines.append(f"stage: {alert.stage}")
+    if alert.status is not None:
+        lines.append(f"status: {alert.status}")
+    lines.append(alert.evidence)
+    lines.append(f"code-factory show {alert.task_id}" if alert.task_id else "code-factory status")
+    return "\n".join(lines)
+
+
+def _fold(states: dict[str, LedgerState], record: LedgerRecord) -> None:
+    previous = states.get(record.key, LedgerState(is_sent=False, failures=0, last_error=None))
+    if record.is_sent:
+        states[record.key] = LedgerState(True, previous.failures, previous.last_error)
+    else:
+        states[record.key] = LedgerState(previous.is_sent, previous.failures + 1, record.error)
+
+
+class AlertLedger:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def states(self) -> dict[str, LedgerState]:
+        states: dict[str, LedgerState] = {}
+        if not self._path.exists():
+            return states
+        text = self._path.read_text(encoding="utf-8", errors="replace")
+        for number, line in enumerate(text.splitlines(), start=1):
+            try:
+                record = LedgerRecord.model_validate_json(line)
+            except ValidationError:
+                logger.warning("alert ledger line skipped", extra={"line": number})
+                continue
+            _fold(states, record)
+        return states
+
+    def record(self, record: LedgerRecord) -> None:
+        is_new = not self._path.exists() or self._path.stat().st_size == 0
+        with self._path.open("a", encoding="utf-8") as handle:
+            handle.write(record.model_dump_json() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        if is_new:
+            directory_fd = os.open(self._path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+
+
+def _report_undeliverable(alerts: list[Alert], reason: str, ledger: AlertLedger) -> DeliveryReport:
+    states = ledger.states()
+    already_sent = undeliverable = 0
+    for alert in alerts:
+        if alert.key in states and states[alert.key].is_sent:
+            already_sent += 1
+            continue
+        logger.error("%s", reason, extra={"alert_key": alert.key})
+        undeliverable += 1
+    return DeliveryReport(already_sent=already_sent, undeliverable=undeliverable)
+
+
+def deliver(
+    alerts: list[Alert],
+    channel: Notifier | NoNotifier,
+    ledger: AlertLedger,
+    now: datetime,
+    max_attempts: int,
+) -> DeliveryReport:
+    if isinstance(channel, NoNotifier):
+        return _report_undeliverable(alerts, channel.reason, ledger)
+    states = ledger.states()
+    sent = already_sent = failed = abandoned = 0
+    for alert in alerts:
+        state = states.get(alert.key, LedgerState(is_sent=False, failures=0, last_error=None))
+        if state.is_sent:
+            logger.debug("alert already sent", extra={"alert_key": alert.key})
+            already_sent += 1
+            continue
+        if state.failures >= max_attempts:
+            logger.debug("alert abandoned earlier", extra={"alert_key": alert.key})
+            abandoned += 1
+            continue
+        attempt = state.failures + 1
+        try:
+            channel.send(render_alert(alert))
+        except NotifierError as error:
+            record = LedgerRecord(
+                key=alert.key, at=now, is_sent=False, attempt=attempt, error=error.detail
+            )
+            ledger.record(record)
+            _fold(states, record)
+            logger.warning("alert send failed", extra={"alert_key": alert.key, "attempt": attempt})
+            failed += 1
+            continue
+        record = LedgerRecord(key=alert.key, at=now, is_sent=True, attempt=attempt)
+        ledger.record(record)
+        _fold(states, record)
+        sent += 1
+    return DeliveryReport(sent, already_sent, failed, abandoned, 0)

@@ -259,3 +259,38 @@ def test_executors_are_keyed_by_every_stage_kind_and_offer_the_full_protocol() -
     for executor in executors.values():
         for method in EXECUTOR_METHODS:
             assert callable(getattr(executor, method))
+
+
+NOTIFIER_IMPORTERS = {"alerts.py", "watchdog.py", "cli.py"}
+
+
+def notifier_importers() -> set[str]:
+    found: set[str] = set()
+    for path in sorted(PACKAGE_DIR.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "code_factory.ports"
+                and any(alias.name == "Notifier" for alias in node.names)
+            ):
+                found.add(str(path.relative_to(PACKAGE_DIR)))
+    return found
+
+
+def test_only_alerts_watchdog_and_cli_import_the_notifier_port() -> None:
+    assert notifier_importers() == NOTIFIER_IMPORTERS
+
+
+def test_tick_never_names_the_notifier() -> None:
+    names = {
+        node.id
+        for node in ast.walk(ast.parse((PACKAGE_DIR / "tick.py").read_text()))
+        if isinstance(node, ast.Name)
+    }
+    attributes = {
+        node.attr
+        for node in ast.walk(ast.parse((PACKAGE_DIR / "tick.py").read_text()))
+        if isinstance(node, ast.Attribute)
+    }
+
+    assert not {name for name in names | attributes if "Notifier" in name}

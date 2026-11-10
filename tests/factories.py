@@ -4,15 +4,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from fakes import (
     FakeAgentIDE,
     FakeCodeHost,
+    FakeNotifier,
     FakeSourceControl,
     FakeUsageSource,
     claude_composite,
 )
 
 from code_factory import cli
+from code_factory.alerts import NoNotifier
 from code_factory.models import (
     FactoryConfig,
     JournalEntry,
@@ -29,6 +32,7 @@ from code_factory.ports import ProjectRegistry
 from code_factory.status import FINISHED_STATUSES, Status
 from code_factory.task_store import LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
+from code_factory.watchdog import WatchdogCollaborators
 
 FIXED_NOW = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
 REPO_URL = "git@github.com:o/r.git"
@@ -136,17 +140,30 @@ def fake_collaborators(
     )
 
 
+def watchdog_collaborators(notifier: FakeNotifier | None = None) -> WatchdogCollaborators:
+    channel = NoNotifier("alerts not configured") if notifier is None else notifier
+    return WatchdogCollaborators(notifier_for=lambda _config: channel)
+
+
+def set_config_block(store: TaskStore, **blocks: object) -> None:
+    raw = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
+    raw.update(blocks)
+    store.config_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+
 def run_cli(
     capsys: pytest.CaptureFixture[str],
     *argv: str,
     projects: ProjectRegistry | None = None,
     collaborators: Collaborators | None = None,
+    watchdog: WatchdogCollaborators | None = None,
 ) -> tuple[int, str, str]:
     try:
         code = cli.main(
             list(argv),
             projects=FakeAgentIDE() if projects is None else projects,
             collaborators=collaborators or fake_collaborators(),
+            watchdog=watchdog or watchdog_collaborators(),
         )
     except SystemExit as usage_exit:
         code = int(usage_exit.code or 0)

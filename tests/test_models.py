@@ -35,6 +35,7 @@ from code_factory.models import (
     ThreadStatus,
     ThreadTitleError,
     TokenUsage,
+    WatchdogAction,
     title_branch,
 )
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
@@ -405,12 +406,19 @@ def test_factory_config_t3_block_is_optional() -> None:
     assert FactoryConfig.model_validate({"target": {"repo_url": REPO_URL}}).t3 is None
 
 
-def test_alerts_config_holds_only_a_destination() -> None:
-    assert AlertsConfig.model_validate({"destination": "-1001234"}).destination == "-1001234"
+def test_alerts_config_takes_a_destination_and_an_attempt_bound_and_nothing_else() -> None:
+    config = AlertsConfig.model_validate({"destination": "-1001234"})
+    assert config.destination == "-1001234"
+    assert config.max_send_attempts == 5
+    assert (
+        AlertsConfig.model_validate({"destination": "x", "max_send_attempts": 2}).max_send_attempts
+        == 2
+    )
     for bad in (
         {"telegram_chat_id": "-1001234"},
         {"destination": "x", "bot_token": "y"},
         {"destination": ""},
+        {"destination": "x", "max_send_attempts": 0},
     ):
         with pytest.raises(ValidationError):
             AlertsConfig.model_validate(bad)
@@ -572,3 +580,54 @@ def test_run_session_worktree_is_optional_and_rejects_unknown_keys() -> None:
     assert RunSession(thread_id="t", branch="b").worktree is None
     with pytest.raises(ValidationError):
         RunSession.model_validate({"thread_id": "t", "branch": "b", "bogus": 1})
+
+
+def watchdog_config_of(watchdog: dict[str, object] | None = None) -> FactoryConfig:
+    data: dict[str, object] = {"target": {"repo_url": REPO_URL}}
+    if watchdog is not None:
+        data["watchdog"] = watchdog
+    return FactoryConfig.model_validate(data)
+
+
+def test_config_without_a_watchdog_block_gets_the_l19_defaults() -> None:
+    watchdog = watchdog_config_of().watchdog
+    checks = watchdog.checks
+
+    assert watchdog.check_every_minutes == 5
+    assert (checks.tick_silent.threshold_minutes, checks.tick_silent.action) == (
+        15,
+        WatchdogAction.ALERT,
+    )
+    assert checks.run_stalled.action is WatchdogAction.RUN_TICK
+    assert (checks.stuck_in_state.threshold_minutes, checks.stuck_in_state.action) == (
+        240,
+        WatchdogAction.ALERT,
+    )
+    for alert_only in (
+        checks.retry_loop,
+        checks.thread_missing,
+        checks.wip_over_cap,
+        checks.budget_breach,
+        checks.t3_unreachable,
+    ):
+        assert alert_only.action is WatchdogAction.ALERT
+    assert (checks.disk_low.min_free_mb, checks.disk_low.action) == (1024, WatchdogAction.ALERT)
+
+
+def test_a_partial_check_override_keeps_the_other_defaults() -> None:
+    watchdog = watchdog_config_of({"checks": {"tick_silent": {"threshold_minutes": 30}}})
+
+    assert watchdog.watchdog.checks.tick_silent.threshold_minutes == 30
+    assert watchdog.watchdog.checks.tick_silent.action is WatchdogAction.ALERT
+    assert watchdog.watchdog.checks.stuck_in_state.threshold_minutes == 240
+
+
+def test_run_stalled_has_no_threshold_key() -> None:
+    with pytest.raises(ValidationError):
+        watchdog_config_of({"checks": {"run_stalled": {"threshold_minutes": 15}}})
+
+
+def test_watchdog_actions_are_a_closed_set_without_retry_task() -> None:
+    assert {action.value for action in WatchdogAction} == {"alert", "run_tick"}
+    with pytest.raises(ValidationError):
+        watchdog_config_of({"checks": {"tick_silent": {"action": "retry_task"}}})

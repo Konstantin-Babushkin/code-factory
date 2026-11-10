@@ -40,7 +40,7 @@ class UnpricedModelError(ValueError):
         self.models = models
 
 
-def _whole_minutes(age: timedelta) -> int:
+def whole_minutes(age: timedelta) -> int:
     return max(0, int(age.total_seconds() // 60))
 
 
@@ -50,12 +50,12 @@ def run_health(run: RunLease, stage: str, config: FactoryConfig, now: datetime) 
     since_sent = now - run.sent_at
     stage_limit = config.stage_timeout_minutes.get(stage)
     if stage_limit is not None and since_sent > timedelta(minutes=stage_limit):
-        return HealthVerdict(RunHealth.TIMED_OUT, _whole_minutes(since_sent), stage_limit)
+        return HealthVerdict(RunHealth.TIMED_OUT, whole_minutes(since_sent), stage_limit)
     silence = now - (run.heartbeat_at or run.sent_at)
     stall_limit = config.stall_timeout_minutes
     is_stalled = silence > timedelta(minutes=stall_limit)
     health = RunHealth.STALLED if is_stalled else RunHealth.HEALTHY
-    return HealthVerdict(health, _whole_minutes(silence), stall_limit)
+    return HealthVerdict(health, whole_minutes(silence), stall_limit)
 
 
 def backoff_seconds(backoff: BackoffConfig, failures: int) -> int:

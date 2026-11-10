@@ -217,8 +217,57 @@ class DebtFeederConfig(FrozenModel):
     source_glob: str
 
 
+DEFAULT_MAX_SEND_ATTEMPTS = 5
+
+
 class AlertsConfig(FrozenModel):
     destination: str = Field(min_length=1)
+    max_send_attempts: PositiveInt = DEFAULT_MAX_SEND_ATTEMPTS
+
+
+class WatchdogAction(StrEnum):
+    ALERT = "alert"
+    RUN_TICK = "run_tick"
+
+
+class TickSilentCheck(FrozenModel):
+    threshold_minutes: PositiveInt = 15
+    action: WatchdogAction = WatchdogAction.ALERT
+
+
+class RunStalledCheck(FrozenModel):
+    action: WatchdogAction = WatchdogAction.RUN_TICK
+
+
+class StuckInStateCheck(FrozenModel):
+    threshold_minutes: PositiveInt = 240
+    action: WatchdogAction = WatchdogAction.ALERT
+
+
+class AlertCheck(FrozenModel):
+    action: WatchdogAction = WatchdogAction.ALERT
+
+
+class DiskLowCheck(FrozenModel):
+    min_free_mb: PositiveInt = 1024
+    action: WatchdogAction = WatchdogAction.ALERT
+
+
+class WatchdogChecks(FrozenModel):
+    tick_silent: TickSilentCheck = Field(default_factory=TickSilentCheck)
+    run_stalled: RunStalledCheck = Field(default_factory=RunStalledCheck)
+    stuck_in_state: StuckInStateCheck = Field(default_factory=StuckInStateCheck)
+    retry_loop: AlertCheck = Field(default_factory=AlertCheck)
+    thread_missing: AlertCheck = Field(default_factory=AlertCheck)
+    wip_over_cap: AlertCheck = Field(default_factory=AlertCheck)
+    budget_breach: AlertCheck = Field(default_factory=AlertCheck)
+    t3_unreachable: AlertCheck = Field(default_factory=AlertCheck)
+    disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
+
+
+class WatchdogConfig(FrozenModel):
+    check_every_minutes: PositiveInt = 5
+    checks: WatchdogChecks = Field(default_factory=WatchdogChecks)
 
 
 class FactoryConfig(FrozenModel):
@@ -227,6 +276,7 @@ class FactoryConfig(FrozenModel):
     verifier: VerifierConfig | None = None
     debt_feeder: DebtFeederConfig | None = None
     alerts: AlertsConfig | None = None
+    watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     gsd_version: str | None = None
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)

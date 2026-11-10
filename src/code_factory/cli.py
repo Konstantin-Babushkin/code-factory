@@ -7,11 +7,13 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.clients.git import GitClient
 from code_factory.clients.github import GitHubClient
 from code_factory.clients.gsd import GsdInstall
 from code_factory.clients.t3 import T3Client
+from code_factory.clients.telegram import TelegramClient
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -19,7 +21,7 @@ from code_factory.lifecycle import (
     describe_position,
     waiting_gate_kind,
 )
-from code_factory.models import JournalEntry, Task
+from code_factory.models import FactoryConfig, JournalEntry, Task
 from code_factory.operations import (
     DEFAULT_PRIORITY,
     InvalidInputError,
@@ -32,6 +34,7 @@ from code_factory.pipeline import PipelineError, default_pipeline_text
 from code_factory.ports import (
     AgentIDEError,
     CodeHostError,
+    Notifier,
     ProjectRegistry,
     SourceControlError,
     UsageFormatError,
@@ -39,6 +42,7 @@ from code_factory.ports import (
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
+from code_factory.watchdog import Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 CLAUDE_PROVIDER = "claudeAgent"
@@ -78,6 +82,19 @@ LOG_FIELDS = (
     "pr_state",
     "kind",
     "pid",
+    "alert_key",
+    "check",
+    "observed",
+    "threshold",
+    "source",
+    "action",
+    "findings",
+    "sent",
+    "already_sent",
+    "send_failures",
+    "abandoned",
+    "undeliverable",
+    "line",
 )
 
 
@@ -142,6 +159,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print dispatch decisions without acting",
     )
+
+    commands.add_parser("watchdog", help="run the watchdog checks and send alerts")
 
     report = commands.add_parser("report", help="submit the artifact of the running stage")
     report.add_argument("task_id")
@@ -337,6 +356,17 @@ def handle_tick_run(tick: Tick) -> int:
     return EXIT_OK
 
 
+def handle_watchdog(watchdog: Watchdog) -> int:
+    report = watchdog.run()
+    delivery = report.delivery
+    print(
+        f"watchdog: {len(report.findings)} findings, {delivery.sent} sent, "
+        f"{delivery.already_sent} already sent, {delivery.failed} failed, "
+        f"{delivery.abandoned} abandoned, {delivery.undeliverable} undeliverable"
+    )
+    return EXIT_OK
+
+
 def print_state_change(change: StateChange) -> int:
     origin = describe_position(change.from_stage, change.from_status)
     print(
@@ -437,11 +467,21 @@ def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
     )
 
 
+def default_watchdog_collaborators(environ: Mapping[str, str]) -> WatchdogCollaborators:
+    def notifier_for(config: FactoryConfig) -> Notifier | NoNotifier:
+        if config.alerts is None:
+            return NoNotifier("alerts not configured")
+        return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+
+    return WatchdogCollaborators(notifier_for=notifier_for)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
     projects: ProjectRegistry | None = None,
     collaborators: Collaborators | None = None,
+    watchdog: WatchdogCollaborators | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
     configure_logging()
@@ -464,6 +504,15 @@ def main(
         if args.command == "tick" and not args.dry_run:
             collaborators = collaborators or default_collaborators(os.environ)
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
+        if args.command == "watchdog":
+            return handle_watchdog(
+                Watchdog(
+                    operations.store,
+                    watchdog or default_watchdog_collaborators(os.environ),
+                    AlertLedger(tasks_dir / ALERTS_LEDGER_FILE),
+                    operations.now,
+                )
+            )
         return HANDLERS[args.command](operations, args)
     except PipelineError as error:
         for problem in error.problems:
