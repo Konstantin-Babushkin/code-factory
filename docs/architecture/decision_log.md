@@ -685,13 +685,34 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   the verdict is labelled "reviewer verdict". The body is saved as `review.md`.
   `publish_pr` order: leftovers, `push` (`--force-with-lease`), `find_pr` (an
   open or changes-requested PR is reused) before `create_draft_pr`,
-  `PrAlreadyExists` treated as found.
+  `PrAlreadyExists` treated as found. Amended 2026-11-10 (plan 03-19, review
+  WR-05; 03-19 checkpoint, option-c): destructive git runs only on the branch the
+  runner chose. Before `push`, merge cleanup (`branch -D`, `push --delete`,
+  `worktree remove`) and the verifier release, the branch must equal
+  `cf/<id>-<slug>` (verifier session: `cf/<id>-<slug>-<run dir>`); otherwise
+  `ForeignBranchError` (a `SourceControlError`) is raised before any git call and
+  handled as before: a counted setup failure or run error at publish, a logged
+  `cleanup failed` with the task kept at the gate at merge, a logged `verifier
+  worktree left behind` at release. The worktree is bound to the guarded branch
+  inside the git client, with no config key: `clean_up` refuses a path that
+  `git worktree list --porcelain -z` does not show as a linked worktree on that
+  branch (the main worktree and a detached head are refused, an unregistered
+  path skips only the remove step), and `push` requires the worktree HEAD on the
+  pushed branch. Residual: a worktree left detached (mid-rebase) waits for a
+  human.
 - **Feedback and answers.** Feedback is written only when a failure schedules a
   retry, so an exhausted task leaves no stale feedback for a later `retry`. A
   re-attached start reads `prompt.md` instead of re-rendering, so the resent
   text equals the saved intent. A `ThreadNotFound` while preparing is "stage
   cannot start": the task stays queued. `reject --notes` feeds
-  `feedback/<target stage>.md` as well as the brief.
+  `feedback/<target stage>.md` as well as the brief. Amended 2026-11-10 (plan
+  03-16, review WR-03): every classified `prepare` failure (`StageSetupError`,
+  `ThreadNotFound`, any `AgentIDEError` after the transient ones) applies the new
+  queued-only `SetupFailed` event: the stage attempt is counted, `last_error` is
+  set, backoff starts, and the task is `failed` when attempts run out; the
+  journal reason is `stage cannot start`. A backed-off task takes no dispatch
+  slot. This amends the L22 rule that only failed runs count attempts. A
+  transient `AgentIDEUnavailable` in `prepare` still changes nothing.
 
 **Rebase, order and final gate**
 
@@ -724,7 +745,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   to `Task.pr_state` produces no event, so a PR that stays in changes requested
   cannot reject twice. Merge runs `clean_up(checkout, worktree, branch)` first and
   only then finishes the task; a `SourceControlError` keeps it waiting and
-  retries next tick; a merge that does not end the pipeline queues the next stage
+  retries next tick (amended 2026-11-10, plan 03-19, review WR-05: cleanup runs
+  only on the runner-chosen branch, and `ForeignBranchError` is such an error;
+  see the D-12 publish item above); a merge that does not end the pipeline queues the next stage
   without cleanup; a merged task with no worktree or branch finishes without
   cleanup. A `CodeHostError` leaves that task alone. Known gap: a second change
   request on the same PR is not seen (debt
@@ -749,11 +772,23 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   `StageDone` and `RunFailed` (rounded to 6 decimals) and to the journal
   (`JournalEntry.cost_usd`, nullable, old lines still parse). Never an agent
   reported number. A transcript fixture is derived, not recorded (debt
-  `2026-11-09-claude-transcript-fixture-derived`, must).
+  `2026-11-09-claude-transcript-fixture-derived`, must). Amended 2026-11-10
+  (plan 03-17, review CR-02): the reader drops assistant records whose four token
+  counts are all zero (`<synthetic>` included), so they are never priced and
+  never refuse the tick; a record with any real count is still priced and an
+  unpriced model with real tokens still refuses. Amended 2026-11-10 (plan 03-18,
+  L25): usage is read per agent provider; the "token source is the Claude
+  transcripts" sentence now describes one provider's reader. A malformed foreign
+  transcript line still refuses the tick (debt
+  `2026-11-10-foreign-transcript-line-refuses-tick`).
 - **Budget rules.** `per_task` compares `>=` the task's cost plus in-flight
   cost: a queued task fails without dispatch; a running one is cancelled before
   its poll result is read, even if the run just finished, and fails with
-  `task budget <n> USD reached`. A day at `per_day` skips every dispatch with
+  `task budget <n> USD reached`. Amended 2026-11-10 (plan 03-16, review WR-01):
+  poll first. `Finished` and `RunError` are applied with the run cost, and the
+  `TASK_BUDGET` decision then fails the task at dispatch; only a `Running` poll
+  is cancelled and failed, and a `Deferred` poll waits a tick. The warning says a
+  `retry` needs a higher `budget_usd.per_task`. A day at `per_day` skips every dispatch with
   reason `daily_budget` while running work continues. Skip reasons are checked
   in the order `daily_budget`, `task_budget`, `backoff`, all before the WIP,
   stage-cap and `max_running` rules; a backed-off task takes no slot.
@@ -797,14 +832,24 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   for the next tick. Permanent per-run errors (`ThreadNotFound`,
   `SourceControlError` including `PushRejected`, `CodeHostError`,
   `ProcessStartError`, `StageSetupError` after the intent save) become
-  `RunFailed` with backoff. Anything else propagates.
+  `RunFailed` with backoff. Anything else propagates. Amended 2026-11-10 (plan
+  03-16, review CR-01): a bare `AgentIDEError` is a permanent run error, listed
+  after the transient subclasses so those stay transient. Anything else no longer
+  unwinds the tick: reconcile, the PR gate and dispatch are isolated per task; an
+  unexpected exception logs `task step failed` with the task id and a traceback,
+  writes no state and leaves the other tasks running. `AssertionError` still
+  propagates. The unclassified error therefore repeats every tick (debt
+  `2026-11-10-unclassified-tick-error-not-counted`).
 - **Logs (OBS-02).** Every task line carries stage and attempt; every line
   between a dispatch and its run end carries `run_id`; agent dispatch and finish
   lines carry `thread_id` (the verifier's own thread on a verifier stage);
   run ends carry `cost_usd`. Prompts, reports, command output and secrets never
   appear in a record (asserted over the scripted run); the only store file that
   holds a container secret is the operator's own `brief.md`. No new `LOG_FIELDS`
-  keys beyond the allowlist plan 03-01 set up.
+  keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
+  review CR-01): the JSON formatter adds a `traceback` key when a record has
+  `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
+  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
 
 **Operator commands**
 
@@ -837,7 +882,14 @@ verify run"), amends L08**
 - `prepare` refuses with `StageSetupError` (nothing changes, logged `stage cannot
   start`) a missing `verifier:` block, a verifier equal to `t3` provider and
   model when both exist, and a task without a branch. A verifier lease without a
-  session is `RunError("verifier session missing")`. So a pipeline that uses the
+  session is `RunError("verifier session missing")`. Amended 2026-11-10 (plan
+  03-16, review WR-03): the `prepare` refusals are no longer "nothing changes";
+  they apply `SetupFailed` (attempt counted, `last_error`, backoff, `failed` when
+  exhausted, see Feedback and answers). Amended 2026-11-10 (plan 03-17, review
+  WR-09): a `verifier: true` stage must produce a required bool field `goal_met`
+  (a loader rule), and an `ok` outcome with `goal_met` false is a validation
+  error on both report paths (the `report` command and the agent poll), so the
+  agent sees it in the same turn; tick still trusts `outcome`. So a pipeline that uses the
   default `verify_review` needs `verifier:` in `factory.yaml` (v0 §9). The
   `verifier:` block replaces nothing in config: it is the per-run model for
   every `verifier: true` stage. I05 stays deferred (per-stage `agent:` fields).
@@ -884,3 +936,56 @@ Reason: smallest mechanism for each point (operator priority: simplicity,
 maintainability, low coupling); every amendment is named so the earlier entry is
 read together with this one. Operator decisions (2026-11-09 discussion;
 checkpoints in plans 03-10 and 03-12).
+
+## L25 — Token usage is read per agent provider
+
+Gap closure of Phase 3 (plan 03-18, review CR-02 and 03-VERIFICATION gap 2).
+Amends L24 "Cost is tokens times configured price (D-13)".
+
+Context: runs use different providers: the `t3:` block for the task thread, the
+`verifier:` block for each verifier run (L24). The only token source built is
+the Claude transcripts (D-13), so a run on any other provider was priced from
+Claude's records or not at all.
+
+Options:
+
+1. **Usage per provider (chosen).** `CompositeUsage` holds one `UsageSource`
+   reader per T3 provider id; tick asks the reader of the run's provider.
+2. **A full agent adapter port per provider** (start, send, show, usage).
+   Deferred as speculative until a second implementer provider ships (L23 port
+   guardrail).
+3. **Claude-only.** Rejected: a non-Claude run is silently priced as zero.
+
+Rules, as shipped by plans 03-17 and 03-18:
+
+- **Port.** `ports.UsageSource` stays the per-provider interface;
+  `code_factory.usage` holds `CompositeUsage`, `UsageUnknown`, `run_provider`.
+- **Provider of a run.** `run_provider` returns the `verifier:` provider on a
+  verifier stage and the `t3:` provider on every other stage (command and rebase
+  included, their workdir is the task worktree).
+- **Default provider.** A missing `t3:` block uses the composite's default
+  provider, wired to `claudeAgent` in `cli.py`. ASSUMPTION: the container's T3
+  project default is Claude (v0 O8); the operator may overrule.
+- **No reader.** A run whose provider has no reader is cost-unknown: the tick is
+  not refused, the run adds 0 USD to the task cost and the budgets, its terminal
+  journal line has `cost_usd: null`, and tick logs `run cost unknown` naming the
+  provider.
+- **Day spend.** Sums each distinct reader once.
+- **Unpriced model.** An unpriced model with real tokens from a registered reader
+  still refuses the tick (D-13 fail-closed is unchanged).
+- **Claude reader.** Drops zero-token records (`<synthetic>`, review CR-02).
+
+Consequences:
+
+- `budget_usd.per_task` and `per_day` cannot cap a provider that has no reader.
+- The PR body cost line counts known spend only.
+- `implement.md` is Claude-only (`/gsd-quick`); filed as debt
+  `2026-11-10-implement-prompt-claude-only`, trigger: first non-Claude
+  implementer.
+- A malformed foreign transcript line still refuses the tick; the operator has
+  not decided (debt `2026-11-10-foreign-transcript-line-refuses-tick`).
+
+Reason: the smallest mechanism that stops pricing another provider's run with
+Claude's records and keeps the unknown visible in the log and journal, without
+building a speculative adapter port. Operator decision (2026-11-10, gap review of
+03-REVIEW and 03-VERIFICATION, option 1).

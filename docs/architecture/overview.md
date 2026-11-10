@@ -47,12 +47,15 @@ Built so far, all under `src/code_factory/`:
   that applies lifecycle events to the store (L24).
 - `health`: pure stall, timeout, backoff and cost rules over parameters; used by
   `tick`, later by the watchdog (L18). Imports neither `lifecycle` nor the store.
+- `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
+  provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks
   and the report contract appended to every agent message.
 - `stages`: one executor per stage kind through a closed registry (`agent`,
   `command`, `rebase`, `publish_pr`), each with `prepare`, `start`, `poll`,
   `cancel`, `workdir`. Executors do I/O through ports and never write task state
-  or import `task_store`.
+  or import `task_store`. `stages/branches` names the runner-chosen branches and
+  refuses destructive git on any other branch (L24 amendment, WR-05).
 - `models`: typed shapes for `task.yaml`, `factory.yaml`, `journal.jsonl` and the
   pipeline spec, plus the adapter-facing results (`ThreadState`, `PrRef`, rebase
   outcomes); no rules.
@@ -66,7 +69,8 @@ Built so far, all under `src/code_factory/`:
 - `clients/github`: draft PRs and PR state through the `gh` CLI.
 - `clients/telegram`: alerts through the Telegram Bot API.
 - `clients/claude_usage`: Claude transcripts in the container as deduplicated
-  token usage; tick prices it with `factory.yaml` `prices` (L24).
+  token usage, zero-token records dropped; the reader for the Claude provider,
+  priced with `factory.yaml` `prices` (L24, L25).
 - `clients/gsd`: the installed gsd version, compared with the `gsd_version` pin.
 
 Write path: `cli` -> `operations` (or `tick`) -> `lifecycle.transition` -> atomic
