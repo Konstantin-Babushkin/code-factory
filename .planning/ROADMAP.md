@@ -21,7 +21,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 - [x] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake (completed 2026-11-09)
 - [x] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports (completed 2026-11-10)
 - [ ] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder
-- [ ] **Phase 5: Dogfood** - code-factory takes one of its own tech-debt tasks from queued to a draft PR unattended; an overridden pipeline runs
+- [ ] **Phase 5: Dogfood** - code-factory takes its own tech-debt tasks from queued to draft PRs on a pinned runner; an overridden pipeline runs; `stats` shows which stage fails and why
 
 ## Phase Details
 
@@ -191,26 +191,52 @@ Plans:
 
 ### Phase 5: Dogfood
 
-**Goal**: The MVP-done condition from L20 holds: code-factory takes one of its own tech-debt tasks from `queued` to a draft PR unattended, and an overridden pipeline runs
-**Depends on**: Phase 4
-**Decisions**: L06, L20, L10, L12, L13, L18
-**Requirements**: To be re-mapped at discuss/plan
+**Goal**: The MVP-done condition from L20 (amended by L27) holds: code-factory takes its own tech-debt tasks from `queued` to draft PRs on a pinned runner, unattended apart from gate approvals, answers and the final human check, and an overridden pipeline runs; the runs leave enough recorded facts and a read-only `stats` view to see which stage fails and why
+**Depends on**: Phase 4 (execution starts only after plans 04-03..04-05 are landed on `main` and this branch is rebased onto it; plan 05-01 Task 1 re-checks the Phase 4 shapes)
+**Decisions**: L03, L06, L08, L10, L12, L13, L18, L20, L21, L24, L25, L27 (written by plans 05-01..05-06; number confirmed by plan 05-01)
+**Requirements**: DOG-01, DOG-02, DOG-03, DOG-04, DOG-05, DOG-06, DOG-07 (re-mapped per 05-CONTEXT.md `<roadmap_remap>`)
 **Success Criteria** (what must be TRUE):
 
-  1. The runner executes from a pinned install, so a task that edits the code-factory working tree cannot change the runner mid-run
-  2. code-factory is configured as its own target with `verify_command: make verify`; one of its own tech-debt items, queued by the debt feeder or by the operator, reaches a draft PR with no operator input except gate approvals, answers and the final review; nothing is merged by code-factory and no task file is hand-edited
-  3. The draft PR carries every artifact its `publish_pr` stage consumes, a green `make verify` and a passing cross-model verdict (interim verifier is a fresh Claude session while the Codex login stays deferred, tech debt `2026-11-06-codex-verifier-deferred`)
-  4. An overridden `lifecycle:` in `factory.yaml` that drops the `plan` gate and adds a stage passes `lifecycle check` and runs a task through the new stage list
-  5. Dogfood runs 5-10 debt tasks, not one, so there is data to measure; criterion 2 still requires only one unattended. `<tasks_dir>/templates/` stays empty during measurement, so the measured surface is the shipped prompts and default pipeline
-  6. `code-factory stats` is read-only over `journal.jsonl` and `runs/`: attempts per stage, `fail` rate, cycle time and cost per task, typed output plus `--json`, pure aggregation with table tests; it flags a stage that fails at least N times across tasks and the operator files the debt item by hand
-  7. The runner writes a typed per-run score record when a run ends, from mechanical facts only: outcome, typed failure reason (enum: verify command, verifier reject, human reject, stall, conflict), attempts, rework count, diff size, cost, plus prompt hash, pipeline hash, models and gsd version. A task-end record holds the final PR outcome (merged, changes requested, closed) and typed `reject` feedback. No LLM judge; no agent writes either record (L03)
-  8. A finished task exports as a replay fixture (brief, base sha, verdict); the replay runner is out of scope
+  1. The runner executes from the `factory` image built by `make factory.build REF=<sha>` from `git archive` of that commit, never from the working tree, so a task that edits the code-factory checkout cannot change the runner mid-run; every journal line tick writes carries the runner's sha; the pin update and rollback sequence is in the operator guide (D-01..D-03)
+  2. code-factory is configured as its own target with `verify_command: make verify`; the debt feeder with `debt_feeder.prefer: effort` queues its own tech-debt items, each carrying agent-set `Severity:` and `Effort:` labels that `make verify` enforces; one item reaches a draft PR with no operator input except the discuss and plan gate approvals, answers and the final human check; nothing is merged by code-factory and no task file is hand-edited (D-04..D-06)
+  3. The shipped default pipeline is `discuss [H] -> plan [H] -> implement -> rebase -> run_checks -> ai_review -> acceptance_run -> human_review [H]`, printed by `lifecycle dump`; `acceptance_run` reproduces every acceptance check of the spec in a fresh session (not the implementer's thread), records case, command, expected and observed result and pass or fail in `acceptance_report`, and fails back to `implement` unless every case passed; tasks pinned before the rename keep their old stage names (D-09..D-11, L21)
+  4. The draft PR carries every artifact `human_review` consumes (spec, implementation, verify_log, verdict, acceptance_report), a green `make verify` and a passing cross-model verdict (interim verifier is a fresh Claude session on another model while the Codex login stays deferred, tech debt `2026-11-06-codex-verifier-deferred`) (D-09)
+  5. A `lifecycle:` override in `factory.yaml` that removes `acceptance_run` and adds a `command` stage passes `lifecycle check` and runs a task through the new stage list; the discuss and plan human gates are untouched (D-08, amends L20's "drop the `plan` gate" wording)
+  6. Dogfood runs debt tasks until 5 reached `done`, `failed` or `cancelled` and at least one reached `human_review` with no operator input beyond gate approvals and answers, hard cap 10 tasks; failed and cancelled tasks count as data; `<tasks_dir>/templates/` stays empty during measurement, so the measured surface is the shipped prompts and default pipeline (D-05, D-07, D-18)
+  7. `code-factory stats` is read-only over the task store: runs and `fail` rate per stage, cycle time and cost per task, text plus `--json`, pure aggregation with named table tests; it flags a recurring failure when the same (stage, failure kind) pair appears in at least `stats.flag_after` (default 3) distinct tasks, and the operator files the debt item by hand (D-16)
+  8. The runner records the facts that cannot be derived later as optional typed journal fields: a closed `failure` kind, `diff` size when the publish stage finishes, `runner_sha` and `models` per run; run and task scores are pure derived views over the journal, `task.yaml` and the pinned pipeline (prompt and pipeline hashes computed on read); no separate score file, no LLM judge, no agent writes any record (D-12..D-15, L03)
+  9. `code-factory export <task>` writes a finished task's replay fixture (brief, base sha, spec, artifacts, verdict, outcome) to `<tasks_dir>/fixtures/<task-id>/`, outside the target repo (L13); the replay runner is out of scope (D-17)
 
-  Scope order: criteria 1-4 are the MVP gate. Criteria 5, 6, the run-level score record in 7, and the stats/score choice logged as a new `Lxx` (2-3 options, operator picks) are the minimum of the measurement add-on. Cut first if dogfood slips: 8, then the failure flag in 6, then the task-end record in 7.
-  Boundary: shipped prompts and the default pipeline are samples; users own their overrides. The improvement loop is per installation (local `stats`, score records and export); there is no user telemetry. Dogfood measures only this repo, so a change to a shipped default stays a hypothesis until it has run on at least one other target repo (needs the L09 spike below).
+  Scope order: criteria 1-5 are the MVP gate (code in plans 05-01..05-03, proven by the run in 05-06). Criteria 6-8 and L27 are the minimum of the measurement add-on (plans 05-04, 05-05). Cut first if dogfood slips: 9, then the recurring-failure flag in 7, then 8.
+  Boundary: shipped prompts and the default pipeline are samples; users own their overrides. The improvement loop is per installation (local `stats`, journal facts and export); there is no user telemetry. Dogfood measures only this repo, so a change to a shipped default stays a hypothesis until it has run on at least one other target repo (needs the L09 spike below).
   Deferred to `docs/ideas/`: failure-to-debt-task automation, replay benchmark with model comparison, LLM judge.
 
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 05-01-PLAN.md — Phase 4 shape re-check; tracer runner sha from `git archive` to every tick journal line; image built from one commit's archive, `make factory.build REF=`, pin update guide, L27 opened (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 05-02-PLAN.md — D-10 session decision checkpoint; tracer `acceptance_run` in a fresh session reproduces the spec's checks and the PR body carries its report; discuss and verifier prompts (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 05-03-PLAN.md — tracer stage renames `run_checks`, `ai_review`, `human_review`; criterion-4 override passes check and runs; L27 amends L18 and L20 (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 05-04-PLAN.md — tracer closed `failure` kind on the journal; `diff` at publish and `models` per run; L27 score facts (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 05-05-PLAN.md — tracer read-only `code-factory stats`; recurring-failure flag; `export` replay fixture (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 05-06-PLAN.md — debt-label gate and Effort backfill; dogfood protocol guide; operator dogfood run checkpoint; run record in L27 (wave 6)
 
 ## Discarded: Phase 2 plans (old scope)
 
@@ -243,4 +269,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
 | 4. Watchdog, Alerts and Debt Feeder | 0/5 | Planned | - |
-| 5. Dogfood | 0/TBD | Not started | - |
+| 5. Dogfood | 0/6 | Planned | - |

@@ -118,9 +118,13 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Dogfood (Phase 5)
 
-- [ ] **DOG-01**: The runner executes from a pinned install, not from the working tree it is modifying (L06)
-- [ ] **DOG-02**: code-factory is configured as its own target (`verify_command: make verify`); its backlog (queued tasks and tech-debt items) is the work source
-- [ ] **DOG-03**: Unattended run: tasks reach `awaiting_review` with a draft PR, each having passed `make verify` and a cross-model verdict; operator input is limited to approvals, answers, and PR review and merge
+- [ ] **DOG-01**: The runner executes from a pinned install, not from the working tree it is modifying (L06): the `factory` image is built by `make factory.build REF=<sha>` from `git archive` of that commit only, never the working tree or uncommitted state (D-01); a pin update or rollback is the documented stop, drain, rebuild, up, start sequence in the operator guide, with no guarded make target (D-02); the runner reads its own sha from the archived build and tick writes it on every journal line (D-03)
+- [ ] **DOG-02**: code-factory is configured as its own target (`verify_command: make verify`); the debt feeder with `debt_feeder.prefer: effort` queues its tech-debt items, so the operator does not hand-queue (D-05); every `docs/tech_debt/active/**` item carries a valid `Severity:` and `Effort: low | high` set by the filing agent, never by a human, and a test in `make verify` fails on a missing or invalid label while the feeder parser stays lenient (D-04)
+- [ ] **DOG-03**: Unattended dogfood run on the shipped default pipeline with the discuss and plan human gates (D-06): debt tasks run until 5 reached `done`, `failed` or `cancelled` and at least one reached `human_review` with no operator input beyond gate approvals and answers, hard cap 10 (D-07); that task's draft PR carries every artifact `human_review` consumes (spec, implementation, verify_log, verdict, acceptance_report), a green `make verify` and a passing cross-model verdict, and the operator merges it by hand (D-09, L12); a `lifecycle:` override that removes `acceptance_run` and adds a `command` stage passes `lifecycle check` and runs one task with the human gates untouched (D-08, amends L20); `<tasks_dir>/templates/` stays empty during measurement (D-18)
+- [ ] **DOG-04**: The shipped default pipeline is `discuss [H] -> plan [H] -> implement -> rebase -> run_checks -> ai_review -> acceptance_run -> human_review [H]`: `verify_cmd`, `verify_review` and `review` are renamed by who does the work, the prompt becomes `ai_review.md`, artifact names `verify_log` and `verdict` stay, and per-task pinned pipelines keep their old names (D-11, L21); `acceptance_run` (no gate, `on_fail: implement`) reproduces every `acceptance_checks` item by running it against the built code in a fresh session on the implementer's provider, not the implementer's thread (D-10), records case, command, expected, observed and pass or fail in `acceptance_report`, and its `ok` needs every case passed; an unreproducible case is a fail (D-09); each acceptance check states its steps and expected result (D-09a); `ai_review` stays read-only and judges only
+- [ ] **DOG-05**: The runner records the facts that cannot be derived later as optional typed journal fields (D-12): a closed `failure` kind on every failing transition (D-13), `diff` (files, added, removed) when the publish stage finishes, `runner_sha`, and `models` per run end (D-15); human reject feedback stays free text and is only counted (D-14); run and task scores are pure derived views over the journal, `task.yaml` and the pinned pipeline; no score file, no LLM judge, no agent-written record (L03)
+- [ ] **DOG-06**: `code-factory stats [--json]` is read-only: runs and fail rate per stage, cycle time and cost per task, pure aggregation with named table tests; a (stage, failure kind) pair seen in at least `stats.flag_after` distinct tasks (default 3; tasks, not runs) is flagged; the operator files the debt item by hand (D-16)
+- [ ] **DOG-07**: `code-factory export <task>` writes a finished task's replay fixture (brief, base sha, spec, artifacts, verdict, outcome) to `<tasks_dir>/fixtures/<task-id>/`, outside the target repo (L13); the replay runner is out of scope (D-17)
 
 ## v2 Requirements
 
@@ -217,13 +221,17 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | DOG-01 | Phase 5 | Pending |
 | DOG-02 | Phase 5 | Pending |
 | DOG-03 | Phase 5 | Pending |
+| DOG-04 | Phase 5 | Pending |
+| DOG-05 | Phase 5 | Pending |
+| DOG-06 | Phase 5 | Pending |
+| DOG-07 | Phase 5 | Pending |
 
 **Coverage:**
 
-- v1 requirements: 70 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 21, Deferred to ideas: 1 (TICK-09), Phase 4: 5, Phase 5: 3)
-- Mapped to phases: 69; deferred to an idea: 1
+- v1 requirements: 74 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 21, Deferred to ideas: 1 (TICK-09), Phase 4: 5, Phase 5: 7). Plan 04-05 adds SCHED-01 and SECRET-01 on its branch; after both land the totals are 76 total, Phase 4: 7, mapped 75.
+- Mapped to phases: 73; deferred to an idea: 1
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-06*
-*Last updated: 2026-11-09 after Phase 3 planning amendments (L24)*
+*Last updated: 2026-11-10 after Phase 5 planning (DOG-01..DOG-03 reworded, DOG-04..DOG-07 added; L27)*
