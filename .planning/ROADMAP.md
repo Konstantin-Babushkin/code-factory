@@ -167,7 +167,7 @@ Plans:
   5. With nothing queued or running and the feeder enabled, exactly one `debt` task appears from `debt_feeder.source_glob` at the fetched base; a feature task queued later is dispatched ahead of it; the same backlog path is never queued twice
   6. `code-factory daemon` in the container schedules `tick` and `watchdog` with per-run timeouts, and the Telegram token reaches only the daemon and its watchdog runs (offline-tested; the live container check was skipped by the operator and is not confirmed)
 
-**Plans**: 4/5 plans executed (requirements and success criteria re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
+**Plans**: 5/5 plans executed (requirements and success criteria re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
 
 Plans:
 **Wave 1**
@@ -188,7 +188,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 04-05-PLAN.md — operator live check in the container; L26; REQUIREMENTS and ROADMAP re-map; v0 §13, overview, operator guide (wave 5)
+- [x] 04-05-PLAN.md — operator live check in the container; L26; REQUIREMENTS and ROADMAP re-map; v0 §13, overview, operator guide (wave 5)
 
 ### Phase 5: Dogfood
 
@@ -242,5 +242,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
-| 4. Watchdog, Alerts and Debt Feeder | 4/5 | In Progress|  |
+| 4. Watchdog, Alerts and Debt Feeder | 5/5 | In Progress|  |
 | 5. Dogfood | 0/TBD | Not started | - |
