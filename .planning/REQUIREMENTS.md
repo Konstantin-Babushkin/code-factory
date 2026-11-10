@@ -113,8 +113,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Debt Feeder (Phase 4)
 
-- [ ] **DEBT-01**: With no eligible feature task and the feeder enabled, one `debt` task is created from the target backlog (`debt_feeder.source_glob`), gated per `debt_feeder.gate`
-- [ ] **DEBT-02**: The feeder is idempotent: the same backlog item never yields two tasks
+- [x] **DEBT-01**: With no eligible feature task and the feeder enabled, one `debt` task is created from the target backlog (`debt_feeder.source_glob`), gated per `debt_feeder.gate`
+- [x] **DEBT-02**: The feeder is idempotent: the same backlog item never yields two tasks
 
 ### Dogfood (Phase 5)
 
@@ -212,8 +212,8 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | ALERT-01 | Phase 4 | Complete |
 | ALERT-02 | Phase 4 | Complete |
 | WATCH-01 | Phase 4 | Complete |
-| DEBT-01 | Phase 4 | Pending |
-| DEBT-02 | Phase 4 | Pending |
+| DEBT-01 | Phase 4 | Complete |
+| DEBT-02 | Phase 4 | Complete |
 | DOG-01 | Phase 5 | Pending |
 | DOG-02 | Phase 5 | Pending |
 | DOG-03 | Phase 5 | Pending |
