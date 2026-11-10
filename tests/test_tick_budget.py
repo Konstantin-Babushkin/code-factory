@@ -6,11 +6,20 @@ from pathlib import Path
 import fakes
 import pytest
 from factories import fake_collaborators, run_cli, snapshot_store
-from tick_harness import PID, PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, Rig, rig_for
+from tick_harness import (
+    IMPLEMENTATION,
+    PID,
+    PLAN,
+    REVIEW_ARTIFACTS,
+    SPEC,
+    TASK_ID,
+    Rig,
+    rig_for,
+)
 
 from code_factory.lifecycle import DecisionReason
 from code_factory.models import ModelPrice, ThreadStatus, TokenUsage
-from code_factory.ports import UsageFormatError
+from code_factory.ports import AgentIDEUnavailable, UsageFormatError
 from code_factory.status import Status
 from code_factory.tick import CostUnknownError
 
@@ -132,6 +141,123 @@ def test_a_running_task_whose_in_flight_cost_reaches_the_budget_is_cancelled_and
     assert rig.store.read_journal(TASK_ID)[-1].reason == "task budget reached"
     (record,) = log_records(caplog, "task budget reached")
     assert (getattr(record, "task_id", ""), getattr(record, "cost_usd", 0.0)) == (TASK_ID, 15.0)
+
+
+NO_INTERRUPT = "agent ide has no interrupt"
+
+
+def over_budget_by_a_dollar(rig: Rig, worktree: Path) -> None:
+    rig.usage.by_cwd[worktree] = [worth_dollars(1.0)]
+
+
+def test_a_finished_run_over_the_budget_keeps_its_result_and_the_task_then_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    rig.seed("implement", artifacts={"spec": SPEC, "plan": PLAN}, changes={"cost_usd": 14.0})
+    rig.tick()
+    worktree = rig.task().worktree
+    assert worktree is not None
+    over_budget_by_a_dollar(rig, worktree)
+    rig.write_report(IMPLEMENTATION)
+    rig.settle_thread()
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.cost_usd, task.last_error) == (Status.FAILED, 15.0, TASK_BUDGET_ERROR)
+    assert rig.artifact("implementation")["summary"] == IMPLEMENTATION["summary"]
+    done, budget = rig.store.read_journal(TASK_ID)[-2:]
+    assert (done.reason, done.cost_usd) == ("stage done ok", 1.0)
+    assert budget.reason == "task budget reached"
+    assert log_records(caplog, NO_INTERRUPT) == []
+
+
+def test_a_finished_gated_run_over_the_budget_waits_at_its_gate_with_its_artifact(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    worktree = running_discuss(rig, cost_usd=14.0)
+    over_budget_by_a_dollar(rig, worktree)
+    rig.write_report(SPEC)
+    rig.settle_thread()
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage, task.cost_usd) == (Status.WAITING, "discuss", 15.0)
+    assert rig.artifact("spec")["goal"] == SPEC["goal"]
+    assert log_records(caplog, NO_INTERRUPT) == []
+
+
+def test_an_errored_run_over_the_budget_is_counted_with_its_cost_before_the_task_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    worktree = running_discuss(rig, cost_usd=14.0)
+    rig.usage.by_cwd[worktree] = [worth_dollars(0.5)]
+    rig.settle_thread()
+    rig.tick()
+    assert rig.task().status is Status.RUNNING
+    rig.usage.by_cwd[worktree] = [
+        worth_dollars(0.5),
+        worth_dollars(1.0).model_copy(update={"message_id": "msg-2"}),
+    ]
+    rig.settle_thread()
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage_attempts, task.last_error) == (
+        Status.FAILED,
+        {"discuss": 1},
+        TASK_BUDGET_ERROR,
+    )
+    assert task.cost_usd == 15.5
+    failed, budget = rig.store.read_journal(TASK_ID)[-2:]
+    assert (failed.reason, failed.cost_usd) == ("run failed", 1.5)
+    assert budget.reason == "task budget reached"
+    assert log_records(caplog, NO_INTERRUPT) == []
+
+
+def test_a_busy_agent_run_over_the_budget_is_cancelled_and_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    worktree = running_discuss(rig, cost_usd=14.0)
+    over_budget_by_a_dollar(rig, worktree)
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.run, task.cost_usd) == (Status.FAILED, None, 15.0)
+    assert task.last_error == TASK_BUDGET_ERROR
+    assert len(log_records(caplog, NO_INTERRUPT)) == 1
+    (record,) = log_records(caplog, "task budget reached")
+    assert "budget_usd.per_task" in getattr(record, "reason", "")
+
+
+def test_an_unreachable_ide_changes_nothing_for_an_over_budget_run_until_the_poll_succeeds(
+    tmp_path: Path,
+) -> None:
+    rig = priced_rig(tmp_path)
+    worktree = running_discuss(rig, cost_usd=14.0)
+    over_budget_by_a_dollar(rig, worktree)
+    rig.ide.error = AgentIDEUnavailable("thread show", "down")
+    before = rig.snapshot()
+
+    rig.tick()
+
+    assert rig.snapshot() == before
+    assert rig.task().status is Status.RUNNING
+
+    rig.tick()
+
+    assert rig.task().status is Status.FAILED
 
 
 def test_a_running_task_below_the_budget_keeps_running(tmp_path: Path) -> None:

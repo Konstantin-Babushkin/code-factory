@@ -93,6 +93,7 @@ REASON_RUN_FAILED = "run failed"
 REASON_CANNOT_START = "stage cannot start"
 REASON_TASK_BUDGET = "task budget reached"
 ERROR_TASK_BUDGET = "task budget {limit:.2f} USD reached"
+HINT_TASK_BUDGET = "a retry fails again until budget_usd.per_task in factory.yaml is raised"
 CHANGES_REQUESTED_FEEDBACK = (
     "Reviewer requested changes on {pr_url}; read the review comments with gh and address them"
 )
@@ -401,6 +402,7 @@ class Tick:
                 "stage": task.stage,
                 "attempt": task.attempt,
                 "cost_usd": round(task.cost_usd + run_cost, 6),
+                "reason": HINT_TASK_BUDGET,
             },
         )
         failed = self._apply(task, pipeline, event, REASON_TASK_BUDGET)
@@ -498,18 +500,17 @@ class Tick:
         if run.sent_at is None:
             return self._reattach(task, pipeline, stage, executor, config)
         ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
-        if is_over_task_budget(task.cost_usd + run_cost, config):
-            executor.cancel(ctx)
-            return self._fail_over_budget(task, pipeline, config, run_cost)
         result = self._attempt(ctx, lambda: executor.poll(ctx))
         match result:
             case Deferred():
                 return []
             case Running(run=lease, facts=facts):
                 progressed = self._save_progress(task, pipeline, lease, facts)
-                return self._check_health(
-                    replace(ctx, task=progressed, run=lease), pipeline, executor, run_cost
-                )
+                running = replace(ctx, task=progressed, run=lease)
+                if is_over_task_budget(progressed.cost_usd + run_cost, config):
+                    executor.cancel(running)
+                    return self._fail_over_budget(progressed, pipeline, config, run_cost)
+                return self._check_health(running, pipeline, executor, run_cost)
             case Finished(report=report, facts=facts):
                 progressed = self._save_progress(task, pipeline, run, facts)
                 return self._apply_finished(
