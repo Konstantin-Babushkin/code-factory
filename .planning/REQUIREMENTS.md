@@ -51,8 +51,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 - [x] **OPS-08**: `cancel <id>` moves a non-terminal task to `cancelled`
 - [x] **OPS-09**: `tick --dry-run` loads config and tasks, runs the pure dispatch decision, prints each task's would-be dispatch or skip reason, and writes nothing — superseded by PIPE-06 (L18/L21)
 - [x] **OPS-10**: Every state-changing command goes `cli.py` -> `operations.py` -> `lifecycle.transition` -> atomic `task.yaml` write -> journal append; an invalid command exits nonzero with a clear error and changes nothing; `cli.py` only parses arguments and builds dependencies
-- [ ] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
-- [ ] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
+- [x] **OPS-11**: `answer <id> --file answers.md` records the answers and returns a `blocked` task to its prior state (Phase 3)
+- [x] **OPS-12**: `retry <id>` returns a `failed` task to work (Phase 3)
 
 ### Architecture Contracts (Baseline and Phase 2)
 
@@ -63,7 +63,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 ### Observability (Baseline and Phase 3)
 
 - [x] **OBS-01**: Dispatch decisions and operator transitions emit structured log lines (task id, from/to or decision, reason, attempt); prompts and raw payloads are never logged
-- [ ] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
+- [x] **OBS-02**: Structured JSON logs carry task, stage, attempt, run id, thread id and cost; prompts, transcripts and diffs are redacted by default (L11) (Phase 3)
 
 ### Clients (Phase 2)
 
@@ -76,40 +76,40 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Tick Engine (Phase 3)
 
-- [ ] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
-- [ ] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
-- [ ] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone. Reading (L24): t3 0.1.7 has no interrupt, so "interrupts" is the executor's cancel hook (log line for an agent run, process-group signal for a command) plus a counted failed attempt; a waiting-for-answer thread becomes outcome `questions`
-- [ ] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`. Readings (L24): thread archive is not possible in t3 0.1.7 (an info line records it); "changes requested" rejects to the stage's `on_reject` with a fixed note that points at the review comments (D-11); merge cleans up the worktree and branch before the task is `done`
-- [ ] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
-- [ ] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
-- [ ] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
-- [ ] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause). Amended (L24): the global usage-limit pause is deferred (D-14, debt `2026-11-09-usage-limit-pause-deferred`, trigger: first real limit hit); a limit hit is a normal failed run. Budgets use cost = Claude transcript tokens times `factory.yaml` `prices` (D-13). Amended (L25): usage is read per provider; a provider with no reader is cost-unknown and does not refuse the tick
+- [x] **TICK-01**: When `<tasks_dir>/STOP` exists `tick` logs and does nothing; `stop` / `start` create / remove it
+- [x] **TICK-02**: A `factory.yaml` that fails to load, or a `gsd_version` that mismatches the installed gsd, makes `tick` log, exit nonzero and change nothing
+- [x] **TICK-03**: Reconcile runs before dispatch and skips `held` tasks; per run lease: idle + valid `report.json` applies the outcome; idle + missing/invalid report nudges once, then counts a failed attempt; waiting-for-answer moves to `blocked` with the question copied to `questions.md`; busy + stale heartbeat interrupts and counts an attempt; busy is left alone. Reading (L24): t3 0.1.7 has no interrupt, so "interrupts" is the executor's cancel hook (log line for an agent run, process-group signal for a command) plus a counted failed attempt; a waiting-for-answer thread becomes outcome `questions`
+- [x] **TICK-04**: For `awaiting_review` tasks `tick` polls PR state: merged -> `done` (worktree removed, thread archived); closed unmerged -> `cancelled`; changes requested -> `implementing`. Readings (L24): thread archive is not possible in t3 0.1.7 (an info line records it); "changes requested" rejects to the stage's `on_reject` with a fixed note that points at the review comments (D-11); merge cleans up the worktree and branch before the task is `done`
+- [x] **TICK-05**: Dispatch ensures the thread (first stage only), renders the prompt, sends it and writes the lease; state is written only after the git/T3/gh operation it records succeeded
+- [x] **TICK-06**: `tick` is idempotent and replay-safe: a second run with no external change dispatches nothing, and a crash at any point is reconciled by the next `tick` without double-dispatch or a lost result
+- [x] **TICK-07**: Stage failure, stall or missing report retries with exponential backoff, bounded by `max_attempts_per_stage` and stage timeouts; exhausted -> `failed` with `last_error`
+- [x] **TICK-08**: Dispatch also honors backoff windows, a global usage-limit pause (no attempt consumed), and per-task and per-day budgets (`failed` / pause). Amended (L24): the global usage-limit pause is deferred (D-14, debt `2026-11-09-usage-limit-pause-deferred`, trigger: first real limit hit); a limit hit is a normal failed run. Budgets use cost = Claude transcript tokens times `factory.yaml` `prices` (D-13). Amended (L25): usage is read per provider; a provider with no reader is cost-unknown and does not refuse the tick
 - [ ] **TICK-09**: Before implement, the runner runs `verify_command` on the base once per base sha; red -> `blocked` ("base is red") with no agent spend. Deferred to `docs/ideas/2026-11-09-red-base-check.md` (L24, D-15): the pipeline cannot express "failed command -> blocked"
-- [ ] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected. Reading (L24): "marks failed" means the task is reported `failed` by `status` and logged at error level on every tick; the file is never rewritten (STORE-05)
+- [x] **TICK-10**: A malformed `task.yaml` found by `tick` marks that task `failed` with the parse error and leaves other tasks unaffected. Reading (L24): "marks failed" means the task is reported `failed` by `status` and logged at error level on every tick; the file is never rewritten (STORE-05)
 
 ### Reports and Prompts (Phase 3)
 
-- [ ] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
-- [ ] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
-- [ ] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
+- [x] **REPORT-01**: `report <id> <stage> --file <path>` validates against the stage schema and rejects invalid input with the validation error so the agent can fix it in the same turn; only the runner writes task state (L03, L08)
+- [x] **REPORT-02**: Typed stage schemas: spec (goal, non-goals, acceptance checks as commands, open questions, ambiguity 0-1), implement report (summary, files touched), verdict (`pass`/`fail`/`needs_human`, `goal_met`, `checks_run[]`, `issues[]`)
+- [x] **PROMPT-01**: Stage prompts are `string.Template` files rendered with `substitute()` (L14); defaults ship with the package and are overridable per target in the task store `templates/`; every stage message ends with the exact `code-factory report` call
 
 ### Stages (Phase 3)
 
-- [ ] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
-- [ ] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
-- [ ] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
-- [ ] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12). Amended (L24): the pipeline order is `rebase` before `verify_cmd` (D-10), so there is no `verified_base_sha` comparison; a rebase conflict is resolved by the task thread and settled by `continue_rebase` (D-09), and only exhausted rounds end `blocked` with the branch kept
+- [x] **STAGE-01**: Align: the aligner restates brief and answers as `spec.md` using the code-factory template (L09); gate human -> `awaiting_approval`; gate auto routes by the ambiguity threshold; agent-written `questions.md` -> `blocked`
+- [x] **STAGE-02**: Implement: the implementer runs `/gsd-quick --validate` against the approved spec in the task worktree on `cf/<task>`, with prior verdict issues fed back; the runner commits stage leftovers
+- [x] **STAGE-03**: Verify: the runner runs `verify_command` itself (retried once before blaming the change); a verifier of a different provider or model than the implementer (interim: fresh Claude on a different model, O9) runs read-only and produces a schema-valid `verdict.json`; an agent's "tests pass" is never evidence
+- [x] **STAGE-04**: Rebase and publish: base unchanged since `verified_base_sha` -> publish; otherwise rebase and re-verify; conflict -> `blocked` with the branch kept; publish pushes `cf/<task>` and opens a draft PR with `review.md` (spec, verdict, verify output, cost); code-factory never merges (L12). Amended (L24): the pipeline order is `rebase` before `verify_cmd` (D-10), so there is no `verified_base_sha` comparison; a rebase conflict is resolved by the task thread and settled by `continue_rebase` (D-09), and only exhausted rounds end `blocked` with the branch kept
 
 ### End-to-End Proof (Phase 3)
 
-- [ ] **E2E-01**: A scripted end-to-end test with a fake T3 client drives one task from `queued` to `awaiting_review`
-- [ ] **E2E-02**: One real run in the `factory` container takes a trivial task to a draft PR (opt-in smoke)
+- [x] **E2E-01**: A scripted end-to-end test with a fake T3 client drives one task from `queued` to `awaiting_review`
+- [x] **E2E-02**: One real run in the `factory` container takes a trivial task to a draft PR (opt-in smoke)
 
 ### Alerts and Watchdog (Phase 4)
 
 - [ ] **ALERT-01**: Telegram alerts fire for awaiting_approval, awaiting_review (with PR link), blocked (with question), failed (with last_error), budget breach and global pause, deduped by task+state across ticks (L11)
 - [ ] **ALERT-02**: `tick` writes `last_tick_at`; an alert fires when it is older than 3x the schedule interval
-- [ ] **WATCH-01**: A watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`, diagnoses stuck or failed tasks and escalates; it never edits task files (L07)
+- [x] **WATCH-01**: A watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`, diagnoses stuck or failed tasks and escalates; it never edits task files (L07)
 
 ### Debt Feeder (Phase 4)
 
@@ -187,31 +187,31 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | CLIENT-05 | Phase 2 | Complete |
 | ARCH-03 | Phase 2 | Complete |
 | SEC-01 | Phase 2 | Complete |
-| TICK-01 | Phase 3 | Gaps Found |
-| TICK-02 | Phase 3 | Gaps Found |
-| TICK-03 | Phase 3 | Gaps Found |
-| TICK-04 | Phase 3 | Gaps Found |
-| TICK-05 | Phase 3 | Gaps Found |
-| TICK-06 | Phase 3 | Gaps Found |
-| TICK-07 | Phase 3 | Gaps Found |
-| TICK-08 | Phase 3 | Gaps Found |
+| TICK-01 | Phase 3 | Complete |
+| TICK-02 | Phase 3 | Complete |
+| TICK-03 | Phase 3 | Complete |
+| TICK-04 | Phase 3 | Complete |
+| TICK-05 | Phase 3 | Complete |
+| TICK-06 | Phase 3 | Complete |
+| TICK-07 | Phase 3 | Complete |
+| TICK-08 | Phase 3 | Complete |
 | TICK-09 | Deferred (idea D-15) | Deferred |
-| TICK-10 | Phase 3 | Gaps Found |
-| REPORT-01 | Phase 3 | Gaps Found |
-| REPORT-02 | Phase 3 | Gaps Found |
-| PROMPT-01 | Phase 3 | Gaps Found |
-| STAGE-01 | Phase 3 | Gaps Found |
-| STAGE-02 | Phase 3 | Gaps Found |
-| STAGE-03 | Phase 3 | Gaps Found |
-| STAGE-04 | Phase 3 | Gaps Found |
-| OPS-11 | Phase 3 | Gaps Found |
-| OPS-12 | Phase 3 | Gaps Found |
-| OBS-02 | Phase 3 | Gaps Found |
-| E2E-01 | Phase 3 | Gaps Found |
-| E2E-02 | Phase 3 | Pending |
+| TICK-10 | Phase 3 | Complete |
+| REPORT-01 | Phase 3 | Complete |
+| REPORT-02 | Phase 3 | Complete |
+| PROMPT-01 | Phase 3 | Complete |
+| STAGE-01 | Phase 3 | Complete |
+| STAGE-02 | Phase 3 | Complete |
+| STAGE-03 | Phase 3 | Complete |
+| STAGE-04 | Phase 3 | Complete |
+| OPS-11 | Phase 3 | Complete |
+| OPS-12 | Phase 3 | Complete |
+| OBS-02 | Phase 3 | Complete |
+| E2E-01 | Phase 3 | Complete |
+| E2E-02 | Phase 3 | Complete |
 | ALERT-01 | Phase 4 | Pending |
 | ALERT-02 | Phase 4 | Pending |
-| WATCH-01 | Phase 4 | Pending |
+| WATCH-01 | Phase 4 | Complete |
 | DEBT-01 | Phase 4 | Pending |
 | DEBT-02 | Phase 4 | Pending |
 | DOG-01 | Phase 5 | Pending |

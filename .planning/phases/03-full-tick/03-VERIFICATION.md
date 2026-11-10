@@ -1,8 +1,9 @@
 ---
 phase: 03-full-tick
 verified: 2026-11-10T18:00:00Z
-status: human_needed
-score: 6/7 must-haves verified
+human_verified: 2026-11-10T05:00:00Z
+status: passed
+score: 7/7 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -14,18 +15,19 @@ re_verification:
   gaps_remaining: []
   regressions: []
 gaps: []
-human_verification:
-  - test: "SC7 / E2E-02: run `make smoke` with CF_SMOKE_TARGET_REPO, CF_SMOKE_VERIFIER, CF_SMOKE_PRICES set in the factory container"
-    expected: "A trivial task reaches a draft PR; operator merges it by hand; the task reaches done and the worktree is gone. Fill 03-UAT.md tests 1-7 from the smoke's probe: lines"
-    why_human: "Paid live run against T3, GitHub and a real model; the operator's run. Filed as docs/tech_debt/active/2026-11-10-sc7-live-conveyor-smoke-deferred.md. CR-02 and WR-05, the two defects that put the run at risk, are now fixed."
+human_verification_resolved:
+  - test: "SC7 / E2E-02: `make smoke` in the factory container"
+    result: "Passed twice on 2026-11-10 (run 1: 708 s, run 2 on a gsd-seeded target: 1918 s). Both runs took T-0001 'Add HELLO.md' to a draft PR the operator merged by hand (smoke repo PR #1, #2); final_status=done, worktree_gone=True. Evidence: 03-UAT.md tests 1-7 (6 pass, 1 minor issue on test 5)."
+    follow_ups: "docs/tech_debt/active/2026-11-10-publish-commits-unverified-leftovers.md (seen in both runs), 2026-11-10-gsd-quick-needs-target-roadmap.md, cost drift 1.3% in run 2 (UAT test 5, cause undetermined)"
+
 ---
 
 # Phase 3: Full Tick Verification Report (re-verification)
 
 **Phase Goal:** `code-factory tick` drives a task through the configured pipeline to a draft PR at the final human gate, using two-phase stage executors and a persisted lease so a crash, stall or bad report never double-dispatches or loses a result.
 **Verified:** 2026-11-10
-**Status:** human_needed (SC7 only: the operator's paid live run)
-**Re-verification:** Yes, after gap closure plans 03-16..03-20. Previous: gaps_found, 5/7. Now: human_needed, 6/7 verified, 1 awaiting the operator.
+**Status:** passed (SC7 closed by the operator's live smoke runs, see 03-UAT.md)
+**Re-verification:** Yes, after gap closure plans 03-16..03-20. Previous: gaps_found, 5/7. Now: passed, 7/7 verified after the operator's two smoke runs.
 
 ## Gap Re-check
 
@@ -66,9 +68,9 @@ Verified in code, not from the summary:
 | 4 | `report` validates against `produces`, runner writes; `path` fields copied; prompts render schema, consumed artifacts, `$feedback` | VERIFIED (regression check) | `test_report_command.py`, `test_reports.py`, `test_render.py` pass. `reports.py` gained the verifier `goal_met` rule. |
 | 5 | Retry with exponential backoff, `attempt` and `last_error` persisted, `failed` when exhausted; budgets, ESTOP, WIP cap, answer/retry/hold/resume, PR merged/closed/changes-requested | VERIFIED | Both gaps closed above. Classified failures (including bare `AgentIDEError`) are counted, backed off and end `failed`; one task's exception no longer aborts the tick; zero-token records no longer brick cost accounting; finished runs are applied before the budget cancel. |
 | 6 | Stall/health in one pure `health` module over a read-only view, used by tick reconcile; no subprocess/network | VERIFIED (regression check) | Import-linter contracts KEPT; `tests/test_health.py` passes. |
-| 7 | One real run in the `factory` container takes a trivial task to a draft PR the operator merges by hand | HUMAN NEEDED | `tests/test_smoke_tick.py` exists and is deselected from `make verify` (5 deselected). Paid live run is the operator's. Accepted state, debt file exists. |
+| 7 | One real run in the `factory` container takes a trivial task to a draft PR the operator merges by hand | VERIFIED (human) | `make smoke` passed twice on 2026-11-10: task reached a draft PR, operator merged it by hand, task `done`, worktree gone (03-UAT.md tests 1-7). Known cost to note: the leftovers commit puts agent files on the branch in both runs and the pipeline recovers only via an extra implement cycle (debt, must). |
 
-**Score:** 6/7 truths verified; SC7 awaits the operator.
+**Score:** 7/7 truths verified.
 
 ### Required Artifacts
 
@@ -126,14 +128,14 @@ All 23 phase IDs appear in at least one PLAN `requirements:` field (03-01..03-20
 | TICK-10 | 03-11, 03-14, 03-20 | SATISFIED (WR-04 invalid UTF-8 filed debt) | test_tick_guards.py |
 | REPORT-01, REPORT-02 | 03-01, 03-07, 03-08, 03-17 | SATISFIED | test_report_command.py, test_reports.py |
 | PROMPT-01 | 03-08, 03-20 | SATISFIED | test_render.py |
-| STAGE-01..04 | 03-01 to 03-19 | SATISFIED in fake e2e; live behavior is SC7 | STAGE-03 `goal_met` rule enforced in the report schema |
+| STAGE-01..04 | 03-01 to 03-19 | SATISFIED in fake e2e and in the live smoke (two runs); STAGE-02 `/gsd-quick --validate` ran only once the target had a ROADMAP.md (debt `2026-11-10-gsd-quick-needs-target-roadmap`) | STAGE-03 `goal_met` rule enforced in the report schema |
 | E2E-01 | 03-13, 03-20 | SATISFIED | test_e2e_pipeline.py |
-| E2E-02 | 03-15, 03-20 | NOT YET SATISFIED, human needed | smoke test exists; never run |
+| E2E-02 | 03-15, 03-20 | SATISFIED | `make smoke` passed twice, 03-UAT.md |
 | OBS-02 | 03-01, 03-13, 03-16, 03-18 | SATISFIED | test_observability.py; traceback key added to the JSON formatter |
 | OPS-11, OPS-12 | 03-07, 03-10, 03-16, 03-20 | SATISFIED | test_operator_commands.py |
 | ARCH-02 | 03-01, 03-02, 03-18 | SATISFIED in code (contract KEPT) | `lint-imports` 9 kept |
 
-Bookkeeping, not a gap: REQUIREMENTS.md checkboxes and the traceability rows still read "Gaps Found" / `[ ]`; updating them is left to the orchestrator after the operator's smoke.
+REQUIREMENTS.md checkboxes and traceability rows are updated by phase completion after the operator's smoke.
 
 ### Anti-Patterns Found
 
@@ -144,13 +146,13 @@ Bookkeeping, not a gap: REQUIREMENTS.md checkboxes and the traceability rows sti
 | `claude_usage.py` | malformed foreign transcript line refuses tick | INFO (filed debt, must, operator undecided) | fail-closed, pinned by test |
 | WR-02 and the other review findings | see `docs/tech_debt/active/` | INFO (filed) | not must_have violations |
 
-### Human Verification Required
+### Human Verification
 
-1. **SC7 / E2E-02 live conveyor smoke.** Run `make smoke` with `CF_SMOKE_TARGET_REPO`, `CF_SMOKE_VERIFIER`, `CF_SMOKE_PRICES` set, in the `factory` container. Expected: a trivial task reaches a draft PR, the operator merges it by hand, the task reaches `done`, the worktree is gone. Then fill `03-UAT.md` tests 1-7 (D-13 cost vs hand-summed usage, D-16 gsd probes, PATH for `code-factory report`, verifier model). Why human: paid, external services (T3, GitHub, a real model). Tracked in `docs/tech_debt/active/2026-11-10-sc7-live-conveyor-smoke-deferred.md`.
+Resolved 2026-11-10. SC7 / E2E-02 `make smoke` passed twice; results in `03-UAT.md` (6 pass, 1 minor issue: run 2 cost 1.3% below the hand sum, cause undetermined). Two follow-ups are filed as tech debt, severity must: the leftovers commit (hit in both runs) and `/gsd-quick` needing a target ROADMAP.md.
 
 ### Gaps Summary
 
-Both previous gaps are closed in the code and pinned by behavioral tests that fail without the fix. Previously passed truths (SC1-SC4, SC6) show no regression: `make verify` is green at 1628 tests (up from 1514), mypy strict is clean over 84 files, and all nine import-linter contracts are KEPT. The only open item is SC7 / E2E-02, the operator's paid live run, which is accepted state and filed as debt. Status is `human_needed`.
+Both previous gaps are closed in the code and pinned by behavioral tests that fail without the fix. Previously passed truths (SC1-SC4, SC6) show no regression: `make verify` is green at 1628 tests (up from 1514), mypy strict is clean over 84 files, and all nine import-linter contracts are KEPT. The SC7 / E2E-02 was the only open item; the operator's live `make smoke` then passed twice (03-UAT.md). Status is `passed`.
 
 ---
 

@@ -19,7 +19,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 
 - [x] **Phase 1: Lifecycle Rewrite** - Move the shipped core onto the yaml stage pipeline: loader/validator, `(stage, status)` state, `StageDone(outcome)`, `lifecycle dump|check` (completed 2026-11-09)
 - [x] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake (completed 2026-11-09)
-- [ ] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports
+- [x] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports (completed 2026-11-10)
 - [ ] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder
 - [ ] **Phase 5: Dogfood** - code-factory takes one of its own tech-debt tasks from queued to a draft PR unattended; an overridden pipeline runs
 
@@ -212,6 +212,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
-| 3. Full Tick | 20/20 | In Progress|  |
+| 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
 | 4. Watchdog, Alerts and Debt Feeder | 0/TBD | Not started | - |
 | 5. Dogfood | 0/TBD | Not started | - |
