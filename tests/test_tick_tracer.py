@@ -342,6 +342,25 @@ def test_log_formatter_keeps_every_key_the_phase_logs_and_drops_the_rest() -> No
     assert "prompt" not in payload
 
 
+def test_log_formatter_writes_the_traceback_only_when_the_record_has_exc_info() -> None:
+    failing = logging.LogRecord(
+        "code_factory.tick",
+        logging.ERROR,
+        __file__,
+        1,
+        "msg",
+        None,
+        (RuntimeError, RuntimeError("boom"), None),
+    )
+    plain = logging.LogRecord("code_factory.tick", logging.INFO, __file__, 1, "msg", None, None)
+
+    with_traceback = json.loads(cli.JsonLogFormatter().format(failing))
+    without_traceback = json.loads(cli.JsonLogFormatter().format(plain))
+
+    assert "RuntimeError: boom" in with_traceback["traceback"]
+    assert "traceback" not in without_traceback
+
+
 def test_default_collaborators_construct_every_client_without_running_a_process() -> None:
     collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"})
 

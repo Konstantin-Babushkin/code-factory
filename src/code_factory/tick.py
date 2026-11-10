@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import assert_never
 
@@ -276,7 +277,14 @@ class Tick:
         for task in before.tasks:
             if lifecycle.has_run_in_flight(task):
                 run_cost = spend.run_cost.get(task.id, 0.0)
-                applied.extend(self._reconcile(task, before.pipelines[task.id], config, run_cost))
+                pipeline = before.pipelines[task.id]
+                applied.extend(
+                    self._isolated(
+                        task,
+                        "reconcile",
+                        partial(self._reconcile, task, pipeline, config, run_cost),
+                    )
+                )
         loaded = self.store.load_tasks()
         gated = self._check_publish_gates(loaded, config)
         applied.extend(gated)
@@ -309,12 +317,46 @@ class Tick:
                     "run_id": task.run.id if task.run else None,
                 },
             )
-            pipeline = loaded.pipelines[task.id]
-            if decision.reason is lifecycle.DecisionReason.TASK_BUDGET:
-                applied.extend(self._fail_over_budget(task, pipeline, config, 0.0))
-            elif decision.stage is not None:
-                applied.extend(self._dispatch(task, pipeline, config))
+            applied.extend(
+                self._isolated(
+                    task,
+                    "dispatch",
+                    partial(
+                        self._act_on_decision, task, loaded.pipelines[task.id], config, decision
+                    ),
+                )
+            )
         return TickReport(decisions=decisions, applied=applied, errors=loaded.errors)
+
+    def _act_on_decision(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, decision: DispatchDecision
+    ) -> list[AppliedEvent]:
+        if decision.reason is lifecycle.DecisionReason.TASK_BUDGET:
+            return self._fail_over_budget(task, pipeline, config, 0.0)
+        if decision.stage is not None:
+            return self._dispatch(task, pipeline, config)
+        return []
+
+    def _isolated(
+        self, task: Task, step: str, call: Callable[[], list[AppliedEvent]]
+    ) -> list[AppliedEvent]:
+        try:
+            return call()
+        except AssertionError:
+            raise
+        except Exception as error:
+            # no state is written: the error class is unknown and a transition built from the
+            # pre-step snapshot could overwrite progress already saved
+            logger.exception(
+                "task step failed",
+                extra={
+                    "task_id": task.id,
+                    "stage": task.stage,
+                    "attempt": task.attempt,
+                    "reason": f"{step}: {type(error).__name__}: {error}",
+                },
+            )
+            return []
 
     def _spend_snapshot(self, loaded: LoadedTasks, config: FactoryConfig) -> SpendSnapshot:
         try:
@@ -379,7 +421,11 @@ class Tick:
         for task in loaded.tasks:
             pipeline = loaded.pipelines[task.id]
             if lifecycle.waiting_at_pr_gate(task, pipeline):
-                applied.extend(self._check_publish_gate(task, pipeline, config))
+                applied.extend(
+                    self._isolated(
+                        task, "pr gate", partial(self._check_publish_gate, task, pipeline, config)
+                    )
+                )
         return applied
 
     def _check_publish_gate(
@@ -545,6 +591,9 @@ class Tick:
         except PERMANENT_RUN_ERRORS as error:
             self.store.remove_empty_run_dir(task.id, run_dir_name)
             return CannotStart(str(error))
+        except Exception:
+            self.store.remove_empty_run_dir(task.id, run_dir_name)
+            raise
         lease = lease.model_copy(update={"baseline_run_id": intent.baseline_run_id})
         self.store.write_run_file(task.id, lease.run_dir, PROMPT_FILE, message)
         if stage.kind is StageKind.PUBLISH_PR:

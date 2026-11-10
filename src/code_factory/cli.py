@@ -88,6 +88,8 @@ class JsonLogFormatter(logging.Formatter):
             "event": record.getMessage(),
         }
         payload.update({f: getattr(record, f) for f in LOG_FIELDS if hasattr(record, f)})
+        if record.exc_info:
+            payload["traceback"] = self.formatException(record.exc_info)
         return json.dumps(payload)
 
 
