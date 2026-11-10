@@ -5,16 +5,17 @@ from datetime import datetime
 from typing import Protocol
 
 from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
-from code_factory.lifecycle import NeedsHuman, needs_human
+from code_factory.lifecycle import NeedsHuman, is_finished, needs_human
 from code_factory.models import (
     DEFAULT_MAX_SEND_ATTEMPTS,
+    DaySpend,
     FactoryConfig,
     JournalEntry,
     Task,
     WatchdogAction,
 )
 from code_factory.ports import Notifier
-from code_factory.task_store import LoadedTasks, StoreError
+from code_factory.task_store import DAY_SPEND_FILE, LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
@@ -40,6 +41,8 @@ class StoreView(Protocol):
     def read_journal(self, task_id: str) -> list[JournalEntry]: ...
 
     def read_questions(self, task_id: str) -> str | None: ...
+
+    def read_day_spend(self) -> DaySpend | None: ...
 
 
 @dataclass(frozen=True)
@@ -149,7 +152,7 @@ class Watchdog:
 
     def _snapshot(self, config: FactoryConfig, now: datetime) -> WatchdogSnapshot:
         loaded = self._load_tasks()
-        needing_human = [task for task in loaded.tasks if needs_human(task) is not None]
+        unfinished = [task for task in loaded.tasks if not is_finished(task)]
         base = WatchdogSnapshot(
             now,
             config,
@@ -157,12 +160,13 @@ class Watchdog:
             tasks=loaded.tasks,
             pipelines=loaded.pipelines,
             unreadable=[UnreadableTask(error.path.name, error.message) for error in loaded.errors],
-            entered={task.id: self._entered(task) for task in needing_human},
+            entered={task.id: self._entered(task) for task in unfinished},
             questions={
                 task.id: self._questions(task)
-                for task in needing_human
+                for task in unfinished
                 if needs_human(task) is NeedsHuman.BLOCKED
             },
+            day_spend=self._day_spend(),
         )
         try:
             return replace(base, last_tick_at=self._store.read_last_tick_at())
@@ -172,6 +176,16 @@ class Watchdog:
                 extra={"source": LAST_TICK_SOURCE, "reason": str(error)},
             )
             return replace(base, is_tick_time_readable=False)
+
+    def _day_spend(self) -> DaySpend | None:
+        try:
+            return self._store.read_day_spend()
+        except StoreError as error:
+            logger.exception(
+                "watchdog input unreadable",
+                extra={"source": DAY_SPEND_FILE, "reason": str(error)},
+            )
+            return None
 
     def _load_tasks(self) -> LoadedTasks:
         try:

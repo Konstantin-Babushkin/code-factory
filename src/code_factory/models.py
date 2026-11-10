@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
@@ -295,6 +296,11 @@ class FactoryConfig(FrozenModel):
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
+
+
+class DaySpend(FrozenModel):
+    day: date
+    usd: float = Field(ge=0)
 
 
 class JournalEntry(FrozenModel):

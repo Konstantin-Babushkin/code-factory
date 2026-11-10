@@ -4,6 +4,7 @@ import pytest
 from factories import FIXED_NOW, make_task, resume_for
 
 from code_factory.models import (
+    DaySpend,
     FactoryConfig,
     JournalEntry,
     Pipeline,
@@ -20,10 +21,14 @@ from code_factory.watchdog_checks import (
     UnreadableTask,
     WatchdogSnapshot,
     alerts_to_send,
+    budget_breach,
     entered_at,
     needs_tick,
+    retry_loop,
     run_stalled,
+    stuck_in_state,
     task_event_alerts,
+    wip_over_cap,
 )
 
 CONFIG = FactoryConfig(target=TargetConfig(repo_url="git@github.com:o/r.git"))
@@ -299,3 +304,204 @@ def test_run_tick_findings_are_alerted_only_after_a_tick_ran() -> None:
 
     assert [alert.key for alert in before] == ["tick_silent:key"]
     assert [alert.key for alert in after] == ["run_stalled:key", "tick_silent:key"]
+
+
+def snapshot_with(
+    *tasks: Task,
+    config: FactoryConfig = CONFIG,
+    entered_minutes_ago: int | None = None,
+    day_spend: DaySpend | None = None,
+) -> WatchdogSnapshot:
+    entered = (
+        None if entered_minutes_ago is None else FIXED_NOW - timedelta(minutes=entered_minutes_ago)
+    )
+    return WatchdogSnapshot(
+        now=FIXED_NOW,
+        config=config,
+        last_tick_at=FIXED_NOW,
+        tasks=tasks,
+        pipelines={task.id: default_pipeline() for task in tasks},
+        entered={task.id: entered for task in tasks},
+        day_spend=day_spend,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "minutes", "finding_count"),
+    [
+        (Status.QUEUED, 239, 0),
+        (Status.QUEUED, 240, 0),
+        (Status.QUEUED, 241, 1),
+        (Status.RUNNING, 300, 1),
+        (Status.WAITING, 1000, 0),
+        (Status.BLOCKED, 1000, 0),
+        (Status.FAILED, 1000, 0),
+        (Status.HELD, 1000, 0),
+    ],
+)
+def test_stuck_in_state_fires_only_for_conveyor_work_above_the_threshold(
+    status: Status, minutes: int, finding_count: int
+) -> None:
+    task = make_task(status, stage="implement", resume_status=resume_for(status))
+
+    findings = stuck_in_state(snapshot_with(task, entered_minutes_ago=minutes))
+
+    assert len(findings) == finding_count
+
+
+def test_stuck_in_state_ignores_a_task_whose_entry_time_is_unknown() -> None:
+    task = make_task(Status.QUEUED, stage="implement")
+
+    assert stuck_in_state(snapshot_with(task, entered_minutes_ago=None)) == []
+
+
+def test_stuck_in_state_reports_evidence_and_keys_the_state_entry() -> None:
+    task = make_task(Status.QUEUED, stage="implement")
+    entered = FIXED_NOW - timedelta(minutes=300)
+
+    [finding] = stuck_in_state(snapshot_with(task, entered_minutes_ago=300))
+
+    assert finding.check is CheckName.STUCK_IN_STATE
+    assert finding.observed == "queued at implement for 300 min"
+    assert finding.threshold == "240 min"
+    assert finding.source == "journal.jsonl"
+    assert finding.key == f"stuck_in_state:T-0001:implement:queued:{entered.isoformat()}"
+
+
+def test_stuck_in_state_key_changes_when_the_task_enters_the_state_again() -> None:
+    task = make_task(Status.QUEUED, stage="implement")
+
+    [first] = stuck_in_state(snapshot_with(task, entered_minutes_ago=300))
+    [second] = stuck_in_state(snapshot_with(task, entered_minutes_ago=400))
+
+    assert first.key != second.key
+
+
+def test_stuck_in_state_uses_the_configured_threshold() -> None:
+    config = FactoryConfig.model_validate(
+        {
+            "target": {"repo_url": "git@github.com:o/r.git"},
+            "watchdog": {"checks": {"stuck_in_state": {"threshold_minutes": 10}}},
+        }
+    )
+    task = make_task(Status.QUEUED, stage="implement")
+
+    assert len(stuck_in_state(snapshot_with(task, config=config, entered_minutes_ago=11))) == 1
+    assert stuck_in_state(snapshot_with(task, config=config, entered_minutes_ago=10)) == []
+
+
+@pytest.mark.parametrize(("count", "finding_count"), [(2, 0), (3, 1), (4, 1)])
+def test_retry_loop_fires_at_the_attempt_limit(count: int, finding_count: int) -> None:
+    task = make_task(Status.RUNNING, stage="implement", stage_attempts={"implement": count})
+
+    assert len(retry_loop(snapshot_with(task))) == finding_count
+
+
+def test_retry_loop_reports_one_finding_per_stage_and_count() -> None:
+    task = make_task(
+        Status.QUEUED, stage="implement", stage_attempts={"implement": 3, "plan": 4, "discuss": 1}
+    )
+
+    findings = retry_loop(snapshot_with(task))
+
+    assert sorted(finding.key for finding in findings) == [
+        "retry_loop:T-0001:implement:3",
+        "retry_loop:T-0001:plan:4",
+    ]
+    implement = next(finding for finding in findings if finding.key.endswith("implement:3"))
+    assert implement.observed == "3 failed runs of implement"
+    assert implement.threshold == "max_attempts_per_stage 3"
+    assert implement.source == "task.yaml stage_attempts"
+
+
+@pytest.mark.parametrize("status", [Status.FAILED, Status.DONE, Status.CANCELLED])
+def test_retry_loop_skips_failed_and_finished_tasks(status: Status) -> None:
+    task = make_task(status, stage="implement", stage_attempts={"implement": 3})
+
+    assert retry_loop(snapshot_with(task)) == []
+
+
+def waiting_at_review(count: int) -> list[Task]:
+    return [
+        make_task(Status.WAITING, stage=GATE_STAGE, task_id=f"T-{number:04d}")
+        for number in range(1, count + 1)
+    ]
+
+
+@pytest.mark.parametrize(("count", "finding_count"), [(4, 0), (5, 0), (6, 1)])
+def test_wip_over_cap_fires_only_above_the_cap(count: int, finding_count: int) -> None:
+    assert len(wip_over_cap(snapshot_with(*waiting_at_review(count)))) == finding_count
+
+
+def test_wip_over_cap_is_keyed_by_the_sorted_ids_at_the_gate() -> None:
+    tasks = waiting_at_review(6)
+
+    [finding] = wip_over_cap(snapshot_with(*reversed(tasks)))
+
+    assert finding.key == "wip_over_cap:" + ",".join(f"T-{n:04d}" for n in range(1, 7))
+    assert finding.observed == "6 tasks waiting at the final review gate"
+    assert finding.threshold == "wip_review_cap 5"
+    assert finding.source == "task.yaml + pinned pipeline"
+
+
+def test_wip_over_cap_does_not_count_tasks_waiting_at_an_agent_gate() -> None:
+    at_plan = [
+        make_task(Status.WAITING, stage="plan", task_id=f"T-{number:04d}")
+        for number in range(7, 12)
+    ]
+
+    assert wip_over_cap(snapshot_with(*waiting_at_review(5), *at_plan)) == []
+
+
+def spend(usd: float, day_offset: int = 0) -> DaySpend:
+    return DaySpend(day=FIXED_NOW.date() + timedelta(days=day_offset), usd=usd)
+
+
+@pytest.mark.parametrize(("usd", "finding_count"), [(99.99, 0), (100.0, 1), (100.01, 1)])
+def test_budget_breach_day_fires_at_the_daily_budget(usd: float, finding_count: int) -> None:
+    findings = budget_breach(snapshot_with(day_spend=spend(usd)))
+
+    assert len(findings) == finding_count
+
+
+def test_budget_breach_day_reports_evidence_and_is_keyed_by_the_date() -> None:
+    [finding] = budget_breach(snapshot_with(day_spend=spend(123.456)))
+
+    assert finding.check is CheckName.BUDGET_BREACH
+    assert finding.task_id is None
+    assert finding.observed == "123.46 USD spent today"
+    assert finding.threshold == "budget_usd.per_day 100.00"
+    assert finding.source == "day_spend.json"
+    assert finding.key == "budget_breach:day:2026-11-06"
+
+
+def test_budget_breach_day_ignores_a_figure_for_another_day_or_none() -> None:
+    assert budget_breach(snapshot_with(day_spend=spend(500.0, day_offset=-1))) == []
+    assert budget_breach(snapshot_with(day_spend=spend(500.0, day_offset=1))) == []
+    assert budget_breach(snapshot_with(day_spend=None)) == []
+
+
+@pytest.mark.parametrize(("cost", "finding_count"), [(14.99, 0), (15.0, 1), (15.01, 1)])
+def test_budget_breach_task_fires_at_the_task_budget(cost: float, finding_count: int) -> None:
+    task = make_task(Status.QUEUED, stage="implement").model_copy(update={"cost_usd": cost})
+
+    assert len(budget_breach(snapshot_with(task))) == finding_count
+
+
+def test_budget_breach_task_reports_evidence() -> None:
+    task = make_task(Status.RUNNING, stage="implement").model_copy(update={"cost_usd": 15.5})
+
+    [finding] = budget_breach(snapshot_with(task))
+
+    assert finding.task_id == "T-0001"
+    assert finding.observed == "15.50 USD"
+    assert finding.threshold == "budget_usd.per_task 15.00"
+    assert finding.source == "task.yaml cost_usd"
+    assert finding.key == "budget_breach:task:T-0001:15.0"
+
+
+@pytest.mark.parametrize("status", [Status.FAILED, Status.DONE, Status.CANCELLED])
+def test_budget_breach_task_skips_failed_and_finished_tasks(status: Status) -> None:
+    task = make_task(status, stage="implement").model_copy(update={"cost_usd": 50.0})
+
+    assert budget_breach(snapshot_with(task)) == []

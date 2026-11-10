@@ -21,6 +21,7 @@ from code_factory.health import (
 )
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
+    DaySpend,
     FactoryConfig,
     JournalEntry,
     Outcome,
@@ -280,6 +281,7 @@ class Tick:
         before = self.store.load_tasks()
         self._log_unreadable(before.errors)
         spend = self._spend_snapshot(before, config)
+        self.store.write_day_spend(DaySpend(day=day_start(self.now()).date(), usd=spend.day_usd))
         for task in before.tasks:
             if lifecycle.has_run_in_flight(task):
                 run_cost = spend.run_cost.get(task.id, 0.0)

@@ -28,11 +28,13 @@ from code_factory.lifecycle import (
     event_kind,
     has_run_in_flight,
     initial_position,
+    is_conveyor_work,
     needs_human,
     next_run_id,
     pr_event,
     run_key,
     stage_spec,
+    tasks_at_review_gate,
     transition,
     unknown_stages,
     waiting_at_pr_gate,
@@ -1451,3 +1453,32 @@ def test_needs_human_names_the_statuses_a_person_must_act_on(
     status: Status, expected: NeedsHuman | None
 ) -> None:
     assert needs_human(make_task(status, resume_status=resume_for(status))) is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (S.QUEUED, True),
+        (S.RUNNING, True),
+        (S.WAITING, False),
+        (S.BLOCKED, False),
+        (S.FAILED, False),
+        (S.HELD, False),
+        (S.DONE, False),
+        (S.CANCELLED, False),
+    ],
+)
+def test_conveyor_work_is_queued_or_running_only(status: Status, expected: bool) -> None:
+    task = make_task(status, resume_status=resume_for(status))
+
+    assert is_conveyor_work(task) is expected
+
+
+def test_tasks_at_review_gate_are_the_ones_waiting_at_a_publish_pr_stage() -> None:
+    at_review = make_task(Status.WAITING, stage="review", task_id="T-0001")
+    at_plan = make_task(Status.WAITING, stage="plan", task_id="T-0002")
+    running_review = make_task(Status.RUNNING, stage="review", task_id="T-0003")
+    tasks = [at_review, at_plan, running_review]
+    pipelines = {task.id: PIPELINE for task in tasks}
+
+    assert tasks_at_review_gate(tasks, pipelines) == [at_review]

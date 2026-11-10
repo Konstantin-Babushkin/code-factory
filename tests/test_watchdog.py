@@ -22,9 +22,15 @@ from stubs import write_script
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
 from code_factory.cli import default_watchdog_collaborators, without_alert_token
-from code_factory.models import FactoryConfig, JournalEntry, RunLease, Task
+from code_factory.models import DaySpend, FactoryConfig, JournalEntry, RunLease, Task
 from code_factory.status import Status
-from code_factory.task_store import JOURNAL_FILE, LAST_TICK_FILE, TASK_FILE, TaskStore
+from code_factory.task_store import (
+    DAY_SPEND_FILE,
+    JOURNAL_FILE,
+    LAST_TICK_FILE,
+    TASK_FILE,
+    TaskStore,
+)
 from code_factory.watchdog import TickRun, Watchdog, WatchdogReport
 
 DESTINATION = "chat-1"
@@ -614,3 +620,61 @@ def test_without_alert_token_drops_only_the_bot_token() -> None:
         "PATH": "/bin",
         "GH_TOKEN": "g",
     }
+
+
+def test_a_queued_task_stuck_past_the_threshold_alerts_once_per_state_entry(
+    tmp_path: Path,
+) -> None:
+    store = alerting_store(tmp_path)
+    seed_task(store, make_task(Status.QUEUED, stage="implement"))
+    later = FIXED_NOW + timedelta(minutes=241)
+    set_last_tick(store, later)
+    fake = FakeNotifier()
+
+    first = run_at(store, fake, later)
+    second = run_at(store, fake, later + timedelta(minutes=5))
+
+    assert [finding.check.value for finding in first.findings] == ["stuck_in_state"]
+    assert len(fake.sent) == 1
+    assert "queued at implement for 241 min" in fake.sent[0]
+    assert second.delivery.already_sent == 1
+
+
+def test_a_task_not_yet_stuck_sends_nothing(tmp_path: Path) -> None:
+    store = alerting_store(tmp_path)
+    seed_task(store, make_task(Status.QUEUED, stage="implement"))
+    later = FIXED_NOW + timedelta(minutes=240)
+    set_last_tick(store, later)
+
+    assert run_at(store, FakeNotifier(), later).findings == []
+
+
+def test_the_day_spend_file_drives_the_daily_budget_alert(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    store.write_day_spend(DaySpend(day=FIXED_NOW.date(), usd=100.0))
+    fake = FakeNotifier()
+    before = snapshot_store(store.tasks_dir)
+
+    first = run_at(store, fake)
+    second = run_at(store, fake)
+
+    assert [finding.check.value for finding in first.findings] == ["budget_breach"]
+    assert len(fake.sent) == 1
+    assert "100.00 USD spent today" in fake.sent[0]
+    assert second.delivery.already_sent == 1
+    after = snapshot_store(store.tasks_dir)
+    assert {name for name in after if after[name] != before.get(name)} == {ALERTS_LEDGER_FILE}
+
+
+def test_a_malformed_day_spend_file_is_logged_and_skips_the_day_check(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+    (store.tasks_dir / DAY_SPEND_FILE).write_text("{broken", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        report = run_at(store, FakeNotifier())
+
+    assert report.findings == []
+    [unreadable] = [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
+    assert vars(unreadable)["source"] == DAY_SPEND_FILE

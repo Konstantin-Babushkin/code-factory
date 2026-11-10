@@ -13,7 +13,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from code_factory.lifecycle import unknown_stages
-from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task
+from code_factory.models import DaySpend, FactoryConfig, JournalEntry, Pipeline, Task
 from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
 CONFIG_FILE = "factory.yaml"
@@ -33,6 +33,7 @@ ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
 LAST_TICK_FILE = "last_tick_at"
+DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
@@ -446,6 +447,19 @@ class TaskStore:
             return datetime.fromisoformat(text.strip())
         except ValueError as error:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
+
+    def write_day_spend(self, spend: DaySpend) -> None:
+        write_text_atomic(self.tasks_dir / DAY_SPEND_FILE, spend.model_dump_json())
+
+    def read_day_spend(self) -> DaySpend | None:
+        path = self.tasks_dir / DAY_SPEND_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return None
+        try:
+            return DaySpend.model_validate_json(text)
+        except ValidationError as error:
+            raise TaskUnreadableError(path, "not a day spend record") from error
 
     def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
         file_name = f"{checked_file_name(name)}{suffix}"

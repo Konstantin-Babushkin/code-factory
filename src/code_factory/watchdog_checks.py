@@ -5,16 +5,34 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from code_factory.alerts import Alert
-from code_factory.health import RunHealth, run_health, whole_minutes
+from code_factory.health import (
+    RunHealth,
+    day_start,
+    is_over_day_budget,
+    is_over_task_budget,
+    run_health,
+    whole_minutes,
+)
 from code_factory.lifecycle import (
     NeedsHuman,
     has_run_in_flight,
+    is_conveyor_work,
+    is_finished,
     needs_human,
+    tasks_at_review_gate,
     waiting_at_pr_gate,
 )
-from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task, WatchdogAction
+from code_factory.models import (
+    DaySpend,
+    FactoryConfig,
+    JournalEntry,
+    Pipeline,
+    Task,
+    WatchdogAction,
+)
 
 LAST_TICK_SOURCE = "last_tick_at"
+JOURNAL_SOURCE = "journal.jsonl"
 
 
 class CheckName(StrEnum):
@@ -56,6 +74,7 @@ class WatchdogSnapshot:
     unreadable: Sequence[UnreadableTask] = ()
     entered: Mapping[str, datetime | None] = field(default_factory=dict)
     questions: Mapping[str, str | None] = field(default_factory=dict)
+    day_spend: DaySpend | None = None
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -106,9 +125,115 @@ def run_stalled(snapshot: WatchdogSnapshot) -> list[Finding]:
     return findings
 
 
+def stuck_in_state(snapshot: WatchdogSnapshot) -> list[Finding]:
+    limit = timedelta(minutes=snapshot.config.watchdog.checks.stuck_in_state.threshold_minutes)
+    findings: list[Finding] = []
+    for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id):
+        entered = snapshot.entered.get(task.id)
+        if not is_conveyor_work(task) or entered is None or snapshot.now - entered <= limit:
+            continue
+        findings.append(
+            Finding(
+                CheckName.STUCK_IN_STATE,
+                task.id,
+                f"{task.status.value} at {task.stage} for "
+                f"{whole_minutes(snapshot.now - entered)} min",
+                f"{whole_minutes(limit)} min",
+                JOURNAL_SOURCE,
+                f"{CheckName.STUCK_IN_STATE}:{task.id}:{task.stage}:{task.status.value}:"
+                f"{entered.isoformat()}",
+            )
+        )
+    return findings
+
+
+def retry_loop(snapshot: WatchdogSnapshot) -> list[Finding]:
+    limit = snapshot.config.max_attempts_per_stage
+    findings: list[Finding] = []
+    for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id):
+        if is_finished(task) or needs_human(task) is NeedsHuman.FAILED:
+            continue
+        findings.extend(
+            Finding(
+                CheckName.RETRY_LOOP,
+                task.id,
+                f"{count} failed runs of {stage}",
+                f"max_attempts_per_stage {limit}",
+                "task.yaml stage_attempts",
+                f"{CheckName.RETRY_LOOP}:{task.id}:{stage}:{count}",
+            )
+            for stage, count in sorted(task.stage_attempts.items())
+            if count >= limit
+        )
+    return findings
+
+
+def wip_over_cap(snapshot: WatchdogSnapshot) -> list[Finding]:
+    cap = snapshot.config.wip_review_cap
+    ids = sorted(task.id for task in tasks_at_review_gate(snapshot.tasks, snapshot.pipelines))
+    if len(ids) <= cap:
+        return []
+    return [
+        Finding(
+            CheckName.WIP_OVER_CAP,
+            None,
+            f"{len(ids)} tasks waiting at the final review gate",
+            f"wip_review_cap {cap}",
+            "task.yaml + pinned pipeline",
+            f"{CheckName.WIP_OVER_CAP}:{','.join(ids)}",
+        )
+    ]
+
+
+def _day_budget_finding(snapshot: WatchdogSnapshot) -> list[Finding]:
+    spend = snapshot.day_spend
+    today = day_start(snapshot.now).date()
+    if spend is None or spend.day != today or not is_over_day_budget(spend.usd, snapshot.config):
+        return []
+    return [
+        Finding(
+            CheckName.BUDGET_BREACH,
+            None,
+            f"{spend.usd:.2f} USD spent today",
+            f"budget_usd.per_day {snapshot.config.budget_usd.per_day:.2f}",
+            "day_spend.json",
+            f"{CheckName.BUDGET_BREACH}:day:{today.isoformat()}",
+        )
+    ]
+
+
+def _task_budget_findings(snapshot: WatchdogSnapshot) -> list[Finding]:
+    per_task = snapshot.config.budget_usd.per_task
+    return [
+        Finding(
+            CheckName.BUDGET_BREACH,
+            task.id,
+            f"{task.cost_usd:.2f} USD",
+            f"budget_usd.per_task {per_task:.2f}",
+            "task.yaml cost_usd",
+            f"{CheckName.BUDGET_BREACH}:task:{task.id}:{per_task}",
+        )
+        for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id)
+        if not is_finished(task)
+        and needs_human(task) is not NeedsHuman.FAILED
+        and is_over_task_budget(task.cost_usd, snapshot.config)
+    ]
+
+
+def budget_breach(snapshot: WatchdogSnapshot) -> list[Finding]:
+    return _day_budget_finding(snapshot) + _task_budget_findings(snapshot)
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
     tick = tick_silent(snapshot)
-    return ([] if tick is None else [tick]) + run_stalled(snapshot)
+    return (
+        ([] if tick is None else [tick])
+        + run_stalled(snapshot)
+        + stuck_in_state(snapshot)
+        + retry_loop(snapshot)
+        + wip_over_cap(snapshot)
+        + budget_breach(snapshot)
+    )
 
 
 def needs_tick(findings: Sequence[Finding], config: FactoryConfig) -> bool:
