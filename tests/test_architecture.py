@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
-from code_factory import health, lifecycle, ports, status
+from code_factory import daemon, health, lifecycle, ports, status
 from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
@@ -28,6 +28,14 @@ HEALTH_IMPORT_ALLOWLIST = {
     "dataclasses",
     "enum",
     "collections.abc",
+}
+DAEMON_IMPORT_ALLOWLIST = {
+    "code_factory.process",
+    "collections.abc",
+    "dataclasses",
+    "datetime",
+    "logging",
+    "threading",
 }
 PACKAGE_DIR = Path(lifecycle.__file__).parent
 NAME_EXEMPT_DIRS = {"clients"}
@@ -72,6 +80,13 @@ def test_health_imports_only_models_and_the_standard_library_it_needs() -> None:
 
     assert modules <= HEALTH_IMPORT_ALLOWLIST
     assert "code_factory.models" in modules
+
+
+def test_daemon_imports_only_process_and_the_standard_library_it_needs() -> None:
+    modules = imported_modules(Path(daemon.__file__).read_text())
+
+    assert modules <= DAEMON_IMPORT_ALLOWLIST
+    assert "code_factory.process" in modules
 
 
 def test_import_scan_catches_nested_relative_and_package_imports() -> None:

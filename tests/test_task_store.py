@@ -210,6 +210,19 @@ def test_second_lock_holder_is_refused(tmp_path: Path) -> None:
         assert refused.value.lock_path == store.tasks_dir / ".tick.lock"
 
 
+def test_daemon_lock_is_independent_of_the_tick_lock_and_refuses_a_second_holder(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+
+    with store.daemon_lock():
+        with store.tick_lock():
+            pass
+        with pytest.raises(LockHeldError) as refused, TaskStore(store.tasks_dir).daemon_lock():
+            pass
+        assert refused.value.lock_path == store.tasks_dir / ".daemon.lock"
+
+
 def test_lock_is_reacquirable_after_release(tmp_path: Path) -> None:
     store = make_store(tmp_path)
 

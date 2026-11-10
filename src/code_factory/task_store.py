@@ -4,7 +4,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +26,7 @@ SPEC_FILE = "spec.md"
 RUNS_DIR = "runs"
 VERDICT_FILE = "verdict.json"
 LOCK_FILE = ".tick.lock"
+DAEMON_LOCK_FILE = ".daemon.lock"
 ARTIFACTS_DIR = "artifacts"
 FEEDBACK_DIR = "feedback"
 QUESTIONS_FILE = "questions.md"
@@ -276,9 +277,15 @@ class TaskStore:
         (self.tasks_dir / LOCK_FILE).touch()
         return self.config_path
 
+    def tick_lock(self) -> AbstractContextManager[None]:
+        return self._exclusive_lock(LOCK_FILE)
+
+    def daemon_lock(self) -> AbstractContextManager[None]:
+        return self._exclusive_lock(DAEMON_LOCK_FILE)
+
     @contextmanager
-    def tick_lock(self) -> Iterator[None]:
-        lock_path = self.tasks_dir / LOCK_FILE
+    def _exclusive_lock(self, name: str) -> Iterator[None]:
+        lock_path = self.tasks_dir / name
         with lock_path.open("a") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

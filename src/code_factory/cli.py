@@ -3,9 +3,11 @@ import json
 import logging
 import os
 import shutil
+import signal
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
@@ -16,6 +18,7 @@ from code_factory.clients.gsd import GsdInstall
 from code_factory.clients.t3 import T3Client
 from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
+from code_factory.daemon import Daemon, Job
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -50,6 +53,7 @@ from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 CLI_PROGRAM = "code-factory"
+WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
@@ -104,6 +108,8 @@ LOG_FIELDS = (
     "kept_chars",
     "line",
     "path",
+    "job",
+    "interval_seconds",
 )
 
 
@@ -170,6 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("watchdog", help="run the watchdog checks and send alerts")
+    commands.add_parser("daemon", help="schedule tick and watchdog from factory.yaml until stopped")
 
     report = commands.add_parser("report", help="submit the artifact of the running stage")
     report.add_argument("task_id")
@@ -376,6 +383,50 @@ def handle_watchdog(watchdog: Watchdog) -> int:
     return EXIT_OK
 
 
+def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, str]) -> list[Job]:
+    base_argv = (CLI_PROGRAM, "--tasks-dir", str(tasks_dir.absolute()))
+    tick_every = timedelta(minutes=config.tick.every_minutes)
+    watchdog_every = timedelta(minutes=config.watchdog.check_every_minutes)
+    return [
+        Job(
+            name="tick",
+            argv=(*base_argv, "tick"),
+            env=without_alert_token(environ),
+            every=tick_every,
+            timeout=timedelta(minutes=config.tick.timeout_minutes),
+            first_delay=timedelta(),
+        ),
+        Job(
+            name="watchdog",
+            argv=(*base_argv, "watchdog"),
+            env=dict(environ),
+            every=watchdog_every,
+            timeout=timedelta(minutes=config.tick.timeout_minutes + WATCHDOG_EXTRA_MINUTES),
+            first_delay=watchdog_every,
+        ),
+    ]
+
+
+def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
+    jobs = daemon_jobs(store.load_config(), store.tasks_dir, environ)
+    stop = threading.Event()
+    try:
+        with store.daemon_lock():
+            previous = {
+                number: signal.signal(number, lambda _signum, _frame: stop.set())
+                for number in (signal.SIGTERM, signal.SIGINT)
+            }
+            try:
+                Daemon(jobs, lambda: datetime.now(UTC), stop).run()
+            finally:
+                for number, handler in previous.items():
+                    signal.signal(number, handler)
+    except LockHeldError as error:
+        print(f"daemon skipped: another daemon holds {error.lock_path}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    return EXIT_OK
+
+
 def print_state_change(change: StateChange) -> int:
     origin = describe_position(change.from_stage, change.from_status)
     print(
@@ -538,6 +589,8 @@ def main(
         if args.command == "tick" and not args.dry_run:
             collaborators = collaborators or default_collaborators(os.environ)
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
+        if args.command == "daemon":
+            return handle_daemon(operations.store, os.environ)
         if args.command == "watchdog":
             return handle_watchdog(
                 Watchdog(
