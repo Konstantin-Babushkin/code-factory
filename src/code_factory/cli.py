@@ -35,6 +35,7 @@ from code_factory.ports import (
     AgentIDEError,
     CodeHostError,
     Notifier,
+    NotifierError,
     ProjectRegistry,
     SourceControlError,
     UsageFormatError,
@@ -94,6 +95,8 @@ LOG_FIELDS = (
     "send_failures",
     "abandoned",
     "undeliverable",
+    "original_chars",
+    "kept_chars",
     "line",
 )
 
@@ -471,7 +474,10 @@ def default_watchdog_collaborators(environ: Mapping[str, str]) -> WatchdogCollab
     def notifier_for(config: FactoryConfig) -> Notifier | NoNotifier:
         if config.alerts is None:
             return NoNotifier("alerts not configured")
-        return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+        try:
+            return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+        except NotifierError as error:
+            return NoNotifier(f"telegram unavailable: {error.detail}")
 
     return WatchdogCollaborators(notifier_for=notifier_for)
 

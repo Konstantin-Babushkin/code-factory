@@ -1,5 +1,8 @@
+import fcntl
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +15,10 @@ from code_factory.ports import Notifier, NotifierError
 logger = logging.getLogger(__name__)
 
 ALERTS_LEDGER_FILE = "alerts.jsonl"
+MAX_DETAIL_CHARS = 1000
+MAX_SUBJECT_CHARS = 200
+MAX_ERROR_CHARS = 300
+ELLIPSIS = "…"
 
 
 @dataclass(frozen=True)
@@ -53,13 +60,33 @@ class DeliveryReport:
     undeliverable: int = 0
 
 
+def clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + ELLIPSIS
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _clipped_logged(text: str, limit: int, alert_key: str) -> str:
+    clipped = clip(text, limit)
+    if clipped != text:
+        logger.info(
+            "alert truncated",
+            extra={"alert_key": alert_key, "original_chars": len(text), "kept_chars": len(clipped)},
+        )
+    return clipped
+
+
 def render_alert(alert: Alert) -> str:
-    lines = [alert.subject]
+    lines = [_clipped_logged(_one_line(alert.subject), MAX_SUBJECT_CHARS, alert.key)]
     if alert.stage is not None:
         lines.append(f"stage: {alert.stage}")
     if alert.status is not None:
         lines.append(f"status: {alert.status}")
-    lines.append(alert.evidence)
+    lines.append(_clipped_logged(_one_line(alert.evidence), MAX_DETAIL_CHARS, alert.key))
     lines.append(f"code-factory show {alert.task_id}" if alert.task_id else "code-factory status")
     return "\n".join(lines)
 
@@ -90,6 +117,15 @@ class AlertLedger:
             _fold(states, record)
         return states
 
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        with self._path.open("a", encoding="utf-8") as lock_handle:
+            fcntl.flock(lock_handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_handle, fcntl.LOCK_UN)
+
     def record(self, record: LedgerRecord) -> None:
         is_new = not self._path.exists() or self._path.stat().st_size == 0
         with self._path.open("a", encoding="utf-8") as handle:
@@ -116,6 +152,16 @@ def _report_undeliverable(alerts: list[Alert], reason: str, ledger: AlertLedger)
     return DeliveryReport(already_sent=already_sent, undeliverable=undeliverable)
 
 
+def _failure_record(alert: Alert, now: datetime, attempt: int, detail: str) -> LedgerRecord:
+    return LedgerRecord(
+        key=alert.key,
+        at=now,
+        is_sent=False,
+        attempt=attempt,
+        error=detail[:MAX_ERROR_CHARS],
+    )
+
+
 def deliver(
     alerts: list[Alert],
     channel: Notifier | NoNotifier,
@@ -125,6 +171,19 @@ def deliver(
 ) -> DeliveryReport:
     if isinstance(channel, NoNotifier):
         return _report_undeliverable(alerts, channel.reason, ledger)
+    if not alerts:
+        return DeliveryReport()
+    with ledger.exclusive():
+        return _deliver_locked(alerts, channel, ledger, now, max_attempts)
+
+
+def _deliver_locked(
+    alerts: list[Alert],
+    channel: Notifier,
+    ledger: AlertLedger,
+    now: datetime,
+    max_attempts: int,
+) -> DeliveryReport:
     states = ledger.states()
     sent = already_sent = failed = abandoned = 0
     for alert in alerts:
@@ -141,12 +200,15 @@ def deliver(
         try:
             channel.send(render_alert(alert))
         except NotifierError as error:
-            record = LedgerRecord(
-                key=alert.key, at=now, is_sent=False, attempt=attempt, error=error.detail
-            )
+            record = _failure_record(alert, now, attempt, error.detail)
             ledger.record(record)
             _fold(states, record)
             logger.warning("alert send failed", extra={"alert_key": alert.key, "attempt": attempt})
+            if attempt >= max_attempts:
+                logger.exception(
+                    "alert delivery abandoned",
+                    extra={"alert_key": alert.key, "attempt": attempt, "reason": record.error},
+                )
             failed += 1
             continue
         record = LedgerRecord(key=alert.key, at=now, is_sent=True, attempt=attempt)

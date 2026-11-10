@@ -14,7 +14,9 @@ from factories import (
 )
 from fakes import FakeNotifier
 
-from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger
+from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
+from code_factory.cli import default_watchdog_collaborators
+from code_factory.models import FactoryConfig
 from code_factory.task_store import LAST_TICK_FILE, TaskStore
 from code_factory.watchdog import Watchdog, WatchdogReport
 
@@ -197,3 +199,42 @@ def test_the_run_summary_log_carries_counts_only(
     assert (counts["findings"], counts["sent"], counts["send_failures"]) == (1, 1, 0)
     finding = vars(next(r for r in caplog.records if r.getMessage() == "watchdog finding"))
     assert (finding["check"], finding["action"]) == ("tick_silent", "alert")
+
+
+def test_a_missing_bot_token_is_undeliverable_not_a_failed_attempt(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = alerting_store(tmp_path)
+    before = snapshot_store(store.tasks_dir)
+
+    with caplog.at_level(logging.INFO):
+        code, out, _ = run_cli(
+            capsys,
+            "--tasks-dir",
+            str(store.tasks_dir),
+            "watchdog",
+            watchdog=default_watchdog_collaborators({}),
+        )
+
+    assert code == 0
+    assert out.strip().endswith("0 abandoned, 1 undeliverable")
+    unsent = [r for r in caplog.records if r.getMessage().startswith("telegram unavailable")]
+    [unavailable] = unsent
+    assert vars(unavailable)["alert_key"] == "tick_silent:never"
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_notifier_for_reports_a_missing_token_as_no_notifier() -> None:
+    config = FactoryConfig.model_validate(
+        {
+            "target": {"repo_url": "https://example.test/r.git"},
+            "alerts": {"destination": DESTINATION},
+        }
+    )
+
+    channel = default_watchdog_collaborators({}).notifier_for(config)
+
+    assert isinstance(channel, NoNotifier)
+    assert channel.reason.startswith("telegram unavailable")

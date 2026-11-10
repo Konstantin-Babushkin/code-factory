@@ -38,7 +38,6 @@ Severity (grep-able `Severity:` field):
 - [must] [Process timeout kills only the direct child](active/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Redaction knows only env secrets and exact substrings](active/2026-11-09-redaction-env-only-substring-only.md)
 - [nice] [T3 positional arguments are not guarded against a leading dash](active/2026-11-09-t3-positional-args-unguarded.md)
-- [must] [Telegram send has no 4096-character cap](active/2026-11-09-telegram-no-length-cap.md)
 - [nice] [gh-stub contract cases for open vs closed PR only test the stub](active/2026-11-09-gh-contract-cases-test-the-stub.md)
 - [nice] [Telegram bad-token smoke test requires a real token it does not use](active/2026-11-09-telegram-bad-token-smoke-needs-token.md)
 - [must] [continue_rebase flags intended conflict-marker lines in staged files](active/2026-11-09-marker-scan-flags-intended-marker-lines.md)
@@ -63,8 +62,10 @@ Severity (grep-able `Severity:` field):
 - [must] [A malformed foreign transcript line refuses every tick](active/2026-11-10-foreign-transcript-line-refuses-tick.md)
 - [must] [An unclassified exception in a tick step is logged but never counted](active/2026-11-10-unclassified-tick-error-not-counted.md)
 - [must] [The implement stage skips /gsd-quick when the target has no ROADMAP.md](active/2026-11-10-gsd-quick-needs-target-roadmap.md)
+- [must] [An invalid factory.yaml silences alerts](active/2026-11-10-invalid-config-silences-alerts.md)
 
 ## Resolved
+- [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)
 - [must] [SC7 live conveyor smoke not yet run](resolved/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
 - [blocker] [`gsd-tools` on PATH is gsd-sdk, shadows the gsd-core shim](resolved/2026-11-06-gsd-tools-path-shadow.md)
