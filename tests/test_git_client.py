@@ -489,6 +489,116 @@ def test_clean_up_of_a_never_pushed_branch_tolerates_the_missing_remote_branch(
     assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) == ""
 
 
+OTHER_BRANCH = "cf/T-0002"
+
+
+def add_worktree(repos: Repos, name: str, *args: str) -> Path:
+    path = repos.checkout.parent / name
+    git(repos.checkout, repos.env, "worktree", "add", *args, str(path), "main")
+    return path
+
+
+def test_clean_up_refuses_a_worktree_checked_out_on_another_branch(
+    repos: Repos, client: GitClient
+) -> None:
+    other = add_worktree(repos, "other-wt", "-b", OTHER_BRANCH)
+
+    with pytest.raises(SourceControlError, match=OTHER_BRANCH) as raised:
+        client.clean_up(repos.checkout, other, BRANCH)
+
+    assert BRANCH in str(raised.value)
+    assert other.exists()
+    assert repos.worktree.exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH, OTHER_BRANCH).count("cf") == 2
+
+
+def test_clean_up_refuses_the_main_worktree(repos: Repos, client: GitClient) -> None:
+    with pytest.raises(SourceControlError, match="main worktree"):
+        client.clean_up(repos.checkout, repos.checkout, BRANCH)
+
+    assert (repos.checkout / "a.txt").exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) != ""
+
+
+def test_clean_up_refuses_a_worktree_with_a_detached_head(repos: Repos, client: GitClient) -> None:
+    detached = add_worktree(repos, "detached-wt", "--detach")
+
+    with pytest.raises(SourceControlError, match="detached"):
+        client.clean_up(repos.checkout, detached, BRANCH)
+
+    assert detached.exists()
+
+
+def test_clean_up_never_removes_a_directory_git_does_not_know_as_a_worktree(
+    repos: Repos, client: GitClient, tmp_path: Path
+) -> None:
+    stranger = tmp_path / "stranger"
+    stranger.mkdir()
+    (stranger / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    with pytest.raises(SourceControlError, match="branch delete"):
+        client.clean_up(repos.checkout, stranger, BRANCH)
+
+    assert (stranger / "keep.txt").exists()
+    assert repos.worktree.exists()
+
+
+def test_clean_up_of_a_worktree_removed_earlier_still_deletes_both_branches(
+    repos: Repos, client: GitClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    client.push(repos.worktree, BRANCH)
+    git(repos.checkout, repos.env, "worktree", "remove", "--force", str(repos.worktree))
+
+    with caplog.at_level(logging.INFO, logger="code_factory"):
+        client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) == ""
+    assert remote_branches(repos) == ""
+    assert "worktree already gone" in [r.getMessage() for r in caplog.records]
+
+
+def test_clean_up_finds_a_worktree_through_a_symlinked_path(
+    repos: Repos, client: GitClient, tmp_path: Path
+) -> None:
+    link = tmp_path / "wt-link"
+    link.symlink_to(repos.worktree)
+
+    client.clean_up(repos.checkout, link, BRANCH)
+
+    assert not repos.worktree.exists()
+
+
+def test_push_refuses_when_the_worktree_head_is_on_another_branch(
+    repos: Repos, client: GitClient
+) -> None:
+    other = add_worktree(repos, "other-wt", "-b", OTHER_BRANCH)
+
+    with pytest.raises(SourceControlError, match=OTHER_BRANCH):
+        client.push(other, BRANCH)
+
+    assert remote_branches(repos) == ""
+
+
+def test_push_refuses_a_detached_head(repos: Repos, client: GitClient) -> None:
+    detached = add_worktree(repos, "detached-wt", "--detach")
+
+    with pytest.raises(SourceControlError, match="detached"):
+        client.push(detached, BRANCH)
+
+    assert remote_branches(repos) == ""
+
+
+def test_push_of_the_base_branch_from_a_task_worktree_is_refused(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+
+    with pytest.raises(SourceControlError, match="main"):
+        client.push(repos.worktree, "main")
+
+    assert "b.txt" not in git(repos.checkout, repos.env, "ls-tree", "--name-only", "origin/main")
+
+
 @pytest.mark.parametrize(
     "subcommand", ["worktree remove", "worktree prune", "branch -D", "push origin --delete"]
 )

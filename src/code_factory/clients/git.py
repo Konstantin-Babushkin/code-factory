@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
@@ -25,6 +26,8 @@ CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>")
 CONTINUE_OPERATION = "rebase --continue"
 ABORT_OPERATION = "rebase --abort"
 NO_REBASE_DETAIL = "no rebase in progress"
+CLEAN_UP_OPERATION = "clean up"
+LIST_OPERATION = "worktree list"
 PUSH_REJECTED_MARKERS = ("[rejected]", "stale info")
 WORKTREE_GONE_MARKERS = ("is not a working tree", "No such file or directory")
 BRANCH_GONE_MARKERS = ("not found",)
@@ -32,8 +35,29 @@ REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
 
 
+@dataclass(frozen=True)
+class _Worktree:
+    path: Path
+    ref: str | None
+
+
 def _error(operation: str, detail: str) -> SourceControlError:
     return SourceControlError(f"git {operation}", detail)
+
+
+def _parse_worktrees(porcelain_z: str) -> list[_Worktree]:
+    worktrees: list[_Worktree] = []
+    path: Path | None = None
+    ref: str | None = None
+    for field in porcelain_z.split("\0"):
+        if field.startswith("worktree "):
+            path, ref = Path(field.removeprefix("worktree ")), None
+        elif field.startswith("branch "):
+            ref = field.removeprefix("branch ")
+        elif not field and path is not None:
+            worktrees.append(_Worktree(path, ref))
+            path = None
+    return worktrees
 
 
 class GitClient:
@@ -133,6 +157,7 @@ class GitClient:
 
     def push(self, worktree: Path, branch: str) -> None:
         self._ref(branch, "push")
+        self._require_head_on(worktree, branch)
         result = self._run("push", worktree, ["push", "--force-with-lease", REMOTE, branch])
         if result.returncode != 0:
             detail = failure_detail(result, self._secrets)
@@ -144,13 +169,16 @@ class GitClient:
 
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
         self._ref(branch, "clean up")
-        self._remove_step(
-            "worktree remove",
-            checkout,
-            ["worktree", "remove", "--force", str(worktree)],
-            WORKTREE_GONE_MARKERS,
-            branch,
-        )
+        if self._bound_worktree(checkout, worktree, branch) is None:
+            logger.info("worktree already gone", extra={"branch": branch, "path": str(worktree)})
+        else:
+            self._remove_step(
+                "worktree remove",
+                checkout,
+                ["worktree", "remove", "--force", str(worktree)],
+                WORKTREE_GONE_MARKERS,
+                branch,
+            )
         self._remove_step("worktree prune", checkout, ["worktree", "prune"], (), branch)
         self._remove_step(
             "branch delete", checkout, ["branch", "-D", branch], BRANCH_GONE_MARKERS, branch
@@ -163,6 +191,32 @@ class GitClient:
             branch,
         )
         logger.info("task git state removed", extra={"branch": branch})
+
+    def _bound_worktree(self, checkout: Path, worktree: Path, branch: str) -> _Worktree | None:
+        result = self._run(LIST_OPERATION, checkout, ["worktree", "list", "--porcelain", "-z"])
+        if result.returncode != 0:
+            raise self._failure(LIST_OPERATION, result)
+        registered = _parse_worktrees(result.stdout)
+        found = next((w for w in registered if w.path.resolve() == worktree.resolve()), None)
+        if found is None:
+            return None
+        if found is registered[0]:
+            raise _error(CLEAN_UP_OPERATION, f"{worktree} is the main worktree")
+        if found.ref != f"refs/heads/{branch}":
+            actual = found.ref or "a detached head"
+            detail = f"{worktree} is checked out on {actual}, not {branch}"
+            raise _error(CLEAN_UP_OPERATION, detail)
+        return found
+
+    def _require_head_on(self, worktree: Path, branch: str) -> None:
+        result = self._run("symbolic-ref", worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        if result.returncode == 1:
+            raise _error("push", f"{worktree} has a detached head, not {branch}")
+        if result.returncode != 0:
+            raise self._failure("symbolic-ref", result)
+        head = result.stdout.strip()
+        if head != branch:
+            raise _error("push", f"{worktree} is checked out on {head}, not {branch}")
 
     def _remove_step(
         self,
