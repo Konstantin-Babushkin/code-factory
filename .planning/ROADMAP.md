@@ -105,7 +105,7 @@ Plans:
   6. Stall and health detection live in one pure `health` module over a read-only store view, used by `tick` reconcile; `health` imports neither `lifecycle` nor the writer half of the store and makes no subprocess or network calls (import-linter)
   7. One real run in the `factory` container takes a trivial task to a draft PR that the operator merges by hand (code-factory never merges)
 
-**Plans**: 15/15 plans executed
+**Plans**: 15/20 plans executed (03-16..03-20 are gap closure)
 
 Plans:
 **Wave 1**
@@ -143,6 +143,14 @@ Plans:
 
 - [x] 03-14-PLAN.md — L24, design v0, overview, requirements amendments, red-base idea (wave 7)
 - [x] 03-15-PLAN.md — opt-in SC7 smoke in the container, operator merge, UAT and gsd probe record (wave 7)
+
+**Gap closure** *(from 03-VERIFICATION.md and 03-REVIEW.md)*
+
+- [ ] 03-16-PLAN.md — tick never wedges: bare AgentIDEError counted (CR-01), prepare failures persist SetupFailed (WR-03), per-task isolation with traceback, poll before budget (WR-01) (gap wave 1)
+- [ ] 03-17-PLAN.md — boundary validation: zero-token `<synthetic>` records dropped (CR-02), verifier ok needs goal_met (WR-09) (gap wave 1)
+- [ ] 03-18-PLAN.md — usage read per agent provider via CompositeUsage, cost-unknown never refuses the tick (L25) (gap wave 2)
+- [ ] 03-19-PLAN.md — destructive git ops guarded by runner branch name plus worktree check (WR-05, decision checkpoint) (gap wave 3)
+- [ ] 03-20-PLAN.md — L25 and L24 amendments, tech debt for unfixed findings, `make verify` evidence; SC7 stays operator's (gap wave 4)
 
 ### Phase 4: Watchdog, Alerts and Debt Feeder
 
