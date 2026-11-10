@@ -1,15 +1,28 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from factories import FIXED_NOW, make_task, resume_for
 
-from code_factory.models import FactoryConfig, JournalEntry, Pipeline, TargetConfig, Task
+from code_factory.models import (
+    FactoryConfig,
+    JournalEntry,
+    Pipeline,
+    RunLease,
+    TargetConfig,
+    Task,
+    WatchdogAction,
+)
 from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
 from code_factory.watchdog_checks import (
+    CheckName,
+    Finding,
     UnreadableTask,
     WatchdogSnapshot,
+    alerts_to_send,
     entered_at,
+    needs_tick,
+    run_stalled,
     task_event_alerts,
 )
 
@@ -173,3 +186,116 @@ def test_tasks_are_alerted_in_id_order() -> None:
     )
 
     assert [a.task_id for a in task_event_alerts(snapshot)] == ["T-0002", "T-0009"]
+
+
+def lease(*, sent_minutes_ago: int | None, heartbeat_minutes_ago: int | None = None) -> RunLease:
+    def ago(minutes: int | None) -> datetime | None:
+        return None if minutes is None else FIXED_NOW - timedelta(minutes=minutes)
+
+    return RunLease(
+        id="run-1",
+        run_dir="01-implement",
+        sent_at=ago(sent_minutes_ago),
+        heartbeat_at=ago(heartbeat_minutes_ago),
+    )
+
+
+def running_with(run: RunLease, stage: str = "implement") -> Task:
+    return make_task(Status.RUNNING, stage=stage, run=run)
+
+
+def snapshot_of(task: Task, config: FactoryConfig = CONFIG) -> WatchdogSnapshot:
+    return WatchdogSnapshot(now=FIXED_NOW, config=config, last_tick_at=FIXED_NOW, tasks=[task])
+
+
+@pytest.mark.parametrize(
+    ("silent_minutes", "finding_count"),
+    [(14, 0), (15, 0), (16, 1)],
+)
+def test_run_stalled_fires_only_when_the_heartbeat_is_older_than_the_stall_timeout(
+    silent_minutes: int, finding_count: int
+) -> None:
+    task = running_with(lease(sent_minutes_ago=60, heartbeat_minutes_ago=silent_minutes))
+
+    assert len(run_stalled(snapshot_of(task))) == finding_count
+
+
+def test_run_stalled_reports_the_health_verdict_with_the_lease_id_in_the_key() -> None:
+    task = running_with(lease(sent_minutes_ago=60, heartbeat_minutes_ago=30))
+
+    [finding] = run_stalled(snapshot_of(task))
+
+    assert finding.check is CheckName.RUN_STALLED
+    assert finding.task_id == "T-0001"
+    assert finding.observed == "run stalled 30 min"
+    assert finding.threshold == "15 min"
+    assert finding.source == "task.yaml run lease"
+    assert finding.key == "run_stalled:T-0001:run-1"
+
+
+def test_run_stalled_uses_the_stall_timeout_from_the_config() -> None:
+    config = CONFIG.model_copy(update={"stall_timeout_minutes": 40})
+    task = running_with(lease(sent_minutes_ago=60, heartbeat_minutes_ago=30))
+
+    assert run_stalled(snapshot_of(task, config)) == []
+
+
+@pytest.mark.parametrize(("sent_minutes", "finding_count"), [(59, 0), (60, 0), (61, 1)])
+def test_run_stalled_reports_a_stage_over_its_timeout(
+    sent_minutes: int, finding_count: int
+) -> None:
+    config = CONFIG.model_copy(update={"stage_timeout_minutes": {"implement": 60}})
+    task = running_with(lease(sent_minutes_ago=sent_minutes, heartbeat_minutes_ago=0))
+
+    findings = run_stalled(snapshot_of(task, config))
+
+    assert len(findings) == finding_count
+    if findings:
+        assert findings[0].observed == "run timed_out 61 min"
+        assert findings[0].threshold == "60 min"
+
+
+def test_run_stalled_ignores_a_lease_that_was_never_sent() -> None:
+    task = running_with(lease(sent_minutes_ago=None))
+
+    assert run_stalled(snapshot_of(task)) == []
+
+
+@pytest.mark.parametrize("status", [Status.QUEUED, Status.WAITING, Status.FAILED])
+def test_run_stalled_ignores_tasks_without_a_run_in_flight(status: Status) -> None:
+    task = make_task(status, stage="implement", resume_status=resume_for(status))
+
+    assert run_stalled(snapshot_of(task)) == []
+
+
+def finding_for(check: CheckName) -> Finding:
+    return Finding(check, None, "observed", "threshold", "source", f"{check}:key")
+
+
+def test_needs_tick_is_true_only_for_a_finding_whose_action_is_run_tick() -> None:
+    assert needs_tick([finding_for(CheckName.RUN_STALLED)], CONFIG) is True
+    assert needs_tick([finding_for(CheckName.TICK_SILENT)], CONFIG) is False
+    assert needs_tick([], CONFIG) is False
+
+
+def test_needs_tick_follows_the_configured_action() -> None:
+    config = FactoryConfig.model_validate(
+        {
+            "target": {"repo_url": "git@github.com:o/r.git"},
+            "watchdog": {"checks": {"run_stalled": {"action": "alert"}}},
+        }
+    )
+
+    assert needs_tick([finding_for(CheckName.RUN_STALLED)], config) is False
+    assert CONFIG.watchdog.checks.run_stalled.action is WatchdogAction.RUN_TICK
+
+
+def test_run_tick_findings_are_alerted_only_after_a_tick_ran() -> None:
+    snapshot = snapshot_of(make_task(Status.QUEUED))
+    findings = [finding_for(CheckName.RUN_STALLED), finding_for(CheckName.TICK_SILENT)]
+
+    before = alerts_to_send(snapshot, findings, has_ticked=False)
+    after = alerts_to_send(snapshot, findings, has_ticked=True)
+
+    assert [alert.key for alert in before] == ["tick_silent:key"]
+    assert [alert.key for alert in after] == ["run_stalled:key", "tick_silent:key"]

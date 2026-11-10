@@ -10,6 +10,7 @@ from fakes import (
     FakeCodeHost,
     FakeNotifier,
     FakeSourceControl,
+    FakeTickRunner,
     FakeUsageSource,
     claude_composite,
 )
@@ -144,9 +145,13 @@ def fake_collaborators(
     )
 
 
-def watchdog_collaborators(notifier: FakeNotifier | None = None) -> WatchdogCollaborators:
+def watchdog_collaborators(
+    notifier: FakeNotifier | None = None, run_tick: FakeTickRunner | None = None
+) -> WatchdogCollaborators:
     channel = NoNotifier("alerts not configured") if notifier is None else notifier
-    return WatchdogCollaborators(notifier_for=lambda _config: channel)
+    return WatchdogCollaborators(
+        notifier_for=lambda _config: channel, run_tick=run_tick or FakeTickRunner()
+    )
 
 
 def set_config_block(store: TaskStore, **blocks: object) -> None:

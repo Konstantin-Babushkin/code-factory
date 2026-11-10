@@ -5,8 +5,13 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from code_factory.alerts import Alert
-from code_factory.health import whole_minutes
-from code_factory.lifecycle import NeedsHuman, needs_human, waiting_at_pr_gate
+from code_factory.health import RunHealth, run_health, whole_minutes
+from code_factory.lifecycle import (
+    NeedsHuman,
+    has_run_in_flight,
+    needs_human,
+    waiting_at_pr_gate,
+)
 from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task, WatchdogAction
 
 LAST_TICK_SOURCE = "last_tick_at"
@@ -80,9 +85,34 @@ def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
     )
 
 
+def run_stalled(snapshot: WatchdogSnapshot) -> list[Finding]:
+    findings: list[Finding] = []
+    for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id):
+        if task.run is None or not has_run_in_flight(task) or task.stage is None:
+            continue
+        verdict = run_health(task.run, task.stage, snapshot.config, snapshot.now)
+        if verdict.health is RunHealth.HEALTHY:
+            continue
+        findings.append(
+            Finding(
+                CheckName.RUN_STALLED,
+                task.id,
+                f"run {verdict.health.value} {verdict.observed_minutes} min",
+                f"{verdict.threshold_minutes} min",
+                "task.yaml run lease",
+                f"{CheckName.RUN_STALLED}:{task.id}:{task.run.id}",
+            )
+        )
+    return findings
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
-    found = [tick_silent(snapshot)]
-    return [finding for finding in found if finding is not None]
+    tick = tick_silent(snapshot)
+    return ([] if tick is None else [tick]) + run_stalled(snapshot)
+
+
+def needs_tick(findings: Sequence[Finding], config: FactoryConfig) -> bool:
+    return any(action_of(finding, config) is WatchdogAction.RUN_TICK for finding in findings)
 
 
 def action_of(finding: Finding, config: FactoryConfig) -> WatchdogAction:
@@ -171,10 +201,12 @@ def task_event_alerts(snapshot: WatchdogSnapshot) -> list[Alert]:
     return alerts
 
 
-def alerts_to_send(snapshot: WatchdogSnapshot, findings: Sequence[Finding]) -> list[Alert]:
+def alerts_to_send(
+    snapshot: WatchdogSnapshot, findings: Sequence[Finding], has_ticked: bool
+) -> list[Alert]:
     titles = {task.id: task.title for task in snapshot.tasks}
     return task_event_alerts(snapshot) + [
         alert_for_finding(finding, titles)
         for finding in findings
-        if action_of(finding, snapshot.config) is WatchdogAction.ALERT
+        if has_ticked or action_of(finding, snapshot.config) is WatchdogAction.ALERT
     ]

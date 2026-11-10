@@ -1,5 +1,7 @@
+import dataclasses
 import json
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -15,14 +17,15 @@ from factories import (
     snapshot_store,
     watchdog_collaborators,
 )
-from fakes import FakeNotifier
+from fakes import FakeNotifier, FakeTickRunner
+from stubs import write_script
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
-from code_factory.cli import default_watchdog_collaborators
-from code_factory.models import FactoryConfig, JournalEntry, Task
+from code_factory.cli import default_watchdog_collaborators, without_alert_token
+from code_factory.models import FactoryConfig, JournalEntry, RunLease, Task
 from code_factory.status import Status
 from code_factory.task_store import JOURNAL_FILE, LAST_TICK_FILE, TASK_FILE, TaskStore
-from code_factory.watchdog import Watchdog, WatchdogReport
+from code_factory.watchdog import TickRun, Watchdog, WatchdogReport
 
 DESTINATION = "chat-1"
 SUMMARY_ONE_SENT = (
@@ -47,17 +50,27 @@ def ledger_lines(store: TaskStore) -> list[dict[str, object]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def watchdog_at(store: TaskStore, notifier: FakeNotifier, now: datetime = FIXED_NOW) -> Watchdog:
+def watchdog_at(
+    store: TaskStore,
+    notifier: FakeNotifier,
+    now: datetime = FIXED_NOW,
+    run_tick: FakeTickRunner | None = None,
+) -> Watchdog:
     return Watchdog(
         store,
-        watchdog_collaborators(notifier),
+        watchdog_collaborators(notifier, run_tick),
         AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
         lambda: now,
     )
 
 
-def run_at(store: TaskStore, notifier: FakeNotifier, now: datetime = FIXED_NOW) -> WatchdogReport:
-    return watchdog_at(store, notifier, now).run()
+def run_at(
+    store: TaskStore,
+    notifier: FakeNotifier,
+    now: datetime = FIXED_NOW,
+    run_tick: FakeTickRunner | None = None,
+) -> WatchdogReport:
+    return watchdog_at(store, notifier, now, run_tick).run()
 
 
 def test_tracer_watchdog_alerts_a_silent_tick_once(
@@ -219,7 +232,7 @@ def test_a_missing_bot_token_is_undeliverable_not_a_failed_attempt(
             "--tasks-dir",
             str(store.tasks_dir),
             "watchdog",
-            watchdog=default_watchdog_collaborators({}),
+            watchdog=default_watchdog_collaborators({}, Path("/unused")),
         )
 
     assert code == 0
@@ -238,7 +251,7 @@ def test_notifier_for_reports_a_missing_token_as_no_notifier() -> None:
         }
     )
 
-    channel = default_watchdog_collaborators({}).notifier_for(config)
+    channel = default_watchdog_collaborators({}, Path("/unused")).notifier_for(config)
 
     assert isinstance(channel, NoNotifier)
     assert channel.reason.startswith("telegram unavailable")
@@ -383,3 +396,221 @@ def test_a_task_alert_run_writes_only_the_ledger(tmp_path: Path) -> None:
 
     after = snapshot_store(store.tasks_dir)
     assert {name for name in after if after[name] != before.get(name)} == {ALERTS_LEDGER_FILE}
+
+
+STALLED_MINUTES = 30
+
+
+def running_lease(now: datetime, heartbeat_minutes_ago: int = STALLED_MINUTES) -> RunLease:
+    return RunLease(
+        id="run-1",
+        run_dir="01-implement",
+        sent_at=now - timedelta(minutes=60),
+        heartbeat_at=now - timedelta(minutes=heartbeat_minutes_ago),
+    )
+
+
+def seeded_running(
+    store: TaskStore, now: datetime, heartbeat_minutes_ago: int = STALLED_MINUTES
+) -> Task:
+    task = make_task(
+        Status.RUNNING, stage="implement", run=running_lease(now, heartbeat_minutes_ago)
+    )
+    seed_task(store, task)
+    return task
+
+
+def run_messages(fake: FakeNotifier) -> list[str]:
+    return [message for message in fake.sent if "run_stalled" in message]
+
+
+def test_a_stalled_run_makes_the_watchdog_run_tick_once_and_alert_what_survived(
+    tmp_path: Path,
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_running(store, FIXED_NOW)
+    fake = FakeNotifier()
+    ticker = FakeTickRunner()
+
+    report = run_at(store, fake, run_tick=ticker)
+
+    assert len(ticker.calls) == 1
+    [message] = run_messages(fake)
+    assert "run stalled 30 min" in message
+    assert [finding.check.value for finding in report.findings] == ["run_stalled"]
+
+
+def test_a_stall_that_tick_cleared_is_not_alerted(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    task = seeded_running(store, FIXED_NOW)
+    healed = task.model_copy(update={"run": running_lease(FIXED_NOW, heartbeat_minutes_ago=1)})
+    ticker = FakeTickRunner(
+        on_run=lambda: store.save_transition(healed, journal_entry_at(healed, FIXED_NOW))
+    )
+    fake = FakeNotifier()
+
+    report = run_at(store, fake, run_tick=ticker)
+
+    assert len(ticker.calls) == 1
+    assert fake.sent == []
+    assert report.findings == []
+
+
+def test_a_watchdog_run_without_a_run_tick_finding_never_runs_tick(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_failed(store)
+    ticker = FakeTickRunner()
+
+    run_at(store, FakeNotifier(), run_tick=ticker)
+
+    assert ticker.calls == []
+
+
+@pytest.mark.parametrize(
+    ("result", "expected_extra"),
+    [
+        (TickRun(1, None), {"exit_code": 1}),
+        (TickRun(None, "tick timed out after 1800s"), {"reason": "tick timed out after 1800s"}),
+        (
+            TickRun(None, "cannot start code-factory: not found"),
+            {"reason": "cannot start code-factory: not found"},
+        ),
+    ],
+)
+def test_a_tick_that_failed_is_logged_at_error_and_the_stall_is_still_alerted(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    result: TickRun,
+    expected_extra: dict[str, object],
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_running(store, FIXED_NOW)
+    fake = FakeNotifier()
+
+    with caplog.at_level(logging.INFO):
+        run_at(store, fake, run_tick=FakeTickRunner(result=result))
+
+    [failure] = [
+        r
+        for r in caplog.records
+        if r.getMessage() == "watchdog tick finished" and r.levelno == logging.ERROR
+    ]
+    assert vars(failure)["action"] == "run_tick"
+    for key, value in expected_extra.items():
+        assert vars(failure)[key] == value
+    assert len(run_messages(fake)) == 1
+
+
+def test_a_successful_tick_is_logged_at_info(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_running(store, FIXED_NOW)
+
+    with caplog.at_level(logging.INFO):
+        run_at(store, FakeNotifier(), run_tick=FakeTickRunner())
+
+    [done] = [r for r in caplog.records if r.getMessage() == "watchdog tick finished"]
+    assert (done.levelno, vars(done)["exit_code"]) == (logging.INFO, 0)
+    asked = [r for r in caplog.records if r.getMessage() == "watchdog action"]
+    assert [vars(r)["action"] for r in asked] == ["run_tick"]
+
+
+def test_the_stall_alert_is_sent_once_over_two_runs(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_running(store, FIXED_NOW)
+    fake = FakeNotifier()
+
+    run_at(store, fake, run_tick=FakeTickRunner())
+    second = run_at(store, fake, run_tick=FakeTickRunner())
+
+    assert len(run_messages(fake)) == 1
+    assert second.delivery.already_sent == 1
+
+
+def stub_tick_on_path(directory: Path) -> Path:
+    directory.mkdir()
+    write_script(
+        directory / "code-factory",
+        "\n".join(
+            [
+                f'printf "%s\\n" "$@" > "{directory}/argv"',
+                f'printf "%s" "${{TELEGRAM_BOT_TOKEN:-none}}" > "{directory}/token"',
+            ]
+        ),
+    )
+    return directory
+
+
+def test_tracer_watchdog_runs_tick_once_and_leaves_the_store_unchanged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_dir = stub_tick_on_path(tmp_path / "bin")
+    environ = {
+        "PATH": f"{stub_dir}:{os.environ['PATH']}",
+        "TELEGRAM_BOT_TOKEN": "secret-token",
+    }
+    store = alerting_store(tmp_path)
+    now = datetime.now(UTC)
+    set_last_tick(store, now)
+    seeded_running(store, now)
+    seed_task(store, make_task(Status.FAILED, task_id="T-0002", stage="plan", last_error="boom"))
+    seed_task(store, make_task(Status.WAITING, task_id="T-0003", stage="plan"))
+    before = snapshot_store(store.tasks_dir)
+    fake = FakeNotifier()
+    collaborators = dataclasses.replace(
+        default_watchdog_collaborators(environ, store.tasks_dir), notifier_for=lambda _c: fake
+    )
+
+    code, _, _ = run_cli(
+        capsys, "--tasks-dir", str(store.tasks_dir), "watchdog", watchdog=collaborators
+    )
+
+    assert code == 0
+    assert (stub_dir / "argv").read_text(encoding="utf-8").splitlines() == [
+        "--tasks-dir",
+        str(store.tasks_dir),
+        "tick",
+    ]
+    assert (stub_dir / "token").read_text(encoding="utf-8") == "none"
+    assert len(run_messages(fake)) == 1
+    after = snapshot_store(store.tasks_dir)
+    assert {name for name in after if after[name] != before.get(name)} == {ALERTS_LEDGER_FILE}
+    assert set(before) <= set(after)
+
+
+def test_a_missing_tick_program_is_logged_at_error_and_the_stall_is_still_alerted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    store = alerting_store(tmp_path)
+    now = datetime.now(UTC)
+    set_last_tick(store, now)
+    seeded_running(store, now)
+    fake = FakeNotifier()
+    collaborators = dataclasses.replace(
+        default_watchdog_collaborators({"PATH": str(empty)}, store.tasks_dir),
+        notifier_for=lambda _c: fake,
+    )
+
+    with caplog.at_level(logging.INFO):
+        code, _, _ = run_cli(
+            capsys, "--tasks-dir", str(store.tasks_dir), "watchdog", watchdog=collaborators
+        )
+
+    assert code == 0
+    [failure] = [
+        r
+        for r in caplog.records
+        if r.getMessage() == "watchdog tick finished" and r.levelno == logging.ERROR
+    ]
+    assert "cannot start" in vars(failure)["reason"]
+    assert len(run_messages(fake)) == 1
+
+
+def test_without_alert_token_drops_only_the_bot_token() -> None:
+    assert without_alert_token({"PATH": "/bin", "TELEGRAM_BOT_TOKEN": "s", "GH_TOKEN": "g"}) == {
+        "PATH": "/bin",
+        "GH_TOKEN": "g",
+    }

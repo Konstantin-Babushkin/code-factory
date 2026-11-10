@@ -270,6 +270,11 @@ class WatchdogConfig(FrozenModel):
     checks: WatchdogChecks = Field(default_factory=WatchdogChecks)
 
 
+class TickConfig(FrozenModel):
+    every_minutes: PositiveInt = 2
+    timeout_minutes: PositiveInt = 30
+
+
 class FactoryConfig(FrozenModel):
     target: TargetConfig
     t3: T3Config | None = None
@@ -277,6 +282,7 @@ class FactoryConfig(FrozenModel):
     debt_feeder: DebtFeederConfig | None = None
     alerts: AlertsConfig | None = None
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
+    tick: TickConfig = Field(default_factory=TickConfig)
     gsd_version: str | None = None
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)

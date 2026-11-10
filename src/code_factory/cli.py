@@ -13,6 +13,7 @@ from code_factory.clients.git import GitClient
 from code_factory.clients.github import GitHubClient
 from code_factory.clients.gsd import GsdInstall
 from code_factory.clients.t3 import T3Client
+from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
@@ -40,12 +41,14 @@ from code_factory.ports import (
     SourceControlError,
     UsageFormatError,
 )
+from code_factory.process import ProcessError, run_attached
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
-from code_factory.watchdog import Watchdog, WatchdogCollaborators
+from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
+CLI_PROGRAM = "code-factory"
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
@@ -470,7 +473,13 @@ def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
     )
 
 
-def default_watchdog_collaborators(environ: Mapping[str, str]) -> WatchdogCollaborators:
+def without_alert_token(environ: Mapping[str, str]) -> dict[str, str]:
+    return {name: value for name, value in environ.items() if name != TELEGRAM_TOKEN_ENV}
+
+
+def default_watchdog_collaborators(
+    environ: Mapping[str, str], tasks_dir: Path
+) -> WatchdogCollaborators:
     def notifier_for(config: FactoryConfig) -> Notifier | NoNotifier:
         if config.alerts is None:
             return NoNotifier("alerts not configured")
@@ -479,7 +488,18 @@ def default_watchdog_collaborators(environ: Mapping[str, str]) -> WatchdogCollab
         except NotifierError as error:
             return NoNotifier(f"telegram unavailable: {error.detail}")
 
-    return WatchdogCollaborators(notifier_for=notifier_for)
+    def run_tick(config: FactoryConfig) -> TickRun:
+        try:
+            exit_code = run_attached(
+                (CLI_PROGRAM, "--tasks-dir", str(tasks_dir), "tick"),
+                env=without_alert_token(environ),
+                timeout=config.tick.timeout_minutes * 60,
+            )
+        except ProcessError as error:
+            return TickRun(None, str(error))
+        return TickRun(exit_code, None)
+
+    return WatchdogCollaborators(notifier_for=notifier_for, run_tick=run_tick)
 
 
 def main(
@@ -514,7 +534,7 @@ def main(
             return handle_watchdog(
                 Watchdog(
                     operations.store,
-                    watchdog or default_watchdog_collaborators(os.environ),
+                    watchdog or default_watchdog_collaborators(os.environ, tasks_dir),
                     AlertLedger(tasks_dir / ALERTS_LEDGER_FILE),
                     operations.now,
                 )

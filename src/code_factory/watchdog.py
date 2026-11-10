@@ -6,7 +6,13 @@ from typing import Protocol
 
 from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
 from code_factory.lifecycle import NeedsHuman, needs_human
-from code_factory.models import DEFAULT_MAX_SEND_ATTEMPTS, FactoryConfig, JournalEntry, Task
+from code_factory.models import (
+    DEFAULT_MAX_SEND_ATTEMPTS,
+    FactoryConfig,
+    JournalEntry,
+    Task,
+    WatchdogAction,
+)
 from code_factory.ports import Notifier
 from code_factory.task_store import LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
@@ -17,6 +23,7 @@ from code_factory.watchdog_checks import (
     action_of,
     alerts_to_send,
     entered_at,
+    needs_tick,
     run_checks,
 )
 
@@ -36,8 +43,19 @@ class StoreView(Protocol):
 
 
 @dataclass(frozen=True)
+class TickRun:
+    exit_code: int | None
+    error: str | None
+
+    @property
+    def is_clean(self) -> bool:
+        return self.exit_code == 0 and self.error is None
+
+
+@dataclass(frozen=True)
 class WatchdogCollaborators:
     notifier_for: Callable[[FactoryConfig], Notifier | NoNotifier]
+    run_tick: Callable[[FactoryConfig], TickRun]
 
 
 @dataclass(frozen=True)
@@ -61,29 +79,19 @@ class Watchdog:
 
     def run(self) -> WatchdogReport:
         config = self._store.load_config()
-        now = self._now()
-        snapshot = self._snapshot(config, now)
-        findings = run_checks(snapshot)
-        for finding in findings:
-            logger.warning(
-                "watchdog finding",
-                extra={
-                    "check": finding.check.value,
-                    "task_id": finding.task_id,
-                    "observed": finding.observed,
-                    "threshold": finding.threshold,
-                    "source": finding.source,
-                    "action": action_of(finding, config).value,
-                },
-            )
+        snapshot, findings = self._check(config)
+        has_ticked = needs_tick(findings, config)
+        if has_ticked:
+            self._run_tick(config, findings)
+            snapshot, findings = self._check(config)
         max_attempts = (
             config.alerts.max_send_attempts if config.alerts else DEFAULT_MAX_SEND_ATTEMPTS
         )
         delivery = deliver(
-            alerts_to_send(snapshot, findings),
+            alerts_to_send(snapshot, findings, has_ticked),
             self._collaborators.notifier_for(config),
             self._ledger,
-            now,
+            snapshot.now,
             max_attempts,
         )
         logger.info(
@@ -98,6 +106,46 @@ class Watchdog:
             },
         )
         return WatchdogReport(findings, delivery)
+
+    def _check(self, config: FactoryConfig) -> tuple[WatchdogSnapshot, list[Finding]]:
+        snapshot = self._snapshot(config, self._now())
+        findings = run_checks(snapshot)
+        for finding in findings:
+            logger.warning(
+                "watchdog finding",
+                extra={
+                    "check": finding.check.value,
+                    "task_id": finding.task_id,
+                    "observed": finding.observed,
+                    "threshold": finding.threshold,
+                    "source": finding.source,
+                    "action": action_of(finding, config).value,
+                },
+            )
+        return snapshot, findings
+
+    def _run_tick(self, config: FactoryConfig, findings: list[Finding]) -> None:
+        asking = sorted(
+            {
+                finding.check.value
+                for finding in findings
+                if action_of(finding, config) is WatchdogAction.RUN_TICK
+            }
+        )
+        logger.warning(
+            "watchdog action",
+            extra={"action": WatchdogAction.RUN_TICK.value, "check": ",".join(asking)},
+        )
+        result = self._collaborators.run_tick(config)
+        log = logger.info if result.is_clean else logger.error
+        log(
+            "watchdog tick finished",
+            extra={
+                "action": WatchdogAction.RUN_TICK.value,
+                "exit_code": result.exit_code,
+                "reason": result.error,
+            },
+        )
 
     def _snapshot(self, config: FactoryConfig, now: datetime) -> WatchdogSnapshot:
         loaded = self._load_tasks()

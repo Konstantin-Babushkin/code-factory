@@ -17,6 +17,7 @@ from code_factory.process import (
     kill_group,
     redact,
     run,
+    run_attached,
     secret_values,
     spawn_detached,
 )
@@ -340,3 +341,70 @@ def test_spawn_and_kill_log_the_program_and_never_the_script(
     assert "process group signalled" in messages
     for record in records:
         assert "SECRET" not in str(vars(record))
+
+
+def test_run_attached_returns_the_exit_code_and_leaves_output_to_the_parent(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    code = run_attached(
+        ("sh", "-c", "echo to-out; echo to-err >&2; exit 3"), env=stub_env(), timeout=5
+    )
+
+    captured = capfd.readouterr()
+    assert code == 3
+    assert "to-out" in captured.out
+    assert "to-err" in captured.err
+
+
+def test_run_attached_closes_stdin() -> None:
+    assert run_attached(("sh", "-c", "cat >/dev/null"), env=stub_env(), timeout=5) == 0
+
+
+def test_run_attached_passes_exactly_the_given_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CF_LEAK", "x")
+    out = tmp_path / "seen"
+
+    run_attached(
+        ("sh", "-c", f'printf "[$CF_LEAK][$CF_KEEP]" > {out}'),
+        env={**stub_env(), "CF_KEEP": "1"},
+        timeout=5,
+    )
+
+    assert out.read_text(encoding="utf-8") == "[][1]"
+
+
+def test_run_attached_timeout_kills_the_child_and_raises(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    script = write_script(tmp_path / "tool", f"echo $$ > {pid_file}; exec sleep 30")
+    started = time.monotonic()
+
+    with pytest.raises(ProcessTimeoutError) as raised:
+        run_attached((str(script), "--token=SECRET-ARG"), env=stub_env(), timeout=0.5)
+
+    assert time.monotonic() - started < 5
+    assert "SECRET-ARG" not in str(raised.value)
+    pid = read_pid(pid_file)
+    assert pid is not None
+    assert wait_until(lambda: not is_alive(pid))
+
+
+def test_run_attached_missing_program_raises_start_error(tmp_path: Path) -> None:
+    with pytest.raises(ProcessStartError) as raised:
+        run_attached((str(tmp_path / "nope"), "--token=SECRET-ARG"), env=stub_env(), timeout=5)
+
+    assert "nope" in str(raised.value)
+    assert "SECRET-ARG" not in str(raised.value)
+
+
+def test_run_attached_logs_program_exit_code_and_duration_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        run_attached(("sh", "-c", "exit 4 # SECRET-SCRIPT"), env=stub_env(), timeout=5)
+
+    [record] = [r for r in caplog.records if r.name == LOGGER_NAME]
+    assert record.getMessage() == "process finished"
+    assert (record.__dict__["command"], record.__dict__["exit_code"]) == ("sh", 4)
+    assert "SECRET" not in str(vars(record))

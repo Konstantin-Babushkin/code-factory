@@ -7,6 +7,7 @@ from pathlib import Path
 from code_factory.models import (
     Clean,
     Conflict,
+    FactoryConfig,
     PrRef,
     PrState,
     SendReceipt,
@@ -28,6 +29,7 @@ from code_factory.ports import (
     UsageSource,
 )
 from code_factory.usage import CompositeUsage
+from code_factory.watchdog import TickRun
 
 CLAUDE_PROVIDER = "claudeAgent"
 
@@ -330,3 +332,16 @@ class FakeSourceControl:
         if self.error is not None:
             error, self.error = self.error, None
             raise error
+
+
+@dataclass
+class FakeTickRunner:
+    result: TickRun = field(default_factory=lambda: TickRun(0, None))
+    on_run: Callable[[], None] | None = None
+    calls: list[FactoryConfig] = field(default_factory=list)
+
+    def __call__(self, config: FactoryConfig) -> TickRun:
+        self.calls.append(config)
+        if self.on_run is not None:
+            self.on_run()
+        return self.result

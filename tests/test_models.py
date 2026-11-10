@@ -631,3 +631,25 @@ def test_watchdog_actions_are_a_closed_set_without_retry_task() -> None:
     assert {action.value for action in WatchdogAction} == {"alert", "run_tick"}
     with pytest.raises(ValidationError):
         watchdog_config_of({"checks": {"tick_silent": {"action": "retry_task"}}})
+
+
+def test_config_without_a_tick_block_gets_the_defaults() -> None:
+    tick = watchdog_config_of().tick
+
+    assert (tick.every_minutes, tick.timeout_minutes) == (2, 30)
+
+
+def test_a_tick_block_overrides_one_key_and_keeps_the_other_default() -> None:
+    data = {"target": {"repo_url": "git@github.com:o/r.git"}, "tick": {"timeout_minutes": 45}}
+
+    tick = FactoryConfig.model_validate(data).tick
+
+    assert (tick.every_minutes, tick.timeout_minutes) == (2, 45)
+
+
+@pytest.mark.parametrize("key", ["every_minutes", "timeout_minutes"])
+def test_a_tick_block_rejects_a_zero_minute_value(key: str) -> None:
+    data = {"target": {"repo_url": "git@github.com:o/r.git"}, "tick": {key: 0}}
+
+    with pytest.raises(ValidationError):
+        FactoryConfig.model_validate(data)
