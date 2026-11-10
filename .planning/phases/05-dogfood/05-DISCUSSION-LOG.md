@@ -69,7 +69,7 @@
 | Separate later phase | Own phase | |
 
 **User's choice:** Asked "why review goes after UAT? UAT is final step"; Claude restated the shape (UAT with no gate of its own, the draft PR carrying the evidence is the human check); user asked for a diagram, then for clearer definitions of each stage, then for better names.
-**Notes:** The ordering was never explicitly confirmed with yes/no. Recorded as an ASSUMPTION in CONTEXT D-09.
+**Notes:** The ordering was not confirmed at first. Operator confirmed afterwards: "UAT before PR indeed. Agent should make sure actual behavior meets expectations. Cases should be reproduced and checked." Recorded in CONTEXT D-09 and D-09a.
 
 **Stage naming.**
 
