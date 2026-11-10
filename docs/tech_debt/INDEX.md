@@ -18,6 +18,7 @@ Severity (grep-able `Severity:` field):
 - [nice] [Task store crash windows: journal line and reject notes](active/2026-11-06-task-store-crash-windows.md)
 - [must] [`make verify` fails on unformatted Python fences in planning markdown](active/2026-11-07-ruff-formats-planning-markdown.md)
 - [nice] [pipeline.py mixes pipeline loading with the L18 rule checks](active/2026-11-09-pipeline-module-mixes-loading-and-rules.md)
+- [nice] [Debt feeder reads every untaken backlog item on each idle tick](active/2026-11-10-feeder-reads-every-item-each-idle-tick.md)
 - [nice] [Verifier worktrees left behind by a failed cleanup are never retried](active/2026-11-09-verifier-worktree-leftovers-have-no-sweeper.md)
 - [must] [`show` reads fixed artifact names](active/2026-11-07-show-fixed-artifact-names.md)
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](active/2026-11-09-invalid-utf8-crashes-task-store.md)
