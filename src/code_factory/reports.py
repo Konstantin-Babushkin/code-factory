@@ -1,13 +1,14 @@
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, Optional, get_args
+from typing import Literal, Optional, Self, get_args
 
-from pydantic import Field, create_model
+from pydantic import Field, create_model, model_validator
 from pydantic.fields import FieldInfo
 
 from code_factory.models import FieldSpec, FieldType, FrozenModel, Outcome, StageKind, StageSpec
 
 REPORT_FILE = "report.json"
+VERIFIER_PASS_FIELD = "goal_met"
 NUMERIC_ANNOTATIONS: tuple[object, ...] = (int, float)
 
 FIELD_ANNOTATIONS: dict[FieldType, object] = {
@@ -26,6 +27,21 @@ class StageReport(FrozenModel):
 
 
 REPORT_RESERVED_FIELDS = frozenset(StageReport.model_fields)
+
+
+class VerdictContradiction(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"outcome ok needs {VERIFIER_PASS_FIELD} true on a verifier stage")
+
+
+class VerifierReport(StageReport):
+    goal_met: bool
+
+    @model_validator(mode="after")
+    def ok_needs_goal_met(self) -> Self:
+        if self.outcome is Outcome.OK and not self.goal_met:
+            raise VerdictContradiction
+        return self
 
 
 class VerifyLog(StageReport):
@@ -69,11 +85,15 @@ def definition_of(spec: FieldSpec) -> tuple[object, FieldInfo]:
     return Optional.__getitem__(annotation), FieldInfo(default=None, ge=ge, le=le)
 
 
-def build_report_model(model_name: str, fields: Mapping[str, FieldSpec]) -> type[StageReport]:
+def build_report_model(
+    model_name: str,
+    fields: Mapping[str, FieldSpec],
+    base: type[StageReport] = StageReport,
+) -> type[StageReport]:
     definitions = {name: definition_of(spec) for name, spec in fields.items()}
     # mypy matches the **dict against every keyword parameter of create_model
     model: type[StageReport] = create_model(  # type: ignore[call-overload]
-        model_name, __base__=StageReport, **definitions
+        model_name, __base__=base, **definitions
     )
     return model
 
@@ -83,7 +103,8 @@ def report_model_for(stage: StageSpec) -> type[StageReport]:
         return BUILTIN_REPORTS[stage.kind]
     if stage.produces is None:
         return StageReport
-    return build_report_model(report_model_name(stage.name), stage.produces.fields)
+    base = VerifierReport if stage.verifier else StageReport
+    return build_report_model(report_model_name(stage.name), stage.produces.fields, base)
 
 
 def numeric_field_names(model: type[StageReport]) -> frozenset[str]:

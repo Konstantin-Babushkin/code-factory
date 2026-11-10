@@ -219,6 +219,17 @@ def test_a_valid_verdict_finishes_and_removes_the_verifier_worktree(tmp_path: Pa
     assert rig.source_control.cleaned == [(CHECKOUT, session_worktree(), VERIFIER_BRANCH)]
 
 
+def test_an_ok_verdict_with_goal_met_false_is_not_a_finished_ok(tmp_path: Path) -> None:
+    rig = rigging()
+    ctx, thread_id = started_verifier(rig, tmp_path)
+    rig.ide.finish(thread_id)
+    write_verdict(tmp_path, {**VERDICT, "goal_met": False})
+
+    result = rig.executor().poll(ctx)
+
+    assert not isinstance(result, Finished)
+
+
 def test_a_failed_cleanup_logs_and_never_blocks_the_verdict(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

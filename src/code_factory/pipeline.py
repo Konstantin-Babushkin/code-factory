@@ -17,7 +17,12 @@ from code_factory.models import (
     StageKind,
     StageSpec,
 )
-from code_factory.reports import REPORT_RESERVED_FIELDS, numeric_field_names, report_model_for
+from code_factory.reports import (
+    REPORT_RESERVED_FIELDS,
+    VERIFIER_PASS_FIELD,
+    numeric_field_names,
+    report_model_for,
+)
 
 DEFAULT_PIPELINE_FILE = "default_pipeline.yaml"
 PROMPTS_DIR = "prompts"
@@ -92,6 +97,13 @@ def stage_problems(stage: StageSpec, messages: list[str]) -> list[PipelineProble
     return [PipelineProblem(stage.name, message) for message in messages]
 
 
+def produces_required_bool(stage: StageSpec, field_name: str) -> bool:
+    if stage.produces is None:
+        return False
+    spec = stage.produces.fields.get(field_name)
+    return spec is not None and spec.type is FieldType.BOOL and spec.required
+
+
 def local_messages(stage: StageSpec) -> list[str]:
     messages: list[str] = []
     is_agent = stage.kind is StageKind.AGENT
@@ -103,6 +115,10 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append("run is only valid on a command stage")
     if stage.verifier and not is_agent:
         messages.append("verifier is only valid on an agent stage")
+    if stage.verifier and is_agent and not produces_required_bool(stage, VERIFIER_PASS_FIELD):
+        messages.append(
+            f"a verifier stage must produce a required bool field {VERIFIER_PASS_FIELD}"
+        )
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")
     if stage.gate is GateMode.AUTO and stage.gate_field is None:

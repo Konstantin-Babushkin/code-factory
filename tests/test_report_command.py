@@ -306,3 +306,34 @@ def test_path_outside_both_worktrees_is_rejected(
     assert code == 1
     assert "outside the task worktree" in err
     assert scene.run_dir_names() == []
+
+
+def test_ok_verdict_with_goal_met_false_is_rejected_and_nothing_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    run_dir = "01-verify_review"
+    lease = RunLease(id="verify_review:1", run_dir=run_dir)
+    seed_task(store, make_task(Status.RUNNING, stage="verify_review", run=lease))
+    assert store.create_run_dir(TASK_ID, "verify_review") == run_dir
+    monkeypatch.chdir(tmp_path)
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(
+        json.dumps({"outcome": "ok", "goal_met": False, "checks_run": ["make verify"]}),
+        encoding="utf-8",
+    )
+
+    code, _, err = run_cli(
+        capsys,
+        "--tasks-dir",
+        str(store.tasks_dir),
+        "report",
+        TASK_ID,
+        "verify_review",
+        "--file",
+        str(verdict),
+    )
+
+    assert code == 1
+    assert "outcome ok needs goal_met true" in err
+    assert not (store.run_dir_path(TASK_ID, run_dir) / "report.json").exists()

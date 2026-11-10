@@ -630,5 +630,35 @@ def test_only_verify_review_is_a_verifier_in_the_default_pipeline() -> None:
     assert verifiers == ["verify_review"]
 
 
+def verdict_produces(**fields: FieldSpec) -> ProducesSpec:
+    return ProducesSpec(name="idea", fields=fields)
+
+
 def test_a_verifier_on_an_agent_stage_passes() -> None:
-    assert check_pipeline(two_stages(think=think_stage(verifier=True))) == []
+    verifier = think_stage(
+        verifier=True, produces=verdict_produces(goal_met=FieldSpec(type=FieldType.BOOL))
+    )
+
+    assert check_pipeline(two_stages(think=verifier)) == []
+
+
+@pytest.mark.parametrize(
+    "produces",
+    [
+        pytest.param(None, id="no produces"),
+        pytest.param(verdict_produces(), id="no fields"),
+        pytest.param(verdict_produces(score=FieldSpec(type=FieldType.BOOL)), id="no goal_met"),
+        pytest.param(verdict_produces(goal_met=FieldSpec(type=FieldType.STR)), id="goal_met str"),
+        pytest.param(
+            verdict_produces(goal_met=FieldSpec(type=FieldType.BOOL, required=False, default=True)),
+            id="goal_met not required",
+        ),
+    ],
+)
+def test_a_verifier_stage_must_produce_a_required_bool_goal_met(
+    produces: ProducesSpec | None,
+) -> None:
+    problems = check_pipeline(two_stages(think=think_stage(verifier=True, produces=produces)))
+
+    [verifier_problem] = [p for p in problems if "goal_met" in p.message]
+    assert verifier_problem.stage == "think"

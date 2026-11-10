@@ -293,3 +293,50 @@ def test_two_builds_of_the_same_stage_agree() -> None:
 
     assert first.model_json_schema() == second.model_json_schema()
     assert first is not second
+
+
+def verify_review_model() -> type[StageReport]:
+    stage = next(stage for stage in default_pipeline().stages if stage.name == "verify_review")
+    return report_model_for(stage)
+
+
+def verdict_of(outcome: str, goal_met: bool) -> dict[str, object]:
+    return {"outcome": outcome, "goal_met": goal_met, "checks_run": ["make verify"]}
+
+
+def test_verifier_report_rejects_ok_with_goal_met_false() -> None:
+    with pytest.raises(ValidationError, match="outcome ok needs goal_met true"):
+        verify_review_model().model_validate(verdict_of("ok", goal_met=False))
+
+
+@pytest.mark.parametrize(
+    ("outcome", "goal_met"),
+    [("ok", True), ("fail", False), ("needs_human", False)],
+)
+def test_verifier_report_accepts_every_other_verdict(outcome: str, goal_met: bool) -> None:
+    report = verify_review_model().model_validate(verdict_of(outcome, goal_met))
+
+    assert report.outcome is Outcome(outcome)
+
+
+def test_a_non_verifier_stage_with_a_goal_met_field_is_not_constrained() -> None:
+    stage = StageSpec(
+        name="probe",
+        kind=StageKind.AGENT,
+        prompt="probe.md",
+        produces=ProducesSpec(name="probe", fields={"goal_met": FieldSpec(type=FieldType.BOOL)}),
+    )
+
+    report = report_model_for(stage).model_validate({"outcome": "ok", "goal_met": False})
+
+    assert report.outcome is Outcome.OK
+
+
+def test_the_verifier_report_keeps_the_produces_schema_text_unchanged() -> None:
+    stage = next(stage for stage in default_pipeline().stages if stage.name == "verify_review")
+    plain = stage.model_copy(update={"verifier": False})
+
+    assert (
+        report_model_for(stage).model_json_schema()["properties"]
+        == report_model_for(plain).model_json_schema()["properties"]
+    )
