@@ -22,7 +22,13 @@ from code_factory.models import (
     StageSpec,
     TargetConfig,
 )
-from code_factory.ports import CodeHost, CodeHostError, PrAlreadyExists, PushRejected
+from code_factory.ports import (
+    CodeHost,
+    CodeHostError,
+    PrAlreadyExists,
+    PushRejected,
+    SourceControlError,
+)
 from code_factory.reports import StageReport
 from code_factory.stages.publish_pr import REUSABLE_PR_STATES, PublishExecutor
 from code_factory.stages.registry import Finished, RunIntent, StageContext, StageSetupError
@@ -223,3 +229,18 @@ def test_prepare_has_no_baseline_and_the_stage_uses_no_agent_workdir() -> None:
     assert executor.prepare(ctx_of()) == RunIntent()
     assert executor.workdir(ctx_of()) is None
     executor.cancel(ctx_of())
+
+
+@pytest.mark.parametrize("hostile", ["main", "cf/T-0002-sample-task", "cf/T-0001-sample-task-x"])
+def test_a_branch_the_runner_did_not_choose_is_never_pushed(hostile: str) -> None:
+    git_fake = FakeSourceControl()
+    executor = PublishExecutor(git_fake, Hosts(FakeCodeHost()))
+    ctx = ctx_of(branch=hostile)
+
+    with pytest.raises(SourceControlError, match=hostile):
+        executor.prepare(ctx)
+    with pytest.raises(SourceControlError, match=hostile):
+        executor.start(ctx)
+
+    assert git_fake.pushed == []
+    assert git_fake.committed == []

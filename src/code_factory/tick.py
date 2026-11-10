@@ -53,6 +53,7 @@ from code_factory.render import (
     render_stage_message,
 )
 from code_factory.reports import StageReport
+from code_factory.stages.branches import checked_task_branch
 from code_factory.stages.registry import (
     Finished,
     RunError,
@@ -491,6 +492,7 @@ class Tick:
             logger.warning("cleanup skipped: worktree or branch unknown", extra=extra)
             return True
         try:
+            checked_task_branch(task, task.branch)
             self.source_control.clean_up(checkout, task.worktree, task.branch)
         except SourceControlError as error:
             logger.exception("cleanup failed", extra={**extra, "reason": str(error)})

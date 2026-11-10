@@ -33,6 +33,7 @@ from code_factory.stages.agent_run import (
     thread_facts,
     turn_state,
 )
+from code_factory.stages.branches import checked_verifier_branch, task_branch
 from code_factory.stages.registry import (
     Finished,
     PollResult,
@@ -45,10 +46,6 @@ from code_factory.stages.registry import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def task_branch(task: Task) -> str:
-    return f"cf/{task.id}-{task.slug}"
 
 
 def thread_spec(task: Task, config: FactoryConfig) -> ThreadSpec:
@@ -236,6 +233,7 @@ class AgentExecutor:
             logger.warning("verifier worktree left behind", extra=extra)
             return
         try:
+            checked_verifier_branch(ctx.task, ctx.run.run_dir, session.branch)
             self.source_control.clean_up(checkout, worktree, session.branch)
         except SourceControlError as error:
             logger.warning("verifier worktree left behind", extra={**extra, "reason": str(error)})

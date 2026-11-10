@@ -5,6 +5,7 @@ from pathlib import Path
 from code_factory.models import Outcome, PrRef, PrState, RunFacts
 from code_factory.ports import CodeHost, PrAlreadyExists, SourceControl
 from code_factory.reports import StageReport
+from code_factory.stages.branches import checked_task_branch
 from code_factory.stages.registry import (
     Finished,
     PollResult,
@@ -59,7 +60,7 @@ class PublishExecutor:
             raise StageSetupError(ctx.stage.name, "no task branch yet")
         if checkout is None:
             raise StageSetupError(ctx.stage.name, "target.checkout is not set; run init --checkout")
-        return worktree, branch, checkout
+        return worktree, checked_task_branch(ctx.task, branch), checkout
 
     def _reuse_or_create(self, ctx: StageContext, host: CodeHost, branch: str) -> PrRef:
         found = host.find_pr(branch)

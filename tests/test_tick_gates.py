@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from factories import CHECKOUT, REPO_URL
-from tick_harness import PLAN, SPEC, TASK_ID, Rig, rig_for
+from tick_harness import PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, Rig, rig_for
 
 from code_factory.models import Pipeline, PrState, StageKind, StageSpec, TargetConfig, Task
 from code_factory.pipeline import default_pipeline
@@ -96,6 +96,44 @@ def test_a_failed_cleanup_keeps_the_task_waiting_and_the_next_tick_retries_it(
     assert task.worktree is not None
     assert task.branch is not None
     assert rig.source_control.cleaned == [(CHECKOUT, task.worktree, task.branch)]
+
+
+@pytest.mark.parametrize("hostile", ["main", "cf/T-0002-sample-task", "cf/T-0001-sample-task-x"])
+def test_a_merged_pr_never_cleans_up_a_branch_the_runner_did_not_choose(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, hostile: str
+) -> None:
+    rig = rig_for(tmp_path)
+    waiting_at_review(rig, PrState.MERGED)
+    rig.store.save_task(rig.task().model_copy(update={"branch": hostile}))
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    waiting = rig.task()
+    assert (waiting.status, waiting.stage) == (Status.WAITING, "review")
+    assert rig.source_control.cleaned == []
+    (failure,) = records_named(caplog, "cleanup failed")
+    assert failure.levelno == logging.ERROR
+    assert "branch guard" in getattr(failure, "reason", "")
+    assert hostile in getattr(failure, "reason", "")
+
+
+@pytest.mark.parametrize("hostile", ["main", "cf/T-0002-sample-task"])
+def test_publishing_a_branch_the_runner_did_not_choose_is_a_counted_setup_failure(
+    tmp_path: Path, hostile: str
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("review", artifacts=REVIEW_ARTIFACTS, changes={"branch": hostile})
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage) == (Status.QUEUED, "review")
+    assert task.last_error is not None
+    assert hostile in task.last_error
+    assert task.stage_attempts == {"review": 1}
+    assert rig.source_control.pushed == []
+    assert rig.code_host.created == []
 
 
 def test_a_merged_pr_of_a_task_without_a_worktree_finishes_without_cleanup(

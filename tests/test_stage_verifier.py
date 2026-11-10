@@ -248,6 +248,27 @@ def test_a_failed_cleanup_logs_and_never_blocks_the_verdict(
     assert getattr(record, "path") == str(session_worktree())  # noqa: B009
 
 
+@pytest.mark.parametrize("hostile", ["main", BRANCH, f"main-{RUN_DIR}"])
+def test_a_session_branch_the_runner_did_not_choose_is_left_behind(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, hostile: str
+) -> None:
+    rig = rigging()
+    ctx, thread_id = started_verifier(rig, tmp_path)
+    assert ctx.run.session is not None
+    session = ctx.run.session.model_copy(update={"branch": hostile})
+    ctx = ctx_of(tmp_path, run=ctx.run.model_copy(update={"session": session}))
+    rig.ide.finish(thread_id)
+    write_verdict(tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="code_factory.stages.agent"):
+        result = rig.executor().poll(ctx)
+
+    assert isinstance(result, Finished)
+    assert rig.source_control.cleaned == []
+    [record] = [r for r in caplog.records if r.message == "verifier worktree left behind"]
+    assert "branch guard" in getattr(record, "reason")  # noqa: B009
+
+
 def test_a_failed_agent_run_is_a_run_error_and_releases_the_session(tmp_path: Path) -> None:
     rig = rigging()
     ctx, thread_id = started_verifier(rig, tmp_path)
