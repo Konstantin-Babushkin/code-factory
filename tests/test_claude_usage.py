@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from code_factory.clients.claude_usage import ClaudeUsageReader
+from code_factory.health import run_cost_usd
 from code_factory.models import TokenUsage
 from code_factory.ports import UsageFormatError, UsageSource
 
@@ -38,6 +39,29 @@ def assistant_line(
         }
     return json.dumps(
         {"type": "assistant", "cwd": str(cwd), "timestamp": at.isoformat(), "message": message}
+    )
+
+
+def zero_usage_line(
+    message_id: str, cwd: Path, at: datetime, model: str = "<synthetic>", cache_read: int = 0
+) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "cwd": str(cwd),
+            "timestamp": at.isoformat(),
+            "message": {
+                "id": message_id,
+                "model": model,
+                "role": "assistant",
+                "usage": {
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": cache_read,
+                },
+            },
+        }
     )
 
 
@@ -255,6 +279,56 @@ def test_assistant_usage_without_timestamp_raises(tmp_path: Path) -> None:
 
     with pytest.raises(UsageFormatError):
         ClaudeUsageReader(tmp_path).usage_since(T0)
+
+
+def test_synthetic_zero_usage_record_is_dropped_and_cost_is_zero(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path, "p/s.jsonl", [zero_usage_line("syn_1", CWD, T0 + timedelta(seconds=1))]
+    )
+    reader = ClaudeUsageReader(tmp_path)
+
+    assert reader.usage_for(CWD, T0) == []
+    assert reader.usage_since(T0) == []
+    assert run_cost_usd(reader.usage_since(T0), {}) == 0.0
+
+
+def test_zero_usage_record_with_real_model_is_dropped(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [zero_usage_line("zero_1", CWD, T0 + timedelta(seconds=1), model="claude-sonnet-5-5")],
+    )
+
+    assert ClaudeUsageReader(tmp_path).usage_since(T0) == []
+
+
+def test_record_with_only_cache_read_tokens_is_kept(tmp_path: Path) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [zero_usage_line("cache_1", CWD, T0 + timedelta(seconds=1), cache_read=5)],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_since(T0)
+
+    assert [(u.message_id, u.cache_read_tokens) for u in usages] == [("cache_1", 5)]
+
+
+def test_synthetic_zero_line_next_to_priced_line_leaves_only_the_priced_record(
+    tmp_path: Path,
+) -> None:
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            zero_usage_line("syn_1", CWD, T0 + timedelta(seconds=1)),
+            assistant_line("msg_1", CWD, T0 + timedelta(seconds=2)),
+        ],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_since(T0)
+
+    assert [u.message_id for u in usages] == ["msg_1"]
 
 
 def test_missing_projects_dir_yields_empty(tmp_path: Path) -> None:

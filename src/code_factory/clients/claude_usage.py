@@ -124,6 +124,16 @@ def _parse_line(path: Path, line_number: int, text: str) -> _Record | None:
     if line.message is None or line.message.usage is None or line.timestamp is None:
         raise _bad_line(path, line_number, "usage record without timestamp")
     usage = line.message.usage
+    # Claude Code writes zero-usage assistant records (model "<synthetic>") for turns that never
+    # reached a model; they cost nothing and have no price.
+    if (
+        usage.input_tokens
+        + usage.output_tokens
+        + usage.cache_creation_input_tokens
+        + usage.cache_read_input_tokens
+        == 0
+    ):
+        return None
     return _Record(
         cwd=line.cwd,
         usage=TokenUsage(
