@@ -766,3 +766,14 @@ def test_interrupted_copy_leaves_no_file_and_no_temp(
     monkeypatch.undo()
 
     assert list(store.run_dir_path(task.id, run_dir).iterdir()) == []
+
+
+def test_read_questions_returns_the_written_text_or_none(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.read_questions(task.id) is None
+
+    store.write_questions(task.id, "which database?")
+
+    assert store.read_questions(task.id) == "which database?"

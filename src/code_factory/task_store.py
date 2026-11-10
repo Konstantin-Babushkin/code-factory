@@ -406,6 +406,9 @@ class TaskStore:
     def write_questions(self, task_id: str, text: str) -> None:
         write_text_atomic(self._task_dir(task_id) / QUESTIONS_FILE, text)
 
+    def read_questions(self, task_id: str) -> str | None:
+        return read_optional_text(self._task_dir(task_id) / QUESTIONS_FILE)
+
     def append_answers(self, task_id: str, heading: str, text: str) -> None:
         append_block(self._task_dir(task_id) / ANSWERS_FILE, heading, text)
 

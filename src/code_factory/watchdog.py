@@ -1,19 +1,22 @@
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
 from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
-from code_factory.models import DEFAULT_MAX_SEND_ATTEMPTS, FactoryConfig
+from code_factory.lifecycle import NeedsHuman, needs_human
+from code_factory.models import DEFAULT_MAX_SEND_ATTEMPTS, FactoryConfig, JournalEntry, Task
 from code_factory.ports import Notifier
-from code_factory.task_store import StoreError
+from code_factory.task_store import LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
+    UnreadableTask,
     WatchdogSnapshot,
     action_of,
     alerts_to_send,
+    entered_at,
     run_checks,
 )
 
@@ -24,6 +27,12 @@ class StoreView(Protocol):
     def load_config(self) -> FactoryConfig: ...
 
     def read_last_tick_at(self) -> datetime | None: ...
+
+    def load_tasks(self) -> LoadedTasks: ...
+
+    def read_journal(self, task_id: str) -> list[JournalEntry]: ...
+
+    def read_questions(self, task_id: str) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -91,12 +100,56 @@ class Watchdog:
         return WatchdogReport(findings, delivery)
 
     def _snapshot(self, config: FactoryConfig, now: datetime) -> WatchdogSnapshot:
+        loaded = self._load_tasks()
+        needing_human = [task for task in loaded.tasks if needs_human(task) is not None]
+        base = WatchdogSnapshot(
+            now,
+            config,
+            None,
+            tasks=loaded.tasks,
+            pipelines=loaded.pipelines,
+            unreadable=[UnreadableTask(error.path.name, error.message) for error in loaded.errors],
+            entered={task.id: self._entered(task) for task in needing_human},
+            questions={
+                task.id: self._questions(task)
+                for task in needing_human
+                if needs_human(task) is NeedsHuman.BLOCKED
+            },
+        )
         try:
-            last_tick_at = self._store.read_last_tick_at()
+            return replace(base, last_tick_at=self._store.read_last_tick_at())
         except StoreError as error:
             logger.exception(
                 "watchdog input unreadable",
                 extra={"source": LAST_TICK_SOURCE, "reason": str(error)},
             )
-            return WatchdogSnapshot(now, config, None, is_tick_time_readable=False)
-        return WatchdogSnapshot(now, config, last_tick_at)
+            return replace(base, is_tick_time_readable=False)
+
+    def _load_tasks(self) -> LoadedTasks:
+        try:
+            return self._store.load_tasks()
+        except StoreError as error:
+            logger.exception(
+                "watchdog input unreadable", extra={"source": "tasks", "reason": str(error)}
+            )
+            return LoadedTasks(tasks=[], pipelines={}, errors=[])
+
+    def _entered(self, task: Task) -> datetime | None:
+        try:
+            return entered_at(task, self._store.read_journal(task.id))
+        except StoreError as error:
+            self._log_unreadable_input(task, "journal", error)
+            return None
+
+    def _questions(self, task: Task) -> str | None:
+        try:
+            return self._store.read_questions(task.id)
+        except StoreError as error:
+            self._log_unreadable_input(task, "questions", error)
+            return None
+
+    def _log_unreadable_input(self, task: Task, source: str, error: StoreError) -> None:
+        logger.error(
+            "watchdog input unreadable",
+            extra={"task_id": task.id, "source": source, "reason": str(error)},
+        )

@@ -29,7 +29,7 @@ from code_factory.models import (
 from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import ProjectRegistry
-from code_factory.status import FINISHED_STATUSES, Status
+from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 from code_factory.task_store import LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
 from code_factory.watchdog import WatchdogCollaborators
@@ -87,6 +87,10 @@ def make_config(
         stage_caps=stage_caps or {},
         max_attempts_per_stage=max_attempts_per_stage,
     )
+
+
+def resume_for(status: Status) -> Status | None:
+    return Status.RUNNING if status in PARKED_STATUSES else None
 
 
 def make_pipeline(*stages: StageSpec) -> Pipeline:

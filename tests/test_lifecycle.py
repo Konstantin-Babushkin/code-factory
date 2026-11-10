@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pytest
-from factories import FIXED_NOW, make_pipeline, make_task
+from factories import FIXED_NOW, make_pipeline, make_task, resume_for
 
 from code_factory.lifecycle import (
     Answer,
@@ -13,6 +13,7 @@ from code_factory.lifecycle import (
     Event,
     Hold,
     IllegalTransitionError,
+    NeedsHuman,
     Position,
     PrObserved,
     Reject,
@@ -27,6 +28,7 @@ from code_factory.lifecycle import (
     event_kind,
     has_run_in_flight,
     initial_position,
+    needs_human,
     next_run_id,
     pr_event,
     run_key,
@@ -1430,3 +1432,22 @@ def test_a_reviewer_who_requests_changes_again_after_an_approval_round_rejects_a
 )
 def test_waiting_at_pr_gate(task: Task, expected: bool) -> None:
     assert waiting_at_pr_gate(task, PIPELINE) is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (Status.WAITING, NeedsHuman.AT_GATE),
+        (Status.BLOCKED, NeedsHuman.BLOCKED),
+        (Status.FAILED, NeedsHuman.FAILED),
+        (Status.QUEUED, None),
+        (Status.RUNNING, None),
+        (Status.HELD, None),
+        (Status.DONE, None),
+        (Status.CANCELLED, None),
+    ],
+)
+def test_needs_human_names_the_statuses_a_person_must_act_on(
+    status: Status, expected: NeedsHuman | None
+) -> None:
+    assert needs_human(make_task(status, resume_status=resume_for(status))) is expected

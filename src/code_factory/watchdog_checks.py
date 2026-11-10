@@ -1,11 +1,13 @@
+import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 
 from code_factory.alerts import Alert
 from code_factory.health import whole_minutes
-from code_factory.models import FactoryConfig, WatchdogAction
+from code_factory.lifecycle import NeedsHuman, needs_human, waiting_at_pr_gate
+from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task, WatchdogAction
 
 LAST_TICK_SOURCE = "last_tick_at"
 
@@ -33,11 +35,22 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class UnreadableTask:
+    name: str
+    message: str
+
+
+@dataclass(frozen=True)
 class WatchdogSnapshot:
     now: datetime
     config: FactoryConfig
     last_tick_at: datetime | None
     is_tick_time_readable: bool = True
+    tasks: Sequence[Task] = ()
+    pipelines: Mapping[str, Pipeline] = field(default_factory=dict)
+    unreadable: Sequence[UnreadableTask] = ()
+    entered: Mapping[str, datetime | None] = field(default_factory=dict)
+    questions: Mapping[str, str | None] = field(default_factory=dict)
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -101,9 +114,66 @@ def alert_for_finding(finding: Finding, titles: Mapping[str, str]) -> Alert:
     return Alert(key=finding.key, subject=subject, evidence=evidence, task_id=finding.task_id)
 
 
+def entered_at(task: Task, journal: Sequence[JournalEntry]) -> datetime | None:
+    matching = [
+        entry.at
+        for entry in journal
+        if entry.to_stage == task.stage and entry.to_status is task.status
+    ]
+    return matching[-1] if matching else None
+
+
+def _evidence(task: Task, kind: NeedsHuman, snapshot: WatchdogSnapshot) -> str:
+    match kind:
+        case NeedsHuman.AT_GATE:
+            pipeline = snapshot.pipelines[task.id]
+            if waiting_at_pr_gate(task, pipeline) and task.pr_url is not None:
+                return task.pr_url
+            return "waiting for approve or reject"
+        case NeedsHuman.BLOCKED:
+            return snapshot.questions.get(task.id) or "needs a human answer"
+        case NeedsHuman.FAILED:
+            return task.last_error or "failed without last_error"
+
+
+def _task_alert(task: Task, kind: NeedsHuman, snapshot: WatchdogSnapshot) -> Alert:
+    entered = snapshot.entered.get(task.id)
+    entered_text = "unknown" if entered is None else entered.isoformat()
+    return Alert(
+        key=f"task:{task.id}:{task.stage}:{task.status.value}:{entered_text}",
+        subject=f"{task.id} {task.title}",
+        evidence=_evidence(task, kind, snapshot),
+        task_id=task.id,
+        stage=task.stage,
+        status=task.status.value,
+    )
+
+
+def _unreadable_alert(unreadable: UnreadableTask) -> Alert:
+    digest = hashlib.sha256(unreadable.message.encode("utf-8")).hexdigest()[:16]
+    return Alert(
+        key=f"unreadable:{unreadable.name}:{digest}",
+        subject=f"{unreadable.name} unreadable",
+        evidence=unreadable.message,
+    )
+
+
+def task_event_alerts(snapshot: WatchdogSnapshot) -> list[Alert]:
+    alerts: list[Alert] = []
+    for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id):
+        kind = needs_human(task)
+        if kind is not None:
+            alerts.append(_task_alert(task, kind, snapshot))
+    alerts.extend(
+        _unreadable_alert(unreadable)
+        for unreadable in sorted(snapshot.unreadable, key=lambda item: item.name)
+    )
+    return alerts
+
+
 def alerts_to_send(snapshot: WatchdogSnapshot, findings: Sequence[Finding]) -> list[Alert]:
-    titles: dict[str, str] = {}
-    return [
+    titles = {task.id: task.title for task in snapshot.tasks}
+    return task_event_alerts(snapshot) + [
         alert_for_finding(finding, titles)
         for finding in findings
         if action_of(finding, snapshot.config) is WatchdogAction.ALERT

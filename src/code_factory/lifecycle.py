@@ -195,6 +195,26 @@ def is_finished(task: Task) -> bool:
     return task.status in FINISHED_STATUSES
 
 
+class NeedsHuman(StrEnum):
+    AT_GATE = "at_gate"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+
+
+def needs_human(task: Task) -> NeedsHuman | None:
+    match task.status:
+        case Status.WAITING:
+            return NeedsHuman.AT_GATE
+        case Status.BLOCKED:
+            return NeedsHuman.BLOCKED
+        case Status.FAILED:
+            return NeedsHuman.FAILED
+        case Status.QUEUED | Status.RUNNING | Status.HELD | Status.DONE | Status.CANCELLED:
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 

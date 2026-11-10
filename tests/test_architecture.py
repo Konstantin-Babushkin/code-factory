@@ -9,6 +9,7 @@ from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
 from code_factory.status import Status
+from code_factory.watchdog import StoreView
 
 LIFECYCLE_IMPORT_ALLOWLIST = {
     "code_factory.models",
@@ -294,3 +295,10 @@ def test_tick_never_names_the_notifier() -> None:
     }
 
     assert not {name for name in names | attributes if "Notifier" in name}
+
+
+def test_watchdog_store_view_has_only_readers() -> None:
+    public = [name for name in vars(StoreView) if not name.startswith("_")]
+
+    assert public
+    assert all(name.startswith(("load_", "read_")) for name in public)

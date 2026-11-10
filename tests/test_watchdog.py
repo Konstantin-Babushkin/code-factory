@@ -7,17 +7,21 @@ import pytest
 from factories import (
     FIXED_NOW,
     init_store,
+    make_task,
+    resume_for,
     run_cli,
+    seed_task,
     set_config_block,
     snapshot_store,
     watchdog_collaborators,
 )
 from fakes import FakeNotifier
 
-from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
+from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
 from code_factory.cli import default_watchdog_collaborators
-from code_factory.models import FactoryConfig
-from code_factory.task_store import LAST_TICK_FILE, TaskStore
+from code_factory.models import FactoryConfig, JournalEntry, Task
+from code_factory.status import Status
+from code_factory.task_store import JOURNAL_FILE, LAST_TICK_FILE, TASK_FILE, TaskStore
 from code_factory.watchdog import Watchdog, WatchdogReport
 
 DESTINATION = "chat-1"
@@ -238,3 +242,144 @@ def test_notifier_for_reports_a_missing_token_as_no_notifier() -> None:
 
     assert isinstance(channel, NoNotifier)
     assert channel.reason.startswith("telegram unavailable")
+
+
+def fresh_store(tmp_path: Path) -> TaskStore:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, FIXED_NOW)
+    return store
+
+
+def seeded_failed(store: TaskStore, last_error: str = "agent crashed") -> Task:
+    task = make_task(Status.FAILED, stage="implement", last_error=last_error)
+    seed_task(store, task)
+    return task
+
+
+def journal_entry_at(task: Task, at: datetime) -> JournalEntry:
+    return JournalEntry(
+        at=at,
+        from_stage=task.stage,
+        from_status=Status.RUNNING,
+        to_stage=task.stage,
+        to_status=task.status,
+        reason="test",
+    )
+
+
+def test_a_failed_task_alerts_once_with_its_last_error(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_failed(store)
+    fake = FakeNotifier()
+
+    first = run_at(store, fake)
+    second = run_at(store, fake)
+
+    assert (first.delivery.sent, second.delivery.sent, second.delivery.already_sent) == (1, 0, 1)
+    [message] = fake.sent
+    assert message.splitlines() == [
+        "T-0001 Sample task",
+        "stage: implement",
+        "status: failed",
+        "agent crashed",
+        "code-factory show T-0001",
+    ]
+
+
+def test_a_failed_retried_and_failed_again_task_alerts_twice(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    task = seeded_failed(store)
+    fake = FakeNotifier()
+    run_at(store, fake)
+
+    store.save_transition(task, journal_entry_at(task, FIXED_NOW + timedelta(minutes=5)))
+    run_at(store, fake, FIXED_NOW + timedelta(minutes=6))
+
+    assert len(fake.sent) == 2
+
+
+def test_a_blocked_task_alerts_with_the_questions_text(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seed_task(store, make_task(Status.BLOCKED, stage="discuss", resume_status=Status.RUNNING))
+    store.write_questions("T-0001", "Which database?\n\nPostgres or SQLite?")
+    fake = FakeNotifier()
+
+    run_at(store, fake)
+
+    assert "Which database? Postgres or SQLite?" in fake.sent[0].splitlines()
+    assert "status: blocked" in fake.sent[0].splitlines()
+
+
+def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_link(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    waiting = make_task(Status.WAITING, stage="review").model_copy(
+        update={"pr_url": "https://github.com/o/r/pull/7"}
+    )
+    seed_task(store, waiting)
+    fake = FakeNotifier()
+
+    run_at(store, fake)
+
+    assert "https://github.com/o/r/pull/7" in fake.sent[0].splitlines()
+
+
+@pytest.mark.parametrize(
+    "status",
+    [Status.HELD, Status.QUEUED, Status.RUNNING, Status.DONE, Status.CANCELLED],
+)
+def test_tasks_that_need_no_human_send_nothing(tmp_path: Path, status: Status) -> None:
+    store = fresh_store(tmp_path)
+    seed_task(store, make_task(status, stage="implement", resume_status=resume_for(status)))
+    before = snapshot_store(store.tasks_dir)
+
+    report = run_at(store, FakeNotifier())
+
+    assert report.delivery == DeliveryReport()
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def test_an_unreadable_task_alerts_once_with_its_load_message(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_failed(store)
+    [task_dir] = [p for p in store.tasks_dir.iterdir() if p.name.startswith("T-0001")]
+    (task_dir / TASK_FILE).write_text("status: [unclosed", encoding="utf-8")
+    fake = FakeNotifier()
+
+    run_at(store, fake)
+    run_at(store, fake)
+
+    [message] = fake.sent
+    assert message.splitlines()[0] == f"{task_dir.name} unreadable"
+    assert "not valid YAML" in message
+    assert message.splitlines()[-1] == "code-factory status"
+
+
+def test_an_unreadable_journal_logs_and_still_alerts_with_an_unknown_entry_time(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+    seeded_failed(store)
+    seed_task(store, make_task(Status.FAILED, task_id="T-0002", stage="plan", last_error="x"))
+    [task_dir] = [p for p in store.tasks_dir.iterdir() if p.name.startswith("T-0001")]
+    (task_dir / JOURNAL_FILE).write_text("garbage\n", encoding="utf-8")
+    fake = FakeNotifier()
+
+    with caplog.at_level(logging.INFO):
+        report = run_at(store, fake)
+
+    assert report.delivery.sent == 2
+    [bad] = [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
+    assert vars(bad)["task_id"] == "T-0001"
+    keys = [line["key"] for line in ledger_lines(store)]
+    assert any(str(key).startswith("task:T-0001:implement:failed:unknown") for key in keys)
+
+
+def test_a_task_alert_run_writes_only_the_ledger(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_failed(store)
+    before = snapshot_store(store.tasks_dir)
+
+    run_at(store, FakeNotifier())
+
+    after = snapshot_store(store.tasks_dir)
+    assert {name for name in after if after[name] != before.get(name)} == {ALERTS_LEDGER_FILE}
