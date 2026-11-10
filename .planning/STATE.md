@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 04
 current_phase_name: watchdog-alerts-and-debt-feeder
 status: executing
-stopped_at: Completed 04-01-PLAN.md
-last_updated: "2026-11-10T10:15:15.284Z"
+stopped_at: Completed 04-02-PLAN.md
+last_updated: "2026-11-10T10:58:42.472Z"
 last_activity: 2026-11-10
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 37
-  completed_plans: 33
+  completed_plans: 34
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 04 (watchdog-alerts-and-debt-feeder) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-11-10 — Phase 04 execution started
 
-Progress: [█████████░] 89%
+Progress: [█████████░] 92%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -84,6 +84,8 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-20] L25: token usage read per agent provider (option 1); L24 amended for CR-01, CR-02, WR-01, WR-03, WR-05, WR-09
 - [Phase ?]: 04-01: watchdog is the only alert sender; tick never names Notifier (D-01)
 - [Phase ?]: 04-01: missing Telegram token is NoNotifier (undeliverable), retry budget untouched
+- [Phase ?]: 04-02: run_stalled has no threshold of its own; uses health.run_health (D-09)
+- [Phase ?]: 04-02: tick writes day_spend.json after its spend snapshot; watchdog ignores another UTC day
 
 ### Pending Todos
 
@@ -105,8 +107,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T10:15:15.267Z
-Stopped at: Completed 04-01-PLAN.md
+Last session: 2026-11-10T10:58:42.455Z
+Stopped at: Completed 04-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -146,3 +148,4 @@ Resume file: None
 | Phase 03 P19 | 35min | 3 tasks | 10 files |
 | Phase 03 P20 | 25min | 3 tasks | 25 files |
 | Phase 04 P01 | n/a | 3 tasks | 21 files |
+| Phase 04 P02 | 3 task commits | 3 tasks | 24 files |
