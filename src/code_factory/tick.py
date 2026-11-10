@@ -42,7 +42,6 @@ from code_factory.ports import (
     SourceControl,
     SourceControlError,
     UsageFormatError,
-    UsageSource,
 )
 from code_factory.process import ProcessStartError, redact, secret_values
 from code_factory.render import (
@@ -71,6 +70,7 @@ from code_factory.task_store import (
     TaskLoadError,
     TaskStore,
 )
+from code_factory.usage import CompositeUsage, UsageUnknown, run_provider
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ class Collaborators:
     code_host_for: Callable[[Path], CodeHost]
     source_control: SourceControl
     environ: Mapping[str, str]
-    usage: UsageSource
+    usage: CompositeUsage
     gsd_version: Callable[[], str | None]
 
 
@@ -129,7 +129,7 @@ class CostUnknownError(TickRefusedError):
 @dataclass(frozen=True)
 class SpendSnapshot:
     day_usd: float
-    run_cost: dict[str, float]
+    run_cost: dict[str, float | None]
 
 
 @dataclass(frozen=True)
@@ -198,6 +198,10 @@ def unhealthy_error(verdict: HealthVerdict) -> str:
 
 def is_retry_scheduled(after_failure: Task) -> bool:
     return after_failure.not_before is not None
+
+
+def known_cost(cost_usd: float | None) -> float:
+    return 0.0 if cost_usd is None else cost_usd
 
 
 def event_cost(event: lifecycle.Event) -> float | None:
@@ -375,7 +379,7 @@ class Tick:
             logger.exception("tick refused", extra={"reason": str(error)})
             raise
 
-    def _run_cost(self, task: Task, pipeline: Pipeline, config: FactoryConfig) -> float:
+    def _run_cost(self, task: Task, pipeline: Pipeline, config: FactoryConfig) -> float | None:
         run = task.run
         assert run is not None, "a run in flight has a lease"
         assert task.stage is not None, "a running task always has a stage (L22)"
@@ -387,10 +391,20 @@ class Tick:
         workdir = self.executors[stage.kind].workdir(ctx)
         if workdir is None:
             return 0.0
-        return run_cost_usd(self.usage.usage_for(workdir, run.sent_at), config.prices)
+        usages = self.usage.usage_for(run_provider(stage, config), workdir, run.sent_at)
+        if isinstance(usages, UsageUnknown):
+            logger.warning(
+                "run cost unknown",
+                extra={
+                    **self._log_extra(ctx),
+                    "reason": f"no usage reader for provider {usages.provider}",
+                },
+            )
+            return None
+        return run_cost_usd(usages, config.prices)
 
     def _fail_over_budget(
-        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float | None
     ) -> list[AppliedEvent]:
         event = lifecycle.BudgetExceeded(
             error=ERROR_TASK_BUDGET.format(limit=config.budget_usd.per_task), cost_usd=run_cost
@@ -401,7 +415,7 @@ class Tick:
                 "task_id": task.id,
                 "stage": task.stage,
                 "attempt": task.attempt,
-                "cost_usd": round(task.cost_usd + run_cost, 6),
+                "cost_usd": round(task.cost_usd + known_cost(run_cost), 6),
                 "reason": HINT_TASK_BUDGET,
             },
         )
@@ -489,7 +503,7 @@ class Tick:
         return True
 
     def _reconcile(
-        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float | None
     ) -> list[AppliedEvent]:
         run = task.run
         assert run is not None, "reconcile needs a lease (D-01)"
@@ -507,7 +521,7 @@ class Tick:
             case Running(run=lease, facts=facts):
                 progressed = self._save_progress(task, pipeline, lease, facts)
                 running = replace(ctx, task=progressed, run=lease)
-                if is_over_task_budget(progressed.cost_usd + run_cost, config):
+                if is_over_task_budget(progressed.cost_usd + known_cost(run_cost), config):
                     executor.cancel(running)
                     return self._fail_over_budget(progressed, pipeline, config, run_cost)
                 return self._check_health(running, pipeline, executor, run_cost)
@@ -736,7 +750,11 @@ class Tick:
                 assert_never(started)
 
     def _check_health(
-        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor, run_cost: float
+        self,
+        ctx: StageContext,
+        pipeline: Pipeline,
+        executor: StageExecutor,
+        run_cost: float | None,
     ) -> list[AppliedEvent]:
         verdict = run_health(ctx.run, ctx.stage.name, ctx.config, ctx.now)
         if verdict.health is RunHealth.HEALTHY:
@@ -756,7 +774,7 @@ class Tick:
         )
 
     def _apply_finished(
-        self, ctx: StageContext, pipeline: Pipeline, report: StageReport, run_cost: float
+        self, ctx: StageContext, pipeline: Pipeline, report: StageReport, run_cost: float | None
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         fields = report_fields(report)
@@ -802,7 +820,7 @@ class Tick:
         pipeline: Pipeline,
         error: str,
         reason: str = REASON_RUN_FAILED,
-        cost_usd: float = 0.0,
+        cost_usd: float | None = 0.0,
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         event = lifecycle.RunFailed(

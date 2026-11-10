@@ -10,6 +10,7 @@ from factories import fake_collaborators, init_store, run_cli, snapshot_store, w
 from fakes import FakeAgentIDE, thread_state
 
 from code_factory import cli
+from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.clients.git import GitClient
 from code_factory.clients.github import GitHubClient
 from code_factory.models import ThreadState, ThreadStatus
@@ -17,6 +18,7 @@ from code_factory.ports import AgentIDEUnavailable
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 from code_factory.tick import Tick
+from code_factory.usage import CompositeUsage
 
 TITLE = "Make retry cap configurable"
 BRANCH = "cf/T-0001-make-retry-cap-configurable"
@@ -367,3 +369,7 @@ def test_default_collaborators_construct_every_client_without_running_a_process(
     assert isinstance(collaborators.code_host_for(Path("/r")), GitHubClient)
     assert isinstance(collaborators.source_control, GitClient)
     assert collaborators.environ == {"PATH": "/bin", "HOME": "/h"}
+    assert isinstance(collaborators.usage, CompositeUsage)
+    assert isinstance(collaborators.usage.reader_for("claudeAgent"), ClaudeUsageReader)
+    assert isinstance(collaborators.usage.reader_for(None), ClaudeUsageReader)
+    assert collaborators.usage.reader_for("codex") is None

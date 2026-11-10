@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pytest
 from factories import init_store, run_cli, snapshot_store, without_last_tick
-from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, FakeUsageSource
+from fakes import (
+    FakeAgentIDE,
+    FakeCodeHost,
+    FakeSourceControl,
+    FakeUsageSource,
+    claude_composite,
+)
 
 from code_factory import lifecycle
 from code_factory.models import (
@@ -253,7 +259,7 @@ def make_scene(
         code_host_for=lambda _checkout: host,
         source_control=source_control,
         environ=environ,
-        usage=usage,
+        usage=claude_composite(usage),
         gsd_version=lambda: None,
     )
     return Scene(capsys, monkeypatch, store, ide, host, source_control, usage, collaborators)

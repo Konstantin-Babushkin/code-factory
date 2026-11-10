@@ -7,13 +7,22 @@ from pathlib import Path
 
 import fakes
 from factories import init_store, make_task, seed_task, snapshot_store, without_last_tick
-from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, FakeUsageSource, thread_state
+from fakes import (
+    CLAUDE_PROVIDER,
+    FakeAgentIDE,
+    FakeCodeHost,
+    FakeSourceControl,
+    FakeUsageSource,
+    thread_state,
+)
 
 from code_factory.models import Pipeline, StageKind, Task, ThreadStatus
+from code_factory.ports import UsageSource
 from code_factory.stages.command import CommandExecutor
 from code_factory.status import Status
 from code_factory.task_store import TaskStore, dump_yaml, write_text_atomic
 from code_factory.tick import Collaborators, Tick, TickReport
+from code_factory.usage import CompositeUsage
 
 TASK_ID = "T-0001"
 BRANCH = "cf/T-0001-sample-task"
@@ -95,18 +104,20 @@ class Rig:
     source_control: FakeSourceControl = field(default_factory=FakeSourceControl)
     processes: ProcessLog = field(default_factory=ProcessLog)
     usage: FakeUsageSource = field(default_factory=FakeUsageSource)
+    readers: dict[str, UsageSource] | None = None
     installed_gsd: str | None = None
     environ: dict[str, str] = field(
         default_factory=lambda: {"PATH": "/usr/bin", "HOME": "/home/test"}
     )
 
     def make_tick(self) -> Tick:
+        readers = self.readers if self.readers is not None else {CLAUDE_PROVIDER: self.usage}
         collaborators = Collaborators(
             ide=self.ide,
             code_host_for=lambda _checkout: self.code_host,
             source_control=self.source_control,
             environ=self.environ,
-            usage=self.usage,
+            usage=CompositeUsage(readers, default_provider=CLAUDE_PROVIDER),
             gsd_version=lambda: self.installed_gsd,
         )
         tick = Tick(self.store, collaborators, self.clock)

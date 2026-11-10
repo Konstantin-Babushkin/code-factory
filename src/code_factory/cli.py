@@ -38,8 +38,10 @@ from code_factory.ports import (
 )
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick, TickRefusedError
+from code_factory.usage import CompositeUsage
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
+CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
@@ -427,7 +429,10 @@ def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
         code_host_for=lambda checkout: GitHubClient.from_environ(environ, checkout=checkout),
         source_control=GitClient.from_environ(environ),
         environ=environ,
-        usage=ClaudeUsageReader.from_environ(environ),
+        usage=CompositeUsage(
+            {CLAUDE_PROVIDER: ClaudeUsageReader.from_environ(environ)},
+            default_provider=CLAUDE_PROVIDER,
+        ),
         gsd_version=GsdInstall.from_environ(environ).installed_version,
     )
 

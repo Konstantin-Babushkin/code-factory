@@ -1,4 +1,6 @@
+import json
 import logging
+import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,17 +15,21 @@ from tick_harness import (
     REVIEW_ARTIFACTS,
     SPEC,
     TASK_ID,
+    VERDICT,
     Rig,
     rig_for,
 )
 
+from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.lifecycle import DecisionReason
-from code_factory.models import ModelPrice, ThreadStatus, TokenUsage
+from code_factory.models import ModelPrice, T3Config, ThreadStatus, TokenUsage, VerifierConfig
 from code_factory.ports import AgentIDEUnavailable, UsageFormatError
 from code_factory.status import Status
 from code_factory.tick import CostUnknownError
 
 SECOND_TASK = "T-0002"
+SECOND_THREAD = "thread-2"
+CODEX_VERIFIER = VerifierConfig(provider="codex", model="gpt-5")
 TOKENS_PER_DOLLAR = 1_000_000
 MODEL_PRICES = {
     "m": ModelPrice(input=3.0, output=15.0, cache_write=3.75, cache_read=0.3),
@@ -410,3 +416,113 @@ def test_a_publish_run_costs_nothing_and_reads_no_usage_for_its_task(tmp_path: P
     task = rig.task()
     assert (task.status, task.cost_usd) == (Status.WAITING, 0.0)
     assert rig.usage.asked_cwds == []
+
+
+def codex_verifier_run(tmp_path: Path) -> tuple[Rig, Path]:
+    rig = priced_rig(tmp_path)
+    rig.configure(t3=T3Config(provider=fakes.CLAUDE_PROVIDER, model="m"), verifier=CODEX_VERIFIER)
+    artifacts = {name: body for name, body in REVIEW_ARTIFACTS.items() if name != "verdict"}
+    rig.seed("verify_review", artifacts={**artifacts, "plan": PLAN})
+    rig.tick()
+    run = rig.task().run
+    assert run is not None
+    assert run.session is not None
+    assert run.session.worktree is not None
+    return rig, run.session.worktree
+
+
+def test_a_run_on_a_provider_without_a_reader_costs_unknown_and_the_tick_goes_on(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig, _ = codex_verifier_run(tmp_path)
+    rig.write_report(VERDICT)
+    rig.ide.finish(SECOND_THREAD)
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    task = rig.task()
+    assert task.cost_usd == 0.0
+    (done,) = [e for e in rig.store.read_journal(TASK_ID) if e.reason == "stage done ok"]
+    assert done.cost_usd is None
+    (unknown,) = log_records(caplog, "run cost unknown")
+    assert unknown.levelno == logging.WARNING
+    assert (
+        getattr(unknown, "task_id", ""),
+        getattr(unknown, "stage", ""),
+        getattr(unknown, "run_id", ""),
+    ) == (TASK_ID, "verify_review", "verify_review:1")
+    assert getattr(unknown, "attempt", None) is not None
+    assert "codex" in getattr(unknown, "reason", "")
+
+
+def test_claude_tokens_in_a_codex_runs_cwd_are_not_charged_to_it(tmp_path: Path) -> None:
+    rig, worktree = codex_verifier_run(tmp_path)
+    rig.usage.by_cwd[worktree] = [worth_dollars(5.0)]
+    rig.write_report(VERDICT)
+    rig.ide.finish(SECOND_THREAD)
+
+    rig.tick()
+
+    assert rig.task().cost_usd == 0.0
+    assert worktree not in rig.usage.asked_cwds
+
+
+def test_an_unknown_run_cost_does_not_stop_a_failed_run_from_being_recorded(
+    tmp_path: Path,
+) -> None:
+    rig, _ = codex_verifier_run(tmp_path)
+    rig.ide.finish(SECOND_THREAD, ThreadStatus.FAILED)
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.cost_usd, task.stage_attempts) == (
+        Status.QUEUED,
+        0.0,
+        {"verify_review": 1},
+    )
+    assert rig.store.read_journal(TASK_ID)[-1].cost_usd is None
+
+
+def test_a_synthetic_zero_usage_record_in_the_real_reader_lets_the_tick_run_unpriced(
+    tmp_path: Path,
+) -> None:
+    rig = rig_for(tmp_path)
+    worktree = running_discuss(rig)
+    recorded_at = fakes.FAKE_NOW.replace(minute=5)
+    projects = tmp_path / "projects"
+    transcript = projects / "encoded-cwd" / "session.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            {
+                "type": "assistant",
+                "cwd": str(worktree),
+                "timestamp": recorded_at.isoformat(),
+                "message": {
+                    "id": "syn-1",
+                    "model": "<synthetic>",
+                    "role": "assistant",
+                    "usage": {
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                        "cache_read_input_tokens": 0,
+                    },
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    os.utime(transcript, (recorded_at.timestamp(), recorded_at.timestamp()))
+    rig.readers = {fakes.CLAUDE_PROVIDER: ClaudeUsageReader(projects)}
+    rig.write_report(SPEC)
+    rig.settle_thread()
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.cost_usd) == (Status.WAITING, 0.0)
+    assert rig.store.read_journal(TASK_ID)[-1].cost_usd == 0.0

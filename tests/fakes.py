@@ -25,7 +25,11 @@ from code_factory.ports import (
     ThreadBranchTaken,
     ThreadNotFound,
     UsageFormatError,
+    UsageSource,
 )
+from code_factory.usage import CompositeUsage
+
+CLAUDE_PROVIDER = "claudeAgent"
 
 BLOCKING_PR_STATES = (PrState.OPEN, PrState.CHANGES_REQUESTED)
 
@@ -243,6 +247,10 @@ class FakeUsageSource:
         if self.error is not None:
             error, self.error = self.error, None
             raise error
+
+
+def claude_composite(reader: UsageSource) -> CompositeUsage:
+    return CompositeUsage({CLAUDE_PROVIDER: reader}, default_provider=CLAUDE_PROVIDER)
 
 
 @dataclass

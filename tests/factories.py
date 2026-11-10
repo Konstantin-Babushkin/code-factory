@@ -4,7 +4,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl, FakeUsageSource
+from fakes import (
+    FakeAgentIDE,
+    FakeCodeHost,
+    FakeSourceControl,
+    FakeUsageSource,
+    claude_composite,
+)
 
 from code_factory import cli
 from code_factory.models import (
@@ -125,7 +131,7 @@ def fake_collaborators(
         code_host_for=lambda _checkout: FakeCodeHost(),
         source_control=FakeSourceControl(),
         environ={"PATH": os.environ["PATH"], "HOME": str(Path.home())},
-        usage=usage or FakeUsageSource(),
+        usage=claude_composite(usage or FakeUsageSource()),
         gsd_version=gsd_version,
     )
 
