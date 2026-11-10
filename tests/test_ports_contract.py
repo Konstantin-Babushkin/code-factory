@@ -45,6 +45,7 @@ from code_factory.ports import (
     PrAlreadyExists,
     PushRejected,
     SourceControl,
+    SourceControlError,
     ThreadBranchTaken,
     ThreadNotFound,
 )
@@ -447,6 +448,16 @@ class SourceWorld(StrEnum):
     BASE_MOVED = "base_moved"
     CONFLICTING = "conflicting"
     STALE_REMOTE = "stale_remote"
+    BACKLOG = "backlog"
+
+
+BACKLOG_FILES = {
+    "docs/tech_debt/active/a.md": "# A\nSeverity: must\n",
+    "docs/tech_debt/active/x/b.md": "# B\n",
+    "docs/tech_debt/resolved/c.md": "# C\n",
+    "docs/tech_debt/INDEX.md": "# Index\n",
+}
+BACKLOG_GLOB = "docs/tech_debt/active/**/*.md"
 
 
 @dataclass(frozen=True)
@@ -468,6 +479,8 @@ def fake_source(world: SourceWorld) -> SourceCase:
             fake.rebase_outcomes = deque([Conflict((CONFLICTED_FILE,))])
         case SourceWorld.STALE_REMOTE:
             fake.error = PushRejected(SOURCE_BRANCH, "stale info")
+        case SourceWorld.BACKLOG:
+            fake.files_at_ref = dict(BACKLOG_FILES)
     return SourceCase(fake, worktree)
 
 
@@ -488,8 +501,14 @@ def build_source(request: pytest.FixtureRequest, tmp_path: Path) -> SourceBuilde
                 publish_base(repos)
             case SourceWorld.STALE_REMOTE:
                 stale_remote(repos, tmp_path)
+            case SourceWorld.BACKLOG:
+                for name, text in BACKLOG_FILES.items():
+                    (repos.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+                    commit_file(repos.checkout, repos.env, name, text, f"docs: {name}")
+                publish_base(repos)
         client = GitClient(PROGRAM, env=repos.env, timeout_seconds=30)
-        return SourceCase(client, repos.worktree)
+        worktree = repos.checkout if world is SourceWorld.BACKLOG else repos.worktree
+        return SourceCase(client, worktree)
 
     return build
 
@@ -513,6 +532,32 @@ def test_source_control_fetches_a_base_and_rebases_cleanly(build_source: SourceB
     assert base_sha != ""
     assert outcome == Clean()
     assert not case.source_control.rebase_in_progress(case.worktree)
+
+
+def test_source_control_lists_backlog_files_by_glob_at_a_ref(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.BACKLOG)
+    sha = case.source_control.fetch_base(case.worktree, "main")
+
+    listed = case.source_control.list_files_at_ref(case.worktree, sha, BACKLOG_GLOB)
+
+    assert listed == ["docs/tech_debt/active/a.md", "docs/tech_debt/active/x/b.md"]
+
+
+def test_source_control_reads_a_file_at_a_ref(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.BACKLOG)
+    sha = case.source_control.fetch_base(case.worktree, "main")
+
+    text = case.source_control.read_file_at_ref(case.worktree, sha, "docs/tech_debt/active/a.md")
+
+    assert text == BACKLOG_FILES["docs/tech_debt/active/a.md"]
+
+
+def test_source_control_missing_file_at_a_ref_is_an_error(build_source: SourceBuilder) -> None:
+    case = build_source(SourceWorld.BACKLOG)
+    sha = case.source_control.fetch_base(case.worktree, "main")
+
+    with pytest.raises(SourceControlError):
+        case.source_control.read_file_at_ref(case.worktree, sha, "docs/tech_debt/active/gone.md")
 
 
 def test_source_control_conflict_stays_in_progress_with_the_files(
