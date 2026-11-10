@@ -4,16 +4,16 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 03
 current_phase_name: full-tick
-status: verifying
-stopped_at: Completed 03-15-PLAN.md (Task 2 skipped, SC7 pending)
-last_updated: "2026-11-10T00:24:49.817Z"
-last_activity: 2026-11-09
-last_activity_desc: Phase 01 complete, transitioned to Phase 02
+status: executing
+stopped_at: Completed 03-16-PLAN.md
+last_updated: "2026-11-10T01:38:30.607Z"
+last_activity: 2026-11-10
+last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 3
-  completed_phases: 3
-  total_plans: 27
-  completed_plans: 27
+  completed_phases: 2
+  total_plans: 32
+  completed_plans: 28
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-06)
 ## Current Position
 
 Phase: 03 (full-tick) — EXECUTING
-Plan: 15 of 15
-Status: Phase complete — ready for verification
-Last activity: 2026-11-09 — Phase 03 execution started
+Plan: 16 of 20 complete (03-16..03-20 are gap closure)
+Status: Executing gap closure
+Last activity: 2026-11-10 — Phase 03 execution started
 
-Progress: [██████████] 100%
+Progress: [█████████░] 88%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -77,6 +77,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-12] Verifier gets a different model via a fresh run-scoped T3 thread (option-a, operator-chosen); amends L08, log as L24 in 03-14
 - [Phase ?]: [03-13] A tick step settles runner-owned stages (rebase, command, publish) before the repeat-tick no-op check; log lines gain stage, attempt, run_id and thread_id (no new LOG_FIELDS keys)
 - [Phase ?]: [03-14] L24 logs D-01..D-16 and amends L08/L18/L22/L23 inside the entry; retry target (option-b) and fresh verifier thread (option-a) recorded; TICK-09 deferred to docs/ideas
+- [Phase ?]: [03-16] SetupFailed counts prepare failures (queued only); bare AgentIDEError is permanent; per-task isolation writes no state, AssertionError propagates; poll runs before the budget check
 
 ### Pending Todos
 
@@ -98,8 +99,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T00:24:49.802Z
-Stopped at: Completed 03-15-PLAN.md (Task 2 skipped, SC7 pending)
+Last session: 2026-11-10T01:38:30.590Z
+Stopped at: Completed 03-16-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -133,3 +134,4 @@ Resume file: None
 | Phase 03 P13 | 45min | 2 tasks | 8 files |
 | Phase 03 P14 | 40min | 2 tasks | 7 files |
 | Phase 03 P15 | 20min | 2 tasks | 4 files |
+| Phase 03 P16 | 45min | 3 tasks | 9 files |
