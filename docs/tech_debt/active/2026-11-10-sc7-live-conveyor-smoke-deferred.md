@@ -25,5 +25,10 @@ Trigger: operator runs `make smoke` with `CF_SMOKE_TARGET_REPO`,
 fills 03-UAT.md tests 1-7 from the `probe:` lines, files any surprise as tech
 debt, and marks E2E-02 complete.
 
+2026-11-10: review CR-02 (plan 03-17) and WR-05 (plan 03-19) are fixed, so `make smoke`
+with `CF_SMOKE_TARGET_REPO`, `CF_SMOKE_VERIFIER` and `CF_SMOKE_PRICES` can run; the paid
+run stays the operator's. Check the smoke PR for stray `spec.md` / `plan.md` files
+(`2026-11-10-publish-commits-unverified-leftovers`).
+
 <!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
      git mv into resolved/, move the INDEX row to Resolved — same commit as the fix. -->
