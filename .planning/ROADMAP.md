@@ -201,6 +201,14 @@ Plans:
   2. code-factory is configured as its own target with `verify_command: make verify`; one of its own tech-debt items, queued by the debt feeder or by the operator, reaches a draft PR with no operator input except gate approvals, answers and the final review; nothing is merged by code-factory and no task file is hand-edited
   3. The draft PR carries every artifact its `publish_pr` stage consumes, a green `make verify` and a passing cross-model verdict (interim verifier is a fresh Claude session while the Codex login stays deferred, tech debt `2026-11-06-codex-verifier-deferred`)
   4. An overridden `lifecycle:` in `factory.yaml` that drops the `plan` gate and adds a stage passes `lifecycle check` and runs a task through the new stage list
+  5. Dogfood runs 5-10 debt tasks, not one, so there is data to measure; criterion 2 still requires only one unattended. `<tasks_dir>/templates/` stays empty during measurement, so the measured surface is the shipped prompts and default pipeline
+  6. `code-factory stats` is read-only over `journal.jsonl` and `runs/`: attempts per stage, `fail` rate, cycle time and cost per task, typed output plus `--json`, pure aggregation with table tests; it flags a stage that fails at least N times across tasks and the operator files the debt item by hand
+  7. The runner writes a typed per-run score record when a run ends, from mechanical facts only: outcome, typed failure reason (enum: verify command, verifier reject, human reject, stall, conflict), attempts, rework count, diff size, cost, plus prompt hash, pipeline hash, models and gsd version. A task-end record holds the final PR outcome (merged, changes requested, closed) and typed `reject` feedback. No LLM judge; no agent writes either record (L03)
+  8. A finished task exports as a replay fixture (brief, base sha, verdict); the replay runner is out of scope
+
+  Scope order: criteria 1-4 are the MVP gate. Criteria 5, 6, the run-level score record in 7, and the stats/score choice logged as a new `Lxx` (2-3 options, operator picks) are the minimum of the measurement add-on. Cut first if dogfood slips: 8, then the failure flag in 6, then the task-end record in 7.
+  Boundary: shipped prompts and the default pipeline are samples; users own their overrides. The improvement loop is per installation (local `stats`, score records and export); there is no user telemetry. Dogfood measures only this repo, so a change to a shipped default stays a hypothesis until it has run on at least one other target repo (needs the L09 spike below).
+  Deferred to `docs/ideas/`: failure-to-debt-task automation, replay benchmark with model comparison, LLM judge.
 
 **Plans**: TBD
 
