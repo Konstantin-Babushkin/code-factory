@@ -81,14 +81,11 @@ def _clipped_logged(text: str, limit: int, alert_key: str) -> str:
 
 
 def render_alert(alert: Alert) -> str:
-    lines = [_clipped_logged(_one_line(alert.subject), MAX_SUBJECT_CHARS, alert.key)]
-    if alert.stage is not None:
-        lines.append(f"stage: {alert.stage}")
-    if alert.status is not None:
-        lines.append(f"status: {alert.status}")
-    lines.append(_clipped_logged(_one_line(alert.evidence), MAX_DETAIL_CHARS, alert.key))
-    lines.append(f"code-factory show {alert.task_id}" if alert.task_id else "code-factory status")
-    return "\n".join(lines)
+    subject = _clipped_logged(_one_line(alert.subject), MAX_SUBJECT_CHARS, alert.key)
+    evidence = _clipped_logged(_one_line(alert.evidence), MAX_DETAIL_CHARS, alert.key)
+    position = " ".join(part for part in (alert.stage, alert.status) if part is not None)
+    detail = f"{position}: {evidence}" if position else evidence
+    return f"{subject}\n{detail}"
 
 
 def _fold(states: dict[str, LedgerState], record: LedgerRecord) -> None:

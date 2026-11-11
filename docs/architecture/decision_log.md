@@ -1015,9 +1015,12 @@ Alerts:
   may repeat one message, never lose one. A failed send is retried on the next
   run up to `alerts.max_send_attempts` (default 5); then one error line and no
   more retries. The ledger keeps attempts and last error.
-- **Text (D-05).** Subject (200 chars), stage, status, one evidence line (1000
-  chars, ellipsis) and `code-factory show <id>`. No recovery messages, no
-  template. Resolves debt `2026-11-09-telegram-no-length-cap`.
+- **Text (D-05).** Two lines: the subject (200 chars), then
+  `<stage> <status>: <evidence>` (evidence 1000 chars, ellipsis; no stage or
+  status for a watchdog alert). No recovery messages, no template. The
+  `code-factory show <id>` line was dropped after the first live run: the task
+  id is already in the subject and the command needs the container wrapper.
+  Resolves debt `2026-11-09-telegram-no-length-cap`.
 - **Events (D-06).** Waiting at a human gate (PR link at the final gate),
   blocked (question), failed (`last_error`, including an unreadable
   `task.yaml`), budget breach, tick silence. Amends L11: the global-pause alert

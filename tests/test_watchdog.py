@@ -322,10 +322,7 @@ def test_a_failed_task_alerts_once_with_its_last_error(tmp_path: Path) -> None:
     [message] = fake.sent
     assert message.splitlines() == [
         "T-0001 Sample task",
-        "stage: implement",
-        "status: failed",
-        "agent crashed",
-        "code-factory show T-0001",
+        "implement failed: agent crashed",
     ]
 
 
@@ -349,8 +346,7 @@ def test_a_blocked_task_alerts_with_the_questions_text(tmp_path: Path) -> None:
 
     run_at(store, fake)
 
-    assert "Which database? Postgres or SQLite?" in fake.sent[0].splitlines()
-    assert "status: blocked" in fake.sent[0].splitlines()
+    assert fake.sent[0].splitlines()[1] == "discuss blocked: Which database? Postgres or SQLite?"
 
 
 def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_link(tmp_path: Path) -> None:
@@ -363,7 +359,7 @@ def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_link(tmp_path: Pa
 
     run_at(store, fake)
 
-    assert "https://github.com/o/r/pull/7" in fake.sent[0].splitlines()
+    assert fake.sent[0].splitlines()[1] == "human_review waiting: https://github.com/o/r/pull/7"
 
 
 @pytest.mark.parametrize(
@@ -394,7 +390,7 @@ def test_an_unreadable_task_alerts_once_with_its_load_message(tmp_path: Path) ->
     [message] = fake.sent
     assert message.splitlines()[0] == f"{task_dir.name} unreadable"
     assert "not valid YAML" in message
-    assert message.splitlines()[-1] == "code-factory status"
+    assert len(message.splitlines()) == 2
 
 
 def test_an_unreadable_journal_logs_and_still_alerts_with_an_unknown_entry_time(
