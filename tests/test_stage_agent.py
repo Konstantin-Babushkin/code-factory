@@ -336,7 +336,6 @@ def test_poll_busy_run_keeps_running_with_the_thread_heartbeat(tmp_path: Path) -
 
 def test_poll_idle_thread_of_an_older_run_means_our_turn_has_not_started(tmp_path: Path) -> None:
     fake = polling_ide(ThreadStatus.IDLE, "run-1")
-    write_report(tmp_path, json.dumps(VALID_REPORT))
 
     result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path))
 
@@ -447,6 +446,49 @@ def test_poll_waiting_thread_keeps_a_final_report_the_agent_already_made(
     assert isinstance(result, Finished)
     assert result.report.outcome is Outcome(outcome)
     assert result.report.questions is None
+
+
+def test_poll_keeps_a_final_report_when_a_later_human_run_made_the_thread_latest(
+    tmp_path: Path,
+) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-4")
+    write_report(tmp_path, json.dumps({**VALID_REPORT, "outcome": "ok"}))
+
+    result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path, agent_run_id="run-1"))
+
+    assert isinstance(result, Finished)
+    assert result.report.outcome is Outcome.OK
+
+
+def test_poll_keeps_a_final_report_when_a_later_run_is_waiting_for_a_click(
+    tmp_path: Path,
+) -> None:
+    fake = polling_ide(ThreadStatus.WAITING_FOR_ANSWER, "run-4", last_message="Approve?")
+    write_report(tmp_path, json.dumps({**VALID_REPORT, "outcome": "ok"}))
+
+    result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path, agent_run_id="run-1"))
+
+    assert isinstance(result, Finished)
+    assert result.report.outcome is Outcome.OK
+
+
+def test_poll_waits_while_a_later_human_run_is_still_busy_even_with_a_report(
+    tmp_path: Path,
+) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-4")
+    write_report(tmp_path, json.dumps({**VALID_REPORT, "outcome": "ok"}))
+
+    result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path, agent_run_id="run-1"))
+
+    assert isinstance(result, Running)
+
+
+def test_poll_without_a_report_still_waits_when_a_later_run_is_latest(tmp_path: Path) -> None:
+    fake = polling_ide(ThreadStatus.IDLE, "run-4")
+
+    result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path, agent_run_id="run-1"))
+
+    assert isinstance(result, Running)
 
 
 def test_poll_waiting_thread_prefers_the_question_the_agent_reported(tmp_path: Path) -> None:

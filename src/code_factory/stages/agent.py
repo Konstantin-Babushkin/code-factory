@@ -20,6 +20,7 @@ from code_factory.ports import (
     ThreadBranchTaken,
     ThreadNotFound,
 )
+from code_factory.reports import StageReport
 from code_factory.stages.agent_run import (
     ERROR_NO_REPORT_AFTER_NUDGE,
     ERROR_RUN_FAILED,
@@ -27,6 +28,7 @@ from code_factory.stages.agent_run import (
     ERROR_THREAD_GONE,
     TurnState,
     adopt_latest_run,
+    is_settled,
     nudge_message,
     question_report,
     read_baseline,
@@ -265,6 +267,9 @@ class AgentExecutor:
         running = Running(run.model_copy(update={"heartbeat_at": state.last_activity}), facts)
         if run.agent_run_id is None:
             return running
+        report = read_report(ctx.run_dir, ctx.stage)
+        if report is not None and report.outcome is not Outcome.QUESTIONS and is_settled(state):
+            return Finished(report, facts)
         match turn_state(state, run.agent_run_id):
             case TurnState.NOT_STARTED | TurnState.BUSY:
                 return running
@@ -274,17 +279,18 @@ class AgentExecutor:
                 )
                 return RunError(ERROR_RUN_FAILED)
             case TurnState.WAITING:
-                report = read_report(ctx.run_dir, ctx.stage)
-                if report is not None and report.outcome is not Outcome.QUESTIONS:
-                    return Finished(report, facts)
                 return Finished(question_report(report, state), facts)
             case TurnState.FINISHED:
-                return self._settle_idle_turn(ctx, thread_id, running, facts)
+                return self._settle_idle_turn(ctx, thread_id, running, facts, report)
 
     def _settle_idle_turn(
-        self, ctx: StageContext, thread_id: str, running: Running, facts: RunFacts
+        self,
+        ctx: StageContext,
+        thread_id: str,
+        running: Running,
+        facts: RunFacts,
+        report: StageReport | None,
     ) -> PollResult:
-        report = read_report(ctx.run_dir, ctx.stage)
         if report is not None:
             return Finished(report, facts)
         extra = self._log_extra(ctx, thread_id, running.run.agent_run_id)
