@@ -40,13 +40,13 @@ lifecycle:
   - name: rebase
     kind: rebase
     produces: {name: rebase_result}
-  - name: verify_cmd
+  - name: run_checks
     kind: command
     produces: {name: verify_log}
     on_fail: implement
-  - name: verify_review
+  - name: ai_review
     kind: agent
-    prompt: verify_review.md
+    prompt: ai_review.md
     verifier: true
     consumes: [spec, implementation, verify_log]
     produces:
@@ -67,7 +67,7 @@ lifecycle:
         cases: {type: "list[str]"}
         all_passed: {type: bool}
     on_fail: implement
-  - name: review
+  - name: human_review
     kind: publish_pr
     consumes: [spec, implementation, verify_log, verdict, acceptance_report]
     gate: human

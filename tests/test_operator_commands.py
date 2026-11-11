@@ -58,12 +58,12 @@ def test_approve_moves_waiting_task_to_the_next_stage_queued(
 def test_approve_at_the_last_stage_finishes_the_task(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="human_review"))
 
     code, out, _ = run_cli(capsys, *base_args(store), "approve", "T-0001")
 
     assert code == 0
-    assert out.strip() == "T-0001: review:waiting -> done"
+    assert out.strip() == "T-0001: human_review:waiting -> done"
     done = store.load_task("T-0001")
     assert (done.stage, done.status) == (None, S.DONE)
     [entry] = new_journal(store, "T-0001")
@@ -91,7 +91,7 @@ def test_reject_keeps_the_stage_and_appends_notes(
 def test_reject_at_review_returns_to_the_on_reject_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="human_review"))
 
     code, _, _ = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
 
@@ -106,7 +106,7 @@ def test_reject_with_respec_returns_to_the_first_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = store_with(
-        tmp_path, make_task(S.WAITING, stage="review", stage_attempts={"verify_cmd": 2})
+        tmp_path, make_task(S.WAITING, stage="human_review", stage_attempts={"run_checks": 2})
     )
 
     code, _, _ = run_cli(
@@ -116,7 +116,7 @@ def test_reject_with_respec_returns_to_the_first_stage(
     assert code == 0
     rejected = store.load_task("T-0001")
     assert (rejected.stage, rejected.status) == ("discuss", S.QUEUED)
-    assert rejected.stage_attempts == {"verify_cmd": 2}
+    assert rejected.stage_attempts == {"run_checks": 2}
     [entry] = new_journal(store, "T-0001")
     assert entry.reason == "operator reject respec"
 
@@ -254,14 +254,14 @@ def test_command_on_a_task_whose_stage_left_its_pipeline_changes_nothing(
 def test_transition_logs_structured_line_without_notes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.WAITING, stage="review", attempt=3))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="human_review", attempt=3))
 
     code, _, err = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
 
     assert code == 0
     [line] = [log for log in json_log_lines(err) if log["event"] == "task transition"]
     assert line["task_id"] == "T-0001"
-    assert line["from_stage"] == "review"
+    assert line["from_stage"] == "human_review"
     assert line["from_status"] == "waiting"
     assert line["to_stage"] == "implement"
     assert line["to_status"] == "queued"
@@ -313,9 +313,9 @@ def blocked_task() -> Task:
 def failed_task() -> Task:
     return make_task(
         S.FAILED,
-        stage="verify_cmd",
+        stage="run_checks",
         attempt=3,
-        stage_attempts={"verify_cmd": 3},
+        stage_attempts={"run_checks": 3},
         last_error="tests red",
     )
 
@@ -462,7 +462,7 @@ def test_answer_while_the_tick_lock_is_held_changes_nothing(
 def test_reject_notes_become_feedback_for_the_rerun_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="human_review"))
 
     code, _, _ = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
 
@@ -476,7 +476,7 @@ def test_reject_notes_become_feedback_for_the_rerun_stage(
 def test_refused_reject_writes_no_feedback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.QUEUED, stage="review"))
+    store = store_with(tmp_path, make_task(S.QUEUED, stage="human_review"))
     before = snapshot_store(store.tasks_dir)
 
     code, _, _ = run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
@@ -493,9 +493,9 @@ def test_retry_sends_a_failed_task_back_to_the_failed_stage_with_fresh_counters(
     code, out, _ = run_cli(capsys, *base_args(store), "retry", "T-0001")
 
     assert code == 0
-    assert out.strip() == "T-0001: verify_cmd:failed -> verify_cmd:queued"
+    assert out.strip() == "T-0001: run_checks:failed -> run_checks:queued"
     retried = store.load_task("T-0001")
-    assert (retried.stage, retried.status) == ("verify_cmd", S.QUEUED)
+    assert (retried.stage, retried.status) == ("run_checks", S.QUEUED)
     assert retried.stage_attempts == {}
     assert retried.attempt == 0
     assert retried.run is None

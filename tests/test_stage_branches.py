@@ -12,7 +12,7 @@ from code_factory.status import Status
 
 TASK = make_task(Status.RUNNING, task_id="T-0001", slug="sample-task")
 TASK_BRANCH = "cf/T-0001-sample-task"
-RUN_DIR = "05-verify_review"
+RUN_DIR = "05-ai_review"
 VERIFIER_BRANCH = f"{TASK_BRANCH}-{RUN_DIR}"
 
 
@@ -49,7 +49,7 @@ def test_the_runner_chosen_verifier_branch_passes() -> None:
 
 
 @pytest.mark.parametrize(
-    "hostile", [f"main-{RUN_DIR}", TASK_BRANCH, f"{TASK_BRANCH}-06-verify_review", ""]
+    "hostile", [f"main-{RUN_DIR}", TASK_BRANCH, f"{TASK_BRANCH}-06-ai_review", ""]
 )
 def test_a_foreign_verifier_branch_is_refused(hostile: str) -> None:
     with pytest.raises(ForeignBranchError):

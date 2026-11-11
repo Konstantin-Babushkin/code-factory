@@ -38,7 +38,7 @@ from code_factory.stages.registry import (
 from code_factory.status import Status
 
 CHECKOUT = Path("/repo")
-RUN_DIR = "05-verify_review"
+RUN_DIR = "05-ai_review"
 VERIFIER_BRANCH = f"{BRANCH}-{RUN_DIR}"
 IMPLEMENTER = T3Config(provider="claudeAgent", model="claude-opus-5-5")
 VERIFIER = VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5")
@@ -49,7 +49,7 @@ def stage_named(name: str) -> StageSpec:
     return next(stage for stage in default_pipeline().stages if stage.name == name)
 
 
-VERIFY_REVIEW = stage_named("verify_review")
+VERIFY_REVIEW = stage_named("ai_review")
 IMPLEMENT = stage_named("implement")
 
 
@@ -64,12 +64,12 @@ def config_of(
 
 
 def task_of(*, branch: str | None = BRANCH) -> Task:
-    task = make_task(Status.RUNNING, stage="verify_review")
+    task = make_task(Status.RUNNING, stage="ai_review")
     return task.model_copy(update={"thread_id": "task-thread", "branch": branch})
 
 
 def lease_of(**fields: object) -> RunLease:
-    return RunLease(id="verify_review:1", run_dir=RUN_DIR, **fields)  # type: ignore[arg-type]
+    return RunLease(id="ai_review:1", run_dir=RUN_DIR, **fields)  # type: ignore[arg-type]
 
 
 def ctx_of(
@@ -180,11 +180,11 @@ def test_a_run_dir_keeps_two_verify_runs_on_separate_branches(tmp_path: Path) ->
     rig.executor().start(ctx_of(tmp_path))
 
     second = rig.executor().start(
-        ctx_of(tmp_path, run=RunLease(id="verify_review:2", run_dir="07-verify_review"))
+        ctx_of(tmp_path, run=RunLease(id="ai_review:2", run_dir="07-ai_review"))
     )
 
     assert second.run.session is not None
-    assert second.run.session.branch == f"{BRANCH}-07-verify_review"
+    assert second.run.session.branch == f"{BRANCH}-07-ai_review"
     assert len(rig.ide.started) == 2
 
 
@@ -444,7 +444,7 @@ def rigging_tick(tmp_path: Path) -> Rig:
     rig = rig_for(tmp_path)
     rig.configure(t3=IMPLEMENTER, verifier=VERIFIER)
     rig.seed(
-        "verify_review",
+        "ai_review",
         artifacts={"spec": SPEC, "implementation": IMPLEMENTATION, "verify_log": VERIFY_LOG},
         changes={"branch": BRANCH},
     )

@@ -1,4 +1,4 @@
-# Stage: verify_review (task $task)
+# Stage: ai_review (task $task)
 
 You are the reviewer. Judge whether the diff on the task branch meets the spec. You are
 read-only: change no file and make no commit.

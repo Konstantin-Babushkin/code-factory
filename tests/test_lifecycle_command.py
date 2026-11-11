@@ -9,7 +9,7 @@ from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
 DEFAULT_NAMES = (
-    "discuss, plan, implement, rebase, verify_cmd, verify_review, acceptance_run, review"
+    "discuss, plan, implement, rebase, run_checks, ai_review, acceptance_run, human_review"
 )
 
 
@@ -45,7 +45,7 @@ def test_dump_needs_no_task_store(
     code, out, _ = run_cli(capsys, "lifecycle", "dump")
 
     assert code == 0
-    assert "name: verify_review" in out
+    assert "name: ai_review" in out
 
 
 def test_check_reports_default_when_no_override(
@@ -77,7 +77,7 @@ def test_check_override_fully_replaces_default(
     assert code == 0
     assert "pipeline ok (override): build, ship" in out.splitlines()
     assert "discuss" not in out
-    assert "verify_review" not in out
+    assert "ai_review" not in out
 
 
 def test_check_names_stage_with_unknown_kind(

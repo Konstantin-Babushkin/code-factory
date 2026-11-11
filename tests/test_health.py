@@ -147,7 +147,7 @@ def test_a_stage_without_a_timeout_entry_never_times_out() -> None:
     config = config_with(stall_timeout_minutes=100000, stage_timeout_minutes={"implement": 90})
     run = lease(heartbeat_at=SENT + minutes(1000))
 
-    verdict = run_health(run, "verify_cmd", config, SENT + minutes(1000))
+    verdict = run_health(run, "run_checks", config, SENT + minutes(1000))
 
     assert verdict.health is RunHealth.HEALTHY
 

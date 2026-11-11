@@ -14,7 +14,7 @@ agent runs on it. The pipeline cannot express "a failed command stage ends in
 `blocked`": a failed command is `fail`, routed by `on_fail`.
 
 ## Why it matters
-No agent spend on a red base. Without the check a red base makes `verify_cmd`
+No agent spend on a red base. Without the check a red base makes `run_checks`
 fail every attempt; the verify -> implement loop is bounded by
 `max_attempts_per_stage`, so the task ends `failed` with the red output in
 `last_error` after a few wasted implement runs.

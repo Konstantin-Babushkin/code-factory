@@ -36,7 +36,7 @@ Resource-heavy stages (tests, builds) run on a remote runner.
   implementation. Transport, auth, retry and log redaction of any remote (ssh, CI
   service) stay inside its client (ARCH-03). Secrets are passed by name.
 - Yaml: a stage may set `runner: <name>`, default `local`; named runners are
-  declared under `runners:` in `factory.yaml`. First user: `verify_cmd`.
+  declared under `runners:` in `factory.yaml`. First user: `run_checks`.
 - A runner returns results; `tick` turns `CommandResult` into the artifact and
   writes state (L03). Health checks learn remote liveness through
   `CommandRunner.poll`.
@@ -46,7 +46,7 @@ Resource-heavy stages (tests, builds) run on a remote runner.
 - Remote agent stages are a different seam (T3 environments, L08), probably a
   stage-level `environment`; not designed here.
 
-Promote when: `verify_cmd` is too heavy for the container.
+Promote when: `run_checks` is too heavy for the container.
 
 MVP constraint: the `command` executor is start/poll (L18), so a remote runner
 slots in behind the same interface.
@@ -62,7 +62,7 @@ Playwright) runs as part of CI on a PR from the task branch to the integration
 branch. code-factory does not run it; it reads the PR's check state through the
 GitHub client.
 
-New stages after `verify_review`:
+New stages after `ai_review`:
 
 ```yaml
 - name: integrate       # kind: integration_pr: open PR cf/<task> -> integration,

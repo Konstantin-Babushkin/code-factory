@@ -59,7 +59,7 @@ DISCUSS_RUN = RunLease(id="discuss:1", run_dir="01-discuss")
 RUN = RunLease(id="implement:1", run_dir="01-implement")
 S = Status
 PIPELINE = default_pipeline()
-FAILURES = {"verify_cmd": 1, "verify_review": 2}
+FAILURES = {"run_checks": 1, "ai_review": 2}
 MAX_ATTEMPTS = 3
 MAX_AMBIGUITY = 0.2
 BACKOFF_END = FIXED_NOW + timedelta(seconds=60)
@@ -197,13 +197,13 @@ def build_cases() -> list[Case]:
 
     cases.append(
         case(
-            "verify_cmd:running + stage_done fail -> implement:queued (on_fail)",
-            at("verify_cmd", S.RUNNING, run=RUN),
+            "run_checks:running + stage_done fail -> implement:queued (on_fail)",
+            at("run_checks", S.RUNNING, run=RUN),
             done(Outcome.FAIL, error="tests red"),
             "implement",
             S.QUEUED,
             run=None,
-            stage_attempts={"verify_cmd": 1},
+            stage_attempts={"run_checks": 1},
             last_error="tests red",
         )
     )
@@ -221,37 +221,37 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "verify_cmd:running + stage_done fail, second failure -> implement:queued",
-            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 1}),
+            "run_checks:running + stage_done fail, second failure -> implement:queued",
+            at("run_checks", S.RUNNING, run=RUN, stage_attempts={"run_checks": 1}),
             done(Outcome.FAIL, error="tests red"),
             "implement",
             S.QUEUED,
             run=None,
-            stage_attempts={"verify_cmd": 2},
+            stage_attempts={"run_checks": 2},
             last_error="tests red",
         )
     )
     cases.append(
         case(
-            "verify_cmd:running + stage_done fail, third failure -> verify_cmd:failed",
-            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 2}),
+            "run_checks:running + stage_done fail, third failure -> run_checks:failed",
+            at("run_checks", S.RUNNING, run=RUN, stage_attempts={"run_checks": 2}),
             done(Outcome.FAIL, error="tests red"),
-            "verify_cmd",
+            "run_checks",
             S.FAILED,
             run=None,
-            stage_attempts={"verify_cmd": 3},
+            stage_attempts={"run_checks": 3},
             last_error="tests red",
         )
     )
     cases.append(
         case(
-            "verify_cmd:running + stage_done fail, target count does not gate",
-            at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"implement": 5}),
+            "run_checks:running + stage_done fail, target count does not gate",
+            at("run_checks", S.RUNNING, run=RUN, stage_attempts={"implement": 5}),
             done(Outcome.FAIL, error="tests red"),
             "implement",
             S.QUEUED,
             run=None,
-            stage_attempts={"implement": 5, "verify_cmd": 1},
+            stage_attempts={"implement": 5, "run_checks": 1},
             last_error="tests red",
         )
     )
@@ -349,23 +349,23 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "verify_cmd:running + stage_done fail with backoff -> implement:queued with backoff",
-            at("verify_cmd", S.RUNNING, run=RUN),
+            "run_checks:running + stage_done fail with backoff -> implement:queued with backoff",
+            at("run_checks", S.RUNNING, run=RUN),
             done(Outcome.FAIL, error="tests red", not_before=BACKOFF_END),
             "implement",
             S.QUEUED,
             run=None,
-            stage_attempts={"verify_cmd": 1},
+            stage_attempts={"run_checks": 1},
             last_error="tests red",
             not_before=BACKOFF_END,
         )
     )
     cases.append(
         case(
-            "verify_cmd:running + stage_done ok -> no backoff carried to the next stage",
-            at("verify_cmd", S.RUNNING, run=RUN),
+            "run_checks:running + stage_done ok -> no backoff carried to the next stage",
+            at("run_checks", S.RUNNING, run=RUN),
             done(not_before=BACKOFF_END),
-            "verify_review",
+            "ai_review",
             S.QUEUED,
             run=None,
         )
@@ -599,18 +599,18 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "review:waiting + pr_observed open -> review:waiting, PR state recorded",
-            at("review", S.WAITING, pr_url="https://example.test/pr/1"),
+            "human_review:waiting + pr_observed open -> human_review:waiting, PR state recorded",
+            at("human_review", S.WAITING, pr_url="https://example.test/pr/1"),
             PrObserved(PrState.OPEN),
-            "review",
+            "human_review",
             S.WAITING,
             pr_state=PrState.OPEN,
         )
     )
     cases.append(
         case(
-            "review:waiting + reject for changes requested -> implement:queued, PR state recorded",
-            at("review", S.WAITING, pr_state=PrState.OPEN),
+            "human_review:waiting + reject for changes requested -> implement:queued, PR recorded",
+            at("human_review", S.WAITING, pr_state=PrState.OPEN),
             Reject(pr_state=PrState.CHANGES_REQUESTED),
             "implement",
             S.QUEUED,
@@ -619,8 +619,8 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "review:waiting + reject respec for changes requested -> discuss:queued",
-            at("review", S.WAITING),
+            "human_review:waiting + reject respec for changes requested -> discuss:queued",
+            at("human_review", S.WAITING),
             Reject(needs_respec=True, pr_state=PrState.CHANGES_REQUESTED),
             "discuss",
             S.QUEUED,
@@ -629,8 +629,8 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "review:waiting + operator reject keeps the recorded PR state",
-            at("review", S.WAITING, pr_state=PrState.OPEN),
+            "human_review:waiting + operator reject keeps the recorded PR state",
+            at("human_review", S.WAITING, pr_state=PrState.OPEN),
             Reject(),
             "implement",
             S.QUEUED,
@@ -659,16 +659,16 @@ def build_cases() -> list[Case]:
     )
     cases.append(
         case(
-            "verify_cmd:failed + retry -> verify_cmd:queued, budget restored",
+            "run_checks:failed + retry -> run_checks:queued, budget restored",
             at(
-                "verify_cmd",
+                "run_checks",
                 S.FAILED,
                 attempt=3,
-                stage_attempts={"verify_cmd": 3},
+                stage_attempts={"run_checks": 3},
                 last_error="tests red",
             ),
             Retry(),
-            "verify_cmd",
+            "run_checks",
             S.QUEUED,
             attempt=0,
             stage_attempts={},
@@ -689,8 +689,8 @@ def build_cases() -> list[Case]:
                 run=None,
             )
         )
-    last = at("review", S.WAITING, stage_attempts=FAILURES)
-    cases.append(case("review:waiting + approve -> done", last, Approve(), None, S.DONE))
+    last = at("human_review", S.WAITING, stage_attempts=FAILURES)
+    cases.append(case("human_review:waiting + approve -> done", last, Approve(), None, S.DONE))
 
     plan_waiting = at("plan", S.WAITING, stage_attempts=FAILURES)
     cases.append(
@@ -702,10 +702,10 @@ def build_cases() -> list[Case]:
             S.QUEUED,
         )
     )
-    review_waiting = at("review", S.WAITING, stage_attempts=FAILURES)
+    review_waiting = at("human_review", S.WAITING, stage_attempts=FAILURES)
     cases.append(
         case(
-            "review:waiting + reject -> implement:queued, failure count kept",
+            "human_review:waiting + reject -> implement:queued, failure count kept",
             review_waiting,
             Reject(),
             "implement",
@@ -948,7 +948,7 @@ def test_initial_position_follows_the_pipeline_not_the_default() -> None:
     ("stage", "status", "expected"),
     [
         ("discuss", S.QUEUED, "discuss:queued"),
-        ("review", S.WAITING, "review:waiting"),
+        ("human_review", S.WAITING, "human_review:waiting"),
         (None, S.DONE, "done"),
         (None, S.CANCELLED, "cancelled"),
     ],
@@ -960,10 +960,10 @@ def test_describe_position(stage: str | None, status: Status, expected: str) -> 
 @pytest.mark.parametrize(
     ("task", "expected"),
     [
-        pytest.param(at("review", S.WAITING), StageKind.PUBLISH_PR, id="review waiting"),
+        pytest.param(at("human_review", S.WAITING), StageKind.PUBLISH_PR, id="review waiting"),
         pytest.param(at("discuss", S.WAITING), StageKind.AGENT, id="discuss waiting"),
         pytest.param(at("discuss", S.QUEUED), None, id="queued"),
-        pytest.param(at("review", S.RUNNING), None, id="running"),
+        pytest.param(at("human_review", S.RUNNING), None, id="running"),
         pytest.param(make_task(S.DONE), None, id="done"),
     ],
 )
@@ -978,7 +978,7 @@ def test_waiting_gate_kind(task: Task, expected: StageKind | None) -> None:
         pytest.param(make_task(S.DONE), PIPELINE, [], id="finished without stage"),
         pytest.param(at("deploy", S.QUEUED), PIPELINE, ["deploy"], id="unknown stage"),
         pytest.param(
-            at("implement", S.QUEUED, stage_attempts={"verify_cmd": 1, "lint": 2}),
+            at("implement", S.QUEUED, stage_attempts={"run_checks": 1, "lint": 2}),
             PIPELINE,
             ["lint"],
             id="unknown stage_attempts key",
@@ -1032,15 +1032,15 @@ def test_default_pipeline_walks_from_queued_to_done() -> None:
         "implement:running",
         "rebase:queued",
         "rebase:running",
-        "verify_cmd:queued",
-        "verify_cmd:running",
-        "verify_review:queued",
-        "verify_review:running",
+        "run_checks:queued",
+        "run_checks:running",
+        "ai_review:queued",
+        "ai_review:running",
         "acceptance_run:queued",
         "acceptance_run:running",
-        "review:queued",
-        "review:running",
-        "review:waiting",
+        "human_review:queued",
+        "human_review:running",
+        "human_review:waiting",
         "done",
     ]
     assert final.stage_attempts == {}
@@ -1066,10 +1066,10 @@ def advance_until(task: Task, pipeline: Pipeline, stage: str, status: Status) ->
 
 
 def test_rejects_do_not_consume_the_failure_budget() -> None:
-    rejected = transition(at("review", S.WAITING), Reject(), PIPELINE)
+    rejected = transition(at("human_review", S.WAITING), Reject(), PIPELINE)
     assert (rejected.stage, rejected.status, rejected.stage_attempts) == ("implement", S.QUEUED, {})
 
-    back = advance_until(rejected, PIPELINE, "review", S.WAITING)
+    back = advance_until(rejected, PIPELINE, "human_review", S.WAITING)
     rejected_again = transition(back, Reject(), PIPELINE)
     assert (rejected_again.stage, rejected_again.status, rejected_again.stage_attempts) == (
         "implement",
@@ -1077,7 +1077,7 @@ def test_rejects_do_not_consume_the_failure_budget() -> None:
         {},
     )
 
-    at_verify = advance_until(rejected_again, PIPELINE, "verify_cmd", S.QUEUED)
+    at_verify = advance_until(rejected_again, PIPELINE, "run_checks", S.QUEUED)
     running = transition(at_verify, Dispatch(lease_for(at_verify)), PIPELINE)
     failed = transition(
         running,
@@ -1086,31 +1086,31 @@ def test_rejects_do_not_consume_the_failure_budget() -> None:
     )
 
     assert (failed.stage, failed.status) == ("implement", S.QUEUED)
-    assert failed.stage_attempts == {"verify_cmd": 1}
+    assert failed.stage_attempts == {"run_checks": 1}
     assert failed.last_error == "tests red"
 
 
 def test_failure_cap_ends_at_failed_and_retry_restores_the_budget() -> None:
-    almost = at("verify_cmd", S.RUNNING, run=RUN, stage_attempts={"verify_cmd": 1})
+    almost = at("run_checks", S.RUNNING, run=RUN, stage_attempts={"run_checks": 1})
 
     failed = transition(almost, done(Outcome.FAIL, max_attempts=2, error="tests red"), PIPELINE)
     assert (failed.stage, failed.status, failed.stage_attempts) == (
-        "verify_cmd",
+        "run_checks",
         S.FAILED,
-        {"verify_cmd": 2},
+        {"run_checks": 2},
     )
 
     retried = transition(failed, Retry(), PIPELINE)
-    assert (retried.stage, retried.status, retried.stage_attempts) == ("verify_cmd", S.QUEUED, {})
+    assert (retried.stage, retried.status, retried.stage_attempts) == ("run_checks", S.QUEUED, {})
 
-    running = advance_until(retried, PIPELINE, "verify_cmd", S.RUNNING)
+    running = advance_until(retried, PIPELINE, "run_checks", S.RUNNING)
     again = transition(
         running,
         done(Outcome.FAIL, run_id=lease_id_of(running), max_attempts=2, error="tests red"),
         PIPELINE,
     )
     assert (again.stage, again.status) == ("implement", S.QUEUED)
-    assert again.stage_attempts == {"verify_cmd": 1}
+    assert again.stage_attempts == {"run_checks": 1}
 
 
 def test_two_stage_pipeline_with_a_human_gate_walks_to_done() -> None:
@@ -1340,14 +1340,14 @@ def test_a_replayed_run_failed_after_the_next_dispatch_is_illegal() -> None:
 
 
 def test_a_replayed_stage_done_never_counts_a_failure_twice() -> None:
-    running = at("verify_cmd", S.RUNNING, run=RUN, attempt=1)
+    running = at("run_checks", S.RUNNING, run=RUN, attempt=1)
     event = done(Outcome.FAIL, error="tests red")
     queued = transition(running, event, PIPELINE)
 
     with pytest.raises(IllegalTransitionError):
         transition(queued, event, PIPELINE)
 
-    assert queued.stage_attempts == {"verify_cmd": 1}
+    assert queued.stage_attempts == {"run_checks": 1}
 
 
 def test_a_replayed_stage_done_ok_is_illegal() -> None:
@@ -1396,23 +1396,23 @@ REVIEW_URL = "https://example.test/pr/1"
 def test_pr_event_maps_a_pr_state_at_the_final_gate_to_at_most_one_event(
     recorded: PrState | None, observed: PrState, expected: Event | None
 ) -> None:
-    task = at("review", S.WAITING, pr_url=REVIEW_URL, pr_state=recorded)
+    task = at("human_review", S.WAITING, pr_url=REVIEW_URL, pr_state=recorded)
 
     assert pr_event(task, observed) == expected
 
 
 def test_a_pr_that_stays_in_changes_requested_never_rejects_twice() -> None:
-    waiting = at("review", S.WAITING, pr_url=REVIEW_URL)
+    waiting = at("human_review", S.WAITING, pr_url=REVIEW_URL)
     first = pr_event(waiting, PrState.CHANGES_REQUESTED)
     assert first is not None
     rejected = transition(waiting, first, PIPELINE)
-    republished = advance_until(rejected, PIPELINE, "review", S.WAITING)
+    republished = advance_until(rejected, PIPELINE, "human_review", S.WAITING)
 
     assert pr_event(republished, PrState.CHANGES_REQUESTED) is None
 
 
 def test_a_reviewer_who_requests_changes_again_after_an_approval_round_rejects_again() -> None:
-    waiting = at("review", S.WAITING, pr_url=REVIEW_URL, pr_state=PrState.CHANGES_REQUESTED)
+    waiting = at("human_review", S.WAITING, pr_url=REVIEW_URL, pr_state=PrState.CHANGES_REQUESTED)
     observed_open = pr_event(waiting, PrState.OPEN)
     assert observed_open is not None
     reopened = transition(waiting, observed_open, PIPELINE)
@@ -1426,11 +1426,15 @@ def test_a_reviewer_who_requests_changes_again_after_an_approval_round_rejects_a
     ("task", "expected"),
     [
         pytest.param(
-            at("review", S.WAITING, pr_url=REVIEW_URL), True, id="waiting at publish with a PR"
+            at("human_review", S.WAITING, pr_url=REVIEW_URL),
+            True,
+            id="waiting at publish with a PR",
         ),
         pytest.param(at("discuss", S.WAITING, pr_url=REVIEW_URL), False, id="waiting at discuss"),
-        pytest.param(at("review", S.WAITING), False, id="waiting at publish without a PR"),
-        pytest.param(at("review", S.RUNNING, pr_url=REVIEW_URL), False, id="running at publish"),
+        pytest.param(at("human_review", S.WAITING), False, id="waiting at publish without a PR"),
+        pytest.param(
+            at("human_review", S.RUNNING, pr_url=REVIEW_URL), False, id="running at publish"
+        ),
         pytest.param(make_task(S.DONE), False, id="done"),
     ],
 )
@@ -1477,9 +1481,9 @@ def test_conveyor_work_is_queued_or_running_only(status: Status, expected: bool)
 
 
 def test_tasks_at_review_gate_are_the_ones_waiting_at_a_publish_pr_stage() -> None:
-    at_review = make_task(Status.WAITING, stage="review", task_id="T-0001")
+    at_review = make_task(Status.WAITING, stage="human_review", task_id="T-0001")
     at_plan = make_task(Status.WAITING, stage="plan", task_id="T-0002")
-    running_review = make_task(Status.RUNNING, stage="review", task_id="T-0003")
+    running_review = make_task(Status.RUNNING, stage="human_review", task_id="T-0003")
     tasks = [at_review, at_plan, running_review]
     pipelines = {task.id: PIPELINE for task in tasks}
 

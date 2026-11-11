@@ -181,7 +181,7 @@ def test_secrets_never_reach_review_md_or_the_pr_body(tmp_path: Path) -> None:
     rig = rig_for(tmp_path)
     rig.environ["GH_TOKEN"] = SECRET
     artifacts = {**REVIEW_ARTIFACTS, "verify_log": {**VERIFY_LOG, "output_tail": f"key {SECRET}"}}
-    rig.seed("review", artifacts=artifacts)
+    rig.seed("human_review", artifacts=artifacts)
 
     rig.tick()
 
@@ -195,7 +195,7 @@ def test_command_stage_is_started_in_the_task_worktree_and_the_lease_is_saved(
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("verify_cmd", artifacts={"spec": SPEC})
+    rig.seed("run_checks", artifacts={"spec": SPEC})
 
     rig.tick()
 
@@ -206,8 +206,8 @@ def test_command_stage_is_started_in_the_task_worktree_and_the_lease_is_saved(
     assert task.status is Status.RUNNING
     assert task.run is not None
     assert task.run.sent_at == rig.clock.current
-    assert rig.read("runs/01-verify_cmd/pid") == f"{PID}\n"
-    assert rig.read("runs/01-verify_cmd/prompt.md") == ""
+    assert rig.read("runs/01-run_checks/pid") == f"{PID}\n"
+    assert rig.read("runs/01-run_checks/prompt.md") == ""
 
 
 def test_rebase_stage_is_started_and_the_base_sha_is_saved_on_the_task(tmp_path: Path) -> None:
@@ -228,7 +228,7 @@ def test_publish_stage_saves_the_rendered_body_as_review_md_and_opens_one_draft_
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS, changes={"cost_usd": 1.5})
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS, changes={"cost_usd": 1.5})
     rig.store.create_run_dir(TASK_ID, "discuss")
     rig.store.create_run_dir(TASK_ID, "plan")
 
@@ -249,15 +249,15 @@ def test_a_permanent_start_error_fails_the_run_with_backoff_and_keeps_the_task_q
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS)
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS)
     rig.source_control.error = PushRejected(BRANCH, "stale lease")
 
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage, task.run) == (Status.QUEUED, "review", None)
+    assert (task.status, task.stage, task.run) == (Status.QUEUED, "human_review", None)
     assert task.last_error == "push failed: stale lease"
-    assert task.stage_attempts == {"review": 1}
+    assert task.stage_attempts == {"human_review": 1}
     assert task.not_before == rig.clock.current + timedelta(seconds=60)
     assert rig.code_host.created == []
     assert [entry.reason for entry in rig.store.read_journal(TASK_ID)][-2:] == [

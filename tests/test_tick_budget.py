@@ -135,7 +135,7 @@ def test_a_running_task_whose_in_flight_cost_reaches_the_budget_is_cancelled_and
 ) -> None:
     rig = priced_rig(tmp_path)
     rig.seed(
-        "verify_cmd",
+        "run_checks",
         artifacts={"spec": SPEC, "plan": PLAN},
         changes={"cost_usd": 14.0},
     )
@@ -414,7 +414,7 @@ def test_unreadable_usage_refuses_the_tick_and_changes_nothing(
 
 def test_a_publish_run_costs_nothing_and_reads_no_usage_for_its_task(tmp_path: Path) -> None:
     rig = priced_rig(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS)
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS)
     rig.tick()
     assert rig.task().status is Status.RUNNING
 
@@ -429,7 +429,7 @@ def codex_verifier_run(tmp_path: Path) -> tuple[Rig, Path]:
     rig = priced_rig(tmp_path)
     rig.configure(t3=T3Config(provider=fakes.CLAUDE_PROVIDER, model="m"), verifier=CODEX_VERIFIER)
     artifacts = {name: body for name, body in REVIEW_ARTIFACTS.items() if name != "verdict"}
-    rig.seed("verify_review", artifacts={**artifacts, "plan": PLAN})
+    rig.seed("ai_review", artifacts={**artifacts, "plan": PLAN})
     rig.tick()
     run = rig.task().run
     assert run is not None
@@ -458,7 +458,7 @@ def test_a_run_on_a_provider_without_a_reader_costs_unknown_and_the_tick_goes_on
         getattr(unknown, "task_id", ""),
         getattr(unknown, "stage", ""),
         getattr(unknown, "run_id", ""),
-    ) == (TASK_ID, "verify_review", "verify_review:1")
+    ) == (TASK_ID, "ai_review", "ai_review:1")
     assert getattr(unknown, "attempt", None) is not None
     assert "codex" in getattr(unknown, "reason", "")
 
@@ -487,7 +487,7 @@ def test_an_unknown_run_cost_does_not_stop_a_failed_run_from_being_recorded(
     assert (task.status, task.cost_usd, task.stage_attempts) == (
         Status.QUEUED,
         0.0,
-        {"verify_review": 1},
+        {"ai_review": 1},
     )
     assert rig.store.read_journal(TASK_ID)[-1].cost_usd is None
 

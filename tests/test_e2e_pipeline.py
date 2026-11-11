@@ -301,11 +301,11 @@ def run_to_review_gate(
     drive(scene, until=is_at("implement", Status.RUNNING))
     summary = implement_summary or str(IMPLEMENT_REPORT["summary"])
     agent_turn(scene, {**IMPLEMENT_REPORT, "summary": summary})
-    drive(scene, until=is_at("verify_review", Status.RUNNING))
+    drive(scene, until=is_at("ai_review", Status.RUNNING))
     agent_turn(scene, VERDICT_REPORT)
     drive(scene, until=is_at("acceptance_run", Status.RUNNING))
     agent_turn(scene, ACCEPTANCE_REPORT)
-    return drive(scene, until=is_at("review", Status.WAITING))
+    return drive(scene, until=is_at("human_review", Status.WAITING))
 
 
 def test_a_task_travels_the_default_pipeline_to_a_draft_pr_at_the_review_gate(
@@ -326,10 +326,10 @@ def test_a_task_travels_the_default_pipeline_to_a_draft_pr_at_the_review_gate(
         "plan",
         "implement",
         "rebase",
-        "verify_cmd",
-        "verify_review",
+        "run_checks",
+        "ai_review",
         "acceptance_run",
-        "review",
+        "human_review",
     ]
     assert scene.source_control.pushed == [(task.worktree, task.branch)]
 
@@ -372,7 +372,7 @@ def test_a_failed_acceptance_case_sends_the_task_back_to_implement_with_the_case
     scene.cli("approve", TASK_ID)
     drive(scene, until=is_at("implement", Status.RUNNING))
     agent_turn(scene, IMPLEMENT_REPORT)
-    drive(scene, until=is_at("verify_review", Status.RUNNING))
+    drive(scene, until=is_at("ai_review", Status.RUNNING))
     agent_turn(scene, VERDICT_REPORT)
     drive(scene, until=is_at("acceptance_run", Status.RUNNING))
     failing_case = "1. cap | ran: uv run pytest -q | expected: exit 0 | observed: 1 failed | fail"
@@ -408,7 +408,7 @@ def test_stage_messages_carry_the_approved_artifacts_and_the_runner_proof(
     assert "goal: retry cap lives in factory.yaml" in implement_message
     assert "- cap read from config" in implement_message
     assert "- edit config loader" in implement_message
-    verifier_thread = next(t for t in scene.ide.started if "Stage: verify_review" in t.message)
+    verifier_thread = next(t for t in scene.ide.started if "Stage: ai_review" in t.message)
     assert "exit_code: 0" in verifier_thread.message
     review = (scene.store.tasks_dir / next_task_dir(scene) / "review.md").read_text(
         encoding="utf-8"
@@ -431,11 +431,11 @@ def test_reject_reruns_implement_with_the_notes_and_a_merged_pr_ends_the_task(
     assert "FIX-THE-NAMING" in feedback.split("## What to do")[0]
 
     agent_turn(scene, IMPLEMENT_REPORT)
-    drive(scene, until=is_at("verify_review", Status.RUNNING))
+    drive(scene, until=is_at("ai_review", Status.RUNNING))
     agent_turn(scene, VERDICT_REPORT)
     drive(scene, until=is_at("acceptance_run", Status.RUNNING))
     agent_turn(scene, ACCEPTANCE_REPORT)
-    again = drive(scene, until=is_at("review", Status.WAITING))
+    again = drive(scene, until=is_at("human_review", Status.WAITING))
     assert again.pr_url == at_review.pr_url
 
     scene.host.states[at_review.pr_url] = deque([PrState.MERGED])

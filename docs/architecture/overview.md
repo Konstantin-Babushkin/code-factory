@@ -7,8 +7,8 @@ One-page map of the system. Grows as the project does.
 A dev-only CLI that runs a task conveyor over a target git repo. The operator
 adds tasks; a deterministic `tick` (L07) advances each task, as `(stage, status)`,
 through a yaml stage pipeline (L18): by default discuss → plan → implement →
-rebase → verify_cmd → verify_review → review (draft PR, L12), with human gates
-on discuss, plan and review (order and Phase 3 behavior: L24). Each task is one
+rebase → run_checks → ai_review → human_review (draft PR, L12), with human gates
+on discuss, plan and human_review (order and Phase 3 behavior: L24). Each task is one
 T3 Code thread with its own worktree (L08); tick sends one message per agent
 stage, and the verifier stage runs in a short-lived thread on another model. Everything runs inside the
 `factory` container (L10). A code watchdog (L19), run by `code-factory daemon`

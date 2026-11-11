@@ -421,14 +421,14 @@ def test_status_json_reports_the_waiting_gate_kind(
     run_cli(capsys, *base, "add", "At the gate")
     task_path = next(store.glob("T-0001-*")) / "task.yaml"
     raw = yaml.safe_load(task_path.read_text(encoding="utf-8"))
-    raw |= {"stage": "review", "status": Status.WAITING.value}
+    raw |= {"stage": "human_review", "status": Status.WAITING.value}
     task_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
     _, out, _ = run_cli(capsys, *base, "status", "--json")
 
     task = json.loads(out)["tasks"][0]
     assert (task["stage"], task["status"], task["waiting_gate_kind"]) == (
-        "review",
+        "human_review",
         "waiting",
         "publish_pr",
     )

@@ -34,7 +34,7 @@ def task_dir_of(store: TaskStore, task_id: str) -> Path:
 
 
 def mixed_store(tmp_path: Path) -> TaskStore:
-    review = [make_task(S.WAITING, stage="review", task_id=f"T-{n:04d}") for n in range(4, 9)]
+    review = [make_task(S.WAITING, stage="human_review", task_id=f"T-{n:04d}") for n in range(4, 9)]
     store = store_with(
         tmp_path,
         make_task(S.QUEUED, task_id="T-0001", priority=2, attempt=2),
@@ -79,7 +79,7 @@ def test_show_prints_record_brief_and_journal(
 def test_show_includes_spec_and_latest_verdict_when_present(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = store_with(tmp_path, make_task(S.WAITING, stage="review"))
+    store = store_with(tmp_path, make_task(S.WAITING, stage="human_review"))
     code, out, _ = run_cli(capsys, *base_args(store), "show", "T-0001")
     assert code == 0
     assert "spec: none" in out

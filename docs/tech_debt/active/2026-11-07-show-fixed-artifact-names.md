@@ -15,7 +15,7 @@ special, because a project can delete or rename the stage that produces it.
 Seen again 2026-11-10: 03-REVIEW WR-10: Phase 3 writes `artifacts/spec.json` and `artifacts/verdict.json`, so `show` always prints `spec: none` and `verdict: none`; `read_latest_verdict` also sorts run dirs lexicographically, so `99-x` ranks above `100-x`.
 
 ## Why it matters
-An overridden pipeline without a `discuss` or `verify_review` stage makes `show`
+An overridden pipeline without a `discuss` or `ai_review` stage makes `show`
 print an empty spec and verdict, and a renamed artifact is silently ignored.
 
 ## Next step

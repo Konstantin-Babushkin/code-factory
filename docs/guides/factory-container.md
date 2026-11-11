@@ -31,6 +31,11 @@ working tree. Move the pin:
 4. `make factory.up`
 5. `code-factory start`
 
+After an upgrade that renames stages (L28), rename the stage keys in
+factory.yaml `stage_caps` and `stage_timeout_minutes`; `code-factory lifecycle
+check` names any key it does not know. Tasks created before the upgrade keep
+their pinned stage names (L21).
+
 Roll back with the same steps and the old sha. Skipping the drain is safe
 (reconcile, L24) but costs a retry attempt.
 

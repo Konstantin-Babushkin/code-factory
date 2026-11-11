@@ -184,14 +184,14 @@ def test_no_module_outside_status_and_lifecycle_names_a_status() -> None:
 def test_stage_id_scan_skips_only_stage_kind_members() -> None:
     source = (
         'x = "implement"\n'
-        'if s == "review": pass\n'
+        'if s == "human_review": pass\n'
         "class StageKind(StrEnum):\n"
         '    REBASE = "rebase"\n'
         'y = "rebase"\n'
         'z = "implement it"\n'
     )
 
-    assert stage_id_findings(source) == ["1: 'implement'", "2: 'review'", "5: 'rebase'"]
+    assert stage_id_findings(source) == ["1: 'implement'", "2: 'human_review'", "5: 'rebase'"]
 
 
 def test_status_scan_catches_literals_and_status_members() -> None:
@@ -216,7 +216,7 @@ def test_forbidden_names_cover_every_status_and_default_stage() -> None:
     assert len(status_names()) == 8
     assert {"queued", "cancelled"} <= status_names()
     assert len(default_stage_ids()) == 8
-    assert {"discuss", "review"} <= default_stage_ids()
+    assert {"discuss", "human_review"} <= default_stage_ids()
 
 
 def test_status_scan_skips_only_thread_status_members() -> None:

@@ -53,7 +53,7 @@ def dispatched_discuss(
 
 def dispatched_command(tmp_path: Path, changes: Mapping[str, object] | None = None) -> Rig:
     rig = rig_for(tmp_path)
-    rig.seed("verify_cmd", artifacts={"spec": SPEC, "plan": PLAN}, changes=changes)
+    rig.seed("run_checks", artifacts={"spec": SPEC, "plan": PLAN}, changes=changes)
     rig.tick()
     return rig
 
@@ -182,8 +182,8 @@ def test_a_run_past_its_stage_timeout_is_cancelled_through_the_executor_and_fail
     tmp_path: Path,
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.configure(stage_timeout_minutes={"verify_cmd": 1})
-    rig.seed("verify_cmd")
+    rig.configure(stage_timeout_minutes={"run_checks": 1})
+    rig.seed("run_checks")
     rig.tick()
     rig.clock.advance(minutes=2)
 
@@ -191,9 +191,9 @@ def test_a_run_past_its_stage_timeout_is_cancelled_through_the_executor_and_fail
 
     task = rig.task()
     assert rig.processes.killed == [PID]
-    assert (task.status, task.stage) == (Status.QUEUED, "verify_cmd")
+    assert (task.status, task.stage) == (Status.QUEUED, "run_checks")
     assert task.last_error == "run timed_out: 2 min > 1 min"
-    assert task.stage_attempts == {"verify_cmd": 1}
+    assert task.stage_attempts == {"run_checks": 1}
     assert reasons(rig)[-1] == "run timed_out"
 
 
@@ -274,9 +274,9 @@ def test_a_failing_command_routes_back_with_its_output_as_feedback_for_the_next_
     feedback = rig.read("feedback/implement.md")
     assert (task.status, task.stage) == (Status.QUEUED, "implement")
     assert task.not_before == rig.clock.current + timedelta(seconds=60)
-    assert task.stage_attempts == {"verify_cmd": 1}
-    assert task.last_error == "stage verify_cmd reported fail"
-    assert feedback.startswith("The previous verify_cmd run reported fail:\n\n")
+    assert task.stage_attempts == {"run_checks": 1}
+    assert task.last_error == "stage run_checks reported fail"
+    assert feedback.startswith("The previous run_checks run reported fail:\n\n")
     assert "exit_code: 2" in feedback
     assert "FAILED test_cap" in feedback
     assert reasons(rig)[-1] == "stage done fail"
@@ -304,7 +304,7 @@ def test_a_failing_command_waits_for_its_backoff_before_the_next_dispatch(tmp_pa
 def test_the_third_failure_of_a_command_fails_the_task_and_dispatches_nothing_more(
     tmp_path: Path,
 ) -> None:
-    rig = dispatched_command(tmp_path, {"stage_attempts": {"verify_cmd": 2}, "attempt": 2})
+    rig = dispatched_command(tmp_path, {"stage_attempts": {"run_checks": 2}, "attempt": 2})
     finish_command(rig, 1, "still red\n")
 
     rig.tick()
@@ -312,8 +312,8 @@ def test_the_third_failure_of_a_command_fails_the_task_and_dispatches_nothing_mo
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage, task.not_before) == (Status.FAILED, "verify_cmd", None)
-    assert task.last_error == "stage verify_cmd reported fail"
+    assert (task.status, task.stage, task.not_before) == (Status.FAILED, "run_checks", None)
+    assert task.last_error == "stage run_checks reported fail"
     assert not rig.exists("feedback/implement.md")
     assert len(rig.processes.spawned) == 1
     assert rig.ide.sent == []
@@ -326,7 +326,7 @@ def test_a_passing_command_stores_its_log_as_an_artifact_and_advances(tmp_path: 
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage) == (Status.QUEUED, "verify_review")
+    assert (task.status, task.stage) == (Status.QUEUED, "ai_review")
     assert rig.artifact("verify_log")["exit_code"] == 0
     assert "1348 passed" in str(rig.artifact("verify_log")["output_tail"])
 
@@ -340,7 +340,7 @@ def test_a_failing_review_verdict_feeds_its_issues_to_the_next_implement_message
         verifier=VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5"),
     )
     artifacts = {k: v for k, v in REVIEW_ARTIFACTS.items() if k != "verdict"}
-    rig.seed("verify_review", artifacts={**artifacts, "plan": PLAN})
+    rig.seed("ai_review", artifacts={**artifacts, "plan": PLAN})
     rig.tick()
     rig.write_report(
         {
@@ -356,7 +356,7 @@ def test_a_failing_review_verdict_feeds_its_issues_to_the_next_implement_message
 
     task = rig.task()
     assert (task.status, task.stage) == (Status.QUEUED, "implement")
-    assert task.stage_attempts == {"verify_review": 1}
+    assert task.stage_attempts == {"ai_review": 1}
     assert "cap ignored" in rig.read("feedback/implement.md")
     assert not rig.exists("artifacts/verdict.json")
 
@@ -374,7 +374,7 @@ def test_a_clean_rebase_finishes_on_the_next_tick_and_stores_its_result(tmp_path
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage) == (Status.RUNNING, "verify_cmd")
+    assert (task.status, task.stage) == (Status.RUNNING, "run_checks")
     assert rig.artifact("rebase_result")["base_sha"] == "base-sha-1"
 
 
@@ -401,13 +401,13 @@ def test_a_rebase_that_stays_in_conflict_blocks_the_task_with_the_files_listed(
 
 def test_a_published_pr_waits_at_the_human_gate_with_its_url(tmp_path: Path) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS)
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS)
     rig.tick()
 
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage, task.run) == (Status.WAITING, "review", None)
+    assert (task.status, task.stage, task.run) == (Status.WAITING, "human_review", None)
     assert task.pr_url == "https://code.example/o/r/pull/1"
     assert len(rig.code_host.created) == 1
 
@@ -450,8 +450,8 @@ def test_a_failed_stage_logs_the_transition_with_outcome_and_backoff_end(
     ]
     assert record.__dict__["outcome"] == "fail"
     assert record.__dict__["not_before"] == (rig.clock.current + timedelta(seconds=60)).isoformat()
-    assert record.__dict__["run_id"] == "verify_cmd:1"
+    assert record.__dict__["run_id"] == "run_checks:1"
     assert (record.__dict__["from_stage"], record.__dict__["to_stage"]) == (
-        "verify_cmd",
+        "run_checks",
         "implement",
     )

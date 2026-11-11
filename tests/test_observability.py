@@ -17,7 +17,7 @@ BRIEF_MARKER = "BRIEF-MARKER-7"
 REPORT_MARKER = "REPORT-MARKER-3"
 VERIFY_MARKER = "VERIFY-MARKER-5"
 BRIEF = f"# Retry cap\n\n{BRIEF_MARKER} use the token {SECRET} to log in\n"
-AGENT_STAGES = frozenset({"discuss", "plan", "implement", "verify_review", "acceptance_run"})
+AGENT_STAGES = frozenset({"discuss", "plan", "implement", "ai_review", "acceptance_run"})
 OBSERVED_LOGGERS = ("code_factory.tick", "code_factory.stages")
 Line = dict[str, object]
 

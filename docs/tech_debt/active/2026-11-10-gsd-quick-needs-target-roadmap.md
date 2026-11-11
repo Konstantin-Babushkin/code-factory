@@ -3,17 +3,17 @@
 Severity: must
 Status: active
 Date: 2026-11-10
-Source: SC7 smoke run 2026-11-10 (03-UAT.md test 4); the implementer's own verify_review summary
+Source: SC7 smoke run 2026-11-10 (03-UAT.md test 4); the implementer's own ai_review summary
 Related files:
 - src/code_factory/prompts/implement.md:23 (`/gsd-quick --validate`)
 - .planning/REQUIREMENTS.md STAGE-02 (names the same command)
 - tests/test_smoke_tick.py (target repo has README.md only, no `.planning/ROADMAP.md`)
 
 ## Context
-In the smoke the implementer reported it did not run `/gsd-quick --validate`: gsd's init returned `roadmap_exists=false` and the quick workflow stops without a ROADMAP.md, and `commit_docs=true` would commit `.planning/` files that the spec forbids. It implemented by hand and still passed `verify_cmd` and `verify_review`. This is the agent's own account; nothing in the runner checks that the command ran.
+In the smoke the implementer reported it did not run `/gsd-quick --validate`: gsd's init returned `roadmap_exists=false` and the quick workflow stops without a ROADMAP.md, and `commit_docs=true` would commit `.planning/` files that the spec forbids. It implemented by hand and still passed `run_checks` and `ai_review`. This is the agent's own account; nothing in the runner checks that the command ran.
 
 ## Why it matters
-STAGE-02 and the implement prompt promise gsd's quick workflow with `--validate`. On any target without a ROADMAP.md the stage silently runs as plain hand-coding, and the pipeline treats it as success. The `verify_review` model is then the only check that the validate step was skipped.
+STAGE-02 and the implement prompt promise gsd's quick workflow with `--validate`. On any target without a ROADMAP.md the stage silently runs as plain hand-coding, and the pipeline treats it as success. The `ai_review` model is then the only check that the validate step was skipped.
 
 ## Next step
 Operator decision: (a) seed a minimal `.planning/ROADMAP.md` in the task worktree and exclude it through `info/exclude`, (b) change the prompt and STAGE-02 to say the validate step is optional when gsd refuses, or (c) require targets to carry a ROADMAP.md. Related: `2026-11-10-implement-prompt-claude-only`.

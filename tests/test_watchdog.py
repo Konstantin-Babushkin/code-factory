@@ -355,7 +355,7 @@ def test_a_blocked_task_alerts_with_the_questions_text(tmp_path: Path) -> None:
 
 def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_link(tmp_path: Path) -> None:
     store = fresh_store(tmp_path)
-    waiting = make_task(Status.WAITING, stage="review").model_copy(
+    waiting = make_task(Status.WAITING, stage="human_review").model_copy(
         update={"pr_url": "https://github.com/o/r/pull/7"}
     )
     seed_task(store, waiting)

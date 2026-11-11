@@ -46,7 +46,7 @@ def decision_for(decisions: list[DispatchDecision], number: int) -> DispatchDeci
 
 
 def reviews(count: int, first: int = 1) -> list[Task]:
-    return [task(n, S.WAITING, stage="review") for n in range(first, first + count)]
+    return [task(n, S.WAITING, stage="human_review") for n in range(first, first + count)]
 
 
 def test_queued_task_dispatches_its_own_stage_when_slot_free() -> None:
@@ -89,7 +89,7 @@ def test_max_running_counts_running_tasks_of_any_stage() -> None:
     running = [
         task(1, S.RUNNING, stage="discuss"),
         task(2, S.RUNNING, stage="implement"),
-        task(3, S.RUNNING, stage="verify_cmd"),
+        task(3, S.RUNNING, stage="run_checks"),
     ]
 
     decisions = decide([*running, task(4, S.QUEUED)], make_config(max_running=3))
@@ -99,7 +99,7 @@ def test_max_running_counts_running_tasks_of_any_stage() -> None:
 
 def test_waiting_task_does_not_count_as_running() -> None:
     decisions = decide(
-        [task(1, S.WAITING, stage="review"), task(2, S.QUEUED)], make_config(max_running=1)
+        [task(1, S.WAITING, stage="human_review"), task(2, S.QUEUED)], make_config(max_running=1)
     )
 
     assert decision_for(decisions, 2).reason is R.SLOT_FREE
@@ -146,7 +146,7 @@ def test_wip_cap_allows_the_capped_stage_below_the_cap() -> None:
     assert decision_for(decisions, 6).reason is R.SLOT_FREE
 
 
-@pytest.mark.parametrize("stage", ["discuss", "verify_cmd"])
+@pytest.mark.parametrize("stage", ["discuss", "run_checks"])
 def test_other_stages_still_dispatch_at_the_wip_cap(stage: str) -> None:
     decisions = decide([*reviews(5), task(6, S.QUEUED, stage=stage)])
 

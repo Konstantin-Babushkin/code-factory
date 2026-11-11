@@ -123,23 +123,23 @@ sequenceDiagram
     T3->>Ag: implement running
     Ag->>Git: tests first, code, atomic commits
     Ag->>CLI: report T-0007 implement
-    Tick->>Git: commit leftovers, verify_cmd runs verify_command
+    Tick->>Git: commit leftovers, run_checks runs verify_command
     Git-->>Tick: green
 
-    Tick->>T3: send(verify_review prompt)
-    T3->>Ver: delegate verify_review (read-only)
-    Ver->>CLI: report T-0007 verify_review --file verdict.json
+    Tick->>T3: send(ai_review prompt)
+    T3->>Ver: delegate ai_review (read-only)
+    Ver->>CLI: report T-0007 ai_review --file verdict.json
     CLI-->>Ver: valid (pass)
 
     Tick->>Git: rebase stage: rebase onto origin/main
     Git-->>Tick: base unchanged since verified_base_sha
-    Tick->>GH: review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, cost)
+    Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, cost)
     Tick->>TG: "T-0007 ready for review" + PR link
 
     Op->>GH: review + merge
     Tick->>GH: poll PR state → merged
     Tick->>Git: remove worktree
-    Tick->>Tick: review waiting → done (approve)
+    Tick->>Tick: human_review waiting → done (approve)
 ```
 
 ## 4. One tick
@@ -204,7 +204,7 @@ sequenceDiagram
     participant Ag as Agent
     participant TG as Telegram
 
-    Note over Tick,Ag: verify_cmd or verify_review fails (on_fail: implement)
+    Note over Tick,Ag: run_checks or ai_review fails (on_fail: implement)
     Tick->>T3: send(implement prompt + verdict issues)
     T3->>Ag: fix
     Ag-->>Tick: report (attempt 2)

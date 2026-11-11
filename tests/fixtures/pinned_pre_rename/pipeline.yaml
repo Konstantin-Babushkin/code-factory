@@ -1,0 +1,362 @@
+stages:
+- name: discuss
+  kind: agent
+  prompt: discuss.md
+  run: null
+  consumes:
+  - brief
+  produces:
+    name: spec
+    fields:
+      goal:
+        type: str
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      non_goals:
+        type: list[str]
+        required: false
+        default: []
+        values: null
+        minimum: null
+        maximum: null
+      acceptance_checks:
+        type: list[str]
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      open_questions:
+        type: list[str]
+        required: false
+        default: []
+        values: null
+        minimum: null
+        maximum: null
+      ambiguity:
+        type: float
+        required: true
+        default: null
+        values: null
+        minimum: 0.0
+        maximum: 1.0
+      spec_file:
+        type: path
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+  gate: human
+  gate_field: null
+  on_fail: null
+  on_reject: null
+  verifier: false
+  acceptance: false
+- name: plan
+  kind: agent
+  prompt: plan.md
+  run: null
+  consumes:
+  - brief
+  - spec
+  produces:
+    name: plan
+    fields:
+      summary:
+        type: str
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      steps:
+        type: list[str]
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      plan_file:
+        type: path
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+  gate: human
+  gate_field: null
+  on_fail: null
+  on_reject: null
+  verifier: false
+  acceptance: false
+- name: implement
+  kind: agent
+  prompt: implement.md
+  run: null
+  consumes:
+  - spec
+  - plan
+  produces:
+    name: implementation
+    fields:
+      summary:
+        type: str
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      files_touched:
+        type: list[str]
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+  gate: none
+  gate_field: null
+  on_fail: null
+  on_reject: null
+  verifier: false
+  acceptance: false
+- name: rebase
+  kind: rebase
+  prompt: null
+  run: null
+  consumes: []
+  produces:
+    name: rebase_result
+    fields: {}
+  gate: none
+  gate_field: null
+  on_fail: null
+  on_reject: null
+  verifier: false
+  acceptance: false
+- name: verify_cmd
+  kind: command
+  prompt: null
+  run: null
+  consumes: []
+  produces:
+    name: verify_log
+    fields: {}
+  gate: none
+  gate_field: null
+  on_fail: implement
+  on_reject: null
+  verifier: false
+  acceptance: false
+- name: verify_review
+  kind: agent
+  prompt: verify_review.md
+  run: null
+  consumes:
+  - spec
+  - implementation
+  - verify_log
+  produces:
+    name: verdict
+    fields:
+      goal_met:
+        type: bool
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      checks_run:
+        type: list[str]
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      issues:
+        type: list[str]
+        required: false
+        default: []
+        values: null
+        minimum: null
+        maximum: null
+  gate: none
+  gate_field: null
+  on_fail: implement
+  on_reject: null
+  verifier: true
+  acceptance: false
+- name: acceptance_run
+  kind: agent
+  prompt: acceptance_run.md
+  run: null
+  consumes:
+  - spec
+  - implementation
+  produces:
+    name: acceptance_report
+    fields:
+      cases:
+        type: list[str]
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+      all_passed:
+        type: bool
+        required: true
+        default: null
+        values: null
+        minimum: null
+        maximum: null
+  gate: none
+  gate_field: null
+  on_fail: implement
+  on_reject: null
+  verifier: false
+  acceptance: true
+- name: review
+  kind: publish_pr
+  prompt: null
+  run: null
+  consumes:
+  - spec
+  - implementation
+  - verify_log
+  - verdict
+  - acceptance_report
+  produces: null
+  gate: human
+  gate_field: null
+  on_fail: null
+  on_reject: implement
+  verifier: false
+  acceptance: false
+prompts:
+  discuss: "# Stage: discuss (task $task)\n\nYou are the spec author. Turn the brief\
+    \ below into a spec a different engineer could\nimplement and check without asking\
+    \ you anything.\n\n## Brief\n\n$brief\n\n## Feedback from the previous run\n\n\
+    This section is empty on the first run. If it has text, the operator or an earlier\
+    \ run\nfound problems with your last spec; address every point.\n\n$feedback\n\
+    \n## What to do\n\n1. Read the repository to ground the spec in the real code.\n\
+    2. Write the spec file (goal, non-goals, acceptance checks, open questions) in\
+    \ the task\n   directory and set `spec_file` to its path. Write every acceptance\
+    \ check as\n   `<steps> -> expected: <result>`: the exact steps a user takes (commands\
+    \ or actions)\n   and the observable result that proves it. \"Tests pass\" alone\
+    \ is not a check. A later\n   stage (`acceptance_run`) runs each check as written\
+    \ in a fresh session.\n3. Score the remaining ambiguity from 0 (nothing unclear)\
+    \ to 1 (guessing).\n\n## Artifact\n\nWrite a JSON file matching this schema:\n\
+    \n$produces_schema\n\n## Outcome\n\n- `ok`: the spec is complete and every acceptance\
+    \ check can be run.\n- `questions`: you cannot finish without answers; put them\
+    \ in `open_questions`.\n- `needs_human`: the brief needs a human decision you\
+    \ cannot frame as a question.\n- `fail`: you could not produce a spec (broken\
+    \ repository, missing access).\n"
+  plan: "# Stage: plan (task $task)\n\nYou are the planner. Turn the approved spec\
+    \ into ordered steps an implementer can follow\nwithout further design decisions.\n\
+    \n## Brief\n\n$brief\n\n## Spec\n\n$spec\n\n## Feedback from the previous run\n\
+    \nThis section is empty on the first run. If it has text, the operator or an earlier\
+    \ run\nfound problems with your last plan; address every point.\n\n$feedback\n\
+    \n## What to do\n\n1. Read the repository parts the spec touches.\n2. Write the\
+    \ plan file (small steps, each with the files it changes and the check that\n\
+    \   proves it) in the task directory and set `plan_file` to its path.\n3. Summarise\
+    \ the approach in `summary` and list the steps in `steps`.\n\n## Artifact\n\n\
+    Write a JSON file matching this schema:\n\n$produces_schema\n\n## Outcome\n\n\
+    - `ok`: the plan covers every acceptance check of the spec.\n- `questions`: the\
+    \ spec leaves a design choice open; put the question in your summary.\n- `needs_human`:\
+    \ the spec cannot be met as written and a human must decide.\n- `fail`: you could\
+    \ not produce a plan (broken repository, missing access).\n"
+  implement: "# Stage: implement (task $task)\n\nYou are the implementer. Build exactly\
+    \ what the spec asks, following the plan, on the\ntask branch in the task worktree.\n\
+    \n## Spec\n\n$spec\n\n## Plan\n\n$plan\n\n## Feedback from the previous run\n\n\
+    This section is empty on the first run. If it has text, a check or a reviewer\
+    \ rejected\nyour last attempt; fix every point before reporting again.\n\n$feedback\n\
+    \n## What to do\n\n1. Run `/gsd-quick --validate` against the spec and plan above\
+    \ in this worktree. Do not\n   add features the spec does not ask for.\n2. Run\
+    \ the target's checks (its verify command) until they pass.\n3. Commit your work\
+    \ on the task branch.\n4. List the files you changed in `files_touched` and summarise\
+    \ in `summary`.\n\n## Artifact\n\nWrite a JSON file matching this schema:\n\n\
+    $produces_schema\n\n## Outcome\n\n- `ok`: the work is committed and the target's\
+    \ checks pass.\n- `fail`: the checks still fail after a real attempt to fix them;\
+    \ say why in `summary`.\n- `needs_human`: the spec or plan is wrong or impossible\
+    \ and a human must decide.\n- `questions`: you need an answer before you can continue.\n"
+  verify_review: "# Stage: verify_review (task $task)\n\nYou are the reviewer. Judge\
+    \ whether the diff on the task branch meets the spec. You are\nread-only: change\
+    \ no file and make no commit.\n\n## Spec\n\n$spec\n\n## Implementation report\n\
+    \n$implementation\n\n## Output of the target's checks\n\n$verify_log\n\n## Feedback\
+    \ from the previous run\n\nThis section is empty on the first run. If it has text,\
+    \ an earlier review found\nproblems; check that they are fixed.\n\n$feedback\n\
+    \n## What to do\n\n1. Read the diff of the task branch against its base.\n2. For\
+    \ each acceptance check of the spec, inspect the diff and the code and judge whether\n\
+    \   it holds. Do not run the acceptance checks: the `acceptance_run` stage reproduces\
+    \ them\n   in a fresh session. Never trust a claimed pass, including the report\
+    \ and the check\n   output above.\n3. Record every check you judged in `checks_run`\
+    \ and every problem in `issues`.\n4. Set `goal_met` to true only when every acceptance\
+    \ check holds.\n\n## Artifact\n\nWrite a JSON file matching this schema:\n\n$produces_schema\n\
+    \n## Outcome\n\n- `ok`: the goal is met and `issues` is empty.\n- `fail`: the\
+    \ goal is not met; list what is wrong in `issues` so the implementer can fix it.\n\
+    - `needs_human`: the spec is contradictory or the diff does something only a human\
+    \ can judge.\n- `questions`: you need an answer before you can decide.\n"
+  acceptance_run: "# Stage: acceptance_run (task $task)\n\nYou are the acceptance\
+    \ tester. You run in a fresh session in your own copy of the task\nbranch; a different\
+    \ session wrote the code. Your job is to find out whether the built\ncode does\
+    \ what the spec says, by running it.\n\n## Spec\n\n$spec\n\n## Implementation\
+    \ report\n\n$implementation\n\n## Feedback from the previous run\n\nThis section\
+    \ is empty on the first run. If it has text, an earlier run needed something\n\
+    from you; read it first.\n\n$feedback\n\n## What to do\n\n1. Set the project up\
+    \ as a user would (README or Makefile; for this repository\n   `uv sync`).\n2.\
+    \ For every acceptance check of the spec, in order, run its steps exactly as written\n\
+    \   against the built code. A named command is run. A described user behavior\
+    \ is driven\n   through the program's public entry point (for a CLI, the CLI itself\
+    \ in a temp\n   directory with its own temp state).\n3. Compare what you observed\
+    \ with the expected result. A pass needs an observed result\n   that matches,\
+    \ never a reading of the code. A check you cannot reproduce (missing\n   steps,\
+    \ command not found, environment error) is a fail with the reason as observed,\n\
+    \   never a skip.\n4. Do not edit tracked files and do not commit. Put scratch\
+    \ files in a temp directory.\n5. Write one `cases` line per check, in this format,\
+    \ with `pass` or `fail` at the end:\n   `<n>. <check> | ran: <command> | expected:\
+    \ <...> | observed: <...> | pass`\n   Clip `observed` to the lines that show the\
+    \ result, at most 5 lines. Never print\n   environment variables, tokens or credentials.\n\
+    6. Set `all_passed` to true only when every check has a case and every case passed.\n\
+    \n## Artifact\n\nWrite a JSON file matching this schema:\n\n$produces_schema\n\
+    \n## Outcome\n\n- `ok`: `all_passed` is true.\n- `fail`: any case failed; the\
+    \ implementer gets the `cases` lines to fix it.\n- `needs_human`: two checks contradict\
+    \ each other, so no code can pass both.\n- `questions`: you need an answer before\
+    \ you can run a check.\n"
+  review: '# $task
+
+
+    ## What and why
+
+
+    $spec
+
+
+    $implementation
+
+
+    ## Proof (runner-produced)
+
+
+    $verify_log
+
+
+    ## Reviewer verdict (the verifier''s opinion, not proof)
+
+
+    $verdict
+
+
+    ## Acceptance run (a fresh agent session ran each acceptance check; evidence,
+    not proof)
+
+
+    $acceptance_report
+
+
+    Cost $cost over $attempts runs.
+
+    '

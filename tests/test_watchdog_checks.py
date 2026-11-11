@@ -37,7 +37,7 @@ from code_factory.watchdog_checks import (
 
 CONFIG = FactoryConfig(target=TargetConfig(repo_url="git@github.com:o/r.git"))
 PR_URL = "https://github.com/o/r/pull/7"
-GATE_STAGE = "review"
+GATE_STAGE = "human_review"
 
 
 def journal_entry(stage: str, status: Status, minutes: int) -> JournalEntry:
@@ -81,7 +81,7 @@ def test_entered_at_is_the_newest_entry_matching_the_current_state() -> None:
         journal_entry("implement", Status.FAILED, 1),
         journal_entry("implement", Status.QUEUED, 2),
         journal_entry("implement", Status.FAILED, 3),
-        journal_entry("verify_cmd", Status.RUNNING, 4),
+        journal_entry("run_checks", Status.RUNNING, 4),
     ]
 
     assert entered_at(task, journal) == FIXED_NOW + timedelta(minutes=3)

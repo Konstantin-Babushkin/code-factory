@@ -205,7 +205,7 @@ def test_a_crash_in_one_pr_gate_check_is_isolated_and_the_other_gate_is_checked(
     rig.code_host = host
     for task_id, url in ((TASK_ID, PR_URL), (SECOND_TASK, SECOND_PR_URL)):
         rig.seed(
-            "review",
+            "human_review",
             status=Status.WAITING,
             task_id=task_id,
             changes={"pr_url": url, "pr_state": PrState.OPEN},

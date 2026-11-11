@@ -30,7 +30,7 @@ def waiting_at_review(
     pipeline: Pipeline | None = None,
 ) -> Task:
     task = rig.seed(
-        "review",
+        "human_review",
         status=Status.WAITING,
         task_id=task_id,
         has_thread=has_thread,
@@ -84,7 +84,11 @@ def test_a_failed_cleanup_keeps_the_task_waiting_and_the_next_tick_retries_it(
         rig.tick()
 
     waiting = rig.task()
-    assert (waiting.status, waiting.stage, waiting.pr_state) == (Status.WAITING, "review", None)
+    assert (waiting.status, waiting.stage, waiting.pr_state) == (
+        Status.WAITING,
+        "human_review",
+        None,
+    )
     (failure,) = records_named(caplog, "cleanup failed")
     assert failure.levelno == logging.ERROR
     assert "worktree is busy" in getattr(failure, "reason", "")
@@ -110,7 +114,7 @@ def test_a_merged_pr_never_cleans_up_a_branch_the_runner_did_not_choose(
         rig.tick()
 
     waiting = rig.task()
-    assert (waiting.status, waiting.stage) == (Status.WAITING, "review")
+    assert (waiting.status, waiting.stage) == (Status.WAITING, "human_review")
     assert rig.source_control.cleaned == []
     (failure,) = records_named(caplog, "cleanup failed")
     assert failure.levelno == logging.ERROR
@@ -123,15 +127,15 @@ def test_publishing_a_branch_the_runner_did_not_choose_is_a_counted_setup_failur
     tmp_path: Path, hostile: str
 ) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS, changes={"branch": hostile})
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS, changes={"branch": hostile})
 
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage) == (Status.QUEUED, "review")
+    assert (task.status, task.stage) == (Status.QUEUED, "human_review")
     assert task.last_error is not None
     assert hostile in task.last_error
-    assert task.stage_attempts == {"review": 1}
+    assert task.stage_attempts == {"human_review": 1}
     assert rig.source_control.pushed == []
     assert rig.code_host.created == []
 
@@ -285,7 +289,7 @@ def test_a_missing_target_checkout_skips_the_pr_check(
 
 def test_a_task_waiting_at_a_human_gate_without_a_pr_is_not_polled(tmp_path: Path) -> None:
     rig = rig_for(tmp_path)
-    rig.seed("review", status=Status.WAITING)
+    rig.seed("human_review", status=Status.WAITING)
     rig.code_host.error = CodeHostError("pr view", "must not be called")
     before = rig.snapshot()
 

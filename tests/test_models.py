@@ -584,10 +584,10 @@ def test_stage_spec_verifier_flag_defaults_off_and_can_be_set() -> None:
 
 
 def test_run_lease_with_a_session_survives_yaml_round_trip() -> None:
-    session = RunSession(thread_id="t", branch="cf/T-0001-x-05-verify_review")
+    session = RunSession(thread_id="t", branch="cf/T-0001-x-05-ai_review")
     task = make_task(
         Status.RUNNING,
-        run=RunLease(id="a:1", run_dir="05-verify_review", session=session),
+        run=RunLease(id="a:1", run_dir="05-ai_review", session=session),
     )
 
     text = yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False)
@@ -596,7 +596,7 @@ def test_run_lease_with_a_session_survives_yaml_round_trip() -> None:
 
 
 def test_run_lease_without_a_session_still_validates() -> None:
-    lease = RunLease.model_validate({"id": "a:1", "run_dir": "05-verify_review"})
+    lease = RunLease.model_validate({"id": "a:1", "run_dir": "05-ai_review"})
 
     assert lease.session is None
 

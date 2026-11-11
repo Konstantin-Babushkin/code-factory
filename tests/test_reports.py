@@ -166,7 +166,7 @@ def test_json_schema_shows_enum_values() -> None:
 
 
 def test_report_model_name_is_camel_cased_with_suffix() -> None:
-    assert report_model_name("verify_review") == "VerifyReviewReport"
+    assert report_model_name("ai_review") == "AiReviewReport"
 
 
 def agent_stage(produces: ProducesSpec | None) -> StageSpec:
@@ -295,8 +295,8 @@ def test_two_builds_of_the_same_stage_agree() -> None:
     assert first is not second
 
 
-def verify_review_model() -> type[StageReport]:
-    stage = next(stage for stage in default_pipeline().stages if stage.name == "verify_review")
+def ai_review_model() -> type[StageReport]:
+    stage = next(stage for stage in default_pipeline().stages if stage.name == "ai_review")
     return report_model_for(stage)
 
 
@@ -306,7 +306,7 @@ def verdict_of(outcome: str, goal_met: bool) -> dict[str, object]:
 
 def test_verifier_report_rejects_ok_with_goal_met_false() -> None:
     with pytest.raises(ValidationError, match="outcome ok needs goal_met true"):
-        verify_review_model().model_validate(verdict_of("ok", goal_met=False))
+        ai_review_model().model_validate(verdict_of("ok", goal_met=False))
 
 
 @pytest.mark.parametrize(
@@ -314,7 +314,7 @@ def test_verifier_report_rejects_ok_with_goal_met_false() -> None:
     [("ok", True), ("fail", False), ("needs_human", False)],
 )
 def test_verifier_report_accepts_every_other_verdict(outcome: str, goal_met: bool) -> None:
-    report = verify_review_model().model_validate(verdict_of(outcome, goal_met))
+    report = ai_review_model().model_validate(verdict_of(outcome, goal_met))
 
     assert report.outcome is Outcome(outcome)
 
@@ -361,7 +361,7 @@ def test_a_non_verifier_stage_with_a_goal_met_field_is_not_constrained() -> None
 
 
 def test_the_verifier_report_keeps_the_produces_schema_text_unchanged() -> None:
-    stage = next(stage for stage in default_pipeline().stages if stage.name == "verify_review")
+    stage = next(stage for stage in default_pipeline().stages if stage.name == "ai_review")
     plain = stage.model_copy(update={"verifier": False})
 
     assert (

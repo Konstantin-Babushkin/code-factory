@@ -262,7 +262,7 @@ def test_a_crash_before_the_stage_done_save_applies_it_once_on_the_next_tick(
     tmp_path: Path,
 ) -> None:
     rig, _, store = crashing_rig(tmp_path)
-    rig.seed("verify_cmd", artifacts={"spec": SPEC, "plan": PLAN})
+    rig.seed("run_checks", artifacts={"spec": SPEC, "plan": PLAN})
     rig.tick()
     finish_command(rig, 2, "FAILED test_cap\n")
     store.save_crashes[STAGE_DONE_FAIL] = "before"
@@ -274,7 +274,7 @@ def test_a_crash_before_the_stage_done_save_applies_it_once_on_the_next_tick(
 
     task = rig.task()
     assert (task.status, task.stage) == (Status.QUEUED, "implement")
-    assert task.stage_attempts == {"verify_cmd": 1}
+    assert task.stage_attempts == {"run_checks": 1}
     assert journal_reasons(rig).count(STAGE_DONE_FAIL) == 1
     assert "FAILED test_cap" in rig.read("feedback/implement.md")
     assert_quiet(rig)
@@ -282,7 +282,7 @@ def test_a_crash_before_the_stage_done_save_applies_it_once_on_the_next_tick(
 
 def test_a_crash_inside_the_stage_done_save_counts_the_failure_once(tmp_path: Path) -> None:
     rig, _, store = crashing_rig(tmp_path)
-    rig.seed("verify_cmd", artifacts={"spec": SPEC, "plan": PLAN})
+    rig.seed("run_checks", artifacts={"spec": SPEC, "plan": PLAN})
     rig.tick()
     finish_command(rig, 2, "FAILED test_cap\n")
     store.save_crashes[STAGE_DONE_FAIL] = "task_file_only"
@@ -294,7 +294,7 @@ def test_a_crash_inside_the_stage_done_save_counts_the_failure_once(tmp_path: Pa
 
     task = rig.task()
     assert (task.status, task.stage) == (Status.QUEUED, "implement")
-    assert task.stage_attempts == {"verify_cmd": 1}
+    assert task.stage_attempts == {"run_checks": 1}
     assert len(rig.processes.spawned) == 1
     assert_quiet(rig)
 
@@ -303,18 +303,18 @@ def test_a_crash_after_the_command_spawn_launches_the_process_once(tmp_path: Pat
     rig = rig_for(tmp_path)
     processes = CrashingProcessLog(is_crash_armed=True)
     rig.processes = processes
-    rig.seed("verify_cmd", artifacts={"spec": SPEC, "plan": PLAN})
+    rig.seed("run_checks", artifacts={"spec": SPEC, "plan": PLAN})
 
     with pytest.raises(SimulatedCrash):
         rig.tick()
-    assert not rig.exists("runs/01-verify_cmd/pid")
+    assert not rig.exists("runs/01-run_checks/pid")
     rig.tick()
     finish_command(rig, 0, "1348 passed\n")
     rig.tick()
 
     task = rig.task()
     assert len(processes.spawned) == 1
-    assert (task.status, task.stage) == (Status.QUEUED, "verify_review")
+    assert (task.status, task.stage) == (Status.QUEUED, "ai_review")
     assert rig.artifact("verify_log")["exit_code"] == 0
 
 
@@ -322,7 +322,7 @@ def test_a_crash_after_the_pr_create_reuses_the_pr_and_opens_only_one(tmp_path: 
     rig = rig_for(tmp_path)
     host = CrashingCodeHost(is_crash_armed=True)
     rig.code_host = host
-    rig.seed("review", artifacts=REVIEW_ARTIFACTS)
+    rig.seed("human_review", artifacts=REVIEW_ARTIFACTS)
 
     with pytest.raises(SimulatedCrash):
         rig.tick()
@@ -333,7 +333,7 @@ def test_a_crash_after_the_pr_create_reuses_the_pr_and_opens_only_one(tmp_path: 
     task = rig.task()
     assert len(host.created) == 1
     assert task.pr_url == "https://code.example/o/r/pull/1"
-    assert (task.status, task.stage) == (Status.WAITING, "review")
+    assert (task.status, task.stage) == (Status.WAITING, "human_review")
     assert_quiet(rig)
 
 

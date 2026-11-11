@@ -343,10 +343,10 @@ def test_ok_verdict_with_goal_met_false_is_rejected_and_nothing_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path / "tasks")
-    run_dir = "01-verify_review"
-    lease = RunLease(id="verify_review:1", run_dir=run_dir)
-    seed_task(store, make_task(Status.RUNNING, stage="verify_review", run=lease))
-    assert store.create_run_dir(TASK_ID, "verify_review") == run_dir
+    run_dir = "01-ai_review"
+    lease = RunLease(id="ai_review:1", run_dir=run_dir)
+    seed_task(store, make_task(Status.RUNNING, stage="ai_review", run=lease))
+    assert store.create_run_dir(TASK_ID, "ai_review") == run_dir
     monkeypatch.chdir(tmp_path)
     verdict = tmp_path / "verdict.json"
     verdict.write_text(
@@ -360,7 +360,7 @@ def test_ok_verdict_with_goal_met_false_is_rejected_and_nothing_is_written(
         str(store.tasks_dir),
         "report",
         TASK_ID,
-        "verify_review",
+        "ai_review",
         "--file",
         str(verdict),
     )

@@ -16,7 +16,7 @@ crash lands between the release and the event commit, the next poll releases aga
 (cleanup tolerates already-gone steps), so only a persistent git failure leaks.
 
 ## Why it matters
-Disk and stale `cf/...-NN-verify_review` branches pile up in the checkout. No data
+Disk and stale `cf/...-NN-ai_review` branches pile up in the checkout. No data
 loss and nothing reaches the task branch.
 
 ## Next step

@@ -26,16 +26,16 @@ from code_factory.pipeline import (
 )
 from code_factory.task_store import dump_yaml
 
-AGENT_STAGES = {"discuss", "plan", "implement", "verify_review", "acceptance_run"}
+AGENT_STAGES = {"discuss", "plan", "implement", "ai_review", "acceptance_run"}
 DEFAULT_ORDER = [
     "discuss",
     "plan",
     "implement",
     "rebase",
-    "verify_cmd",
-    "verify_review",
+    "run_checks",
+    "ai_review",
     "acceptance_run",
-    "review",
+    "human_review",
 ]
 
 
@@ -49,7 +49,7 @@ def test_default_pipeline_has_eight_stages_and_six_templates() -> None:
     pipeline = default_pipeline()
 
     assert len(pipeline.stages) == 8
-    assert set(pipeline.prompts) == AGENT_STAGES | {"review"}
+    assert set(pipeline.prompts) == AGENT_STAGES | {"human_review"}
 
 
 def test_default_pipeline_order_runs_rebase_before_verification() -> None:
@@ -70,7 +70,7 @@ def test_shipped_files_are_package_resources() -> None:
     package = resources.files("code_factory")
 
     assert (package / "default_pipeline.yaml").is_file()
-    for prompt in ("discuss", "plan", "implement", "verify_review", "acceptance_run", "pr_body"):
+    for prompt in ("discuss", "plan", "implement", "ai_review", "acceptance_run", "pr_body"):
         assert (package / "prompts" / f"{prompt}.md").is_file()
 
 
@@ -580,12 +580,12 @@ def default_stage_specs() -> list[StageSpec]:
 def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
     pipeline = default_pipeline()
 
-    assert pipeline.prompts["review"] == read_prompt("pr_body.md", None)
-    assert "$verify_log" in pipeline.prompts["review"]
+    assert pipeline.prompts["human_review"] == read_prompt("pr_body.md", None)
+    assert "$verify_log" in pipeline.prompts["human_review"]
     assert (
         "## Acceptance run (a fresh agent session ran each acceptance check; "
         "evidence, not proof)\n\n$acceptance_report"
-    ) in pipeline.prompts["review"]
+    ) in pipeline.prompts["human_review"]
 
 
 def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
@@ -593,7 +593,7 @@ def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
 
     pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
 
-    assert pipeline.prompts["review"] == "Task $task: $spec\n"
+    assert pipeline.prompts["human_review"] == "Task $task: $spec\n"
 
 
 @pytest.mark.parametrize("placeholder", ["feedback", "unknown", "produces_schema"])
@@ -603,7 +603,7 @@ def test_pr_body_with_a_placeholder_the_stage_does_not_provide_is_a_load_error(
     (tmp_path / "pr_body.md").write_text(f"Body ${placeholder}\n", encoding="utf-8")
 
     with pytest.raises(
-        PipelineError, match=rf"stage review: prompt uses unknown placeholder \${placeholder}"
+        PipelineError, match=rf"stage human_review: prompt uses unknown placeholder \${placeholder}"
     ):
         resolve_pipeline(config_with(default_stage_specs()), tmp_path)
 
@@ -613,7 +613,7 @@ def test_pr_body_may_use_cost_and_attempts(tmp_path: Path) -> None:
 
     pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
 
-    assert pipeline.prompts["review"] == "$task $cost $attempts $verdict\n"
+    assert pipeline.prompts["human_review"] == "$task $cost $attempts $verdict\n"
 
 
 def test_pr_body_shipped_template_does_not_fit_a_stage_that_consumes_nothing() -> None:
@@ -628,9 +628,9 @@ def test_pr_body_shipped_template_does_not_fit_a_stage_that_consumes_nothing() -
 
 def test_pr_body_missing_from_a_pinned_publish_stage_is_a_load_error() -> None:
     raw = yaml.safe_load(dump_yaml(default_pipeline()))
-    del raw["prompts"]["review"]
+    del raw["prompts"]["human_review"]
 
-    with pytest.raises(PipelineError, match=r"stage review: prompt pr_body\.md has no text"):
+    with pytest.raises(PipelineError, match=r"stage human_review: prompt pr_body\.md has no text"):
         parse_pinned(raw)
 
 
@@ -643,10 +643,10 @@ def test_pr_body_that_is_not_found_anywhere_is_a_load_error(
         default_pipeline()
 
 
-def test_only_verify_review_is_a_verifier_in_the_default_pipeline() -> None:
+def test_only_ai_review_is_a_verifier_in_the_default_pipeline() -> None:
     verifiers = [stage.name for stage in default_pipeline().stages if stage.verifier]
 
-    assert verifiers == ["verify_review"]
+    assert verifiers == ["ai_review"]
 
 
 def test_exactly_one_default_stage_is_an_acceptance_stage() -> None:
