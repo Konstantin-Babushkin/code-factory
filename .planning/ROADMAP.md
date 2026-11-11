@@ -20,7 +20,7 @@ Not a phase of this roadmap. Phase 1 of the previous roadmap (typed models, file
 - [x] **Phase 1: Lifecycle Rewrite** - Move the shipped core onto the yaml stage pipeline: loader/validator, `(stage, status)` state, `StageDone(outcome)`, `lifecycle dump|check` (completed 2026-11-09)
 - [x] **Phase 2: Clients** - Typed git, T3, GitHub and Telegram clients, each with a fake (completed 2026-11-09)
 - [x] **Phase 3: Full Tick** - Two-phase stage executors, RunLease, replay safety, gates, artifacts, reports (completed 2026-11-10)
-- [ ] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder
+- [x] **Phase 4: Watchdog, Alerts and Debt Feeder** - Code-only watchdog with closed runbook, Telegram alerts, tech-debt feeder (completed 2026-11-11)
 - [ ] **Phase 5: Dogfood** - code-factory takes its own tech-debt tasks from queued to draft PRs on a pinned runner; an overridden pipeline runs; `stats` shows which stage fails and why
 
 ## Phase Details
@@ -156,38 +156,39 @@ Plans:
 
 **Goal**: The conveyor runs 24/7 without silent failure: a code-only watchdog finds stuck or dead work with evidence and applies a closed runbook, the operator is alerted on every event that needs a human, and an empty feature queue is refilled from the target's tech-debt backlog
 **Depends on**: Phase 3
-**Decisions**: L19, L07, L11, L18 (watchdog and `health` import rules), L03 (watchdog never edits task files), L20
-**Requirements**: To be re-mapped at discuss/plan
+**Decisions**: L19, L07, L11, L18 (watchdog and `health` import rules), L03 (watchdog never edits task files), L20, L21, L26
+**Requirements**: ALERT-01, ALERT-02, WATCH-01, DEBT-01, DEBT-02, SCHED-01, SECRET-01 (re-mapped in 04-CONTEXT.md)
 **Success Criteria** (what must be TRUE):
 
-  1. `code-factory watchdog` runs the configured checks from the closed registry (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`); every finding is `{check, task, observed, threshold, source}`; thresholds and actions come from `factory.yaml`
-  2. Runbook actions are the closed set `alert`, `run_tick`, `retry_task`, invoke runner commands, and leave every task file untouched (test compares the store before and after); the watchdog still reports when `tick` is dead
-  3. One Telegram message per task+status for: waiting at a human gate (with PR link at the final gate), blocked (with question), failed (with `last_error`), budget breach, tick silence; repeated runs do not resend
+  1. `code-factory watchdog` runs the nine checks from the closed registry (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`, `t3_unreachable`, `disk_low`); every finding is `{check, task, observed, threshold, source}`; thresholds and actions come from `watchdog.checks` in `factory.yaml` with built-in defaults
+  2. Runbook actions are the closed set `alert` and `run_tick` (`retry_task` dropped, D-10); `run_tick` runs the tick command and a finding that survives it is alerted; every task file stays untouched (test compares the store before and after with a fake tick runner); the watchdog still reports when `tick` is dead
+  3. One Telegram message per task + stage + status entry for: waiting at a human gate (with PR link at the final gate), blocked (with question), failed (with `last_error`), budget breach, tick silence; repeated runs do not resend; a failed send is retried a bounded number of times
   4. The watchdog adds the cross-process checks (tick silence, T3 reachability, disk) on top of the Phase 3 `health` module; no second copy of the stall logic; `health` / `watchdog` import contracts hold
-  5. With no eligible feature task, exactly one `debt` task appears from `docs/tech_debt/active/**/*.md` under the configured gate; a feature task queued later is dispatched ahead of it; the same backlog item is never queued twice
+  5. With nothing queued or running and the feeder enabled, exactly one `debt` task appears from `debt_feeder.source_glob` at the fetched base; a feature task queued later is dispatched ahead of it; the same backlog path is never queued twice
+  6. `code-factory daemon` in the container schedules `tick` and `watchdog` with per-run timeouts, and the Telegram token reaches only the daemon and its watchdog runs (offline-tested; the live container check was skipped by the operator and is not confirmed)
 
-**Plans**: 5 plans (requirements and success criteria are re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
+**Plans**: 5/5 plans executed (requirements and success criteria re-mapped by plan 04-05 per 04-CONTEXT `<requirement_remap>`)
 
 Plans:
 **Wave 1**
 
-- [ ] 04-01-PLAN.md — tracer `code-factory watchdog` alerts a silent tick once; alert delivery (ledger, clip, bounded retry, lock); task events for gate, blocked, failed (wave 1)
+- [x] 04-01-PLAN.md — tracer `code-factory watchdog` alerts a silent tick once; alert delivery (ledger, clip, bounded retry, lock); task events for gate, blocked, failed (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 04-02-PLAN.md — run_stalled with run_tick and re-check, store-unchanged proof; stuck_in_state, retry_loop, wip_over_cap, budget_breach with day_spend.json; t3_unreachable, thread_missing, disk_low (wave 2)
+- [x] 04-02-PLAN.md — run_stalled with run_tick and re-check, store-unchanged proof; stuck_in_state, retry_loop, wip_over_cap, budget_breach with day_spend.json; t3_unreachable, thread_missing, disk_low (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 04-03-PLAN.md — tracer idle tick feeds one backlog item from the fetched base; ranking, lenient parsing, path key forever; SourceControl list/read at ref (wave 3)
+- [x] 04-03-PLAN.md — tracer idle tick feeds one backlog item from the fetched base; ranking, lenient parsing, path key forever; SourceControl list/read at ref (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 04-04-PLAN.md — tracer `code-factory daemon` runs tick and watchdog with timeouts; telegram_token secret, token-scoped start script, entrypoint line (wave 4)
+- [x] 04-04-PLAN.md — tracer `code-factory daemon` runs tick and watchdog with timeouts; telegram_token secret, token-scoped start script, entrypoint line (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 04-05-PLAN.md — operator live check in the container; L26; REQUIREMENTS and ROADMAP re-map; v0 §13, overview, operator guide (wave 5)
+- [x] 04-05-PLAN.md — operator live check in the container; L26; REQUIREMENTS and ROADMAP re-map; v0 §13, overview, operator guide (wave 5)
 
 ### Phase 5: Dogfood
 
@@ -256,7 +257,7 @@ Unverified behaviors listed in `decision_log.md` (L09, L19). Each is tagged with
 | Do parallel tasks editing the same `ROADMAP.md` and `STATE.md` collide at rebase? Prompt or workflow must then avoid touching them. | L09 | Phase 3 | The `rebase` executor and `agent` prompts must either forbid those edits or resolve them; verified for real in Phase 5 |
 | What does `/gsd-quick` commit into the worktree (planning docs, state files, only code)? | L09 | Phase 3 | Decides the `implement` prompt, leftover-commit handling in the git client and what `publish_pr` diff reviewers see |
 | Where does `cost_usd` come from (T3 thread data, agent CLI output, nowhere)? | L19 | Phase 3 | Budget enforcement, structured logs (L11) and the cost line in the PR need it in Phase 3; the `budget_breach` check in Phase 4 depends on it |
-| How is `check_every_minutes` registered with the scheduler (cron, systemd, T3 schedule)? | L19 | Phase 4 | The watchdog must run independently of `tick`; registration mechanism decides `init` / container wiring |
+| How is `check_every_minutes` registered with the scheduler (cron, systemd, T3 schedule)? Answered: `code-factory daemon` (D-13, L26) | L19 | Phase 4 | The watchdog must run independently of `tick`; registration mechanism decides `init` / container wiring |
 
 ## Progress
 
@@ -268,5 +269,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Lifecycle Rewrite | 5/5 | Complete    | 2026-11-09 |
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
-| 4. Watchdog, Alerts and Debt Feeder | 0/5 | Planned | - |
+| 4. Watchdog, Alerts and Debt Feeder | 5/5 | Complete    | 2026-11-11 |
 | 5. Dogfood | 0/6 | Planned | - |

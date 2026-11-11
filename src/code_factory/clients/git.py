@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Self
 
 from code_factory.models import Clean, Conflict
@@ -103,6 +103,25 @@ class GitClient:
         sha = parsed.stdout.strip()
         logger.info("base fetched", extra={"base_ref": base_ref, "base_sha": sha})
         return sha
+
+    def list_files_at_ref(self, checkout: Path, ref: str, glob: str) -> list[str]:
+        self._ref(ref, "ls-tree")
+        result = self._run("ls-tree", checkout, ["ls-tree", "-r", "-z", "--name-only", ref])
+        if result.returncode != 0:
+            raise self._failure("ls-tree", result)
+        names = (name for name in result.stdout.split("\0") if name)
+        matched = sorted(name for name in names if PurePosixPath(name).full_match(glob))
+        logger.info("files listed at ref", extra={"count": len(matched)})
+        return matched
+
+    def read_file_at_ref(self, checkout: Path, ref: str, path: str) -> str:
+        self._ref(ref, "show")
+        if not path or path.startswith("/"):
+            raise _error("show", "invalid path")
+        result = self._run("show", checkout, ["show", f"{ref}:{path}"])
+        if result.returncode != 0:
+            raise self._failure("show", result)
+        return result.stdout
 
     def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
         self._ref(base_ref, "rebase")

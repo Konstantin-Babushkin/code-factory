@@ -195,6 +195,30 @@ def is_finished(task: Task) -> bool:
     return task.status in FINISHED_STATUSES
 
 
+class NeedsHuman(StrEnum):
+    AT_GATE = "at_gate"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+
+
+def needs_human(task: Task) -> NeedsHuman | None:
+    match task.status:
+        case Status.WAITING:
+            return NeedsHuman.AT_GATE
+        case Status.BLOCKED:
+            return NeedsHuman.BLOCKED
+        case Status.FAILED:
+            return NeedsHuman.FAILED
+        case Status.QUEUED | Status.RUNNING | Status.HELD | Status.DONE | Status.CANCELLED:
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def is_conveyor_work(task: Task) -> bool:
+    return task.status in (Status.QUEUED, Status.RUNNING)
+
+
 def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 
@@ -490,6 +514,14 @@ def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
     return _stage(pipeline, task.stage).kind
 
 
+def tasks_at_review_gate(tasks: Sequence[Task], pipelines: Mapping[str, Pipeline]) -> list[Task]:
+    return [
+        task
+        for task in tasks
+        if waiting_gate_kind(task, pipelines[task.id]) is StageKind.PUBLISH_PR
+    ]
+
+
 def waiting_at_pr_gate(task: Task, pipeline: Pipeline) -> bool:
     return waiting_gate_kind(task, pipeline) is StageKind.PUBLISH_PR and task.pr_url is not None
 
@@ -580,9 +612,7 @@ def decide_dispatches(
     for running in tasks:
         if running.status is Status.RUNNING and running.stage is not None:
             running_by_stage[running.stage] = running_by_stage.get(running.stage, 0) + 1
-    review_count = sum(
-        1 for t in tasks if waiting_gate_kind(t, pipelines[t.id]) is StageKind.PUBLISH_PR
-    )
+    review_count = len(tasks_at_review_gate(tasks, pipelines))
     candidates = sorted(
         (t for t in tasks if t.status is Status.QUEUED),
         key=lambda t: (t.kind is not TaskKind.FEATURE, t.priority, t.created_at, t.id),

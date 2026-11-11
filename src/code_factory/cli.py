@@ -2,9 +2,12 @@ import argparse
 import json
 import logging
 import os
+import shutil
+import signal
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
@@ -13,7 +16,9 @@ from code_factory.clients.git import GitClient
 from code_factory.clients.github import GitHubClient
 from code_factory.clients.gsd import GsdInstall
 from code_factory.clients.t3 import T3Client
+from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
+from code_factory.daemon import Daemon, Job
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -35,16 +40,21 @@ from code_factory.ports import (
     AgentIDEError,
     CodeHostError,
     Notifier,
+    NotifierError,
     ProjectRegistry,
     SourceControlError,
     UsageFormatError,
 )
+from code_factory.process import ProcessError, run_attached
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
-from code_factory.watchdog import Watchdog, WatchdogCollaborators
+from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
+CLI_PROGRAM = "code-factory"
+WATCHDOG_EXTRA_MINUTES = 10
+BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
@@ -94,7 +104,12 @@ LOG_FIELDS = (
     "send_failures",
     "abandoned",
     "undeliverable",
+    "original_chars",
+    "kept_chars",
     "line",
+    "path",
+    "job",
+    "interval_seconds",
 )
 
 
@@ -161,6 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("watchdog", help="run the watchdog checks and send alerts")
+    commands.add_parser("daemon", help="schedule tick and watchdog from factory.yaml until stopped")
 
     report = commands.add_parser("report", help="submit the artifact of the running stage")
     report.add_argument("task_id")
@@ -367,6 +383,50 @@ def handle_watchdog(watchdog: Watchdog) -> int:
     return EXIT_OK
 
 
+def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, str]) -> list[Job]:
+    base_argv = (CLI_PROGRAM, "--tasks-dir", str(tasks_dir.absolute()))
+    tick_every = timedelta(minutes=config.tick.every_minutes)
+    watchdog_every = timedelta(minutes=config.watchdog.check_every_minutes)
+    return [
+        Job(
+            name="tick",
+            argv=(*base_argv, "tick"),
+            env=without_alert_token(environ),
+            every=tick_every,
+            timeout=timedelta(minutes=config.tick.timeout_minutes),
+            first_delay=timedelta(),
+        ),
+        Job(
+            name="watchdog",
+            argv=(*base_argv, "watchdog"),
+            env=dict(environ),
+            every=watchdog_every,
+            timeout=timedelta(minutes=config.tick.timeout_minutes + WATCHDOG_EXTRA_MINUTES),
+            first_delay=watchdog_every,
+        ),
+    ]
+
+
+def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
+    jobs = daemon_jobs(store.load_config(), store.tasks_dir, environ)
+    stop = threading.Event()
+    try:
+        with store.daemon_lock():
+            previous = {
+                number: signal.signal(number, lambda _signum, _frame: stop.set())
+                for number in (signal.SIGTERM, signal.SIGINT)
+            }
+            try:
+                Daemon(jobs, lambda: datetime.now(UTC), stop).run()
+            finally:
+                for number, handler in previous.items():
+                    signal.signal(number, handler)
+    except LockHeldError as error:
+        print(f"daemon skipped: another daemon holds {error.lock_path}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    return EXIT_OK
+
+
 def print_state_change(change: StateChange) -> int:
     origin = describe_position(change.from_stage, change.from_status)
     print(
@@ -467,13 +527,38 @@ def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
     )
 
 
-def default_watchdog_collaborators(environ: Mapping[str, str]) -> WatchdogCollaborators:
+def without_alert_token(environ: Mapping[str, str]) -> dict[str, str]:
+    return {name: value for name, value in environ.items() if name != TELEGRAM_TOKEN_ENV}
+
+
+def default_watchdog_collaborators(
+    environ: Mapping[str, str], tasks_dir: Path
+) -> WatchdogCollaborators:
     def notifier_for(config: FactoryConfig) -> Notifier | NoNotifier:
         if config.alerts is None:
             return NoNotifier("alerts not configured")
-        return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+        try:
+            return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+        except NotifierError as error:
+            return NoNotifier(f"telegram unavailable: {error.detail}")
 
-    return WatchdogCollaborators(notifier_for=notifier_for)
+    def run_tick(config: FactoryConfig) -> TickRun:
+        try:
+            exit_code = run_attached(
+                (CLI_PROGRAM, "--tasks-dir", str(tasks_dir), "tick"),
+                env=without_alert_token(environ),
+                timeout=config.tick.timeout_minutes * 60,
+            )
+        except ProcessError as error:
+            return TickRun(None, str(error))
+        return TickRun(exit_code, None)
+
+    return WatchdogCollaborators(
+        notifier_for=notifier_for,
+        run_tick=run_tick,
+        ide=T3Client.from_environ(environ),
+        free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
+    )
 
 
 def main(
@@ -504,11 +589,13 @@ def main(
         if args.command == "tick" and not args.dry_run:
             collaborators = collaborators or default_collaborators(os.environ)
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
+        if args.command == "daemon":
+            return handle_daemon(operations.store, os.environ)
         if args.command == "watchdog":
             return handle_watchdog(
                 Watchdog(
                     operations.store,
-                    watchdog or default_watchdog_collaborators(os.environ),
+                    watchdog or default_watchdog_collaborators(os.environ, tasks_dir),
                     AlertLedger(tasks_dir / ALERTS_LEDGER_FILE),
                     operations.now,
                 )

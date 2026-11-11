@@ -94,6 +94,40 @@ def run(
     )
 
 
+def run_attached(argv: Sequence[str], *, env: Mapping[str, str], timeout: float) -> int:
+    program = Path(argv[0]).name
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            list(argv),
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "process timed out",
+            extra={"command": program, "duration_ms": _elapsed_ms(started)},
+        )
+        raise ProcessTimeoutError(program, timeout) from None
+    except OSError as error:
+        logger.warning(
+            "process failed to start",
+            extra={"command": program, "duration_ms": _elapsed_ms(started)},
+        )
+        raise ProcessStartError(program, error.strerror or type(error).__name__) from None
+    logger.info(
+        "process finished",
+        extra={
+            "command": program,
+            "exit_code": completed.returncode,
+            "duration_ms": _elapsed_ms(started),
+        },
+    )
+    return completed.returncode
+
+
 def spawn_detached(argv: Sequence[str], *, env: Mapping[str, str]) -> int:
     program = Path(argv[0]).name
     null = os.devnull

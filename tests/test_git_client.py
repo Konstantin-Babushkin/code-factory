@@ -731,3 +731,39 @@ def test_git_client_is_structurally_a_source_control() -> None:
     source_control: SourceControl = GitClient.from_environ({"PATH": os.environ["PATH"]})
 
     assert isinstance(source_control, GitClient)
+
+
+def test_a_file_committed_locally_but_not_pushed_is_absent_at_the_fetched_sha(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.checkout, repos.env, "local-only.md", "# Local\n", "docs: local only")
+
+    sha = client.fetch_base(repos.checkout, "main")
+
+    assert client.list_files_at_ref(repos.checkout, sha, "*.md") == []
+    with pytest.raises(SourceControlError, match=r"^git show failed:"):
+        client.read_file_at_ref(repos.checkout, sha, "local-only.md")
+
+
+def test_list_and_read_at_a_ref_reject_an_option_like_ref_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.list_files_at_ref(repos.checkout, "--upload-pack=x", "*.md")
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.read_file_at_ref(repos.checkout, "--upload-pack=x", "a.txt")
+
+
+@pytest.mark.parametrize("path", ["", "/etc/passwd"])
+def test_read_at_a_ref_rejects_an_empty_or_absolute_path(
+    repos: Repos, client: GitClient, path: str
+) -> None:
+    sha = client.fetch_base(repos.checkout, "main")
+
+    with pytest.raises(SourceControlError, match="invalid path"):
+        client.read_file_at_ref(repos.checkout, sha, path)
+
+
+def test_listing_an_unknown_ref_is_a_source_control_error(repos: Repos, client: GitClient) -> None:
+    with pytest.raises(SourceControlError, match=r"^git ls-tree failed:"):
+        client.list_files_at_ref(repos.checkout, "no-such-ref", "*.md")

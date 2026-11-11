@@ -1,6 +1,7 @@
 # <short title>
 
 Severity: <blocker | must | nice>
+Effort: <low | high>
 Status: active
 Date: YYYY-MM-DD
 Source: <task / review / conversation that surfaced it>

@@ -109,6 +109,7 @@ source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
     "code_factory.alerts",
+    "code_factory.debt_feeder",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
@@ -158,6 +159,7 @@ source_modules = [
     "code_factory.models",
     "code_factory.lifecycle",
     "code_factory.alerts",
+    "code_factory.debt_feeder",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
@@ -210,6 +212,21 @@ forbidden_modules = [
     "code_factory.alerts",
     "code_factory.watchdog",
     "code_factory.watchdog_checks",
+]
+
+[[tool.importlinter.contracts]]
+name = "debt feeder imports no client, process, app layer, stages, watchdog or alerts (D-15)"
+type = "forbidden"
+source_modules = ["code_factory.debt_feeder"]
+forbidden_modules = [
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.operations",
+    "code_factory.cli",
+    "code_factory.stages",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
+    "code_factory.alerts",
 ]
 
 [[tool.importlinter.contracts]]

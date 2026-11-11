@@ -2,35 +2,35 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 4
-current_phase_name: Watchdog, Alerts and Debt Feeder
+current_phase: 5
+current_phase_name: Dogfood
 status: executing
-stopped_at: Phase 4 context gathered
-last_updated: "2026-11-10T11:35:27.362Z"
-last_activity: 2026-11-10
-last_activity_desc: Phase 03 execution started
+stopped_at: Completed 04-05-PLAN.md
+last_updated: "2026-11-11T02:21:43.551Z"
+last_activity: 2026-11-11
+last_activity_desc: Phase 4 complete, transitioned to Phase 5
 progress:
   total_phases: 5
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 43
-  completed_plans: 32
+  completed_plans: 37
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-06)
+See: .planning/PROJECT.md (updated 2026-11-11)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 03 — full-tick
+**Current focus:** Phase 05 — dogfood
 
 ## Current Position
 
-Phase: 4 — Watchdog, Alerts and Debt Feeder
+Phase: 5 — Dogfood
 Plan: Not started
 Status: Ready to execute
-Last activity: 2026-11-10 — Phase 03 complete, transitioned to Phase 4
+Last activity: 2026-11-11 — Phase 4 complete, transitioned to Phase 5
 
 Progress: [██████████] 100%
 
@@ -82,6 +82,13 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: [03-18] Usage read per run provider via CompositeUsage (claudeAgent default); unread provider = cost unknown (None), logged and journaled null, never a tick refusal; budgets cannot cap unread providers
 - [Phase ?]: [03-19] Worktree bound to the guarded branch inside GitClient via git worktree list --porcelain -z (operator chose option-c); no config key
 - [Phase ?]: [03-20] L25: token usage read per agent provider (option 1); L24 amended for CR-01, CR-02, WR-01, WR-03, WR-05, WR-09
+- [Phase ?]: 04-01: watchdog is the only alert sender; tick never names Notifier (D-01)
+- [Phase ?]: 04-01: missing Telegram token is NoNotifier (undeliverable), retry budget untouched
+- [Phase ?]: 04-02: run_stalled has no threshold of its own; uses health.run_health (D-09)
+- [Phase ?]: 04-02: tick writes day_spend.json after its spend snapshot; watchdog ignores another UTC day
+- [Phase ?]: 04-03: debt backlog read at the sha fetch_base returns; one task per path forever via Task.source; no feed while a task dir is unreadable
+- [Phase 04]: 04-04: one daemon thread per job; factory.yaml read once at start; Telegram token only in daemon and watchdog env
+- [Phase ?]: Phase 4 plan 05: L26 logged; live container check skipped by operator (skip: not now), WATCH-01/SCHED-01/SECRET-01 stay Pending
 
 ### Pending Todos
 
@@ -91,6 +98,7 @@ None yet.
 
 Open design gaps (Phase 1 gaps closed by L16):
 
+- [Phase 4] Review warnings WR-01..WR-06, WR-08 are recorded only in `04-REVIEW.md` (WR-07 and IN-04 filed as debt); the factory image does not install code-factory (tech debt `2026-11-11-factory-image-lacks-code-factory-and-daemon-logs`).
 - [Phase 3/5] O9 deferred: Codex login skipped; interim verifier is a fresh Claude session on a different model (tech debt `2026-11-06-codex-verifier-deferred`). `gsd_version` pin vs stale installs: tech debt `2026-11-06-stale-gsd-installs`.
 
 ## Deferred Items
@@ -103,9 +111,9 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T05:44:34.719Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-watchdog-alerts-and-debt-feeder/04-CONTEXT.md
+Last session: 2026-11-10T12:26:28.886Z
+Stopped at: Completed 04-05-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -143,3 +151,8 @@ Resume file: .planning/phases/04-watchdog-alerts-and-debt-feeder/04-CONTEXT.md
 | Phase 03 P18 | 40min | 2 tasks | 13 files |
 | Phase 03 P19 | 35min | 3 tasks | 10 files |
 | Phase 03 P20 | 25min | 3 tasks | 25 files |
+| Phase 04 P01 | n/a | 3 tasks | 21 files |
+| Phase 04 P02 | 3 task commits | 3 tasks | 24 files |
+| Phase 04 P03 | 3 task commits | 3 tasks | 25 files |
+| Phase 04 P04 | 2 task commits | 2 tasks | 19 files |
+| Phase 04 P05 | 2 task commits after checkpoint | 2 tasks | 8 files |

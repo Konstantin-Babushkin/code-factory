@@ -4,7 +4,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,7 +13,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from code_factory.lifecycle import unknown_stages
-from code_factory.models import FactoryConfig, JournalEntry, Pipeline, Task
+from code_factory.models import DaySpend, FactoryConfig, JournalEntry, Pipeline, Task
 from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
 CONFIG_FILE = "factory.yaml"
@@ -26,6 +26,7 @@ SPEC_FILE = "spec.md"
 RUNS_DIR = "runs"
 VERDICT_FILE = "verdict.json"
 LOCK_FILE = ".tick.lock"
+DAEMON_LOCK_FILE = ".daemon.lock"
 ARTIFACTS_DIR = "artifacts"
 FEEDBACK_DIR = "feedback"
 QUESTIONS_FILE = "questions.md"
@@ -33,6 +34,7 @@ ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
 LAST_TICK_FILE = "last_tick_at"
+DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
@@ -275,9 +277,15 @@ class TaskStore:
         (self.tasks_dir / LOCK_FILE).touch()
         return self.config_path
 
+    def tick_lock(self) -> AbstractContextManager[None]:
+        return self._exclusive_lock(LOCK_FILE)
+
+    def daemon_lock(self) -> AbstractContextManager[None]:
+        return self._exclusive_lock(DAEMON_LOCK_FILE)
+
     @contextmanager
-    def tick_lock(self) -> Iterator[None]:
-        lock_path = self.tasks_dir / LOCK_FILE
+    def _exclusive_lock(self, name: str) -> Iterator[None]:
+        lock_path = self.tasks_dir / name
         with lock_path.open("a") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -406,6 +414,9 @@ class TaskStore:
     def write_questions(self, task_id: str, text: str) -> None:
         write_text_atomic(self._task_dir(task_id) / QUESTIONS_FILE, text)
 
+    def read_questions(self, task_id: str) -> str | None:
+        return read_optional_text(self._task_dir(task_id) / QUESTIONS_FILE)
+
     def append_answers(self, task_id: str, heading: str, text: str) -> None:
         append_block(self._task_dir(task_id) / ANSWERS_FILE, heading, text)
 
@@ -443,6 +454,19 @@ class TaskStore:
             return datetime.fromisoformat(text.strip())
         except ValueError as error:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
+
+    def write_day_spend(self, spend: DaySpend) -> None:
+        write_text_atomic(self.tasks_dir / DAY_SPEND_FILE, spend.model_dump_json())
+
+    def read_day_spend(self) -> DaySpend | None:
+        path = self.tasks_dir / DAY_SPEND_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return None
+        try:
+            return DaySpend.model_validate_json(text)
+        except ValidationError as error:
+            raise TaskUnreadableError(path, "not a day spend record") from error
 
     def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
         file_name = f"{checked_file_name(name)}{suffix}"

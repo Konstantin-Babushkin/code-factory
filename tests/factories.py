@@ -10,6 +10,7 @@ from fakes import (
     FakeCodeHost,
     FakeNotifier,
     FakeSourceControl,
+    FakeTickRunner,
     FakeUsageSource,
     claude_composite,
 )
@@ -29,8 +30,8 @@ from code_factory.models import (
 from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import ProjectRegistry
-from code_factory.status import FINISHED_STATUSES, Status
-from code_factory.task_store import LAST_TICK_FILE, TaskStore
+from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
+from code_factory.task_store import DAY_SPEND_FILE, LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
 from code_factory.watchdog import WatchdogCollaborators
 
@@ -54,6 +55,7 @@ def make_task(
     stage_attempts: dict[str, int] | None = None,
     run: RunLease | None = None,
     last_error: str | None = None,
+    source: str | None = None,
 ) -> Task:
     return Task(
         id=task_id,
@@ -70,6 +72,7 @@ def make_task(
         stage_attempts=stage_attempts or {},
         run=run,
         last_error=last_error,
+        source=source,
     )
 
 
@@ -87,6 +90,10 @@ def make_config(
         stage_caps=stage_caps or {},
         max_attempts_per_stage=max_attempts_per_stage,
     )
+
+
+def resume_for(status: Status) -> Status | None:
+    return Status.RUNNING if status in PARKED_STATUSES else None
 
 
 def make_pipeline(*stages: StageSpec) -> Pipeline:
@@ -122,7 +129,9 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
 
 
 def without_last_tick(files: dict[str, bytes]) -> dict[str, bytes]:
-    return {name: body for name, body in files.items() if name != LAST_TICK_FILE}
+    return {
+        name: body for name, body in files.items() if name not in (LAST_TICK_FILE, DAY_SPEND_FILE)
+    }
 
 
 def fake_collaborators(
@@ -140,9 +149,22 @@ def fake_collaborators(
     )
 
 
-def watchdog_collaborators(notifier: FakeNotifier | None = None) -> WatchdogCollaborators:
+PLENTY_OF_DISK_MB = 10**6
+
+
+def watchdog_collaborators(
+    notifier: FakeNotifier | None = None,
+    run_tick: FakeTickRunner | None = None,
+    ide: FakeAgentIDE | None = None,
+    free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
+) -> WatchdogCollaborators:
     channel = NoNotifier("alerts not configured") if notifier is None else notifier
-    return WatchdogCollaborators(notifier_for=lambda _config: channel)
+    return WatchdogCollaborators(
+        notifier_for=lambda _config: channel,
+        run_tick=run_tick or FakeTickRunner(),
+        ide=ide or FakeAgentIDE(),
+        free_disk_mb=free_disk_mb,
+    )
 
 
 def set_config_block(store: TaskStore, **blocks: object) -> None:

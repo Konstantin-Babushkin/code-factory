@@ -49,6 +49,7 @@ RUN pnpm dlx @opengsd/gsd-core@${GSD_VERSION} --claude --global < /dev/null \
 ENV CODEX_HOME=/home/factory/.codex-state
 
 COPY --chown=factory:factory infra/factory/entrypoint.sh /usr/local/bin/factory-entrypoint
+COPY --chown=factory:factory infra/factory/start-daemon.sh /usr/local/bin/factory-daemon
 
 EXPOSE 7331
 ENTRYPOINT ["tini", "--", "factory-entrypoint"]

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
@@ -155,6 +156,7 @@ class Task(FrozenModel):
     verified_base_sha: str | None = None
     thread_id: str | None = None
     pr_url: str | None = None
+    source: str | None = None
     run: RunLease | None = None
     last_error: str | None = None
     cost_usd: float = Field(default=0.0, ge=0)
@@ -212,9 +214,18 @@ class ModelPrice(FrozenModel):
     cache_read: float = Field(ge=0)
 
 
+class DebtPreference(StrEnum):
+    SEVERITY = "severity"
+    EFFORT = "effort"
+
+
 class DebtFeederConfig(FrozenModel):
     enabled: bool
-    source_glob: str
+    source_glob: str = "docs/tech_debt/active/**/*.md"
+    prefer: DebtPreference = DebtPreference.SEVERITY
+    severity_label: str = Field(default="Severity:", min_length=1)
+    effort_label: str = Field(default="Effort:", min_length=1)
+    date_label: str = Field(default="Date:", min_length=1)
 
 
 DEFAULT_MAX_SEND_ATTEMPTS = 5
@@ -270,6 +281,11 @@ class WatchdogConfig(FrozenModel):
     checks: WatchdogChecks = Field(default_factory=WatchdogChecks)
 
 
+class TickConfig(FrozenModel):
+    every_minutes: PositiveInt = 2
+    timeout_minutes: PositiveInt = 30
+
+
 class FactoryConfig(FrozenModel):
     target: TargetConfig
     t3: T3Config | None = None
@@ -277,6 +293,7 @@ class FactoryConfig(FrozenModel):
     debt_feeder: DebtFeederConfig | None = None
     alerts: AlertsConfig | None = None
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
+    tick: TickConfig = Field(default_factory=TickConfig)
     gsd_version: str | None = None
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)
@@ -289,6 +306,11 @@ class FactoryConfig(FrozenModel):
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
+
+
+class DaySpend(FrozenModel):
+    day: date
+    usd: float = Field(ge=0)
 
 
 class JournalEntry(FrozenModel):

@@ -107,14 +107,19 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Alerts and Watchdog (Phase 4)
 
-- [ ] **ALERT-01**: Telegram alerts fire for awaiting_approval, awaiting_review (with PR link), blocked (with question), failed (with last_error), budget breach and global pause, deduped by task+state across ticks (L11)
-- [ ] **ALERT-02**: `tick` writes `last_tick_at`; an alert fires when it is older than 3x the schedule interval
-- [x] **WATCH-01**: A watchdog agent woken by a T3 scheduled task runs `tick`, reads `status --json`, diagnoses stuck or failed tasks and escalates; it never edits task files (L07)
+- [x] **ALERT-01**: The watchdog (the only alert sender, D-01) sends one Telegram message per event: a task waiting at a human gate (PR link at the final gate), blocked (with question), failed (with `last_error`, including an unreadable `task.yaml`), budget breach and tick silence. Deduped through `alerts.jsonl` by task + stage + status + entry time, sent then recorded, failed sends retried up to `alerts.max_send_attempts`, text clipped (L11, L26)
+- [x] **ALERT-02**: `tick` writes `last_tick_at`; the `tick_silent` check fires when it is older than `watchdog.checks.tick_silent.threshold_minutes` (L19), once per outage
+- [x] **WATCH-01**: Code-only `code-factory watchdog` (no LLM, L07/L19): the nine checks (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`, `t3_unreachable`, `disk_low`) each yield `{check, task, observed, threshold, source}`; thresholds and actions come from `watchdog.checks` with built-in defaults; actions are `alert` and `run_tick` (a finding that survives the tick is alerted); it never writes a task file (L03)
 
 ### Debt Feeder (Phase 4)
 
-- [ ] **DEBT-01**: With no eligible feature task and the feeder enabled, one `debt` task is created from the target backlog (`debt_feeder.source_glob`), gated per `debt_feeder.gate`
-- [ ] **DEBT-02**: The feeder is idempotent: the same backlog item never yields two tasks
+- [x] **DEBT-01**: When no task is queued or running and the feeder is enabled, `tick` creates one `debt` task from the target backlog read at the fetched base (`debt_feeder.source_glob`, lenient field parsing, ranked by `debt_feeder.prefer`, then the other key, then oldest `Date`); a feature task queued later is dispatched first (D-15, D-16, D-18..D-21)
+- [x] **DEBT-02**: The feeder is idempotent: the repo-relative path is the key forever (`Task.source`), so the same backlog item never yields two tasks, including after a failed or cancelled one; only the operator re-queues it (D-17)
+
+### Scheduling and secrets (Phase 4)
+
+- [x] **SCHED-01**: `code-factory daemon` runs `tick` and `watchdog` inside the container on the intervals in `factory.yaml`, each as a subprocess with a timeout that kills a hung run, one daemon per task store (D-13)
+- [x] **SECRET-01**: The Telegram token is a container secret that reaches only the daemon and its watchdog runs, never `t3 serve` or the tick run (D-14)
 
 ### Dogfood (Phase 5)
 
@@ -213,11 +218,13 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | OBS-02 | Phase 3 | Complete |
 | E2E-01 | Phase 3 | Complete |
 | E2E-02 | Phase 3 | Complete |
-| ALERT-01 | Phase 4 | Pending |
-| ALERT-02 | Phase 4 | Pending |
+| ALERT-01 | Phase 4 | Complete |
+| ALERT-02 | Phase 4 | Complete |
 | WATCH-01 | Phase 4 | Complete |
-| DEBT-01 | Phase 4 | Pending |
-| DEBT-02 | Phase 4 | Pending |
+| DEBT-01 | Phase 4 | Complete |
+| DEBT-02 | Phase 4 | Complete |
+| SCHED-01 | Phase 4 | Complete |
+| SECRET-01 | Phase 4 | Complete |
 | DOG-01 | Phase 5 | Pending |
 | DOG-02 | Phase 5 | Pending |
 | DOG-03 | Phase 5 | Pending |
@@ -228,10 +235,10 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 **Coverage:**
 
-- v1 requirements: 74 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 21, Deferred to ideas: 1 (TICK-09), Phase 4: 5, Phase 5: 7). Plan 04-05 adds SCHED-01 and SECRET-01 on its branch; after both land the totals are 76 total, Phase 4: 7, mapped 75.
-- Mapped to phases: 73; deferred to an idea: 1
+- v1 requirements: 76 total (Phase 1: 6, Baseline: 27 of which 12 kept and 15 superseded, Phase 2: 7, Phase 3: 21, Deferred to ideas: 1 (TICK-09), Phase 4: 7, Phase 5: 7)
+- Mapped to phases: 75; deferred to an idea: 1
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-06*
-*Last updated: 2026-11-10 after Phase 5 planning (DOG-01..DOG-03 reworded, DOG-04..DOG-07 added; L27)*
+*Last updated: 2026-11-11 after Phase 5 planning (DOG-01..DOG-03 reworded, DOG-04..DOG-07 added; L27)*

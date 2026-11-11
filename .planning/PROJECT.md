@@ -19,6 +19,7 @@ Queued tasks come back as verified, spec-matching draft PRs ready for human revi
 - ✓ Locked decisions L01-L15 and project coding standard (`docs/architecture/decision_log.md`, `docs/CODING_VALUES.md`)
 - ✓ Typed clients (Phase 2, CLIENT-01..05, SEC-01, ARCH-03): git, T3, GitHub and Telegram behind ports with fakes and a shared contract suite; tokens never reach errors or logs; live t3 and Telegram smoke passed. Validated in Phase 2: Clients
 - ✓ Lifecycle rewrite (Phase 1, PIPE-01..06): yaml stage pipeline loaded and validated, task state `(stage, status)`, pure `StageDone(outcome)` interpreter, `lifecycle dump|check`, AST naming guard. Validated in Phase 1: Lifecycle Rewrite
+- ✓ Watchdog, alerts and debt feeder (Phase 4, WATCH-01, ALERT-01..02, DEBT-01..02, SCHED-01, SECRET-01): code-only watchdog with nine checks, deduped Telegram alerts, `code-factory daemon` scheduling tick and watchdog, tech-debt feeder; live UAT and security audit passed 2026-11-11 (L26, L27). Validated in Phase 4: Watchdog, Alerts and Debt Feeder
 
 ### Active
 
@@ -26,7 +27,6 @@ Full list with IDs: `.planning/REQUIREMENTS.md` (64 v1 requirements). One phase 
 
 - [ ] M1 / Phase 1: typed models, file task store with journal and tick lock, pure lifecycle + dispatch policy, operator CLI (`init add status show approve reject hold resume cancel tick --dry-run`), no agents
 - [ ] M3 / Phase 3: full `tick` (reconcile, leases, retries, budgets, ESTOP, reports, rebase, publish draft PR)
-- [ ] M4 / Phase 4: Telegram alerts, tick-silence detection, LLM watchdog, tech-debt feeder
 - [ ] M5 / Phase 5: dogfood, code-factory processes its own backlog
 
 ### Out of Scope
@@ -111,4 +111,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-09 after Phase 2 (Clients) completion*
+*Last updated: 2026-11-11 after Phase 4 (Watchdog, Alerts and Debt Feeder) completion*

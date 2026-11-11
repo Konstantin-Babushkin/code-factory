@@ -4,11 +4,12 @@ from pathlib import Path
 
 from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
-from code_factory import health, lifecycle, ports, status
+from code_factory import daemon, health, lifecycle, ports, status
 from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
 from code_factory.status import Status
+from code_factory.watchdog import StoreView
 
 LIFECYCLE_IMPORT_ALLOWLIST = {
     "code_factory.models",
@@ -27,6 +28,14 @@ HEALTH_IMPORT_ALLOWLIST = {
     "dataclasses",
     "enum",
     "collections.abc",
+}
+DAEMON_IMPORT_ALLOWLIST = {
+    "code_factory.process",
+    "collections.abc",
+    "dataclasses",
+    "datetime",
+    "logging",
+    "threading",
 }
 PACKAGE_DIR = Path(lifecycle.__file__).parent
 NAME_EXEMPT_DIRS = {"clients"}
@@ -71,6 +80,13 @@ def test_health_imports_only_models_and_the_standard_library_it_needs() -> None:
 
     assert modules <= HEALTH_IMPORT_ALLOWLIST
     assert "code_factory.models" in modules
+
+
+def test_daemon_imports_only_process_and_the_standard_library_it_needs() -> None:
+    modules = imported_modules(Path(daemon.__file__).read_text())
+
+    assert modules <= DAEMON_IMPORT_ALLOWLIST
+    assert "code_factory.process" in modules
 
 
 def test_import_scan_catches_nested_relative_and_package_imports() -> None:
@@ -216,6 +232,8 @@ def test_status_scan_still_flags_task_statuses_next_to_thread_status() -> None:
 
 SOURCE_CONTROL_METHODS = {
     "fetch_base",
+    "list_files_at_ref",
+    "read_file_at_ref",
     "rebase_in_progress",
     "rebase",
     "continue_rebase",
@@ -294,3 +312,10 @@ def test_tick_never_names_the_notifier() -> None:
     }
 
     assert not {name for name in names | attributes if "Notifier" in name}
+
+
+def test_watchdog_store_view_has_only_readers() -> None:
+    public = [name for name in vars(StoreView) if not name.startswith("_")]
+
+    assert public
+    assert all(name.startswith(("load_", "read_")) or name == "tasks_dir" for name in public)

@@ -989,3 +989,193 @@ Reason: the smallest mechanism that stops pricing another provider's run with
 Claude's records and keeps the unknown visible in the log and journal, without
 building a speculative adapter port. Operator decision (2026-11-10, gap review of
 03-REVIEW and 03-VERIFICATION, option 1).
+
+## L26 — Phase 4 watchdog, alerts and debt feeder resolutions
+
+Logs D-01..D-21 of `.planning/phases/04-watchdog-alerts-and-debt-feeder/04-CONTEXT.md`,
+the planner choices of plans 04-01..04-04 and the live check outcome. Amends
+L11, L19, L23 and the v0 §7 alert line; each amendment is named below, read
+this entry together with the earlier one.
+
+Alerts:
+
+- **Watchdog is the only sender (D-01).** It derives alerts from the store
+  state on every run. `tick` never names `Notifier` (two architecture tests).
+  Amends the v0 §7 line that put alert emission in tick. Alerts keep working
+  when tick is dead.
+- **Shared delivery (D-02).** `alerts.py` holds the typed `Alert`, its
+  rendering and `deliver(alerts, notifier, ledger)`. It imports models and
+  ports only. A new channel is a new `Notifier`; no emitter registry, no
+  channel list in yaml. A test pins which modules may import `Notifier`.
+- **Ledger and keys (D-03).** `<tasks_dir>/alerts.jsonl`, append-only, written
+  only by `alerts.py` under an exclusive flock, outside task directories (L03).
+  Key = task id + stage + status + the time the task entered that state; a
+  failed -> retry -> failed task alerts again, a repeated run does not.
+- **Send then record (D-04).** At-least-once: a crash between send and record
+  may repeat one message, never lose one. A failed send is retried on the next
+  run up to `alerts.max_send_attempts` (default 5); then one error line and no
+  more retries. The ledger keeps attempts and last error.
+- **Text (D-05).** Subject (200 chars), stage, status, one evidence line (1000
+  chars, ellipsis) and `code-factory show <id>`. No recovery messages, no
+  template. Resolves debt `2026-11-09-telegram-no-length-cap`.
+- **Events (D-06).** Waiting at a human gate (PR link at the final gate),
+  blocked (question), failed (`last_error`, including an unreadable
+  `task.yaml`), budget breach, tick silence. Amends L11: the global-pause alert
+  is dropped, there is no global pause after Phase 3 D-14.
+- **Optional alerts (D-07).** No `watchdog:` block uses the built-in L19
+  defaults. No `alerts:` block disables delivery: the watchdog logs an error per
+  undeliverable finding and does not exit nonzero for that alone. Operator risk
+  accepted: findings then reach only the log. The token is `TELEGRAM_BOT_TOKEN`,
+  never yaml; a missing token is "undeliverable", not a failed attempt.
+
+Checks and runbook:
+
+- **Nine checks (D-08).** `tick_silent`, `run_stalled`, `stuck_in_state`,
+  `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`,
+  `t3_unreachable`, `disk_low`. Each finding is
+  `{check, task, observed, threshold, source}`. Amends the L19 check list: no
+  stale-tick-lock check (the `flock` is released by the kernel when tick dies)
+  and no red-base check (Phase 3 D-15). The set is closed code; thresholds and
+  actions come from `watchdog.checks`.
+- **run_stalled (D-09).** No threshold key of its own: it calls
+  `health.run_health` with the existing stall and stage timeouts. Action
+  `run_tick`; a finding that survives the tick is alerted. Amends the L19
+  sample yaml (`run_stalled: threshold_minutes`).
+- **retry_task dropped (D-10).** Closed actions are `alert` and `run_tick`.
+  The operator `retry` resets attempts, so an automatic retry is an unbounded
+  fail-retry loop that spends budget. Amends L19 and ROADMAP SC2.
+  Reversibility: reversible, re-adding is one action function plus a hard
+  per-task bound.
+- **No task writes (D-11).** Actions never write task files: `run_tick` runs
+  the tick command, `alert` calls `deliver`. The store-unchanged test replaces
+  tick with a fake runner, so it proves the watchdog's own writes.
+- **Budget figures (D-12).** Tick writes `<tasks_dir>/day_spend.json`
+  `{day, usd}`; the watchdog reads it with `Task.cost_usd`, so it needs no usage
+  client or price table. It reuses `health.is_over_day_budget` and
+  `is_over_task_budget`; no third copy of the compare.
+
+Scheduling and secrets:
+
+- **Daemon (D-13).** `code-factory daemon` runs tick and watchdog as
+  killable subprocesses on `tick.every_minutes` and
+  `watchdog.check_every_minutes`, inside the container, started by the
+  entrypoint; `t3 serve` stays the main process. Answers the L19 open question
+  "how `check_every_minutes` is registered" and the ROADMAP spike row. Amends
+  L19 "run by an external scheduler": the scheduler is the daemon, still a
+  separate process from tick, so the watchdog still reports a dead tick.
+  Rejected: shell loops (no timeout, the flock would defeat `run_tick`), host
+  cron or systemd (host may sleep), T3 scheduled task (unverified).
+- **Token scoping (D-14).** `telegram_token` is a container secret. The
+  `factory-daemon` start script exports it into the daemon only; watchdog runs
+  receive it, tick runs have it stripped, `t3 serve` never has it. Residual
+  (L10): agents run as the same uid and can read `/run/secrets/telegram_token`,
+  as they can read `claude_token` and `gh_token`.
+
+Debt feeder:
+
+- **Inside tick (D-15).** Only the runner creates tasks; the feeder runs after
+  reconcile and before dispatch, under the tick lock.
+- **Idle (D-16).** Feed when no task is `queued` or `running`. Tasks waiting at
+  a gate or review do not block feeding. A fed task is queued, so the next tick
+  does not feed again; a feature queued later is dispatched first
+  (`decide_dispatches`).
+- **Key (D-17).** The repo-relative path, forever. `Task.source` is a persisted
+  `task.yaml` field (the model forbids extra keys, so removing it later is
+  costly). Done, failed and cancelled tasks keep their path out of the feed;
+  only the operator re-queues an item by hand.
+- **Priority (D-18).** `debt_feeder.prefer: severity | effort` (default
+  `severity`); then the other key, then oldest `Date`. Severity blocker > must >
+  nice, effort low before high.
+- **Read at the base (D-19).** After `fetch_base` the backlog is listed and read
+  at the sha `fetch_base` returns, not at the ref name and not in the working
+  copy. Amends L23: the port guardrail allowed `SourceControl.list_files_at_ref`
+  and `read_file_at_ref` because a caller now needs them; both have fakes and
+  contract tests.
+- **Lenient parsing (D-20).** `source_glob` (default
+  `docs/tech_debt/active/**/*.md`) and the field labels are configurable. A
+  missing field sorts last for that key; an unreadable file is skipped with a
+  log line. `debt_feeder.gate` is gone (L21); `enabled` stays.
+- **Effort (D-21).** `Effort: low | high` is a new field in the debt template;
+  existing items have none and sort last. Trigger-gated items without a field
+  can eventually be fed; the control is a narrower `source_glob`.
+
+Port growth under the L23 guardrail: `AgentIDE.ping` (t3 probe) and the two
+`SourceControl` read methods above.
+
+Planner choices of plans 04-01..04-04:
+
+- **Module split.** `watchdog_checks.py` is pure (closed check set, findings,
+  task events) and imports the lifecycle read predicates (`needs_human`,
+  `waiting_at_pr_gate`, `tasks_at_review_gate`); `watchdog.py` is the shell and
+  reads the store only through a reader-only `StoreView`; its one write is
+  `alerts.jsonl`. `health.whole_minutes` is the shared minute rounding.
+- **Config.** `tick: {every_minutes, timeout_minutes}` (2 and 30); the
+  watchdog child timeout is `tick.timeout_minutes + 10` because it may run one
+  tick. The daemon reads `factory.yaml` once at start; a change needs a restart.
+  The first watchdog run is one interval after start. One thread per job.
+- **Keys.** `t3_unreachable` and `disk_low` are keyed by UTC day (one message
+  a day while the outage lasts); `wip_over_cap` by the sorted task ids at the
+  gate; tick silence by `last_tick_at`, or `tick_silent:never` when none exists;
+  an unreadable `task.yaml` by directory and a hash of the load message.
+- **Definitions.** `stuck_in_state` covers queued and running only (waiting,
+  blocked and failed alert on entry; held is the operator's park). `retry_loop`
+  is a not-finished, not-failed task with a stage at `max_attempts_per_stage`.
+  Per-task `budget_breach` skips failed tasks (they alert as failed).
+- **Probes.** The t3 probe is `t3 thread list --project=<checkout> --json`,
+  verified offline against recorded fixtures; skipped with an info log when
+  `target.checkout` is unset. `disk_low` checks the task store and the checkout.
+- **Feeder.** Title is the first `# ` heading else the file stem; priority 2;
+  journal reason `fed from backlog`; items over 20000 chars are skipped; no feed
+  while a task directory is unreadable; the pipeline is resolved before git is
+  touched.
+
+Consequences:
+
+- Debt filed: `2026-11-10-invalid-config-silences-alerts` (an invalid
+  `factory.yaml` leaves the watchdog without alerts), `2026-11-10-daemon-death-undetected`
+  (a dead daemon is seen by nobody), `2026-11-10-feeder-reads-every-item-each-idle-tick`.
+- The image does not contain code-factory until DOG-01 (Phase 5); until then
+  the operator installs a build and runs `make factory.daemon`.
+- Deferred: bounded `retry_task`, recovery messages, alert templates and
+  channel lists, content-hash keys, host timers, HB-01, TG-01, dropping cost
+  tracking (idea `2026-11-10-drop-cost-tracking`).
+
+Live check (plan 04-05 Task 1), NOT run: the operator replied verbatim
+`skip: not now`. The following were verified only by offline tests and are not
+confirmed live: the daemon running once per task store in the container, tick
+and watchdog runs in `docker logs factory`, the absence of `TELEGRAM_BOT_TOKEN`
+from the `t3 serve` environment (`/proc/<pid>/environ` count), one Telegram
+message for a task at a gate and none on the next run, and the recorded t3
+`thread list` call against the real server (`make smoke`). Debt
+`2026-11-06-gh-telegram-live-smoke-deferred` stays open.
+
+Reason: smallest mechanism for each point (operator priority: simplicity,
+maintainability, low coupling); every amendment is named so the earlier entry is
+read together with this one. Operator decisions (2026-11-10 discussion,
+04-CONTEXT D-01..D-21; live check in plan 04-05).
+
+## L27 — Container secrets come from the root `.env`
+
+`infra/factory/secrets/` is removed. The root `.env` (git-ignored, mode 600) is
+the single operator-owned source: `FACTORY_GH_TOKEN`, `FACTORY_CLAUDE_TOKEN`,
+`TELEGRAM_BOT_TOKEN`, `CODE_FACTORY_TASKS_DIR`. `compose.yaml` maps the three
+tokens with `secrets: <name>: environment: <VAR>`, so they are still mounted as
+`/run/secrets/<name>` and `entrypoint.sh` / `start-daemon.sh` scope them exactly
+as before (L10, L26 D-14). The Makefile passes `--env-file .env` and `factory.up`
+refuses to start without the gh and claude tokens.
+
+Rejected: `env_file:` / `environment:` on the service. Every token would land in
+PID 1's environment and be inherited by `t3 serve` and every agent, which breaks
+the L26 D-14 scoping.
+
+Effect: mounted secret files are now `root:root 0444` instead of `factory:factory
+0600`. Agents already ran as the same uid and could read them (L10 residual), so
+the exposure does not widen in practice. Editing `.env` needs a container
+recreate (`up -d --force-recreate`); `up -d` alone does not remount.
+
+Live check of L26 (plan 04-05) was run on 2026-11-11 and recorded in
+`04-UAT.md`; the "NOT run" paragraph above predates it.
+
+Reason: one file the operator already edits (smoke vars live there) beats a
+secrets directory with its own permissions and ignore rules. Operator decision
+(2026-11-11).

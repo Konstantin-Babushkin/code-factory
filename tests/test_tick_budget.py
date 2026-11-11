@@ -22,7 +22,14 @@ from tick_harness import (
 
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.lifecycle import DecisionReason
-from code_factory.models import ModelPrice, T3Config, ThreadStatus, TokenUsage, VerifierConfig
+from code_factory.models import (
+    DaySpend,
+    ModelPrice,
+    T3Config,
+    ThreadStatus,
+    TokenUsage,
+    VerifierConfig,
+)
 from code_factory.ports import AgentIDEUnavailable, UsageFormatError
 from code_factory.status import Status
 from code_factory.tick import CostUnknownError
@@ -526,3 +533,32 @@ def test_a_synthetic_zero_usage_record_in_the_real_reader_lets_the_tick_run_unpr
     task = rig.task()
     assert (task.status, task.cost_usd) == (Status.WAITING, 0.0)
     assert rig.store.read_journal(TASK_ID)[-1].cost_usd == 0.0
+
+
+def test_a_tick_writes_the_utc_day_and_the_spend_it_measured(tmp_path: Path) -> None:
+    rig = priced_rig(tmp_path)
+    rig.seed("discuss", has_thread=False)
+    rig.usage.extra = [worth_dollars(7.5)]
+
+    rig.tick()
+
+    assert rig.store.read_day_spend() == DaySpend(day=fakes.FAKE_NOW.date(), usd=7.5)
+
+
+def test_a_stopped_tick_writes_no_day_spend(tmp_path: Path) -> None:
+    rig = priced_rig(tmp_path)
+    rig.store.request_stop()
+
+    rig.tick()
+
+    assert rig.store.read_day_spend() is None
+
+
+def test_a_tick_refused_for_an_unpriced_model_writes_no_day_spend(tmp_path: Path) -> None:
+    rig = priced_rig(tmp_path)
+    rig.usage.extra = [worth_dollars(1.0, model="x")]
+
+    with pytest.raises(CostUnknownError):
+        rig.tick()
+
+    assert rig.store.read_day_spend() is None

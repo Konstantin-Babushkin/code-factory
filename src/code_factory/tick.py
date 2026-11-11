@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
+from code_factory.debt_feeder import DebtFeeder
 from code_factory.health import (
     HealthVerdict,
     RunHealth,
@@ -21,6 +22,7 @@ from code_factory.health import (
 )
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
+    DaySpend,
     FactoryConfig,
     JournalEntry,
     Outcome,
@@ -242,6 +244,7 @@ class Tick:
         self.usage = collaborators.usage
         self.code_host_for = collaborators.code_host_for
         self.source_control = collaborators.source_control
+        self.feeder = DebtFeeder(store, collaborators.source_control, now)
         self.executors = build_executors(
             ide=collaborators.ide,
             code_host_for=collaborators.code_host_for,
@@ -280,6 +283,7 @@ class Tick:
         before = self.store.load_tasks()
         self._log_unreadable(before.errors)
         spend = self._spend_snapshot(before, config)
+        self.store.write_day_spend(DaySpend(day=day_start(self.now()).date(), usd=spend.day_usd))
         for task in before.tasks:
             if lifecycle.has_run_in_flight(task):
                 run_cost = spend.run_cost.get(task.id, 0.0)
@@ -299,6 +303,8 @@ class Tick:
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
+        if self._feed(loaded, config) is not None:
+            loaded = self.store.load_tasks()
         is_day_over_budget = is_over_day_budget(spend.day_usd, config)
         if is_day_over_budget:
             logger.warning("daily budget reached", extra={"cost_usd": spend.day_usd})
@@ -333,6 +339,17 @@ class Tick:
                 )
             )
         return TickReport(decisions=decisions, applied=applied, errors=loaded.errors)
+
+    def _feed(self, loaded: LoadedTasks, config: FactoryConfig) -> Task | None:
+        try:
+            return self.feeder.feed(loaded, config)
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "debt feed failed", extra={"reason": f"{type(error).__name__}: {error}"}
+            )
+            return None
 
     def _act_on_decision(
         self, task: Task, pipeline: Pipeline, config: FactoryConfig, decision: DispatchDecision

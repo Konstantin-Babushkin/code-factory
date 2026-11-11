@@ -8,10 +8,19 @@ import yaml
 from factories import FIXED_NOW, make_config, make_task
 
 from code_factory import cli
-from code_factory.models import GateMode, JournalEntry, Pipeline, StageKind, StageSpec, Task
+from code_factory.models import (
+    DaySpend,
+    GateMode,
+    JournalEntry,
+    Pipeline,
+    StageKind,
+    StageSpec,
+    Task,
+)
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
 from code_factory.task_store import (
+    DAY_SPEND_FILE,
     PIPELINE_FILE,
     ConfigError,
     LockHeldError,
@@ -199,6 +208,19 @@ def test_second_lock_holder_is_refused(tmp_path: Path) -> None:
         with pytest.raises(LockHeldError) as refused, TaskStore(store.tasks_dir).tick_lock():
             pass
         assert refused.value.lock_path == store.tasks_dir / ".tick.lock"
+
+
+def test_daemon_lock_is_independent_of_the_tick_lock_and_refuses_a_second_holder(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+
+    with store.daemon_lock():
+        with store.tick_lock():
+            pass
+        with pytest.raises(LockHeldError) as refused, TaskStore(store.tasks_dir).daemon_lock():
+            pass
+        assert refused.value.lock_path == store.tasks_dir / ".daemon.lock"
 
 
 def test_lock_is_reacquirable_after_release(tmp_path: Path) -> None:
@@ -766,3 +788,49 @@ def test_interrupted_copy_leaves_no_file_and_no_temp(
     monkeypatch.undo()
 
     assert list(store.run_dir_path(task.id, run_dir).iterdir()) == []
+
+
+def test_read_questions_returns_the_written_text_or_none(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.read_questions(task.id) is None
+
+    store.write_questions(task.id, "which database?")
+
+    assert store.read_questions(task.id) == "which database?"
+
+
+def test_day_spend_roundtrips_and_is_none_when_absent(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    spend = DaySpend(day=FIXED_NOW.date(), usd=12.5)
+
+    assert store.read_day_spend() is None
+    store.write_day_spend(spend)
+
+    assert store.read_day_spend() == spend
+    assert json.loads((store.tasks_dir / DAY_SPEND_FILE).read_text(encoding="utf-8")) == {
+        "day": "2026-11-06",
+        "usd": 12.5,
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["not json", '{"day": "2026-11-06"}', '{"day": "2026-11-06", "usd": -1}', "[]"],
+)
+def test_a_malformed_day_spend_file_is_unreadable(tmp_path: Path, text: str) -> None:
+    store = make_store(tmp_path)
+    (store.tasks_dir / DAY_SPEND_FILE).write_text(text, encoding="utf-8")
+
+    with pytest.raises(TaskUnreadableError, match=DAY_SPEND_FILE):
+        store.read_day_spend()
+
+
+def test_the_day_spend_file_does_not_disturb_task_discovery(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.write_day_spend(DaySpend(day=FIXED_NOW.date(), usd=1.0))
+
+    assert store.load_tasks().tasks == [task]

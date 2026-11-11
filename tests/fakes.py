@@ -2,11 +2,12 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from code_factory.models import (
     Clean,
     Conflict,
+    FactoryConfig,
     PrRef,
     PrState,
     SendReceipt,
@@ -28,6 +29,7 @@ from code_factory.ports import (
     UsageSource,
 )
 from code_factory.usage import CompositeUsage
+from code_factory.watchdog import TickRun
 
 CLAUDE_PROVIDER = "claudeAgent"
 
@@ -91,6 +93,7 @@ class FakeAgentIDE:
     states: dict[str, deque[ThreadState]] = field(default_factory=dict)
     started: list[StartedThread] = field(default_factory=list)
     sent: list[SentMessage] = field(default_factory=list)
+    pings: list[Path] = field(default_factory=list)
     latest_runs: dict[str, str] = field(default_factory=dict)
     error: AgentIDEError | None = None
     worktree_root: Path | None = None
@@ -100,6 +103,10 @@ class FakeAgentIDE:
     def ensure_project(self, checkout: Path) -> None:
         self._raise_scripted_error()
         self.projects.append(checkout)
+
+    def ping(self, checkout: Path) -> None:
+        self._raise_scripted_error()
+        self.pings.append(checkout)
 
     def find_thread(self, checkout: Path, branch: str) -> str | None:
         self._raise_scripted_error()
@@ -265,6 +272,10 @@ class FakeNotifier:
         self.sent.append(text)
 
 
+def missing_path_error() -> SourceControlError:
+    return SourceControlError("git show", "path not found")
+
+
 @dataclass
 class FakeSourceControl:
     rebase_outcomes: deque[Clean | Conflict] = field(default_factory=lambda: deque([Clean()]))
@@ -272,7 +283,10 @@ class FakeSourceControl:
     in_progress: bool = False
     fetched_sha: str = "base-sha-1"
     error: SourceControlError | None = None
+    files_at_ref: dict[str, str] = field(default_factory=dict)
     fetched: list[tuple[Path, str]] = field(default_factory=list)
+    listed: list[tuple[Path, str, str]] = field(default_factory=list)
+    read: list[tuple[Path, str, str]] = field(default_factory=list)
     rebased: list[tuple[Path, str]] = field(default_factory=list)
     continued: list[Path] = field(default_factory=list)
     aborted: list[Path] = field(default_factory=list)
@@ -289,6 +303,18 @@ class FakeSourceControl:
         self._raise_scripted_error()
         self.fetched.append((worktree, base_ref))
         return self.fetched_sha
+
+    def list_files_at_ref(self, checkout: Path, ref: str, glob: str) -> list[str]:
+        self._raise_scripted_error()
+        self.listed.append((checkout, ref, glob))
+        return sorted(name for name in self.files_at_ref if PurePosixPath(name).full_match(glob))
+
+    def read_file_at_ref(self, checkout: Path, ref: str, path: str) -> str:
+        self._raise_scripted_error()
+        self.read.append((checkout, ref, path))
+        if path not in self.files_at_ref:
+            raise missing_path_error()
+        return self.files_at_ref[path]
 
     def rebase(self, worktree: Path, base_ref: str) -> Clean | Conflict:
         self._raise_scripted_error()
@@ -330,3 +356,16 @@ class FakeSourceControl:
         if self.error is not None:
             error, self.error = self.error, None
             raise error
+
+
+@dataclass
+class FakeTickRunner:
+    result: TickRun = field(default_factory=lambda: TickRun(0, None))
+    on_run: Callable[[], None] | None = None
+    calls: list[FactoryConfig] = field(default_factory=list)
+
+    def __call__(self, config: FactoryConfig) -> TickRun:
+        self.calls.append(config)
+        if self.on_run is not None:
+            self.on_run()
+        return self.result
