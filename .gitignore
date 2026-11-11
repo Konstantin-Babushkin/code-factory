@@ -18,5 +18,5 @@ wheels/
 # Agent worktrees (ephemeral, land-only)
 .claude/worktrees/
 
-# Local smoke secrets (TELEGRAM_BOT_TOKEN, CF_SMOKE_TELEGRAM_CHAT_ID)
+# Local secrets and smoke vars (FACTORY_*_TOKEN, TELEGRAM_BOT_TOKEN, CF_SMOKE_*)
 .env

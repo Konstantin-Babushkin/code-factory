@@ -33,15 +33,15 @@ smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
 
 # --- Factory container (L10) ---
 
-FACTORY_COMPOSE := docker compose -f infra/factory/compose.yaml
+FACTORY_COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f infra/factory/compose.yaml
 
 factory.build:
 	$(FACTORY_COMPOSE) build
 
 factory.up:
-	@test -s infra/factory/secrets/gh_token || { echo "missing infra/factory/secrets/gh_token"; exit 1; }
-	@test -s infra/factory/secrets/claude_token || { echo "missing infra/factory/secrets/claude_token (claude setup-token)"; exit 1; }
-	@test -e infra/factory/secrets/telegram_token || install -m 600 /dev/null infra/factory/secrets/telegram_token
+	@set -a; . ./.env 2>/dev/null; set +a; \
+	  test -n "$$FACTORY_GH_TOKEN" || { echo "FACTORY_GH_TOKEN is not set in .env"; exit 1; }; \
+	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in .env (claude setup-token)"; exit 1; }
 	$(FACTORY_COMPOSE) up -d
 
 factory.down:

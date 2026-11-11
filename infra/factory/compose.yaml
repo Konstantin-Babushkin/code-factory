@@ -29,11 +29,11 @@ services:
 
 secrets:
   gh_token:
-    file: ./secrets/gh_token
+    environment: FACTORY_GH_TOKEN
   claude_token:
-    file: ./secrets/claude_token
+    environment: FACTORY_CLAUDE_TOKEN
   telegram_token:
-    file: ./secrets/telegram_token
+    environment: TELEGRAM_BOT_TOKEN
 
 volumes:
   factory-data:

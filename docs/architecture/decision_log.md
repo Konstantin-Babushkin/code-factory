@@ -1153,3 +1153,29 @@ Reason: smallest mechanism for each point (operator priority: simplicity,
 maintainability, low coupling); every amendment is named so the earlier entry is
 read together with this one. Operator decisions (2026-11-10 discussion,
 04-CONTEXT D-01..D-21; live check in plan 04-05).
+
+## L27 — Container secrets come from the root `.env`
+
+`infra/factory/secrets/` is removed. The root `.env` (git-ignored, mode 600) is
+the single operator-owned source: `FACTORY_GH_TOKEN`, `FACTORY_CLAUDE_TOKEN`,
+`TELEGRAM_BOT_TOKEN`, `CODE_FACTORY_TASKS_DIR`. `compose.yaml` maps the three
+tokens with `secrets: <name>: environment: <VAR>`, so they are still mounted as
+`/run/secrets/<name>` and `entrypoint.sh` / `start-daemon.sh` scope them exactly
+as before (L10, L26 D-14). The Makefile passes `--env-file .env` and `factory.up`
+refuses to start without the gh and claude tokens.
+
+Rejected: `env_file:` / `environment:` on the service. Every token would land in
+PID 1's environment and be inherited by `t3 serve` and every agent, which breaks
+the L26 D-14 scoping.
+
+Effect: mounted secret files are now `root:root 0444` instead of `factory:factory
+0600`. Agents already ran as the same uid and could read them (L10 residual), so
+the exposure does not widen in practice. Editing `.env` needs a container
+recreate (`up -d --force-recreate`); `up -d` alone does not remount.
+
+Live check of L26 (plan 04-05) was run on 2026-11-11 and recorded in
+`04-UAT.md`; the "NOT run" paragraph above predates it.
+
+Reason: one file the operator already edits (smoke vars live there) beats a
+secrets directory with its own permissions and ignore rules. Operator decision
+(2026-11-11).

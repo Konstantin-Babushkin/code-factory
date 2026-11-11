@@ -42,11 +42,13 @@ worktree и ветку. Откажет, если что-то не закомми
 ## Алерты и планировщик (Фаза 4)
 Алерты шлёт только watchdog (L26), планировщик в контейнере — `code-factory daemon`.
 
-- **Включить алерты.** Токен бота — в файл `infra/factory/secrets/telegram_token`
-  (права 600, в git не попадает). В `factory.yaml` хранилища задач добавь
-  `alerts: {destination: <id чата>}`. В `infra/factory/.env` задай
+- **Включить алерты.** Токен бота — в корневой `.env` как `TELEGRAM_BOT_TOKEN`
+  (`.env` в git не попадает, права 600; токены `FACTORY_GH_TOKEN` и
+  `FACTORY_CLAUDE_TOKEN` лежат там же). В `factory.yaml` хранилища задач добавь
+  `alerts: {destination: <id чата>}`. В том же `.env` задай
   `CODE_FACTORY_TASKS_DIR=/factory/tasks/<repo>`. Без блока `alerts:` находки
-  попадают только в лог.
+  попадают только в лог. После правки `.env` пересоздай контейнер:
+  `docker compose --env-file .env -f infra/factory/compose.yaml up -d --force-recreate`.
 - **Запустить планировщик.** Образ пока не содержит code-factory (Фаза 5):
   поставь сборку в контейнер и выполни `make factory.daemon`. Демон запускает
   `tick` и `watchdog` с интервалами из `factory.yaml` (`tick.every_minutes`,
