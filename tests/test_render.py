@@ -3,7 +3,15 @@ from string import Template
 import pytest
 import yaml
 
-from code_factory.models import FieldSpec, FieldType, ProducesSpec, PrRole, StageKind, StageSpec
+from code_factory.models import (
+    FieldSpec,
+    FieldType,
+    GateMode,
+    ProducesSpec,
+    PrRole,
+    StageKind,
+    StageSpec,
+)
 from code_factory.pipeline import default_pipeline, read_prompt
 from code_factory.render import (
     NOTE_LIMIT,
@@ -64,6 +72,21 @@ def test_message_ends_with_the_runner_appended_report_contract() -> None:
 
     assert message == f"Do it.\n\n{CONTRACT}"
     assert message.count("code-factory report") == 1
+
+
+def test_a_human_gate_stage_message_tells_the_agent_to_ask_with_buttons_then_run_gate() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    message = render_stage_message(gated, "Do it.", inputs(brief="b"))
+
+    assert 'AskUserQuestion tool: one question, "Approve write?"' in message
+    assert '"Approve" and "Reject"' in message
+    assert "code-factory gate T-0001 approve" in message
+    assert message.endswith(CONTRACT)
+
+
+def test_a_stage_without_a_human_gate_gets_no_gate_paragraph() -> None:
+    assert "gate" not in render_stage_message(STAGE, "Do it.", inputs(brief="b"))
 
 
 def test_report_contract_names_the_task_and_the_stage() -> None:

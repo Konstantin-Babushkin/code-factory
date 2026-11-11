@@ -1,11 +1,18 @@
+import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
+from http.client import HTTPException
 from pathlib import Path
 from typing import Self
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from code_factory.models import (
+    AnsweredQuestion,
     SendReceipt,
     ThreadSpec,
     ThreadStart,
@@ -45,6 +52,13 @@ WAITING_STATUSES = frozenset({"waiting"})
 FAILED_STATUSES = frozenset({"failed", "interrupted", "cancelled", "rolled_back"})
 BUSY_STATUSES = frozenset({"preparing", "queued", "starting", "running"})
 IDLE_STATUSES = frozenset({"idle", "completed"})
+DEFAULT_SERVER_URL = "http://127.0.0.1:7331"
+PROTOCOL_HEADER = "x-t3-orchestration-protocol"
+PROTOCOL_VERSION = "2"
+TOKEN_TTL = "2m"
+TOKEN_LINE = re.compile(r"[A-Za-z0-9._~+/=-]{40,}")
+MAX_TRANSCRIPT_BYTES = 20_000_000
+USER_INPUT_ITEM = "user_input_request"
 
 
 class _VendorModel(BaseModel):
@@ -75,6 +89,24 @@ class _ShowReply(_VendorModel):
 class _ListItem(_VendorModel):
     thread_id: str = Field(alias="threadId")
     title: str
+
+
+class _QuestionOption(_VendorModel):
+    label: str
+
+
+class _Question(_VendorModel):
+    options: list[_QuestionOption] = Field(default_factory=list)
+
+
+class _QuestionAnswer(_VendorModel):
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+class _UserInputItem(_VendorModel):
+    completed_at: AwareDatetime = Field(alias="completedAt")
+    questions: list[_Question] = Field(default_factory=list)
+    question_answer: _QuestionAnswer = Field(alias="questionAnswer")
 
 
 class _StartReply(_VendorModel):
@@ -118,7 +150,9 @@ class T3Client:
         env: Mapping[str, str],
         timeout_seconds: float,
         secrets: Sequence[str] = (),
+        server_url: str = DEFAULT_SERVER_URL,
     ) -> None:
+        self._server_url = server_url.rstrip("/")
         self._argv_prefix = tuple(argv_prefix)
         self._env = dict(env)
         self._timeout_seconds = timeout_seconds
@@ -251,6 +285,73 @@ class T3Client:
             active_run_id=detail.active_run_id,
             link=detail.link,
         )
+
+    def answered_questions(self, thread_id: str) -> list[AnsweredQuestion]:
+        operation = "thread transcript"
+        token = self._read_token()
+        entries = self._transcript_entries(operation, thread_id, token)
+        answered: list[AnsweredQuestion] = []
+        for entry in entries:
+            item = entry.get("item")
+            if not isinstance(item, dict) or item.get("type") != USER_INPUT_ITEM:
+                continue
+            try:
+                parsed = _UserInputItem.model_validate(item)
+            except ValueError:
+                continue
+            answered.append(
+                AnsweredQuestion(
+                    options=[o.label for question in parsed.questions for o in question.options],
+                    answers=parsed.question_answer.answers,
+                    completed_at=parsed.completed_at,
+                )
+            )
+        return sorted(answered, key=lambda question: question.completed_at)
+
+    def _read_token(self) -> str:
+        operation = "auth session issue"
+        result = self._run(
+            operation,
+            [
+                "auth", "session", "issue", "--scope", "orchestration:read",
+                "--ttl", TOKEN_TTL, "--label", "code-factory-gate", "--token-only",
+            ],
+        )  # fmt: skip
+        if result.returncode != 0:
+            raise self._failure(operation, result)
+        lines = [line.strip() for line in result.stdout.splitlines()]
+        tokens = [line for line in lines if TOKEN_LINE.fullmatch(line)]
+        if not tokens:
+            raise AgentIDEError(operation, "no token in the output")
+        return tokens[-1]
+
+    def _transcript_entries(
+        self, operation: str, thread_id: str, token: str
+    ) -> list[Mapping[str, object]]:
+        request = Request(
+            f"{self._server_url}/api/orchestration/threads/{quote(thread_id, safe='')}/transcript",
+            headers={"Authorization": f"Bearer {token}", PROTOCOL_HEADER: PROTOCOL_VERSION},
+        )
+        secrets = (*self._secrets, token)
+        try:
+            with urlopen(request, timeout=self._timeout_seconds) as response:
+                body: bytes = response.read(MAX_TRANSCRIPT_BYTES)
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            if status == 404:
+                raise ThreadNotFound(operation, thread_id) from None
+            raise AgentIDEError(operation, f"T3 replied HTTP {status}") from None
+        except (URLError, TimeoutError, OSError, HTTPException) as error:
+            detail = redact(f"{type(error).__name__}: {error}", secrets)
+            raise AgentIDEUnavailable(operation, detail) from None
+        try:
+            entries = json.loads(body)["items"]
+        except ValueError, KeyError, TypeError:
+            raise AgentIDEError(operation, "unexpected output shape") from None
+        if not isinstance(entries, list):
+            raise AgentIDEError(operation, "unexpected output shape")
+        return [entry for entry in entries if isinstance(entry, dict)]
 
     def _thread_on_branch(self, items: Sequence[_ListItem], branch: str) -> str | None:
         for item in items:

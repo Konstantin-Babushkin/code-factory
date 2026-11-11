@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Protocol
 
 from code_factory.models import (
+    AnsweredQuestion,
     Clean,
     Conflict,
     DiffStat,
@@ -99,6 +100,8 @@ class AgentIDE(ProjectRegistry, Protocol):
     def send(self, thread_id: str, message: str) -> SendReceipt: ...
 
     def show(self, thread_id: str) -> ThreadState: ...
+
+    def answered_questions(self, thread_id: str) -> list[AnsweredQuestion]: ...
 
 
 class CodeHost(Protocol):

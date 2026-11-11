@@ -379,6 +379,16 @@ class ThreadState(FrozenModel):
     link: str | None
 
 
+GATE_APPROVE_LABEL = "Approve"
+GATE_REJECT_LABEL = "Reject"
+
+
+class AnsweredQuestion(FrozenModel):
+    options: list[str]
+    answers: dict[str, str]
+    completed_at: AwareDatetime
+
+
 class TokenUsage(FrozenModel):
     message_id: str
     model: str

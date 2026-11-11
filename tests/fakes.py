@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from code_factory.models import (
+    AnsweredQuestion,
     Clean,
     Conflict,
     DiffStat,
@@ -96,6 +97,7 @@ class FakeAgentIDE:
     sent: list[SentMessage] = field(default_factory=list)
     pings: list[Path] = field(default_factory=list)
     latest_runs: dict[str, str] = field(default_factory=dict)
+    answered: dict[str, list[AnsweredQuestion]] = field(default_factory=dict)
     error: AgentIDEError | None = None
     worktree_root: Path | None = None
     clock: Callable[[], datetime] | None = None
@@ -108,6 +110,10 @@ class FakeAgentIDE:
     def ping(self, checkout: Path) -> None:
         self._raise_scripted_error()
         self.pings.append(checkout)
+
+    def answered_questions(self, thread_id: str) -> list[AnsweredQuestion]:
+        self._raise_scripted_error()
+        return list(self.answered.get(thread_id, []))
 
     def find_thread(self, checkout: Path, branch: str) -> str | None:
         self._raise_scripted_error()

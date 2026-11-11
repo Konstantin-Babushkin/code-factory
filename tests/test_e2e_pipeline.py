@@ -115,7 +115,7 @@ class Scene:
             "--tasks-dir",
             str(self.store.tasks_dir),
             *argv,
-            projects=self.ide,
+            ide=self.ide,
             collaborators=self.collaborators,
         )
         assert code == 0, f"code-factory {' '.join(argv)} exited {code}: {err}"

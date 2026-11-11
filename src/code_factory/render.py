@@ -6,7 +6,14 @@ from string import Template
 
 import yaml
 
-from code_factory.models import PrRole, StageKind, StageSpec
+from code_factory.models import (
+    GATE_APPROVE_LABEL,
+    GATE_REJECT_LABEL,
+    GateMode,
+    PrRole,
+    StageKind,
+    StageSpec,
+)
 from code_factory.reports import REPORT_RESERVED_FIELDS, report_command, report_model_for
 
 
@@ -44,13 +51,27 @@ def report_contract(task_id: str, stage: str) -> str:
     return f"When done, run:\n\n{report_command(task_id, stage)}\n"
 
 
+def gate_contract(task_id: str, stage: str) -> str:
+    return (
+        "## After you report\n\n"
+        "The task then waits for a human decision. If the human writes to you, answer them. "
+        "When they are ready to decide, ask with the AskUserQuestion tool: one question, "
+        f'"Approve {stage}?", with exactly two options, "{GATE_APPROVE_LABEL}" and '
+        f'"{GATE_REJECT_LABEL}". Wait for the click; never decide for them. Then run '
+        f"`code-factory gate {task_id} approve`, or `code-factory gate {task_id} reject "
+        '--notes "<what to change, in plain words>"` if they rejected. The command checks '
+        "the click and refuses without one.\n"
+    )
+
+
 def render_stage_message(stage: StageSpec, template: str, inputs: PromptInputs) -> str:
     values = {name: inputs.artifacts[name] for name in stage.consumes}
     values.update(
         task=inputs.task_id, feedback=inputs.feedback, produces_schema=inputs.produces_schema
     )
     body = Template(template).substitute(values).rstrip("\n")
-    return f"{body}\n\n{report_contract(inputs.task_id, stage.name)}"
+    gate = f"{gate_contract(inputs.task_id, stage.name)}\n" if stage.gate is GateMode.HUMAN else ""
+    return f"{body}\n\n{gate}{report_contract(inputs.task_id, stage.name)}"
 
 
 SUMMARY_LIMIT = 160

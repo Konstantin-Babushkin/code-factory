@@ -59,12 +59,15 @@ alerts: {destination: <chat id>}   # optional
 The feeder queues one debt item whenever nothing is queued or running, low effort
 first (D-05). You do not add tasks.
 
-- At the discuss gate, read the spec with `code-factory show <id>`. Check that every
-  acceptance check has steps and an expected result. Then `code-factory approve <id>`
-  or `code-factory reject <id> --notes "..."`. Same at the plan gate (D-06).
+- At the discuss gate, read the spec (`runs/01-discuss/spec_file-spec.md` in the task
+  directory until `show` prints it). Check that every acceptance check has steps and an
+  expected result. Then decide in the T3 thread: tell the agent what you want, and answer
+  its Approve / Reject buttons; the agent runs `code-factory gate`. A shell
+  `code-factory approve <id>` or `reject <id> --notes "..."` also works. Same at the plan
+  gate (D-06). A button click counts as an operator input like `approve`.
 - Answer agent questions only with `code-factory answer <id> --file <path>`.
-- Never edit a task file, never type into a task thread, and never `hold` or
-  `retry` a task you want to count as unattended.
+- Never edit a task file, never steer the work in a task thread beyond the gate decision,
+  and never `hold` or `retry` a task you want to count as unattended.
 - At `human_review`, read the PR body: a one-line summary, the checks line, the
   "Before you merge" notes if any, and the collapsed Details (spec, implementation,
   verify result, reviewer verdict, acceptance run). Merge the PR on GitHub by hand,

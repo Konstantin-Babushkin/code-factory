@@ -1447,5 +1447,37 @@ PR description (2026-11-11, operator decision after reading PR #1):
   0.3 KB visible); prompt changes only (unreliable). `reviewer_summary` is optional
   so older specs and tests still load. Reversible: template and prompts.
 
+Gates from the T3 thread (2026-11-11, operator decision after the first live runs):
+
+- **Problem.** An operator had to run `code-factory approve` in a shell. The person
+  is already in T3 talking to the agent, and a typed "LGTM" cannot be trusted: an
+  agent cannot prove who wrote it, and keywords are brittle.
+- **Decision.** The agent asks with T3's own choice buttons (Claude's
+  `AskUserQuestion`, shown by T3 as a `user_input_request`) with exactly the
+  options `Approve` and `Reject`, waits for the click, then runs
+  `code-factory gate <id> approve` or `gate <id> reject --notes ...`. The runner
+  stays the only writer: `gate` reads the thread transcript and refuses unless a
+  button question was answered after the stage finished and the answer matches the
+  requested decision. Measured live on 2026-11-11: the transcript item records
+  `questionAnswer.answers` and `completedAt` (about 3.5 s after the question).
+- **Where the check reads.** `GET /api/orchestration/threads/<id>/transcript` on the
+  local T3 server, with a bearer token minted per check by `t3 auth session issue
+  --scope orchestration:read --ttl 2m` and the header `x-t3-orchestration-protocol:
+  2`. Pinned to `t3 0.1.7`; the T3 client owns the route, header and shapes and has a
+  contract test, so an upgrade fails loudly.
+- **What it does not prove.** The item has no "answered by" field. A click and an API
+  answer look alike, and an agent with a shell in the container could mint its own
+  token and answer its own question. The check is safe against misreading and mistakes,
+  not against an agent that cheats on purpose. The journal reason says `thread`.
+- **Scope.** Agent stages with `gate: human` (discuss, plan). `human_review` stays on
+  GitHub (merge, request changes, close). The CLI `approve`, `reject` and `answer`
+  stay for operators who prefer them. Blocked-question answers through buttons and the
+  thread link in the Telegram alert are follow-ups.
+- **Options considered.** Keywords in a thread message (brittle, rejected); the agent
+  running `approve` after any user message (proves only that a human spoke, rejected);
+  a permission `ask` rule (T3 threads run `full-access`, tested live: ignored);
+  Telegram buttons (needs a bot listener, kept as an idea). Dogfood protocol: a gate
+  click in the thread counts as an operator input like `approve`.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

@@ -20,6 +20,7 @@ class RecordedRequest:
     path: str
     content_type: str
     body: bytes
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -34,12 +35,16 @@ def _handler_class(
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.do_POST()
+
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             request = RecordedRequest(
                 path=self.path,
                 content_type=self.headers.get("Content-Type", ""),
                 body=self.rfile.read(length),
+                headers={name.lower(): value for name, value in self.headers.items()},
             )
             with lock:
                 server.requests.append(request)
