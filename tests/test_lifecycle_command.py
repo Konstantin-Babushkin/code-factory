@@ -4,8 +4,8 @@ import pytest
 import yaml
 from factories import init_store, run_cli
 
-from code_factory.models import PipelineFile
-from code_factory.pipeline import default_stages
+from code_factory.models import GateMode, PipelineFile, ProducesSpec, StageKind, StageSpec
+from code_factory.pipeline import default_stages, read_prompt
 from code_factory.task_store import TaskStore
 
 DEFAULT_NAMES = (
@@ -22,6 +22,44 @@ def write_override(store: TaskStore, lifecycle: object) -> None:
 def write_pr_body(store: TaskStore) -> None:
     store.templates_dir.mkdir(exist_ok=True)
     (store.templates_dir / "pr_body.md").write_text("$task\n", encoding="utf-8")
+
+
+def criterion_four_override(command: str = "uv run lint-imports") -> list[StageSpec]:
+    stages = [stage for stage in default_stages() if not stage.acceptance]
+    stages = [
+        stage.model_copy(
+            update={"consumes": [name for name in stage.consumes if name != "acceptance_report"]}
+        )
+        for stage in stages
+    ]
+    first_command = next(i for i, stage in enumerate(stages) if stage.kind is StageKind.COMMAND)
+    contracts = StageSpec(
+        name="import_contracts",
+        kind=StageKind.COMMAND,
+        run=command,
+        produces=ProducesSpec(name="import_log"),
+        on_fail="implement",
+    )
+    return [*stages[: first_command + 1], contracts, *stages[first_command + 1 :]]
+
+
+def pr_body_without_acceptance() -> str:
+    shipped = read_prompt("pr_body.md", None)
+    assert shipped is not None
+    before, rest = shipped.split("## Acceptance run", 1)
+    return before + rest.split("$acceptance_report\n\n", 1)[1]
+
+
+def write_pr_body_without_acceptance(store: TaskStore) -> None:
+    store.templates_dir.mkdir(exist_ok=True)
+    (store.templates_dir / "pr_body.md").write_text(pr_body_without_acceptance(), encoding="utf-8")
+
+
+def override_as_yaml(stages: list[StageSpec]) -> list[object]:
+    dumped: dict[str, list[object]] = yaml.safe_load(
+        PipelineFile(lifecycle=stages).model_dump_json(exclude_defaults=True)
+    )
+    return dumped["lifecycle"]
 
 
 def check(capsys: pytest.CaptureFixture[str], root: Path) -> tuple[int, str, str]:
@@ -214,3 +252,43 @@ def test_check_rejects_config_stage_key_naming_no_stage(
     assert code == 1
     assert "stage_caps" in err
     assert "deploy" in err
+
+
+CRITERION_FOUR_NAMES = (
+    "discuss, plan, implement, rebase, run_checks, import_contracts, ai_review, human_review"
+)
+
+
+def test_criterion_four_override_keeps_both_human_gates_before_the_code_runs() -> None:
+    by_name = {stage.name: stage for stage in criterion_four_override()}
+
+    assert by_name["discuss"].gate is GateMode.HUMAN
+    assert by_name["plan"].gate is GateMode.HUMAN
+    assert by_name["human_review"].gate is GateMode.HUMAN
+    assert by_name["human_review"].consumes == ["spec", "implementation", "verify_log", "verdict"]
+
+
+def test_criterion_four_override_passes_check_with_a_store_pr_body(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    write_pr_body_without_acceptance(store)
+    write_override(store, override_as_yaml(criterion_four_override()))
+
+    code, out, _ = check(capsys, tmp_path)
+
+    assert code == 0
+    assert f"pipeline ok (override): {CRITERION_FOUR_NAMES}" in out.splitlines()
+
+
+def test_criterion_four_override_with_the_shipped_pr_body_names_the_missing_artifact(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    write_override(store, override_as_yaml(criterion_four_override()))
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 1
+    assert "human_review" in err
+    assert "$acceptance_report" in err

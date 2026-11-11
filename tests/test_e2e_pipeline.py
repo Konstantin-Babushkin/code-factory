@@ -16,6 +16,7 @@ from fakes import (
     FakeUsageSource,
     claude_composite,
 )
+from test_lifecycle_command import criterion_four_override, pr_body_without_acceptance
 
 from code_factory import lifecycle
 from code_factory.models import (
@@ -33,7 +34,7 @@ from code_factory.models import (
     TokenUsage,
     VerifierConfig,
 )
-from code_factory.stages.command import EXIT_FILE
+from code_factory.stages.command import EXIT_FILE, LOG_FILE
 from code_factory.status import Status
 from code_factory.task_store import TaskStore, dump_yaml, write_text_atomic
 from code_factory.tick import Collaborators
@@ -489,17 +490,23 @@ OVERRIDE_TEMPLATES = {
 
 
 def override_scene(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    stages: list[StageSpec] | None = None,
+    templates: Mapping[str, str] = OVERRIDE_TEMPLATES,
+    first_stage: str = "spec",
 ) -> Scene:
     scene = make_scene(
         tmp_path,
         capsys,
         monkeypatch,
-        lifecycle_override=auto_gate_pipeline(),
-        templates=OVERRIDE_TEMPLATES,
+        lifecycle_override=stages or auto_gate_pipeline(),
+        templates=templates,
     )
     add_task(scene, tmp_path)
-    drive(scene, until=is_at("spec", Status.RUNNING))
+    drive(scene, until=is_at(first_stage, Status.RUNNING))
     return scene
 
 
@@ -553,3 +560,47 @@ def test_every_tick_of_the_scripted_run_is_replay_safe_and_journaled_once(
     dispatched = [e.run_id for e in journal if e.reason == "dispatch"]
     assert len(dispatched) == len(set(dispatched))
     assert all(run_id is not None and ":" in run_id for run_id in dispatched)
+
+
+def test_criterion_four_override_runs_its_command_stage_and_waits_at_human_review(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = override_scene(
+        tmp_path,
+        capsys,
+        monkeypatch,
+        stages=criterion_four_override("true"),
+        templates={"pr_body.md": pr_body_without_acceptance()},
+        first_stage="discuss",
+    )
+    agent_turn(scene, SPEC_REPORT, files=["spec.md"])
+    drive(scene, until=is_at("discuss", Status.WAITING))
+    scene.cli("approve", TASK_ID)
+    drive(scene, until=is_at("plan", Status.RUNNING))
+    agent_turn(scene, PLAN_REPORT, files=["plan.md"])
+    drive(scene, until=is_at("plan", Status.WAITING))
+    scene.cli("approve", TASK_ID)
+    drive(scene, until=is_at("implement", Status.RUNNING))
+    agent_turn(scene, IMPLEMENT_REPORT)
+    drive(scene, until=is_at("ai_review", Status.RUNNING))
+    agent_turn(scene, VERDICT_REPORT)
+
+    task = drive(scene, until=is_at("human_review", Status.WAITING))
+
+    assert dispatched_stages(scene) == [
+        "discuss",
+        "plan",
+        "implement",
+        "rebase",
+        "run_checks",
+        "import_contracts",
+        "ai_review",
+        "human_review",
+    ]
+    [contracts_run] = (scene.store.tasks_dir / next_task_dir(scene) / "runs").glob(
+        "*-import_contracts"
+    )
+    assert (contracts_run / LOG_FILE).is_file()
+    assert task.pr_url is not None
+    [draft] = scene.host.created
+    assert "Acceptance run" not in draft.body
