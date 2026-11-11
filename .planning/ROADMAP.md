@@ -212,7 +212,7 @@ Plans:
   Boundary: shipped prompts and the default pipeline are samples; users own their overrides. The improvement loop is per installation (local `stats`, journal facts and export); there is no user telemetry. Dogfood measures only this repo, so a change to a shipped default stays a hypothesis until it has run on at least one other target repo (needs the L09 spike below).
   Deferred to `docs/ideas/`: failure-to-debt-task automation, replay benchmark with model comparison, LLM judge.
 
-**Plans**: 2/6 plans executed
+**Plans**: 3/6 plans executed
 
 Plans:
 **Wave 1**
@@ -225,7 +225,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 05-03-PLAN.md — tracer stage renames `run_checks`, `ai_review`, `human_review`; criterion-4 override passes check and runs; L28 amends L18 and L20 (wave 3)
+- [x] 05-03-PLAN.md — tracer stage renames `run_checks`, `ai_review`, `human_review`; criterion-4 override passes check and runs; L28 amends L18 and L20 (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -270,4 +270,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Clients | 8/8 | Complete    | 2026-11-09 |
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
 | 4. Watchdog, Alerts and Debt Feeder | 5/5 | Complete    | 2026-11-11 |
-| 5. Dogfood | 2/6 | In Progress|  |
+| 5. Dogfood | 3/6 | In Progress|  |

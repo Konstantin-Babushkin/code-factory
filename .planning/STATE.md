@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 5
 current_phase_name: Dogfood
 status: executing
-stopped_at: Completed 05-02-PLAN.md
-last_updated: "2026-11-11T03:18:42.910Z"
+stopped_at: Completed 05-03-PLAN.md
+last_updated: "2026-11-11T03:51:34.058Z"
 last_activity: 2026-11-11
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 43
-  completed_plans: 39
+  completed_plans: 40
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 ## Current Position
 
 Phase: 5 (Dogfood) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-11-11 — Phase 5 execution started
 
-Progress: [█████████░] 91%
+Progress: [█████████░] 93%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -92,6 +92,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 05-01: runner sha embedded by export-subst in runner_sha.txt; image runner built from git archive of one commit (L28)
 - [Phase ?]: D-10 acceptance_run session: own worktree branched from the task branch HEAD (operator: a)
 - [Phase ?]: D-09a acceptance check format is a prompt rule, not a structured schema
+- [Phase ?]: 05-03: stages renamed run_checks/ai_review/human_review; pins keep old names (L21); criterion-4 override drops acceptance_run, plan gate stays human (L28)
 
 ### Pending Todos
 
@@ -114,8 +115,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-11T03:18:42.892Z
-Stopped at: Completed 05-02-PLAN.md
+Last session: 2026-11-11T03:51:33.989Z
+Stopped at: Completed 05-03-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -161,3 +162,4 @@ Resume file: None
 | Phase 04 P05 | 2 task commits after checkpoint | 2 tasks | 8 files |
 | Phase 05 P01 | n/a | 3 tasks | 25 files |
 | Phase 05 P02 | 75min | 3 tasks | 28 files |
+| Phase 05 P03 | ~1h | 3 tasks | 41 files |
