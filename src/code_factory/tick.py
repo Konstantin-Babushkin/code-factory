@@ -497,7 +497,7 @@ class Tick:
         is_final_merge = isinstance(event, lifecycle.Approve) and lifecycle.is_finished(after)
         if is_final_merge and not self._clean_up(task, checkout):
             return []
-        committed = self._commit(task, after, event, pr_reason(event))
+        committed = self._commit(task, after, event, pr_reason(event), pipeline)
         return [self._applied(committed, event)]
 
     def _clean_up(self, task: Task, checkout: Path) -> bool:
@@ -791,7 +791,12 @@ class Tick:
         )
         executor.cancel(ctx)
         return self._apply_failure(
-            ctx, pipeline, unhealthy_error(verdict), f"run {verdict.health.value}", run_cost
+            ctx,
+            pipeline,
+            unhealthy_error(verdict),
+            f"run {verdict.health.value}",
+            run_cost,
+            is_stalled=True,
         )
 
     def _apply_finished(
@@ -812,7 +817,7 @@ class Tick:
         )
         after = lifecycle.transition(task, event, pipeline)
         self._write_outputs(task, stage, report, fields, after)
-        committed = self._commit(task, after, event, f"stage done {report.outcome.value}")
+        committed = self._commit(task, after, event, f"stage done {report.outcome.value}", pipeline)
         return [self._applied(committed, event)]
 
     def _write_outputs(
@@ -842,6 +847,7 @@ class Tick:
         error: str,
         reason: str = REASON_RUN_FAILED,
         cost_usd: float | None = 0.0,
+        is_stalled: bool = False,
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         event = lifecycle.RunFailed(
@@ -850,13 +856,14 @@ class Tick:
             max_attempts=config.max_attempts_per_stage,
             not_before=self._retry_not_before(ctx),
             cost_usd=cost_usd,
+            is_stalled=is_stalled,
         )
         after = lifecycle.transition(task, event, pipeline)
         if is_retry_scheduled(after):
             self.store.write_feedback(
                 task.id, stage.name, FEEDBACK_ERROR.format(stage=stage.name, error=error)
             )
-        committed = self._commit(task, after, event, reason)
+        committed = self._commit(task, after, event, reason, pipeline)
         return [self._applied(committed, event)]
 
     def _retry_not_before(self, ctx: StageContext) -> datetime:
@@ -867,10 +874,15 @@ class Tick:
         return backoff_end(config.backoff, failures, self.now())
 
     def _apply(self, task: Task, pipeline: Pipeline, event: lifecycle.Event, reason: str) -> Task:
-        return self._commit(task, lifecycle.transition(task, event, pipeline), event, reason)
+        return self._commit(
+            task, lifecycle.transition(task, event, pipeline), event, reason, pipeline
+        )
 
-    def _commit(self, task: Task, new: Task, event: lifecycle.Event, reason: str) -> Task:
+    def _commit(
+        self, task: Task, new: Task, event: lifecycle.Event, reason: str, pipeline: Pipeline
+    ) -> Task:
         lease = task.run or new.run
+        stage = None if task.stage is None else lifecycle.stage_spec(pipeline, task.stage)
         entry = JournalEntry(
             at=self.now(),
             from_stage=task.stage,
@@ -881,6 +893,7 @@ class Tick:
             run_id=lease.id if lease else None,
             cost_usd=event_cost(event),
             runner_sha=self.runner_sha,
+            failure=lifecycle.failure_kind(event, stage),
         )
         self.store.save_transition(new, entry)
         logger.info(
@@ -899,6 +912,7 @@ class Tick:
                 "outcome": event.outcome.value if isinstance(event, lifecycle.StageDone) else None,
                 "cost_usd": entry.cost_usd,
                 "runner_sha": entry.runner_sha,
+                "failure": entry.failure.value if entry.failure else None,
                 "not_before": new.not_before.isoformat() if new.not_before else None,
             },
         )

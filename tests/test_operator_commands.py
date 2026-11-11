@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from factories import FIXED_NOW, init_store, make_task, run_cli, seed_task, snapshot_store
 
-from code_factory.models import JournalEntry, Pipeline, StageKind, StageSpec, Task
+from code_factory.models import FailureKind, JournalEntry, Pipeline, StageKind, StageSpec, Task
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
@@ -53,6 +53,22 @@ def test_approve_moves_waiting_task_to_the_next_stage_queued(
     assert (entry.from_stage, entry.from_status) == ("discuss", S.WAITING)
     assert (entry.to_stage, entry.to_status) == ("plan", S.QUEUED)
     assert entry.reason == "operator approve"
+
+
+def test_reject_at_a_gate_journals_human_rejected_and_approve_journals_no_kind(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.WAITING, stage="plan"))
+
+    run_cli(capsys, *base_args(store), "reject", "T-0001", "--notes", NOTES)
+    rejected = new_journal(store, "T-0001")[-1]
+    store.save_task(store.load_task("T-0001").model_copy(update={"status": S.WAITING}))
+    run_cli(capsys, *base_args(store), "approve", "T-0001")
+    approved = new_journal(store, "T-0001")[-1]
+
+    assert rejected.failure is FailureKind.HUMAN_REJECTED
+    assert approved.failure is None
+    assert NOTES not in rejected.model_dump_json()
 
 
 def test_approve_at_the_last_stage_finishes_the_task(

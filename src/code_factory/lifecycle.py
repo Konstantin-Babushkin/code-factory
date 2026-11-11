@@ -6,6 +6,7 @@ from typing import NoReturn, assert_never
 
 from code_factory.models import (
     FactoryConfig,
+    FailureKind,
     GateMode,
     Outcome,
     Pipeline,
@@ -70,6 +71,7 @@ class RunFailed:
     max_attempts: int
     not_before: datetime | None = None
     cost_usd: float | None = 0.0
+    is_stalled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +149,52 @@ type Event = (
 def event_kind(event: Event) -> str:
     name = type(event).__name__
     return "".join(f"_{char.lower()}" if char.isupper() else char for char in name).lstrip("_")
+
+
+def failure_kind(event: Event, stage: StageSpec | None) -> FailureKind | None:
+    match event:
+        case StageDone(outcome=Outcome.FAIL):
+            return _stage_failure(stage)
+        case StageDone(outcome=Outcome.NEEDS_HUMAN):
+            is_rebase = stage is not None and stage.kind is StageKind.REBASE
+            return FailureKind.CONFLICT if is_rebase else None
+        case RunFailed(is_stalled=True):
+            return FailureKind.STALLED
+        case RunFailed():
+            return FailureKind.RUN_ERROR
+        case SetupFailed():
+            return FailureKind.SETUP_FAILED
+        case BudgetExceeded():
+            return FailureKind.BUDGET_EXCEEDED
+        case Reject():
+            return FailureKind.HUMAN_REJECTED
+        case (
+            StageDone()
+            | Dispatch()
+            | RunProgress()
+            | PrObserved()
+            | Approve()
+            | Hold()
+            | Resume()
+            | Answer()
+            | Retry()
+            | Cancel()
+        ):
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def _stage_failure(stage: StageSpec | None) -> FailureKind:
+    if stage is None:
+        return FailureKind.STAGE_FAILED
+    if stage.kind is StageKind.COMMAND:
+        return FailureKind.CHECKS_FAILED
+    if stage.verifier:
+        return FailureKind.REVIEW_REJECTED
+    if stage.acceptance:
+        return FailureKind.ACCEPTANCE_FAILED
+    return FailureKind.STAGE_FAILED
 
 
 class IllegalTransitionError(Exception):

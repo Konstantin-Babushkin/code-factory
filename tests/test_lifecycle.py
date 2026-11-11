@@ -26,6 +26,7 @@ from code_factory.lifecycle import (
     StageNotInPipelineError,
     describe_position,
     event_kind,
+    failure_kind,
     has_run_in_flight,
     initial_position,
     is_conveyor_work,
@@ -41,6 +42,7 @@ from code_factory.lifecycle import (
     waiting_gate_kind,
 )
 from code_factory.models import (
+    FailureKind,
     GateMode,
     Outcome,
     Pipeline,
@@ -1488,3 +1490,104 @@ def test_tasks_at_review_gate_are_the_ones_waiting_at_a_publish_pr_stage() -> No
     pipelines = {task.id: PIPELINE for task in tasks}
 
     assert tasks_at_review_gate(tasks, pipelines) == [at_review]
+
+
+AGENT_STAGE = StageSpec(name="implement", kind=StageKind.AGENT, prompt="implement.md")
+COMMAND_STAGE = StageSpec(name="checks", kind=StageKind.COMMAND, run="true")
+VERIFIER_STAGE = StageSpec(name="check_diff", kind=StageKind.AGENT, prompt="p.md", verifier=True)
+ACCEPTANCE_STAGE = StageSpec(
+    name="walkthrough", kind=StageKind.AGENT, prompt="p.md", acceptance=True
+)
+REBASE_STAGE = StageSpec(name="sync", kind=StageKind.REBASE)
+
+
+def finished_with(outcome: Outcome) -> StageDone:
+    return StageDone(run_id="x:1", outcome=outcome, max_attempts=3, max_ambiguity=0.2)
+
+
+@pytest.mark.parametrize(
+    ("event", "stage", "expected"),
+    [
+        pytest.param(
+            finished_with(Outcome.FAIL), COMMAND_STAGE, FailureKind.CHECKS_FAILED, id="command"
+        ),
+        pytest.param(
+            finished_with(Outcome.FAIL), VERIFIER_STAGE, FailureKind.REVIEW_REJECTED, id="verifier"
+        ),
+        pytest.param(
+            finished_with(Outcome.FAIL),
+            ACCEPTANCE_STAGE,
+            FailureKind.ACCEPTANCE_FAILED,
+            id="acceptance",
+        ),
+        pytest.param(
+            finished_with(Outcome.FAIL), AGENT_STAGE, FailureKind.STAGE_FAILED, id="agent"
+        ),
+        pytest.param(finished_with(Outcome.FAIL), None, FailureKind.STAGE_FAILED, id="no-stage"),
+        pytest.param(
+            finished_with(Outcome.NEEDS_HUMAN), REBASE_STAGE, FailureKind.CONFLICT, id="rebase"
+        ),
+        pytest.param(finished_with(Outcome.NEEDS_HUMAN), AGENT_STAGE, None, id="needs-human-agent"),
+        pytest.param(finished_with(Outcome.QUESTIONS), AGENT_STAGE, None, id="questions"),
+        pytest.param(finished_with(Outcome.OK), AGENT_STAGE, None, id="ok"),
+        pytest.param(
+            RunFailed(run_id="x:1", error="e", max_attempts=3, is_stalled=True),
+            AGENT_STAGE,
+            FailureKind.STALLED,
+            id="stalled",
+        ),
+        pytest.param(
+            RunFailed(run_id="x:1", error="e", max_attempts=3),
+            AGENT_STAGE,
+            FailureKind.RUN_ERROR,
+            id="run-error",
+        ),
+        pytest.param(
+            SetupFailed(error="e", max_attempts=3),
+            AGENT_STAGE,
+            FailureKind.SETUP_FAILED,
+            id="setup",
+        ),
+        pytest.param(
+            BudgetExceeded(error="e"), AGENT_STAGE, FailureKind.BUDGET_EXCEEDED, id="budget"
+        ),
+        pytest.param(Reject(), AGENT_STAGE, FailureKind.HUMAN_REJECTED, id="operator-reject"),
+        pytest.param(
+            Reject(pr_state=PrState.CHANGES_REQUESTED),
+            None,
+            FailureKind.HUMAN_REJECTED,
+            id="pr-changes-requested",
+        ),
+        pytest.param(Approve(), AGENT_STAGE, None, id="approve"),
+        pytest.param(Cancel(), AGENT_STAGE, None, id="cancel"),
+        pytest.param(Hold(), AGENT_STAGE, None, id="hold"),
+        pytest.param(Resume(), AGENT_STAGE, None, id="resume"),
+        pytest.param(Answer(), AGENT_STAGE, None, id="answer"),
+        pytest.param(Retry(), AGENT_STAGE, None, id="retry"),
+        pytest.param(Dispatch(RUN), AGENT_STAGE, None, id="dispatch"),
+        pytest.param(RunProgress("x:1", RUN, RunFacts()), AGENT_STAGE, None, id="progress"),
+        pytest.param(PrObserved(PrState.MERGED), AGENT_STAGE, None, id="pr-observed"),
+    ],
+)
+def test_failure_kind_names_why_a_transition_failed(
+    event: Event, stage: StageSpec | None, expected: FailureKind | None
+) -> None:
+    assert failure_kind(event, stage) is expected
+
+
+def test_every_failure_kind_is_reachable_from_some_event() -> None:
+    cases: list[tuple[Event, StageSpec | None]] = [
+        (finished_with(Outcome.FAIL), COMMAND_STAGE),
+        (finished_with(Outcome.FAIL), VERIFIER_STAGE),
+        (finished_with(Outcome.FAIL), ACCEPTANCE_STAGE),
+        (finished_with(Outcome.FAIL), AGENT_STAGE),
+        (finished_with(Outcome.NEEDS_HUMAN), REBASE_STAGE),
+        (RunFailed(run_id="x:1", error="e", max_attempts=3, is_stalled=True), None),
+        (RunFailed(run_id="x:1", error="e", max_attempts=3), None),
+        (SetupFailed(error="e", max_attempts=3), None),
+        (BudgetExceeded(error="e"), None),
+        (Reject(), None),
+    ]
+    reached = {failure_kind(event, stage) for event, stage in cases}
+
+    assert reached == set(FailureKind)

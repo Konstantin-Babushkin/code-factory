@@ -1,3 +1,4 @@
+import json
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from code_factory.models import (
     Conflict,
     DebtPreference,
     FactoryConfig,
+    FailureKind,
     FieldSpec,
     FieldType,
     JournalEntry,
@@ -282,6 +284,40 @@ def test_journal_line_written_before_runner_sha_existed_still_loads() -> None:
     )
 
     assert JournalEntry.model_validate_json(line).runner_sha is None
+
+
+def journal_line(**changes: object) -> str:
+    fields: dict[str, object] = {
+        "at": "2026-11-06T10:00:00Z",
+        "from_stage": None,
+        "from_status": None,
+        "to_stage": "discuss",
+        "to_status": "queued",
+        "reason": "created",
+        **changes,
+    }
+    return json.dumps(fields)
+
+
+def test_journal_line_written_before_failure_existed_still_loads() -> None:
+    assert JournalEntry.model_validate_json(journal_line()).failure is None
+
+
+@pytest.mark.parametrize("kind", list(FailureKind))
+def test_each_failure_kind_round_trips_through_the_journal(kind: FailureKind) -> None:
+    entry = JournalEntry.model_validate_json(journal_line(failure=kind.value))
+
+    assert entry.failure is kind
+    assert JournalEntry.model_validate_json(entry.model_dump_json()) == entry
+
+
+def test_journal_entry_rejects_an_unknown_failure_kind() -> None:
+    with pytest.raises(ValidationError):
+        JournalEntry.model_validate_json(journal_line(failure="because"))
+
+
+def test_failure_kind_is_a_closed_set_of_ten() -> None:
+    assert len(FailureKind) == 10
 
 
 def test_journal_entry_creation_has_no_from_position() -> None:

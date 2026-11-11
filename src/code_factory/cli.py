@@ -90,6 +90,7 @@ LOG_FIELDS = (
     "not_before",
     "cost_usd",
     "runner_sha",
+    "failure",
     "model",
     "pr_state",
     "kind",

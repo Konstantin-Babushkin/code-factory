@@ -314,6 +314,19 @@ class DaySpend(FrozenModel):
     usd: float = Field(ge=0)
 
 
+class FailureKind(StrEnum):
+    CHECKS_FAILED = "checks_failed"
+    REVIEW_REJECTED = "review_rejected"
+    ACCEPTANCE_FAILED = "acceptance_failed"
+    STAGE_FAILED = "stage_failed"
+    HUMAN_REJECTED = "human_rejected"
+    STALLED = "stalled"
+    RUN_ERROR = "run_error"
+    CONFLICT = "conflict"
+    SETUP_FAILED = "setup_failed"
+    BUDGET_EXCEEDED = "budget_exceeded"
+
+
 class JournalEntry(FrozenModel):
     at: AwareDatetime
     from_stage: StageName | None
@@ -324,6 +337,7 @@ class JournalEntry(FrozenModel):
     run_id: str | None = None
     cost_usd: float | None = None
     runner_sha: str | None = None
+    failure: FailureKind | None = None
 
 
 class ThreadStatus(StrEnum):

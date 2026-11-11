@@ -313,6 +313,7 @@ class Operations:
                 )
                 raise
             at = self.now()
+            stage = None if old.stage is None else lifecycle.stage_spec(pinned.pipeline, old.stage)
             entry = JournalEntry(
                 at=at,
                 from_stage=old.stage,
@@ -321,6 +322,7 @@ class Operations:
                 to_status=new.status,
                 reason=reason,
                 run_id=old.run.id if old.run else None,
+                failure=lifecycle.failure_kind(event, stage),
             )
             if writes is not None:
                 writes(old, new, at)
@@ -335,6 +337,7 @@ class Operations:
                 "to_status": new.status.value,
                 "reason": reason,
                 "attempt": new.attempt,
+                "failure": entry.failure.value if entry.failure else None,
             },
         )
         return StateChange(task=new, from_stage=old.stage, from_status=old.status)
