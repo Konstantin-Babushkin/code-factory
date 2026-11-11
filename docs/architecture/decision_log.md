@@ -1422,5 +1422,30 @@ First live run (2026-11-11, trial T-0001):
   (weakens the independent tester; wait for `stats` to show how often `needs_human`
   happens), leave it. Reversible: prompt text only.
 
+PR description (2026-11-11, operator decision after reading PR #1):
+
+- **Problem.** The PR body was a 9 KB YAML dump: 55 lines of pytest dots, YAML
+  escaping, container paths, and every check in full. Nobody reads that.
+- **Decision.** The visible part is at most five short lines: a one-sentence
+  summary, `Closes debt: <path>` for a feeder task, `Checks passed`, up to two
+  "Before you merge" notes, and a collapsed `Details` with every artifact as
+  Markdown. Cost, run count, test and criteria counts and diff size are not in the
+  PR (`stats` has them). Red never shows: a task reaches `human_review` only after
+  every `on_fail` stage passed.
+- **L18 kept.** The renderer names no artifact. A field says its role in the
+  pipeline yaml (`pr: summary | note | hidden`); the gates line comes from the
+  stages that have `on_fail`; a `command` artifact is shown by its stage kind. The
+  shipped `pr_body.md` has no artifact placeholder, so the criterion-4 override no
+  longer needs its own template. Old placeholders (`$spec`, `$cost`, ...) still
+  work in a user template, now filled with Markdown.
+- **Notes are plain words.** `review_notes` (implementation, acceptance_report) and
+  the verifier's `issues` are written for a reviewer who has not seen the task: what
+  happened and what it means for merging, no commands or regexes. Limits in code:
+  summary 160 characters, 2 notes of 120. The wording is prompt-only and unproven
+  until live runs.
+- **Options considered.** Markdown rendering only (about 4 KB); this layout (about
+  0.3 KB visible); prompt changes only (unreliable). `reviewer_summary` is optional
+  so older specs and tests still load. Reversible: template and prompts.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

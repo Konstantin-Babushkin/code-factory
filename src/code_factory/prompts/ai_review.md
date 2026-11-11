@@ -29,7 +29,9 @@ $feedback
    it holds. Do not run the acceptance checks: the `acceptance_run` stage reproduces them
    in a fresh session. Never trust a claimed pass, including the report and the check
    output above.
-3. Record every check you judged in `checks_run` and every problem in `issues`.
+3. Record every check you judged in `checks_run` and every problem in `issues`. Write each
+   issue in plain words for a person who has not seen the task: what is wrong and what it
+   means for merging. No commands, regexes, flags or file internals.
 4. Set `goal_met` to true only when every acceptance check holds.
 
 ## Artifact

@@ -1,12 +1,18 @@
+from string import Template
+
 import pytest
 import yaml
 
-from code_factory.models import FieldSpec, FieldType, ProducesSpec, StageKind, StageSpec
+from code_factory.models import FieldSpec, FieldType, ProducesSpec, PrRole, StageKind, StageSpec
 from code_factory.pipeline import default_pipeline, read_prompt
 from code_factory.render import (
+    NOTE_LIMIT,
+    SUMMARY_LIMIT,
+    PrArtifact,
     PrBodyInputs,
     PromptInputs,
     artifact_block,
+    artifact_markdown,
     produces_schema_text,
     render_pr_body,
     render_stage_message,
@@ -181,70 +187,152 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
 
 
 SHIPPED_BODY = read_prompt("pr_body.md", None) or ""
+ROLES = {"headline": PrRole.SUMMARY, "notes": PrRole.NOTE, "secret_id": PrRole.HIDDEN}
 
 
-def body_inputs(**artifacts: str) -> PrBodyInputs:
-    blocks = {
-        "spec": "goal: g",
-        "implementation": "summary: done",
-        "verify_log": "exit_code: 0",
-        "verdict": "goal_met: true",
-        "acceptance_report": "all_passed: true",
+def artifact(
+    name: str,
+    fields: dict[str, object],
+    kind: StageKind = StageKind.AGENT,
+    roles: dict[str, PrRole] | None = None,
+) -> PrArtifact:
+    return PrArtifact(name=name, kind=kind, fields=fields, roles=ROLES if roles is None else roles)
+
+
+def body(*consumed: PrArtifact, has_gates: bool = True, debt: str | None = None) -> str:
+    inputs = PrBodyInputs(
+        "T-0001",
+        {item.name: artifact_markdown(item) for item in consumed},
+        1.234,
+        7,
+        consumed=consumed,
+        has_gates=has_gates,
+        debt_source=debt,
+    )
+    return render_pr_body(SHIPPED_BODY, inputs)
+
+
+def test_the_visible_part_is_the_summary_then_the_gates_line_and_details() -> None:
+    text = body(artifact("spec", {"headline": "Adds a bullet to the guide.", "goal": "long"}))
+
+    lines = text.splitlines()
+    assert lines[0] == "Adds a bullet to the guide."
+    assert lines[2] == "\u2705 Checks passed"
+    assert lines[4] == "<details><summary>Details</summary>"
+
+
+def test_the_summary_is_clipped_to_one_short_line() -> None:
+    text = body(artifact("spec", {"headline": "word " * 100}))
+
+    first = text.splitlines()[0]
+    assert len(first) == SUMMARY_LIMIT
+    assert first.endswith("\u2026")
+
+
+def test_the_gates_line_is_absent_when_the_pipeline_has_no_gate_stage() -> None:
+    assert "Checks passed" not in body(artifact("spec", {"goal": "g"}), has_gates=False)
+
+
+def test_the_debt_line_names_the_backlog_item_only_for_a_fed_task() -> None:
+    fed = body(artifact("spec", {"goal": "g"}), debt="docs/tech_debt/active/x.md")
+
+    assert "Closes debt: docs/tech_debt/active/x.md" in fed
+    assert "Closes debt" not in body(artifact("spec", {"goal": "g"}))
+
+
+def test_notes_show_two_clipped_lines_and_count_the_rest() -> None:
+    notes = ["first", "second " + "x" * 200, "third"]
+
+    text = body(artifact("verdict", {"notes": notes}))
+
+    shown = text.split("\u26a0 Before you merge\n")[1].split("\n\n")[0].splitlines()
+    assert shown[0] == "- first"
+    assert len(shown[1]) == len("- ") + NOTE_LIMIT
+    assert shown[2] == "- and 1 more in Details"
+
+
+def test_no_notes_means_no_notes_block() -> None:
+    assert "Before you merge" not in body(artifact("verdict", {"notes": []}))
+
+
+def test_details_skip_hidden_empty_and_reserved_fields() -> None:
+    fields: dict[str, object] = {
+        "outcome": "ok",
+        "secret_id": "HIDDEN-VALUE",
+        "empty": [],
+        "none": None,
+        "goal": "g",
     }
-    return PrBodyInputs("T-0001", {**blocks, **artifacts}, 1.234, 7)
+
+    details = body(artifact("spec", fields)).split("<details>")[1]
+
+    assert "- goal: g" in details
+    for absent in ("HIDDEN-VALUE", "empty", "none", "outcome"):
+        assert absent not in details
 
 
-def section(body: str, heading: str) -> str:
-    after = body.split(heading, 1)[1]
-    return after.split("\n## ", 1)[0]
-
-
-def test_pr_body_shows_cost_and_run_count() -> None:
-    body = render_pr_body(SHIPPED_BODY, body_inputs())
-
-    assert "1.23 USD" in body
-    assert "7 runs" in body
-    assert body.startswith("# T-0001")
-
-
-def test_pr_body_proof_section_holds_only_the_runner_verify_log() -> None:
-    body = render_pr_body(
-        SHIPPED_BODY, body_inputs(verify_log="exit_code: 0\noutput_tail: ok", verdict="CLAIM")
+def test_a_command_artifact_shows_the_exit_code_and_the_last_output_line() -> None:
+    log = artifact(
+        "verify_log",
+        {"exit_code": 0, "output_tail": "....\n[100%]\n\n=== 12 passed in 1.0s ===\n"},
+        kind=StageKind.COMMAND,
     )
 
-    proof = section(body, "## Proof (runner-produced)")
-    assert "exit_code: 0\noutput_tail: ok" in proof
-    assert "CLAIM" not in proof
-    assert "goal: g" not in proof
+    details = body(log).split("<details>")[1]
+
+    assert "- exit 0 \u2014 12 passed in 1.0s" in details
+    assert "[100%]" not in details
 
 
-def test_pr_body_labels_the_verdict_as_the_reviewers_opinion() -> None:
-    body = render_pr_body(SHIPPED_BODY, body_inputs(verdict="goal_met: true"))
+def test_a_labelled_list_item_becomes_nested_bullets() -> None:
+    case = "1. cap | ran: make verify | expected: exit 0 | observed: ok | pass"
 
-    opinion = section(body, "## Reviewer verdict (the verifier's opinion, not proof)")
-    assert "goal_met: true" in opinion
+    details = body(artifact("acceptance_report", {"cases": [case]})).split("<details>")[1]
+
+    assert "  - 1. cap\n    - ran: make verify\n    - expected: exit 0" in details
+    assert details.rstrip().endswith("    - observed: ok\n    - pass\n\n</details>".rstrip())
 
 
-def test_pr_body_what_and_why_come_from_spec_and_implementation() -> None:
-    body = render_pr_body(SHIPPED_BODY, body_inputs())
+def test_a_shell_pipe_inside_an_item_is_not_split() -> None:
+    check = "sed -n '/a/p' f.md | grep -E 'b' -> expected: exit 0"
 
-    what = section(body, "## What and why")
-    assert "goal: g" in what
-    assert "summary: done" in what
+    details = body(artifact("spec", {"checks": [check]})).split("<details>")[1]
+
+    assert f"  - {check}\n" in details
+
+
+def test_a_pipe_inside_a_labelled_command_stays_in_that_line() -> None:
+    case = "1. c | ran: sed -n 'p' f | grep -E 'x' | expected: exit 0 | pass"
+
+    details = body(artifact("acceptance_report", {"cases": [case]})).split("<details>")[1]
+
+    assert "    - ran: sed -n 'p' f | grep -E 'x'\n" in details
+
+
+def test_the_shipped_body_names_no_artifact_so_an_override_needs_no_template() -> None:
+    assert not {"spec", "verdict", "verify_log", "acceptance_report"} & set(
+        Template(SHIPPED_BODY).get_identifiers()
+    )
+
+
+def test_an_old_style_template_still_gets_artifact_and_cost_placeholders() -> None:
+    inputs = PrBodyInputs("T-0001", {"spec": "- goal: g"}, 1.234, 7)
+
+    text = render_pr_body("$task $spec $cost $attempts", inputs)
+
+    assert text == "T-0001 - goal: g 1.23 USD 7\n"
 
 
 def test_pr_body_rendering_twice_gives_identical_text() -> None:
-    assert render_pr_body(SHIPPED_BODY, body_inputs()) == render_pr_body(
-        SHIPPED_BODY, body_inputs()
-    )
+    first = body(artifact("spec", {"goal": "g"}))
+
+    assert first == body(artifact("spec", {"goal": "g"}))
 
 
 def test_pr_body_keeps_non_ascii_text() -> None:
-    body = render_pr_body(SHIPPED_BODY, body_inputs(spec="goal: Привет — 漢字"))
-
-    assert "goal: Привет — 漢字" in body
+    assert "Привет — 漢字" in body(artifact("spec", {"goal": "Привет — 漢字"}))
 
 
-def test_pr_body_needs_every_placeholder_to_have_a_value() -> None:
+def test_an_old_style_template_needs_every_placeholder_to_have_a_value() -> None:
     with pytest.raises(KeyError, match="implementation"):
-        render_pr_body(SHIPPED_BODY, PrBodyInputs("T-0001", {"spec": "s"}, 0.0, 1))
+        render_pr_body("$implementation", PrBodyInputs("T-0001", {"spec": "s"}, 0.0, 1))

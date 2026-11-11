@@ -16,7 +16,7 @@ from fakes import (
     FakeUsageSource,
     claude_composite,
 )
-from test_lifecycle_command import criterion_four_override, pr_body_without_acceptance
+from test_lifecycle_command import criterion_four_override
 
 from code_factory import lifecycle
 from code_factory.models import (
@@ -354,8 +354,9 @@ def test_acceptance_run_reproduces_the_checks_in_a_third_thread_and_the_pr_carri
     cleaned_branches = [branch for _, _, branch in scene.source_control.cleaned]
     assert acceptance_thread.spec.branch in cleaned_branches
     [draft] = scene.host.created
-    assert "## Acceptance run" in draft.body
-    assert ACCEPTANCE_CASE in " ".join(draft.body.split())
+    assert "✅ Checks passed" in draft.body
+    assert "cap read from config" in draft.body
+    assert "observed: 3 passed" in draft.body
 
 
 def test_a_failed_acceptance_case_sends_the_task_back_to_implement_with_the_case_as_feedback(
@@ -414,8 +415,7 @@ def test_stage_messages_carry_the_approved_artifacts_and_the_runner_proof(
     review = (scene.store.tasks_dir / next_task_dir(scene) / "review.md").read_text(
         encoding="utf-8"
     )
-    proof = review.split("## Proof (runner-produced)")[1].split("##")[0]
-    assert "exit_code: 0" in proof
+    assert "- exit 0" in review
 
 
 def test_reject_reruns_implement_with_the_notes_and_a_merged_pr_ends_the_task(
@@ -570,7 +570,6 @@ def test_criterion_four_override_runs_its_command_stage_and_waits_at_human_revie
         capsys,
         monkeypatch,
         stages=criterion_four_override("true"),
-        templates={"pr_body.md": pr_body_without_acceptance()},
         first_stage="discuss",
     )
     agent_turn(scene, SPEC_REPORT, files=["spec.md"])
@@ -603,4 +602,4 @@ def test_criterion_four_override_runs_its_command_stage_and_waits_at_human_revie
     assert (contracts_run / LOG_FILE).is_file()
     assert task.pr_url is not None
     [draft] = scene.host.created
-    assert "Acceptance run" not in draft.body
+    assert "acceptance_report" not in draft.body

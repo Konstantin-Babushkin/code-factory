@@ -1,11 +1,12 @@
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from string import Template
 
 import yaml
 
-from code_factory.models import StageSpec
+from code_factory.models import PrRole, StageKind, StageSpec
 from code_factory.reports import REPORT_RESERVED_FIELDS, report_command, report_model_for
 
 
@@ -52,19 +53,119 @@ def render_stage_message(stage: StageSpec, template: str, inputs: PromptInputs) 
     return f"{body}\n\n{report_contract(inputs.task_id, stage.name)}"
 
 
+SUMMARY_LIMIT = 160
+NOTE_LIMIT = 120
+NOTES_SHOWN = 2
+BLANK_RUNS = re.compile(r"\n{3,}")
+FIELD_BREAK = re.compile(r" \| (?=[a-z]+: |pass$|fail$)")
+
+
+@dataclass(frozen=True)
+class PrArtifact:
+    name: str
+    kind: StageKind
+    fields: Mapping[str, object]
+    roles: Mapping[str, PrRole]
+
+
 @dataclass(frozen=True)
 class PrBodyInputs:
     task_id: str
     artifacts: Mapping[str, str]
     cost_usd: float
     runs: int
+    consumed: Sequence[PrArtifact] = ()
+    has_gates: bool = False
+    debt_source: str | None = None
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _clip(text: str, limit: int) -> str:
+    one_line = " ".join(text.split())
+    return one_line if len(one_line) <= limit else one_line[: limit - 1] + "\u2026"
+
+
+def _shown_fields(artifact: PrArtifact) -> list[tuple[str, object]]:
+    return [
+        (name, value)
+        for name, value in artifact.fields.items()
+        if name not in REPORT_RESERVED_FIELDS
+        and artifact.roles.get(name) is not PrRole.HIDDEN
+        and not _is_empty(value)
+    ]
+
+
+def _bullets_of(name: str, value: object) -> list[str]:
+    if isinstance(value, list):
+        lines = [f"- {name}:"]
+        for item in value:
+            head, *rest = FIELD_BREAK.split(str(item))
+            lines.append(f"  - {head}")
+            lines.extend(f"    - {part}" for part in rest)
+        return lines
+    text = str(value).strip()
+    if "\n" in text:
+        return [f"- {name}:", *(f"  {line}" for line in text.splitlines())]
+    return [f"- {name}: {text}"]
+
+
+def _command_line(fields: Mapping[str, object]) -> str:
+    tail = [line for line in str(fields.get("output_tail", "")).splitlines() if line.strip()]
+    result = f" \u2014 {tail[-1].strip().strip('=').strip()}" if tail else ""
+    return f"- exit {fields.get('exit_code')}{result}"
+
+
+def artifact_markdown(artifact: PrArtifact) -> str:
+    if artifact.kind is StageKind.COMMAND:
+        return f"**{artifact.name}**\n{_command_line(artifact.fields)}"
+    lines = [f"**{artifact.name}**"]
+    for name, value in _shown_fields(artifact):
+        lines.extend(_bullets_of(name, value))
+    return "\n".join(lines)
+
+
+def _values_with_role(consumed: Sequence[PrArtifact], role: PrRole) -> list[str]:
+    found: list[str] = []
+    for artifact in consumed:
+        for name, value in artifact.fields.items():
+            if artifact.roles.get(name) is not role or _is_empty(value):
+                continue
+            items = value if isinstance(value, list) else [value]
+            found.extend(str(item) for item in items)
+    return found
+
+
+def _notes_block(consumed: Sequence[PrArtifact]) -> str:
+    notes = _values_with_role(consumed, PrRole.NOTE)
+    if not notes:
+        return ""
+    lines = ["\u26a0 Before you merge", *(f"- {_clip(n, NOTE_LIMIT)}" for n in notes[:NOTES_SHOWN])]
+    if len(notes) > NOTES_SHOWN:
+        lines.append(f"- and {len(notes) - NOTES_SHOWN} more in Details")
+    return "\n".join(lines)
+
+
+def _details_block(consumed: Sequence[PrArtifact]) -> str:
+    if not consumed:
+        return ""
+    sections = "\n\n".join(artifact_markdown(artifact) for artifact in consumed)
+    return f"<details><summary>Details</summary>\n\n{sections}\n\n</details>"
 
 
 def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
+    summaries = _values_with_role(inputs.consumed, PrRole.SUMMARY)
     values = {
         **inputs.artifacts,
         "task": inputs.task_id,
         "cost": f"{inputs.cost_usd:.2f} USD",
         "attempts": str(inputs.runs),
+        "summary": _clip(summaries[0], SUMMARY_LIMIT) if summaries else "",
+        "debt": f"Closes debt: {inputs.debt_source}" if inputs.debt_source else "",
+        "gates": "\u2705 Checks passed" if inputs.has_gates else "",
+        "notes": _notes_block(inputs.consumed),
+        "details": _details_block(inputs.consumed),
     }
-    return Template(template).substitute(values)
+    return BLANK_RUNS.sub("\n\n", Template(template).substitute(values)).strip() + "\n"

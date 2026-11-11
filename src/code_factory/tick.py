@@ -48,9 +48,11 @@ from code_factory.ports import (
 )
 from code_factory.process import ProcessStartError, redact, secret_values
 from code_factory.render import (
+    PrArtifact,
     PrBodyInputs,
     PromptInputs,
     artifact_block,
+    artifact_markdown,
     produces_schema_text,
     render_pr_body,
     render_stage_message,
@@ -691,16 +693,42 @@ class Tick:
             raise StageSetupError(stage.name, f"prompt input {error} is unavailable") from error
 
     def _render_pr_body(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
+        consumed = [
+            self._pr_artifact(task, pipeline, stage, name)
+            for name in stage.consumes
+            if name != BRIEF
+        ]
+        artifacts = {artifact.name: artifact_markdown(artifact) for artifact in consumed}
+        if BRIEF in stage.consumes:
+            artifacts[BRIEF] = self.store.read_brief(task.id)
         inputs = PrBodyInputs(
             task_id=task.id,
-            artifacts=self._consumed(task, stage),
+            artifacts=artifacts,
             cost_usd=task.cost_usd,
             runs=self.store.count_runs(task.id),
+            consumed=consumed,
+            has_gates=any(candidate.on_fail is not None for candidate in pipeline.stages),
+            debt_source=task.source,
         )
         try:
             return render_pr_body(pipeline.prompts[stage.name], inputs)
         except KeyError as error:
             raise StageSetupError(stage.name, f"template input {error} is unavailable") from error
+
+    def _pr_artifact(
+        self, task: Task, pipeline: Pipeline, stage: StageSpec, name: str
+    ) -> PrArtifact:
+        fields = self._artifact_fields(task, stage, name)
+        if fields is None:
+            raise StageSetupError(stage.name, f"consumed artifact {name} is missing")
+        producer = next(
+            (c for c in pipeline.stages if c.produces is not None and c.produces.name == name),
+            None,
+        )
+        specs = {} if producer is None or producer.produces is None else producer.produces.fields
+        roles = {field: spec.pr for field, spec in specs.items() if spec.pr is not None}
+        kind = StageKind.AGENT if producer is None else producer.kind
+        return PrArtifact(name=name, kind=kind, fields=fields, roles=roles)
 
     def _consumed(self, task: Task, stage: StageSpec) -> dict[str, str]:
         return {name: self._consumed_text(task, stage, name) for name in stage.consumes}

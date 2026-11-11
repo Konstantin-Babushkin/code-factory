@@ -55,6 +55,12 @@ class FieldType(StrEnum):
     PATH = "path"
 
 
+class PrRole(StrEnum):
+    SUMMARY = "summary"
+    NOTE = "note"
+    HIDDEN = "hidden"
+
+
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=40)]
 StageName = Identifier
 ArtifactName = Identifier
@@ -70,6 +76,7 @@ class FieldSpec(FrozenModel):
     values: list[str] | None = None
     minimum: float | None = None
     maximum: float | None = None
+    pr: PrRole | None = None
 
 
 class ProducesSpec(FrozenModel):

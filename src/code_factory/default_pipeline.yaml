@@ -10,12 +10,13 @@ lifecycle:
     produces:
       name: spec
       fields:
+        reviewer_summary: {type: str, required: false, pr: summary}
         goal: {type: str}
         non_goals: {type: "list[str]", required: false, default: []}
         acceptance_checks: {type: "list[str]"}
         open_questions: {type: "list[str]", required: false, default: []}
-        ambiguity: {type: float, minimum: 0, maximum: 1}
-        spec_file: {type: path}
+        ambiguity: {type: float, minimum: 0, maximum: 1, pr: hidden}
+        spec_file: {type: path, pr: hidden}
     gate: human
   - name: plan
     kind: agent
@@ -37,6 +38,7 @@ lifecycle:
       fields:
         summary: {type: str}
         files_touched: {type: "list[str]"}
+        review_notes: {type: "list[str]", required: false, default: [], pr: note}
   - name: rebase
     kind: rebase
     produces: {name: rebase_result}
@@ -52,9 +54,9 @@ lifecycle:
     produces:
       name: verdict
       fields:
-        goal_met: {type: bool}
+        goal_met: {type: bool, pr: hidden}
         checks_run: {type: "list[str]"}
-        issues: {type: "list[str]", required: false, default: []}
+        issues: {type: "list[str]", required: false, default: [], pr: note}
     on_fail: implement
   - name: acceptance_run
     kind: agent
@@ -65,7 +67,8 @@ lifecycle:
       name: acceptance_report
       fields:
         cases: {type: "list[str]"}
-        all_passed: {type: bool}
+        all_passed: {type: bool, pr: hidden}
+        review_notes: {type: "list[str]", required: false, default: [], pr: note}
     on_fail: implement
   - name: human_review
     kind: publish_pr

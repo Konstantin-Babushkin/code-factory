@@ -65,9 +65,10 @@ first (D-05). You do not add tasks.
 - Answer agent questions only with `code-factory answer <id> --file <path>`.
 - Never edit a task file, never type into a task thread, and never `hold` or
   `retry` a task you want to count as unattended.
-- At `human_review`, read the PR body: spec, implementation, verify log, reviewer
-  verdict, acceptance run. Merge the PR on GitHub by hand, request changes, or close
-  it. code-factory never merges (L12).
+- At `human_review`, read the PR body: a one-line summary, the checks line, the
+  "Before you merge" notes if any, and the collapsed Details (spec, implementation,
+  verify result, reviewer verdict, acceptance run). Merge the PR on GitHub by hand,
+  request changes, or close it. code-factory never merges (L12).
 
 ## Stop rule
 
@@ -92,14 +93,12 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
    `import_contracts` with `run: uv run lint-imports` and `on_fail: implement` right
    after `run_checks`. `human_review` consumes spec, implementation, verify_log and
    verdict.
-3. Write the shipped PR body without its `## Acceptance run` section to
-   `<tasks_dir>/templates/pr_body.md` (the L18 load rule: a dropped artifact needs
-   a template without its placeholder).
+3. Leave `<tasks_dir>/templates/` empty: the shipped PR body names no artifact, so
+   it fits the shorter list (L28).
 4. `code-factory lifecycle check` prints `pipeline ok (override): ...`.
 5. `code-factory add "Criterion 4 override check" --brief <file>` with a one-file
    docs brief.
-6. Remove the `lifecycle:` key and `<tasks_dir>/templates/pr_body.md`.
-   `code-factory lifecycle check` prints the default again. `code-factory start`.
+6. Remove the `lifecycle:` key. `code-factory lifecycle check` prints the default again. `code-factory start`.
 7. The task keeps its pinned override list (L21). Approve its gates and merge or
    close its PR.
 8. It shows in `code-factory stats` with its own prompt hash.
