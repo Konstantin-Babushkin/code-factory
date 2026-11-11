@@ -1246,5 +1246,37 @@ Acceptance run (D-09, D-09a, D-10):
 Consequence: `make smoke` installs the working-tree build over the pin in a
 running container; filed as debt `2026-11-11-smoke-replaces-pinned-runner`.
 
+Stage names and the criterion-4 override (D-08, D-11):
+
+- **Names by who does the work (D-11).** `verify_cmd` is now `run_checks` (the
+  runner runs `make verify`), `verify_review` is `ai_review` (a second model,
+  read-only), `review` is `human_review` (draft PR plus the human gate), and
+  `acceptance_run` (a fresh session runs the spec's checks) keeps its name. The
+  verifier prompt file is `ai_review.md`. Options considered: rename all three
+  (chosen), name only the new stage, operator-supplied names. Scope: live files
+  only (src, tests, docs). `.planning/`, L01..L26, `docs/tech_debt/resolved/` and
+  the decision-log wording of older entries are not rewritten. Pinned pipelines
+  keep their old stage names and prompts (L21); `tests/test_pinned_pre_rename.py`
+  runs a pin captured before the rename through `status` and tick. A
+  `factory.yaml` that still keys `stage_caps` or `stage_timeout_minutes` by an old
+  name fails `lifecycle check` naming the key; the operator guide says to rename
+  the keys after upgrading. Artifact names `verify_log` and `verdict` are
+  unchanged; renaming them is deferred.
+- **Resulting default pipeline.** `discuss [H] -> plan [H] -> implement -> rebase
+  -> run_checks -> ai_review -> acceptance_run -> human_review [H]`. This amends
+  the L18 default pipeline (its list used the old names and had no
+  `acceptance_run`).
+- **Criterion-4 override (D-08).** The MVP override removes `acceptance_run` and
+  adds a `command` stage (`import_contracts`, `uv run lint-imports`, after
+  `run_checks`, `on_fail: implement`); `discuss` and `plan` keep `gate: human`.
+  This amends the L20 sentence "an overridden pipeline (drop the `plan` gate, add
+  a stage)", because the operator ruled the plan gate mandatory. Options
+  considered: drop `acceptance_run` plus add a command stage (chosen), drop the
+  plan gate as written, set the plan gate to `auto`. An override that drops a
+  consumed artifact needs its own store `templates/pr_body.md` without the matching
+  placeholder (the existing L18 load rule); the protocol pins it only for the
+  override task. Proven with fakes in `tests/test_lifecycle_command.py` and
+  `tests/test_e2e_pipeline.py`; the live run is in plan 05-06.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

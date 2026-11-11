@@ -123,6 +123,8 @@ sequenceDiagram
     T3->>Ag: implement running
     Ag->>Git: tests first, code, atomic commits
     Ag->>CLI: report T-0007 implement
+    Tick->>Git: rebase stage: rebase onto origin/main
+    Git-->>Tick: rebased (L24: verification runs on the rebased code)
     Tick->>Git: commit leftovers, run_checks runs verify_command
     Git-->>Tick: green
 
@@ -131,9 +133,12 @@ sequenceDiagram
     Ver->>CLI: report T-0007 ai_review --file verdict.json
     CLI-->>Ver: valid (pass)
 
-    Tick->>Git: rebase stage: rebase onto origin/main
-    Git-->>Tick: base unchanged since verified_base_sha
-    Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, cost)
+    Tick->>T3: start fresh thread for acceptance_run (own worktree from the task branch)
+    T3->>Ag: run each acceptance check from the spec
+    Ag->>CLI: report T-0007 acceptance_run --file acceptance_report.json
+    CLI-->>Ag: valid (all_passed)
+
+    Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, acceptance report, cost)
     Tick->>TG: "T-0007 ready for review" + PR link
 
     Op->>GH: review + merge
@@ -204,7 +209,7 @@ sequenceDiagram
     participant Ag as Agent
     participant TG as Telegram
 
-    Note over Tick,Ag: run_checks or ai_review fails (on_fail: implement)
+    Note over Tick,Ag: run_checks, ai_review or acceptance_run fails (on_fail: implement)
     Tick->>T3: send(implement prompt + verdict issues)
     T3->>Ag: fix
     Ag-->>Tick: report (attempt 2)
