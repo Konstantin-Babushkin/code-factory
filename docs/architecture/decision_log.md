@@ -1179,3 +1179,36 @@ Live check of L26 (plan 04-05) was run on 2026-11-11 and recorded in
 Reason: one file the operator already edits (smoke vars live there) beats a
 secrets directory with its own permissions and ignore rules. Operator decision
 (2026-11-11).
+
+## L28 — Phase 5 dogfood resolutions
+
+Logs the operator decisions of `.planning/phases/05-dogfood/05-CONTEXT.md` and the
+planner choices of the Phase 5 plans. Later Phase 5 plans insert their groups
+above `Reason:`.
+
+Pinned runner (D-01..D-03):
+
+- **Image from one commit (D-01).** The image carries code-factory installed from
+  `git archive` of one commit: `make factory.build REF=<sha>` writes
+  `infra/factory/runner/code-factory.tar`, passes `ARG CODE_FACTORY_REF`, and the
+  Dockerfile builds a wheel from the archive and installs it with
+  `uv tool install --constraints` against the archived `uv.lock`. The build fails
+  on an empty ref, on an archive whose `runner_sha.txt` is not the ref, and on a
+  wheel that does not carry it. The ref is also the image label
+  `org.opencontainers.image.revision`. Options considered: bake into the image
+  (chosen), a venv on the `factory-data` volume, a second clone at the sha.
+  Reversible: a Dockerfile and Makefile change.
+- **Update and rollback (D-02).** The sequence lives in the operator guide
+  (`docs/guides/factory-container.md`, "Update the pinned runner"). A guarded
+  `factory.update` target is deferred.
+- **Sha in the journal (D-03).** Planner choice: the sha is embedded by
+  `export-subst` in `src/code_factory/runner_sha.txt` (`.gitattributes`); rejected:
+  `ENV` from the build arg, which a working-tree run could not reproduce. Tick
+  writes `runner_sha` on every journal line it commits; operator command lines
+  leave it `null`.
+
+Consequence: `make smoke` installs the working-tree build over the pin in a
+running container; filed as debt `2026-11-11-smoke-replaces-pinned-runner`.
+
+Reason: L06, the runner must not run from the tree it modifies. Operator
+decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

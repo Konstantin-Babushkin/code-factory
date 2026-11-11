@@ -70,6 +70,7 @@ Severity (grep-able `Severity:` field):
 - [must] [Alert text carries agent-written text to Telegram unredacted](active/2026-11-11-alert-text-is-unredacted-agent-output.md)
 - [must] [The debt feeder keeps feeding after debt tasks fail](active/2026-11-11-debt-feeder-has-no-failure-brake.md)
 - [nice] [Comments and a test name claim token isolation that only holds for environment variables](active/2026-11-11-token-isolation-claims-overstate-scoping.md)
+- [must] [`make smoke` replaces the pinned runner in a running container](active/2026-11-11-smoke-replaces-pinned-runner.md)
 
 ## Resolved
 - [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)

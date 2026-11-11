@@ -15,10 +15,38 @@ Files under `infra/factory/secrets/` (gitignored, mode 600):
 ## Run
 
 ```
-make factory.build
+make factory.build REF=$(git rev-parse origin/main)   # the image does not build without REF
 make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
+
+## Update the pinned runner
+
+The runner in the image is the `git archive` of one commit (L28), never the
+working tree. Move the pin:
+
+1. `docker compose -f infra/factory/compose.yaml exec factory code-factory stop`
+2. Wait until `code-factory status` shows no running task.
+3. `make factory.build REF=<sha>`
+4. `make factory.up`
+5. `code-factory start`
+
+Roll back with the same steps and the old sha. Skipping the drain is safe
+(reconcile, L24) but costs a retry attempt.
+
+Read the pin from the image label:
+
+```
+docker image inspect code-factory/factory:dev --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
+```
+
+Every journal line written by a tick carries `runner_sha`.
+
+Warning: `make smoke` installs the working-tree build over the pinned runner in
+the running container (`install_build`). Restore the pin afterwards with
+`docker compose -f infra/factory/compose.yaml up -d --force-recreate factory`,
+and never run the smoke during a dogfood run. See tech debt
+`2026-11-11-smoke-replaces-pinned-runner`.
 
 ## Watch container threads in the host T3 UI
 

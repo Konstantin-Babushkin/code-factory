@@ -5,6 +5,8 @@ services:
     build:
       context: ../..
       dockerfile: infra/factory/Dockerfile
+      args:
+        CODE_FACTORY_REF: ${CODE_FACTORY_REF:-}
     image: code-factory/factory:dev
     container_name: factory
     restart: unless-stopped

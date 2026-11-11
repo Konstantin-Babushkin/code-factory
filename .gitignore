@@ -18,5 +18,8 @@ wheels/
 # Agent worktrees (ephemeral, land-only)
 .claude/worktrees/
 
+# Runner archive baked into the factory image (L28)
+infra/factory/runner/
+
 # Local secrets and smoke vars (FACTORY_*_TOKEN, TELEGRAM_BOT_TOKEN, CF_SMOKE_*)
 .env

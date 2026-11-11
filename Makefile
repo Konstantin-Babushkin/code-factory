@@ -35,8 +35,14 @@ smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
 
 FACTORY_COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f infra/factory/compose.yaml
 
-factory.build:
-	$(FACTORY_COMPOSE) build
+RUNNER_ARCHIVE := infra/factory/runner/code-factory.tar
+
+factory.build: ## make factory.build REF=<commit> : bake the runner at that commit into the image (L28)
+	@test -n "$(REF)" || { echo "REF= required: make factory.build REF=<commit>"; exit 1; }
+	@sha=$$(git rev-parse --verify --quiet "$(REF)^{commit}") || { echo "REF $(REF) is not a commit"; exit 1; }; \
+	mkdir -p "$$(dirname "$(RUNNER_ARCHIVE)")" && \
+	git archive --format=tar -o "$(RUNNER_ARCHIVE)" "$$sha" && \
+	CODE_FACTORY_REF=$$sha $(FACTORY_COMPOSE) build
 
 factory.up:
 	@set -a; . ./.env 2>/dev/null; set +a; \
