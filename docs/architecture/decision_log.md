@@ -1278,5 +1278,50 @@ Stage names and the criterion-4 override (D-08, D-11):
   override task. Proven with fakes in `tests/test_lifecycle_command.py` and
   `tests/test_e2e_pipeline.py`; the live run is in plan 05-06.
 
+Score facts (D-12..D-15):
+
+- **Journal facts, derived views (D-12).** The facts a later `stats` cannot rebuild
+  are optional typed fields on the journal line the runner already writes:
+  `failure`, `diff`, `runner_sha` (05-01), `models`. Options considered: journal
+  facts plus derived views (chosen), a separate `scores.jsonl` (a second copy of
+  attempts, cost and outcome that can drift from the journal), recomputing from
+  `task.yaml` (loses what a retry overwrites). Old lines without the fields still
+  load. Reversible: optional fields.
+- **Closed failure enum (D-13).** Ten kinds: the eight named in CONTEXT
+  (`checks_failed`, `review_rejected`, `acceptance_failed`, `human_rejected`,
+  `stalled`, `conflict`, `setup_failed`, `budget_exceeded`) plus `stage_failed`
+  (any other agent stage reporting fail, for example `implement`) and `run_error`
+  (a run that ended without a report for a reason other than health: thread gone,
+  run failed, no report after the nudge). The enum is closed, so every failing
+  event needs a member; the free-text `reason` keeps the detail. `stalled` covers
+  both health verdicts (stalled and timed out), the reason text says which.
+  Classification is one pure function `lifecycle.failure_kind(event, stage)` over
+  the event type and the stage's `kind`, `verifier` and `acceptance` flags, never a
+  stage id, so it stays right under any user pipeline. A health failure is marked
+  on the event (`RunFailed.is_stalled`) because only the caller knows why the run
+  ended.
+- **Operator reject line (D-12 reading).** D-12 says tick `_commit` is the single
+  writer. Operator transitions are journaled by `Operations._steer`, which is also
+  the runner (L03: tick and operator commands), and an operator `reject` at a gate
+  is a `human_rejected` fact, so `_steer` writes `failure` with the same function.
+  ASSUMPTION: this is what the operator meant; confirm or overrule.
+- **Reject feedback stays text (D-14).** The notes stay free text in `brief.md` and
+  the feedback file; the journal counts them through `failure: human_rejected` and
+  never labels their content.
+- **Capture points (D-15).** `diff` is read when the publish stage finishes (the
+  change the human reviews; the worktree still exists; a re-publish after a reject
+  records a new diff and the last one wins), through the new port method
+  `SourceControl.diff_stat(worktree, base_sha)` (`git diff --numstat
+  <base>...HEAD`, parsed inside the git client; a binary file counts as one file with
+  0 added and 0 removed). Rejected: at merge cleanup, where failed and cancelled
+  tasks would have none. `models` are the sorted distinct `TokenUsage.model` of the
+  run, read in the same pass as its cost; a provider with no usage reader (the
+  Codex verifier) records its configured model, the only fact available.
+  `runner_sha` came with 05-01. An unreadable diff or model list is logged and
+  recorded as null or empty; the transition is always committed.
+- **Interaction with an idea.** `docs/ideas/2026-11-10-drop-cost-tracking.md`:
+  dropping cost tracking would also drop `models` (same usage read), so that idea
+  must keep the usage read.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).
