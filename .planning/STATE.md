@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 5
 current_phase_name: Dogfood
 status: executing
-stopped_at: Completed 04-05-PLAN.md
-last_updated: "2026-11-11T02:21:43.551Z"
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-11-11T02:46:48.154Z"
 last_activity: 2026-11-11
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 43
-  completed_plans: 37
+  completed_plans: 38
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-11)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 05 — dogfood
+**Current focus:** Phase 5 — Dogfood
 
 ## Current Position
 
-Phase: 5 — Dogfood
-Plan: Not started
+Phase: 5 (Dogfood) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-11-11 — Phase 4 complete, transitioned to Phase 5
+Last activity: 2026-11-11 — Phase 5 execution started
 
-Progress: [██████████] 100%
+Progress: [█████████░] 88%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -89,6 +89,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: 04-03: debt backlog read at the sha fetch_base returns; one task per path forever via Task.source; no feed while a task dir is unreadable
 - [Phase 04]: 04-04: one daemon thread per job; factory.yaml read once at start; Telegram token only in daemon and watchdog env
 - [Phase ?]: Phase 4 plan 05: L26 logged; live container check skipped by operator (skip: not now), WATCH-01/SCHED-01/SECRET-01 stay Pending
+- [Phase ?]: 05-01: runner sha embedded by export-subst in runner_sha.txt; image runner built from git archive of one commit (L28)
 
 ### Pending Todos
 
@@ -111,8 +112,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-10T12:26:28.886Z
-Stopped at: Completed 04-05-PLAN.md
+Last session: 2026-11-11T02:46:48.119Z
+Stopped at: Completed 05-01-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -156,3 +157,4 @@ Resume file: None
 | Phase 04 P03 | 3 task commits | 3 tasks | 25 files |
 | Phase 04 P04 | 2 task commits | 2 tasks | 19 files |
 | Phase 04 P05 | 2 task commits after checkpoint | 2 tasks | 8 files |
+| Phase 05 P01 | n/a | 3 tasks | 25 files |
