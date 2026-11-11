@@ -15,6 +15,8 @@ special, because a project can delete or rename the stage that produces it.
 
 Seen again 2026-11-10: 03-REVIEW WR-10: Phase 3 writes `artifacts/spec.json` and `artifacts/verdict.json`, so `show` always prints `spec: none` and `verdict: none`; `read_latest_verdict` also sorts run dirs lexicographically, so `99-x` ranks above `100-x`.
 
+Seen live 2026-11-11 (dogfood trial T-0001, pinned runner e2b5bb5): `show` printed `spec: none` at the discuss gate and prints neither the plan nor a blocked task's questions, so the operator read them with `cat` inside the container. The dogfood guide and the 300-char Telegram alert both rely on `show` as the complete view. The revisit trigger below has fired.
+
 ## Why it matters
 An overridden pipeline without a `discuss` or `ai_review` stage makes `show`
 print an empty spec and verdict, and a renamed artifact is silently ignored.
