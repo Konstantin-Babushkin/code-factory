@@ -241,4 +241,4 @@ Acknowledged in the design, deferred. Not in the roadmap.
 
 ---
 *Requirements defined: 2026-11-06*
-*Last updated: 2026-11-11 after Phase 5 planning (DOG-01..DOG-03 reworded, DOG-04..DOG-07 added; L27)*
+*Last updated: 2026-11-11 after Phase 5 planning (DOG-01..DOG-03 reworded, DOG-04..DOG-07 added; L28)*

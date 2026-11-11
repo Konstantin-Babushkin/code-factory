@@ -39,7 +39,7 @@
 | `docs/tech_debt/TEMPLATE.md`, `AGENTS.md` (debt rule), `docs/tech_debt/active/*.md` (Effort backfill) | docs/template | n/a | `TEMPLATE.md` [WT]; 04-03-PLAN adds `Effort:` | exact |
 | `infra/factory/Dockerfile`, `Makefile` (`factory.build REF=`), `infra/factory/compose.yaml` | config (infra) | batch (image build) | Dockerfile pins, `factory.build` target [WT] | role-match |
 | `docs/guides/factory-container.md` (pin update/rollback sequence) | docs | n/a | existing sections of the guide | role-match |
-| `docs/architecture/decision_log.md` (L27), `docs/design/v0.md` s8/s9/s13, `overview.md`, `workflow.md` | docs | n/a | L26 entry plan in 04-05-PLAN | role-match |
+| `docs/architecture/decision_log.md` (L28), `docs/design/v0.md` s8/s9/s13, `overview.md`, `workflow.md` | docs | n/a | L26 entry plan in 04-05-PLAN | role-match |
 | `factory.yaml` dogfood: `debt_feeder.prefer: effort`, `stats.flag_after` | config | n/a | `DebtFeederConfig` [04-03-PLAN] | exact |
 | Runner sha embedding (D-03) | utility/config | file-I/O | no analog | none |
 | Export fixture writer (`<tasks_dir>/fixtures/<task-id>/`) | store | file-I/O | `write_text_atomic` [WT] only | partial |
@@ -481,7 +481,7 @@ Operator guide: `docs/guides/factory-container.md` sections are `Secrets (once)`
 
 ### `docs/architecture/decision_log.md` (docs)
 
-**Analog:** the L26 entry shape described in `04-05-PLAN.md` Task 2 (groups, then `Reason:` and `Operator decisions (...)`) **[04-05-PLAN]**; read existing L24/L25 in the file for the actual style. One entry, `L27` if Phase 4 takes `L26` (ASSUMPTION in CONTEXT D-19; verify on rebased main). It must log D-11..D-17 with options, and amend L18 (default pipeline) and L20 (MVP-done wording per D-08).
+**Analog:** the L26 entry shape described in `04-05-PLAN.md` Task 2 (groups, then `Reason:` and `Operator decisions (...)`) **[04-05-PLAN]**; read existing L24/L25 in the file for the actual style. One entry, `L28` if Phase 4 takes `L26` (ASSUMPTION in CONTEXT D-19; verify on rebased main). It must log D-11..D-17 with options, and amend L18 (default pipeline) and L20 (MVP-done wording per D-08).
 
 ---
 

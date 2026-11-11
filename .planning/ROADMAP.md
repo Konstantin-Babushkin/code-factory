@@ -192,9 +192,9 @@ Plans:
 
 ### Phase 5: Dogfood
 
-**Goal**: The MVP-done condition from L20 (amended by L27) holds: code-factory takes its own tech-debt tasks from `queued` to draft PRs on a pinned runner, unattended apart from gate approvals, answers and the final human check, and an overridden pipeline runs; the runs leave enough recorded facts and a read-only `stats` view to see which stage fails and why
+**Goal**: The MVP-done condition from L20 (amended by L28) holds: code-factory takes its own tech-debt tasks from `queued` to draft PRs on a pinned runner, unattended apart from gate approvals, answers and the final human check, and an overridden pipeline runs; the runs leave enough recorded facts and a read-only `stats` view to see which stage fails and why
 **Depends on**: Phase 4 (execution starts only after plans 04-03..04-05 are landed on `main` and this branch is rebased onto it; plan 05-01 Task 1 re-checks the Phase 4 shapes)
-**Decisions**: L03, L06, L08, L10, L12, L13, L18, L20, L21, L24, L25, L27 (written by plans 05-01..05-06; number confirmed by plan 05-01)
+**Decisions**: L03, L06, L08, L10, L12, L13, L18, L20, L21, L24, L25, L28 (written by plans 05-01..05-06; number confirmed by plan 05-01)
 **Requirements**: DOG-01, DOG-02, DOG-03, DOG-04, DOG-05, DOG-06, DOG-07 (re-mapped per 05-CONTEXT.md `<roadmap_remap>`)
 **Success Criteria** (what must be TRUE):
 
@@ -208,7 +208,7 @@ Plans:
   8. The runner records the facts that cannot be derived later as optional typed journal fields: a closed `failure` kind, `diff` size when the publish stage finishes, `runner_sha` and `models` per run; run and task scores are pure derived views over the journal, `task.yaml` and the pinned pipeline (prompt and pipeline hashes computed on read); no separate score file, no LLM judge, no agent writes any record (D-12..D-15, L03)
   9. `code-factory export <task>` writes a finished task's replay fixture (brief, base sha, spec, artifacts, verdict, outcome) to `<tasks_dir>/fixtures/<task-id>/`, outside the target repo (L13); the replay runner is out of scope (D-17)
 
-  Scope order: criteria 1-5 are the MVP gate (code in plans 05-01..05-03, proven by the run in 05-06). Criteria 6-8 and L27 are the minimum of the measurement add-on (plans 05-04, 05-05). Cut first if dogfood slips: 9, then the recurring-failure flag in 7, then 8.
+  Scope order: criteria 1-5 are the MVP gate (code in plans 05-01..05-03, proven by the run in 05-06). Criteria 6-8 and L28 are the minimum of the measurement add-on (plans 05-04, 05-05). Cut first if dogfood slips: 9, then the recurring-failure flag in 7, then 8.
   Boundary: shipped prompts and the default pipeline are samples; users own their overrides. The improvement loop is per installation (local `stats`, journal facts and export); there is no user telemetry. Dogfood measures only this repo, so a change to a shipped default stays a hypothesis until it has run on at least one other target repo (needs the L09 spike below).
   Deferred to `docs/ideas/`: failure-to-debt-task automation, replay benchmark with model comparison, LLM judge.
 
@@ -217,7 +217,7 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 05-01-PLAN.md — Phase 4 shape re-check; tracer runner sha from `git archive` to every tick journal line; image built from one commit's archive, `make factory.build REF=`, pin update guide, L27 opened (wave 1)
+- [ ] 05-01-PLAN.md — Phase 4 shape re-check; tracer runner sha from `git archive` to every tick journal line; image built from one commit's archive, `make factory.build REF=`, pin update guide, L28 opened (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -225,11 +225,11 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 05-03-PLAN.md — tracer stage renames `run_checks`, `ai_review`, `human_review`; criterion-4 override passes check and runs; L27 amends L18 and L20 (wave 3)
+- [ ] 05-03-PLAN.md — tracer stage renames `run_checks`, `ai_review`, `human_review`; criterion-4 override passes check and runs; L28 amends L18 and L20 (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 05-04-PLAN.md — tracer closed `failure` kind on the journal; `diff` at publish and `models` per run; L27 score facts (wave 4)
+- [ ] 05-04-PLAN.md — tracer closed `failure` kind on the journal; `diff` at publish and `models` per run; L28 score facts (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -237,7 +237,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 05-06-PLAN.md — debt-label gate and Effort backfill; dogfood protocol guide; operator dogfood run checkpoint; run record in L27 (wave 6)
+- [ ] 05-06-PLAN.md — debt-label gate and Effort backfill; dogfood protocol guide; operator dogfood run checkpoint; run record in L28 (wave 6)
 
 ## Discarded: Phase 2 plans (old scope)
 
