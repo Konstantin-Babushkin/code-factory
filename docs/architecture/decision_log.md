@@ -1207,6 +1207,42 @@ Pinned runner (D-01..D-03):
   writes `runner_sha` on every journal line it commits; operator command lines
   leave it `null`.
 
+Acceptance run (D-09, D-09a, D-10):
+
+- **Stage (D-09).** The default pipeline gains `acceptance_run` after the verifier
+  stage and before the publish stage, no gate (the operator confirmed UAT before
+  the PR). It consumes `spec` and `implementation`, produces `acceptance_report`
+  (`cases: list[str]`, `all_passed: bool`) and has `on_fail: implement`. Role flag
+  `acceptance: true` on `StageSpec` selects the `AcceptanceReport` base, whose
+  `ok_needs_all_passed` mirrors `goal_met` on the verifier: `ok` without
+  `all_passed` is rejected by `code-factory report` and on the agent poll. An
+  unreproducible case is a fail, never a skip. The draft PR body shows the report
+  under `## Acceptance run (...; evidence, not proof)`. Rejected: a generic
+  `pass_field` key (more surface than one stage needs). `ai_review` judges only;
+  the verifier no longer runs the checks.
+- **Checks carry steps (D-09a).** Planner choice: a prompt rule, not a schema.
+  `acceptance_checks` stays `list[str]` written as `<steps> -> expected: <result>`;
+  the human discuss gate checks it. Rejected: a structured list-of-object field,
+  because `FieldType` has no such type and adding one touches report models,
+  loader rules, schema rendering and the artifact YAML. Accepted risk: a check
+  that is still not reproducible fails `acceptance_run` and returns to
+  `implement`, which cannot fix the spec; `stats` shows a recurring
+  `acceptance_failed` and the operator files it.
+- **Session placement (D-10).** Evidence (`t3 thread start --help`, t3 0.1.7,
+  2026-11-10): flags `--base-dir --title --provider --model --worktree --branch
+  --wait --json`; `--worktree` always creates a new worktree from a ref; no flag
+  attaches a thread to an existing worktree and none sets permissions. So "the
+  same worktree and branch" is not possible with t3 0.1.7. Options: (a) own
+  worktree branched from the task branch HEAD, reusing the verifier mechanics;
+  (b) register the task worktree as its own T3 project (unverified, can commit to
+  the task branch). Operator choice, verbatim: "a". The side-session path is now
+  shared by the verifier and the acceptance stage (`runs_in_session`,
+  `session_branch`, `checked_session_branch`); the code under test is the same
+  because the worktree is branched from the task branch HEAD after `rebase` and
+  `verify_cmd`. Amends L08 (a second kind of run-scoped thread besides the
+  verifier) and the verifier-session wording of L24. Reversible: one executor
+  branch and a stage flag.
+
 Consequence: `make smoke` installs the working-tree build over the pin in a
 running container; filed as debt `2026-11-11-smoke-replaces-pinned-runner`.
 
