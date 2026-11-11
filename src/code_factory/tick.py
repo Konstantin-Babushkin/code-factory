@@ -110,6 +110,7 @@ class Collaborators:
     environ: Mapping[str, str]
     usage: CompositeUsage
     gsd_version: Callable[[], str | None]
+    runner_sha: str | None = None
 
 
 class TickRefusedError(Exception):
@@ -241,6 +242,7 @@ class Tick:
         self.now = now
         self.secrets = secret_values(collaborators.environ)
         self.gsd_version = collaborators.gsd_version
+        self.runner_sha = collaborators.runner_sha
         self.usage = collaborators.usage
         self.code_host_for = collaborators.code_host_for
         self.source_control = collaborators.source_control
@@ -878,6 +880,7 @@ class Tick:
             reason=reason,
             run_id=lease.id if lease else None,
             cost_usd=event_cost(event),
+            runner_sha=self.runner_sha,
         )
         self.store.save_transition(new, entry)
         logger.info(
@@ -895,6 +898,7 @@ class Tick:
                 "run_id": entry.run_id,
                 "outcome": event.outcome.value if isinstance(event, lifecycle.StageDone) else None,
                 "cost_usd": entry.cost_usd,
+                "runner_sha": entry.runner_sha,
                 "not_before": new.not_before.isoformat() if new.not_before else None,
             },
         )

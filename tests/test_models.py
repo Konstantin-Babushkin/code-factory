@@ -260,6 +260,30 @@ def test_journal_entry_round_trips_through_json() -> None:
     assert JournalEntry.model_validate_json(entry.model_dump_json()) == entry
 
 
+def test_journal_entry_round_trips_a_runner_sha() -> None:
+    entry = JournalEntry(
+        at=FIXED_NOW,
+        from_stage=None,
+        from_status=None,
+        to_stage="discuss",
+        to_status=Status.QUEUED,
+        reason="created",
+        runner_sha="0123456789abcdef0123456789abcdef01234567",
+    )
+
+    assert JournalEntry.model_validate_json(entry.model_dump_json()) == entry
+
+
+def test_journal_line_written_before_runner_sha_existed_still_loads() -> None:
+    line = (
+        '{"at": "2026-11-06T10:00:00Z", "from_stage": null, "from_status": null,'
+        ' "to_stage": "discuss", "to_status": "queued", "reason": "created",'
+        ' "run_id": null, "cost_usd": null}'
+    )
+
+    assert JournalEntry.model_validate_json(line).runner_sha is None
+
+
 def test_journal_entry_creation_has_no_from_position() -> None:
     entry = JournalEntry(
         at=FIXED_NOW,

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
+from code_factory.build_info import installed_runner_sha
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.clients.git import GitClient
 from code_factory.clients.github import GitHubClient
@@ -88,6 +89,7 @@ LOG_FIELDS = (
     "threshold_minutes",
     "not_before",
     "cost_usd",
+    "runner_sha",
     "model",
     "pr_state",
     "kind",
@@ -524,6 +526,7 @@ def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
             default_provider=CLAUDE_PROVIDER,
         ),
         gsd_version=GsdInstall.from_environ(environ).installed_version,
+        runner_sha=installed_runner_sha(),
     )
 
 

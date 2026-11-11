@@ -106,6 +106,7 @@ class Rig:
     usage: FakeUsageSource = field(default_factory=FakeUsageSource)
     readers: dict[str, UsageSource] | None = None
     installed_gsd: str | None = None
+    runner_sha: str | None = None
     environ: dict[str, str] = field(
         default_factory=lambda: {"PATH": "/usr/bin", "HOME": "/home/test"}
     )
@@ -119,6 +120,7 @@ class Rig:
             environ=self.environ,
             usage=CompositeUsage(readers, default_provider=CLAUDE_PROVIDER),
             gsd_version=lambda: self.installed_gsd,
+            runner_sha=self.runner_sha,
         )
         tick = Tick(self.store, collaborators, self.clock)
         tick.executors[StageKind.COMMAND] = CommandExecutor(
