@@ -1409,5 +1409,18 @@ Dogfood protocol (D-04..D-07, D-18):
   has run on another target, which needs the L09 `.planning/ROADMAP.md` question
   answered.
 
+First live run (2026-11-11, trial T-0001):
+
+- **`discuss` tests its own checks.** The first spec had two acceptance checks no
+  correct diff could satisfy together (a regex that dropped the `+- ...` line the
+  other check required), so `acceptance_run` returned `needs_human` after a full run.
+  Escalating there is right: the tester must not rewrite an approved spec, and `fail`
+  would send an unfixable defect to the implementer until the attempt cap. The fix is
+  upstream: the `discuss` prompt now makes the author run each check on a sample of
+  the correct output and compare the checks with each other. Options considered:
+  prompt change (chosen), letting `ai_review` auto-accept a flagged contradiction
+  (weakens the independent tester; wait for `stats` to show how often `needs_human`
+  happens), leave it. Reversible: prompt text only.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).
