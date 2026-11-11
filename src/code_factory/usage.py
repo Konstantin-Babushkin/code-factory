@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from code_factory.models import FactoryConfig, StageSpec, TokenUsage
+from code_factory.models import FactoryConfig, StageKind, StageSpec, TokenUsage
 from code_factory.ports import UsageSource
 
 
@@ -46,3 +46,14 @@ class CompositeUsage:
 def run_provider(stage: StageSpec, config: FactoryConfig) -> str | None:
     chosen = config.verifier if stage.verifier else config.t3
     return None if chosen is None else chosen.provider
+
+
+def run_models(
+    usages: list[TokenUsage] | UsageUnknown, stage: StageSpec, config: FactoryConfig
+) -> list[str]:
+    if not isinstance(usages, UsageUnknown):
+        return sorted({usage.model for usage in usages})
+    chosen = config.verifier if stage.verifier else config.t3
+    if chosen is None or stage.kind is not StageKind.AGENT:
+        return []
+    return [chosen.model]

@@ -13,7 +13,13 @@ from code_factory.models import (
     TokenUsage,
     VerifierConfig,
 )
-from code_factory.usage import CompositeUsage, DefaultReaderMissing, UsageUnknown, run_provider
+from code_factory.usage import (
+    CompositeUsage,
+    DefaultReaderMissing,
+    UsageUnknown,
+    run_models,
+    run_provider,
+)
 
 CWD = Path("/fake/worktrees/cf-T-0001")
 SINCE = datetime(2026, 11, 9, tzinfo=UTC)
@@ -150,3 +156,57 @@ def test_run_provider_follows_the_stage_role(
     spec: StageSpec, config: FactoryConfig, expected: str | None
 ) -> None:
     assert run_provider(spec, config) == expected
+
+
+def used(model: str, message_id: str = "msg") -> TokenUsage:
+    return usage_at(CWD, message_id)[CWD][0].model_copy(update={"model": model})
+
+
+@pytest.mark.parametrize(
+    ("usages", "spec", "config", "expected"),
+    [
+        pytest.param(
+            [used("b", "1"), used("a", "2"), used("b", "3")],
+            stage(StageKind.AGENT),
+            config_with(IMPLEMENTER),
+            ["a", "b"],
+            id="repeats collapse to sorted distinct",
+        ),
+        pytest.param([], stage(StageKind.AGENT), config_with(IMPLEMENTER), [], id="no usage"),
+        pytest.param(
+            UsageUnknown(CODEX),
+            stage(StageKind.AGENT, verifier=True),
+            config_with(IMPLEMENTER, CODEX_VERIFIER),
+            [CODEX_VERIFIER.model],
+            id="unknown on a verifier stage -> verifier model",
+        ),
+        pytest.param(
+            UsageUnknown(CODEX),
+            stage(StageKind.AGENT),
+            config_with(IMPLEMENTER, CODEX_VERIFIER),
+            [IMPLEMENTER.model],
+            id="unknown on a plain agent stage -> implementer model",
+        ),
+        pytest.param(
+            UsageUnknown(CODEX),
+            stage(StageKind.AGENT, verifier=True),
+            config_with(IMPLEMENTER),
+            [],
+            id="unknown with no configured model",
+        ),
+        pytest.param(
+            UsageUnknown(CODEX),
+            stage(StageKind.COMMAND),
+            config_with(IMPLEMENTER),
+            [],
+            id="unknown on a command stage names no model",
+        ),
+    ],
+)
+def test_run_models_names_the_models_that_did_the_work(
+    usages: list[TokenUsage] | UsageUnknown,
+    spec: StageSpec,
+    config: FactoryConfig,
+    expected: list[str],
+) -> None:
+    assert run_models(usages, spec, config) == expected

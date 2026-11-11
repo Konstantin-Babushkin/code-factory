@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from code_factory.models import (
     Clean,
     Conflict,
+    DiffStat,
     FactoryConfig,
     PrRef,
     PrState,
@@ -276,6 +277,10 @@ def missing_path_error() -> SourceControlError:
     return SourceControlError("git show", "path not found")
 
 
+def invalid_ref_error() -> SourceControlError:
+    return SourceControlError("git diff", "invalid ref")
+
+
 @dataclass
 class FakeSourceControl:
     rebase_outcomes: deque[Clean | Conflict] = field(default_factory=lambda: deque([Clean()]))
@@ -293,6 +298,9 @@ class FakeSourceControl:
     committed: list[tuple[Path, str]] = field(default_factory=list)
     pushed: list[tuple[Path, str]] = field(default_factory=list)
     cleaned: list[tuple[Path, Path, str]] = field(default_factory=list)
+    diff_stats: dict[Path, DiffStat] = field(default_factory=dict)
+    diff_stat_error: SourceControlError | None = None
+    diffed: list[tuple[Path, str]] = field(default_factory=list)
 
     def rebase_in_progress(self, worktree: Path) -> bool:
         self._raise_scripted_error()
@@ -343,6 +351,14 @@ class FakeSourceControl:
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
         self._raise_scripted_error()
         self.cleaned.append((checkout, worktree, branch))
+
+    def diff_stat(self, worktree: Path, base_sha: str) -> DiffStat:
+        if self.diff_stat_error is not None:
+            raise self.diff_stat_error
+        if base_sha.startswith("-"):
+            raise invalid_ref_error()
+        self.diffed.append((worktree, base_sha))
+        return self.diff_stats.get(worktree, DiffStat(files=0, added=0, removed=0))
 
     def _settle(self, outcomes: deque[Clean | Conflict]) -> Clean | Conflict:
         if not outcomes:

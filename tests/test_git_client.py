@@ -10,7 +10,7 @@ from redaction import assert_secret_absent
 from stubs import make_stub, stub_env, write_script
 
 from code_factory.clients.git import PROGRAM, GitClient
-from code_factory.models import Clean, Conflict
+from code_factory.models import Clean, Conflict, DiffStat
 from code_factory.ports import PushRejected, SourceControl, SourceControlError
 
 
@@ -767,3 +767,44 @@ def test_read_at_a_ref_rejects_an_empty_or_absolute_path(
 def test_listing_an_unknown_ref_is_a_source_control_error(repos: Repos, client: GitClient) -> None:
     with pytest.raises(SourceControlError, match=r"^git ls-tree failed:"):
         client.list_files_at_ref(repos.checkout, "no-such-ref", "*.md")
+
+
+def test_diff_stat_counts_files_lines_and_a_binary_file_against_the_base(
+    repos: Repos, client: GitClient
+) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    commit_file(repos.worktree, repos.env, "a.txt", "one\nx\ny\nz\n", "feat: edit text")
+    (repos.worktree / "blob.bin").write_bytes(b"\x00\x01\x02binary")
+    git(repos.worktree, repos.env, "add", "blob.bin")
+    git(repos.worktree, repos.env, "commit", "--message", "feat: add binary")
+
+    assert client.diff_stat(repos.worktree, base) == DiffStat(files=2, added=3, removed=1)
+
+
+def test_diff_stat_of_an_untouched_branch_is_empty(repos: Repos, client: GitClient) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    assert client.diff_stat(repos.worktree, base) == DiffStat(files=0, added=0, removed=0)
+
+
+def test_diff_stat_ignores_what_the_base_gained_after_the_branch_left_it(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    commit_file(repos.checkout, repos.env, "c.txt", "main\n", "feat: main work")
+
+    assert client.diff_stat(repos.worktree, "main") == DiffStat(files=1, added=1, removed=0)
+
+
+def test_diff_stat_of_an_unknown_sha_is_a_source_control_error(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match=r"^git diff failed:"):
+        client.diff_stat(repos.worktree, "0" * 40)
+
+
+def test_diff_stat_rejects_an_option_like_base_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.diff_stat(repos.worktree, "--output=x")

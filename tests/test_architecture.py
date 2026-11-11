@@ -249,6 +249,7 @@ SOURCE_CONTROL_METHODS = {
     "commit_leftovers",
     "push",
     "clean_up",
+    "diff_stat",
 }
 USAGE_SOURCE_METHODS = {"usage_for", "usage_since"}
 EXECUTOR_METHODS = ("prepare", "start", "poll", "cancel", "workdir")

@@ -327,6 +327,12 @@ class FailureKind(StrEnum):
     BUDGET_EXCEEDED = "budget_exceeded"
 
 
+class DiffStat(FrozenModel):
+    files: int = Field(ge=0)
+    added: int = Field(ge=0)
+    removed: int = Field(ge=0)
+
+
 class JournalEntry(FrozenModel):
     at: AwareDatetime
     from_stage: StageName | None
@@ -338,6 +344,8 @@ class JournalEntry(FrozenModel):
     cost_usd: float | None = None
     runner_sha: str | None = None
     failure: FailureKind | None = None
+    diff: DiffStat | None = None
+    models: list[str] = Field(default_factory=list)
 
 
 class ThreadStatus(StrEnum):

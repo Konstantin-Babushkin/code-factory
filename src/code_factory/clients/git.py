@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Self
 
-from code_factory.models import Clean, Conflict
+from code_factory.models import Clean, Conflict, DiffStat
 from code_factory.ports import PushRejected, SourceControlError
 from code_factory.process import (
     ProcessError,
@@ -58,6 +58,19 @@ def _parse_worktrees(porcelain_z: str) -> list[_Worktree]:
             worktrees.append(_Worktree(path, ref))
             path = None
     return worktrees
+
+
+def _parse_numstat(numstat: str) -> DiffStat:
+    files = added = removed = 0
+    for line in numstat.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            raise _error("diff", f"unreadable numstat line: {line!r}")
+        files += 1
+        if parts[0].isdigit() and parts[1].isdigit():
+            added += int(parts[0])
+            removed += int(parts[1])
+    return DiffStat(files=files, added=added, removed=removed)
 
 
 class GitClient:
@@ -210,6 +223,13 @@ class GitClient:
             branch,
         )
         logger.info("task git state removed", extra={"branch": branch})
+
+    def diff_stat(self, worktree: Path, base_sha: str) -> DiffStat:
+        self._ref(base_sha, "diff")
+        result = self._run("diff", worktree, ["diff", "--numstat", f"{base_sha}...HEAD"])
+        if result.returncode != 0:
+            raise self._failure("diff", result)
+        return _parse_numstat(result.stdout)
 
     def _bound_worktree(self, checkout: Path, worktree: Path, branch: str) -> _Worktree | None:
         result = self._run(LIST_OPERATION, checkout, ["worktree", "list", "--porcelain", "-z"])

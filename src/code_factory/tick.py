@@ -1,7 +1,7 @@
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -23,6 +23,7 @@ from code_factory.health import (
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     DaySpend,
+    DiffStat,
     FactoryConfig,
     JournalEntry,
     Outcome,
@@ -73,7 +74,7 @@ from code_factory.task_store import (
     TaskLoadError,
     TaskStore,
 )
-from code_factory.usage import CompositeUsage, UsageUnknown, run_provider
+from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
 
 logger = logging.getLogger(__name__)
 
@@ -131,9 +132,19 @@ class CostUnknownError(TickRefusedError):
 
 
 @dataclass(frozen=True)
+class RunUsage:
+    cost_usd: float | None
+    models: list[str] = field(default_factory=list)
+
+
+def no_usage() -> RunUsage:
+    return RunUsage(cost_usd=0.0)
+
+
+@dataclass(frozen=True)
 class SpendSnapshot:
     day_usd: float
-    run_cost: dict[str, float | None]
+    run_usage: dict[str, RunUsage]
 
 
 @dataclass(frozen=True)
@@ -288,13 +299,13 @@ class Tick:
         self.store.write_day_spend(DaySpend(day=day_start(self.now()).date(), usd=spend.day_usd))
         for task in before.tasks:
             if lifecycle.has_run_in_flight(task):
-                run_cost = spend.run_cost.get(task.id, 0.0)
+                run_usage = spend.run_usage.get(task.id) or no_usage()
                 pipeline = before.pipelines[task.id]
                 applied.extend(
                     self._isolated(
                         task,
                         "reconcile",
-                        partial(self._reconcile, task, pipeline, config, run_cost),
+                        partial(self._reconcile, task, pipeline, config, run_usage),
                     )
                 )
         loaded = self.store.load_tasks()
@@ -357,7 +368,7 @@ class Tick:
         self, task: Task, pipeline: Pipeline, config: FactoryConfig, decision: DispatchDecision
     ) -> list[AppliedEvent]:
         if decision.reason is lifecycle.DecisionReason.TASK_BUDGET:
-            return self._fail_over_budget(task, pipeline, config, 0.0)
+            return self._fail_over_budget(task, pipeline, config, no_usage())
         if decision.stage is not None:
             return self._dispatch(task, pipeline, config)
         return []
@@ -385,13 +396,13 @@ class Tick:
 
     def _spend_snapshot(self, loaded: LoadedTasks, config: FactoryConfig) -> SpendSnapshot:
         try:
-            run_cost = {
-                task.id: self._run_cost(task, loaded.pipelines[task.id], config)
+            run_usage = {
+                task.id: self._run_usage(task, loaded.pipelines[task.id], config)
                 for task in loaded.tasks
                 if lifecycle.has_run_in_flight(task)
             }
             day_usages = self.usage.usage_since(day_start(self.now()))
-            return SpendSnapshot(run_cost_usd(day_usages, config.prices), run_cost)
+            return SpendSnapshot(run_cost_usd(day_usages, config.prices), run_usage)
         except UnpricedModelError as error:
             logger.exception("tick refused", extra={"reason": str(error)})
             raise CostUnknownError(error) from error
@@ -399,18 +410,18 @@ class Tick:
             logger.exception("tick refused", extra={"reason": str(error)})
             raise
 
-    def _run_cost(self, task: Task, pipeline: Pipeline, config: FactoryConfig) -> float | None:
+    def _run_usage(self, task: Task, pipeline: Pipeline, config: FactoryConfig) -> RunUsage:
         run = task.run
         assert run is not None, "a run in flight has a lease"
         assert task.stage is not None, "a running task always has a stage (L22)"
         if run.sent_at is None:
-            return 0.0
+            return no_usage()
         stage = lifecycle.stage_spec(pipeline, task.stage)
         run_dir = self.store.run_dir_path(task.id, run.run_dir)
         ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
         workdir = self.executors[stage.kind].workdir(ctx)
         if workdir is None:
-            return 0.0
+            return no_usage()
         usages = self.usage.usage_for(run_provider(stage, config), workdir, run.sent_at)
         if isinstance(usages, UsageUnknown):
             logger.warning(
@@ -420,14 +431,15 @@ class Tick:
                     "reason": f"no usage reader for provider {usages.provider}",
                 },
             )
-            return None
-        return run_cost_usd(usages, config.prices)
+            return RunUsage(cost_usd=None, models=run_models(usages, stage, config))
+        return RunUsage(run_cost_usd(usages, config.prices), run_models(usages, stage, config))
 
     def _fail_over_budget(
-        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float | None
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, usage: RunUsage
     ) -> list[AppliedEvent]:
         event = lifecycle.BudgetExceeded(
-            error=ERROR_TASK_BUDGET.format(limit=config.budget_usd.per_task), cost_usd=run_cost
+            error=ERROR_TASK_BUDGET.format(limit=config.budget_usd.per_task),
+            cost_usd=usage.cost_usd,
         )
         logger.warning(
             "task budget reached",
@@ -435,11 +447,11 @@ class Tick:
                 "task_id": task.id,
                 "stage": task.stage,
                 "attempt": task.attempt,
-                "cost_usd": round(task.cost_usd + known_cost(run_cost), 6),
+                "cost_usd": round(task.cost_usd + known_cost(usage.cost_usd), 6),
                 "reason": HINT_TASK_BUDGET,
             },
         )
-        failed = self._apply(task, pipeline, event, REASON_TASK_BUDGET)
+        failed = self._apply(task, pipeline, event, REASON_TASK_BUDGET, models=usage.models)
         return [self._applied(failed, event)]
 
     def _log_unreadable(self, errors: list[TaskLoadError]) -> None:
@@ -524,7 +536,7 @@ class Tick:
         return True
 
     def _reconcile(
-        self, task: Task, pipeline: Pipeline, config: FactoryConfig, run_cost: float | None
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, usage: RunUsage
     ) -> list[AppliedEvent]:
         run = task.run
         assert run is not None, "reconcile needs a lease (D-01)"
@@ -542,17 +554,15 @@ class Tick:
             case Running(run=lease, facts=facts):
                 progressed = self._save_progress(task, pipeline, lease, facts)
                 running = replace(ctx, task=progressed, run=lease)
-                if is_over_task_budget(progressed.cost_usd + known_cost(run_cost), config):
+                if is_over_task_budget(progressed.cost_usd + known_cost(usage.cost_usd), config):
                     executor.cancel(running)
-                    return self._fail_over_budget(progressed, pipeline, config, run_cost)
-                return self._check_health(running, pipeline, executor, run_cost)
+                    return self._fail_over_budget(progressed, pipeline, config, usage)
+                return self._check_health(running, pipeline, executor, usage)
             case Finished(report=report, facts=facts):
                 progressed = self._save_progress(task, pipeline, run, facts)
-                return self._apply_finished(
-                    replace(ctx, task=progressed), pipeline, report, run_cost
-                )
+                return self._apply_finished(replace(ctx, task=progressed), pipeline, report, usage)
             case RunError(error=error):
-                return self._apply_failure(ctx, pipeline, error, cost_usd=run_cost)
+                return self._apply_failure(ctx, pipeline, error, usage=usage)
             case _:
                 assert_never(result)
 
@@ -775,7 +785,7 @@ class Tick:
         ctx: StageContext,
         pipeline: Pipeline,
         executor: StageExecutor,
-        run_cost: float | None,
+        usage: RunUsage,
     ) -> list[AppliedEvent]:
         verdict = run_health(ctx.run, ctx.stage.name, ctx.config, ctx.now)
         if verdict.health is RunHealth.HEALTHY:
@@ -795,12 +805,12 @@ class Tick:
             pipeline,
             unhealthy_error(verdict),
             f"run {verdict.health.value}",
-            run_cost,
+            usage,
             is_stalled=True,
         )
 
     def _apply_finished(
-        self, ctx: StageContext, pipeline: Pipeline, report: StageReport, run_cost: float | None
+        self, ctx: StageContext, pipeline: Pipeline, report: StageReport, usage: RunUsage
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
         fields = report_fields(report)
@@ -813,11 +823,19 @@ class Tick:
             gate_value=self._gate_value(task, stage, fields),
             error=ERROR_STAGE_FAIL.format(stage=stage.name) if is_fail else None,
             not_before=self._retry_not_before(ctx) if is_fail else None,
-            cost_usd=run_cost,
+            cost_usd=usage.cost_usd,
         )
         after = lifecycle.transition(task, event, pipeline)
         self._write_outputs(task, stage, report, fields, after)
-        committed = self._commit(task, after, event, f"stage done {report.outcome.value}", pipeline)
+        committed = self._commit(
+            task,
+            after,
+            event,
+            f"stage done {report.outcome.value}",
+            pipeline,
+            models=usage.models,
+            diff=self._published_diff(task) if stage.kind is StageKind.PUBLISH_PR else None,
+        )
         return [self._applied(committed, event)]
 
     def _write_outputs(
@@ -846,16 +864,17 @@ class Tick:
         pipeline: Pipeline,
         error: str,
         reason: str = REASON_RUN_FAILED,
-        cost_usd: float | None = 0.0,
+        usage: RunUsage | None = None,
         is_stalled: bool = False,
     ) -> list[AppliedEvent]:
         task, stage, config = ctx.task, ctx.stage, ctx.config
+        usage = usage or no_usage()
         event = lifecycle.RunFailed(
             run_id=ctx.run.id,
             error=error,
             max_attempts=config.max_attempts_per_stage,
             not_before=self._retry_not_before(ctx),
-            cost_usd=cost_usd,
+            cost_usd=usage.cost_usd,
             is_stalled=is_stalled,
         )
         after = lifecycle.transition(task, event, pipeline)
@@ -863,7 +882,7 @@ class Tick:
             self.store.write_feedback(
                 task.id, stage.name, FEEDBACK_ERROR.format(stage=stage.name, error=error)
             )
-        committed = self._commit(task, after, event, reason, pipeline)
+        committed = self._commit(task, after, event, reason, pipeline, models=usage.models)
         return [self._applied(committed, event)]
 
     def _retry_not_before(self, ctx: StageContext) -> datetime:
@@ -873,13 +892,40 @@ class Tick:
         failures = task.stage_attempts.get(stage_name, 0) + 1
         return backoff_end(config.backoff, failures, self.now())
 
-    def _apply(self, task: Task, pipeline: Pipeline, event: lifecycle.Event, reason: str) -> Task:
+    def _published_diff(self, task: Task) -> DiffStat | None:
+        extra = {"task_id": task.id, "stage": task.stage, "attempt": task.attempt}
+        if task.worktree is None or task.base_sha is None:
+            logger.warning(
+                "diff not recorded", extra={**extra, "reason": "base sha or worktree unknown"}
+            )
+            return None
+        try:
+            return self.source_control.diff_stat(task.worktree, task.base_sha)
+        except SourceControlError as error:
+            logger.warning("diff not recorded", extra={**extra, "reason": str(error)})
+            return None
+
+    def _apply(
+        self,
+        task: Task,
+        pipeline: Pipeline,
+        event: lifecycle.Event,
+        reason: str,
+        models: list[str] | None = None,
+    ) -> Task:
         return self._commit(
-            task, lifecycle.transition(task, event, pipeline), event, reason, pipeline
+            task, lifecycle.transition(task, event, pipeline), event, reason, pipeline, models
         )
 
     def _commit(
-        self, task: Task, new: Task, event: lifecycle.Event, reason: str, pipeline: Pipeline
+        self,
+        task: Task,
+        new: Task,
+        event: lifecycle.Event,
+        reason: str,
+        pipeline: Pipeline,
+        models: list[str] | None = None,
+        diff: DiffStat | None = None,
     ) -> Task:
         lease = task.run or new.run
         stage = None if task.stage is None else lifecycle.stage_spec(pipeline, task.stage)
@@ -894,6 +940,8 @@ class Tick:
             cost_usd=event_cost(event),
             runner_sha=self.runner_sha,
             failure=lifecycle.failure_kind(event, stage),
+            diff=diff,
+            models=models or [],
         )
         self.store.save_transition(new, entry)
         logger.info(
@@ -913,6 +961,7 @@ class Tick:
                 "cost_usd": entry.cost_usd,
                 "runner_sha": entry.runner_sha,
                 "failure": entry.failure.value if entry.failure else None,
+                "models": entry.models,
                 "not_before": new.not_before.isoformat() if new.not_before else None,
             },
         )

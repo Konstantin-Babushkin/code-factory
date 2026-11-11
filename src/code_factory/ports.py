@@ -5,6 +5,7 @@ from typing import Protocol
 from code_factory.models import (
     Clean,
     Conflict,
+    DiffStat,
     PrRef,
     PrState,
     SendReceipt,
@@ -128,6 +129,8 @@ class SourceControl(Protocol):
     def push(self, worktree: Path, branch: str) -> None: ...
 
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None: ...
+
+    def diff_stat(self, worktree: Path, base_sha: str) -> DiffStat: ...
 
 
 class UsageSource(Protocol):

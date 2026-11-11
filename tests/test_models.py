@@ -14,6 +14,7 @@ from code_factory.models import (
     Clean,
     Conflict,
     DebtPreference,
+    DiffStat,
     FactoryConfig,
     FailureKind,
     FieldSpec,
@@ -747,3 +748,26 @@ def test_a_task_file_without_a_source_key_loads_with_no_source() -> None:
     del raw["source"]
 
     assert Task.model_validate(raw).source is None
+
+
+def test_journal_line_written_before_diff_and_models_existed_still_loads() -> None:
+    entry = JournalEntry.model_validate_json(journal_line())
+
+    assert (entry.diff, entry.models) == (None, [])
+
+
+def test_journal_entry_round_trips_a_diff_and_models() -> None:
+    entry = JournalEntry.model_validate_json(
+        journal_line(diff={"files": 2, "added": 10, "removed": 3}, models=["m1", "m2"])
+    )
+
+    assert entry.diff == DiffStat(files=2, added=10, removed=3)
+    assert JournalEntry.model_validate_json(entry.model_dump_json()) == entry
+
+
+@pytest.mark.parametrize("field", ["files", "added", "removed"])
+def test_diff_stat_refuses_a_negative_count(field: str) -> None:
+    counts = {"files": 1, "added": 1, "removed": 1, field: -1}
+
+    with pytest.raises(ValidationError):
+        DiffStat.model_validate(counts)

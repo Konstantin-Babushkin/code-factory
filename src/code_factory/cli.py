@@ -91,6 +91,7 @@ LOG_FIELDS = (
     "cost_usd",
     "runner_sha",
     "failure",
+    "models",
     "model",
     "pr_state",
     "kind",
