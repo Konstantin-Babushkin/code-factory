@@ -368,7 +368,7 @@ class Operations:
         return StatusReport(tasks=tasks, pipelines=pipelines, errors=errors)
 
     def stats(self) -> StatsReport:
-        self.store.load_config()
+        config = self.store.load_config()
         loaded = self.store.load_tasks()
         unreadable = [f"{error.path.name}: {error.message}" for error in loaded.errors]
         histories: list[TaskHistory] = []
@@ -382,7 +382,7 @@ class Operations:
                 unreadable.append(f"{task.id}: {error.detail}")
                 continue
             histories.append(TaskHistory(task, journal, loaded.pipelines[task.id]))
-        report = stats.stats_report(histories, sorted(unreadable))
+        report = stats.stats_report(histories, sorted(unreadable), config.stats.flag_after)
         logger.info(
             "stats computed",
             extra={"reason": f"{len(report.tasks)} tasks, {len(report.unreadable)} unreadable"},

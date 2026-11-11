@@ -1344,6 +1344,15 @@ Stats (D-16, D-18):
   prompts against its own `stats` (a per-installation loop), nothing leaves the
   installation (no telemetry), and `templates/` stays empty during the measurement
   phase so one set of prompts is what gets measured.
+- **Recurring-failure flag (D-16).** `stats` lists a (stage, failure kind) pair seen
+  in at least `stats.flag_after` distinct tasks (default 3, a positive integer;
+  tasks, not runs, so one task failing the same way twice counts once; kinds on one
+  stage never merge). The flag is printed with its task ids and nothing else: no
+  debt item, task or alert is created, the operator files by hand (the automation
+  stays a deferred idea). Options considered: the same pair in at least N tasks
+  (chosen), a failure rate per stage over a window (needs a window and a rate
+  threshold, and a stage that runs rarely never trips it). Reversible: one config
+  key and one pure function.
 
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

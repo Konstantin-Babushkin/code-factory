@@ -203,6 +203,10 @@ class BackoffConfig(FrozenModel):
     max_seconds: int = 1800
 
 
+class StatsConfig(FrozenModel):
+    flag_after: PositiveInt = 3
+
+
 class BudgetConfig(FrozenModel):
     per_task: float = 15.0
     per_day: float = 100.0
@@ -295,6 +299,7 @@ class FactoryConfig(FrozenModel):
     alerts: AlertsConfig | None = None
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     tick: TickConfig = Field(default_factory=TickConfig)
+    stats: StatsConfig = Field(default_factory=StatsConfig)
     gsd_version: str | None = None
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)

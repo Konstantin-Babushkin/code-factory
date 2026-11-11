@@ -374,6 +374,11 @@ def stats_as_text(report: StatsReport) -> str:
     tasks = [task_header, *(task_row_cells(outcome) for outcome in report.tasks)]
     lines = ["stages", *table_text(stages), "", "tasks", *table_text(tasks), "", "unreadable tasks"]
     lines.extend(report.unreadable)
+    lines.extend(["", f"recurring failures (same stage and kind in >= {report.flag_after} tasks)"])
+    lines.extend(
+        f"{flag.stage} {flag.failure.value}: {', '.join(flag.task_ids)}"
+        for flag in report.recurring
+    )
     return "\n".join(lines)
 
 

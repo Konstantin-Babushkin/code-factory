@@ -4,7 +4,13 @@ from journals import created, dispatch, end
 from code_factory.models import FailureKind, JournalEntry
 from code_factory.pipeline import default_pipeline
 from code_factory.scoring import RunScore, TaskHistory, prompt_hash, run_scores
-from code_factory.stats import StageStats, stage_stats, stats_report
+from code_factory.stats import (
+    RecurringFailure,
+    StageStats,
+    recurring_failures,
+    stage_stats,
+    stats_report,
+)
 from code_factory.status import Status
 
 PIPELINE = default_pipeline()
@@ -129,7 +135,7 @@ def test_a_command_stage_has_no_prompt_hash() -> None:
 
 
 def test_an_empty_store_gives_empty_lists() -> None:
-    report = stats_report([], [])
+    report = stats_report([], [], flag_after=3)
 
     assert (report.stages, report.tasks, report.unreadable) == ([], [], [])
 
@@ -138,7 +144,7 @@ def test_tasks_are_listed_by_id_and_unreadable_tasks_are_passed_through() -> Non
     later = history_of("T-0002", checks_run(1))
     earlier = history_of("T-0001", checks_run(1))
 
-    report = stats_report([later, earlier], ["T-0003: line 2 is not a journal entry"])
+    report = stats_report([later, earlier], ["T-0003: line 2 is not a journal entry"], flag_after=3)
 
     assert [outcome.task_id for outcome in report.tasks] == ["T-0001", "T-0002"]
     assert report.unreadable == ["T-0003: line 2 is not a journal entry"]
@@ -148,6 +154,109 @@ def test_tasks_are_listed_by_id_and_unreadable_tasks_are_passed_through() -> Non
 def test_the_report_dumps_to_json_with_enum_values() -> None:
     journal = created(0, "run_checks"), *checks_run(1, failure=FailureKind.CHECKS_FAILED)
 
-    dumped = stats_report([history_of("T-0001", list(journal))], []).model_dump_json()
+    dumped = stats_report([history_of("T-0001", list(journal))], [], flag_after=3).model_dump_json()
 
     assert '"checks_failed":1' in dumped
+
+
+def failing_history(task_id: str, stage: str, kind: FailureKind, times: int = 1) -> TaskHistory:
+    journal: list[JournalEntry] = []
+    for number in range(1, times + 1):
+        run_id = f"{stage}:{number}"
+        journal += [
+            dispatch(number * 10, stage, run_id),
+            end(number * 10 + 1, stage, run_id, stage, Status.QUEUED, failure=kind),
+        ]
+    return history_of(task_id, journal)
+
+
+def recurring(flag_after: int, *histories: TaskHistory) -> list[RecurringFailure]:
+    return recurring_failures(scores_of(*histories), flag_after)
+
+
+def test_recurring_a_pair_in_three_distinct_tasks_is_flagged_with_sorted_task_ids() -> None:
+    histories = [
+        failing_history(task_id, "run_checks", FailureKind.CHECKS_FAILED)
+        for task_id in ("T-0003", "T-0001", "T-0002")
+    ]
+
+    assert recurring(3, *histories) == [
+        RecurringFailure(
+            stage="run_checks",
+            failure=FailureKind.CHECKS_FAILED,
+            task_ids=["T-0001", "T-0002", "T-0003"],
+        )
+    ]
+
+
+def test_recurring_a_pair_in_two_tasks_is_not_flagged_at_three() -> None:
+    histories = [
+        failing_history(task_id, "run_checks", FailureKind.CHECKS_FAILED)
+        for task_id in ("T-0001", "T-0002")
+    ]
+
+    assert recurring(3, *histories) == []
+
+
+def test_recurring_one_task_failing_the_same_way_three_times_counts_once() -> None:
+    assert recurring(3, failing_history("T-0001", "run_checks", FailureKind.CHECKS_FAILED, 3)) == []
+
+
+def test_recurring_one_task_failing_three_times_is_flagged_at_threshold_one() -> None:
+    [flag] = recurring(1, failing_history("T-0001", "run_checks", FailureKind.CHECKS_FAILED, 3))
+
+    assert flag.task_ids == ["T-0001"]
+
+
+def test_recurring_different_kinds_on_one_stage_never_merge() -> None:
+    histories = [
+        failing_history("T-0001", "run_checks", FailureKind.CHECKS_FAILED),
+        failing_history("T-0002", "run_checks", FailureKind.CHECKS_FAILED),
+        failing_history("T-0003", "run_checks", FailureKind.RUN_ERROR),
+        failing_history("T-0004", "run_checks", FailureKind.RUN_ERROR),
+    ]
+
+    assert recurring(3, *histories) == []
+
+
+def test_recurring_the_same_kind_on_two_stages_never_merges() -> None:
+    histories = [
+        failing_history("T-0001", "run_checks", FailureKind.RUN_ERROR),
+        failing_history("T-0002", "run_checks", FailureKind.RUN_ERROR),
+        failing_history("T-0003", "ai_review", FailureKind.RUN_ERROR),
+    ]
+
+    assert recurring(3, *histories) == []
+
+
+def test_recurring_threshold_one_lists_every_pair_by_task_count_then_stage_then_kind() -> None:
+    histories = [
+        failing_history("T-0001", "run_checks", FailureKind.RUN_ERROR),
+        failing_history("T-0002", "run_checks", FailureKind.RUN_ERROR),
+        failing_history("T-0003", "run_checks", FailureKind.CHECKS_FAILED),
+        failing_history("T-0004", "ai_review", FailureKind.RUN_ERROR),
+    ]
+
+    flags = recurring(1, *histories)
+
+    assert [(flag.stage, flag.failure.value) for flag in flags] == [
+        ("run_checks", "run_error"),
+        ("ai_review", "run_error"),
+        ("run_checks", "checks_failed"),
+    ]
+
+
+def test_recurring_runs_without_a_failure_are_ignored() -> None:
+    assert recurring(1, history_of("T-0001", checks_run(1))) == []
+
+
+def test_the_report_carries_the_threshold_and_the_recurring_failures() -> None:
+    histories = [
+        failing_history(f"T-000{number}", "run_checks", FailureKind.CHECKS_FAILED)
+        for number in (1, 2)
+    ]
+
+    report = stats_report(histories, [], flag_after=2)
+
+    assert report.flag_after == 2
+    assert [flag.task_ids for flag in report.recurring] == [["T-0001", "T-0002"]]

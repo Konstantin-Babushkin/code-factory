@@ -771,3 +771,30 @@ def test_diff_stat_refuses_a_negative_count(field: str) -> None:
 
     with pytest.raises(ValidationError):
         DiffStat.model_validate(counts)
+
+
+def test_config_without_a_stats_block_flags_a_failure_seen_in_three_tasks() -> None:
+    assert watchdog_config_of().stats.flag_after == 3
+
+
+def test_a_stats_block_sets_the_flag_threshold() -> None:
+    data = {"target": {"repo_url": "git@github.com:o/r.git"}, "stats": {"flag_after": 5}}
+
+    assert FactoryConfig.model_validate(data).stats.flag_after == 5
+
+
+@pytest.mark.parametrize(
+    "stats",
+    [
+        pytest.param({"flag_after": 0}, id="zero"),
+        pytest.param({"flag_after": -1}, id="negative"),
+        pytest.param({"flag_after": "often"}, id="not an integer"),
+        pytest.param({"flag_after": 2.5}, id="fraction"),
+        pytest.param({"flag_before": 3}, id="unknown key"),
+    ],
+)
+def test_a_stats_block_rejects_a_bad_threshold(stats: dict[str, object]) -> None:
+    data = {"target": {"repo_url": "git@github.com:o/r.git"}, "stats": stats}
+
+    with pytest.raises(ValidationError):
+        FactoryConfig.model_validate(data)
