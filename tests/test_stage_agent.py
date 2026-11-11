@@ -435,6 +435,20 @@ def test_poll_waiting_thread_without_a_report_asks_the_thread_question(tmp_path:
     assert fake.sent == []
 
 
+@pytest.mark.parametrize("outcome", ["ok", "fail", "needs_human"])
+def test_poll_waiting_thread_keeps_a_final_report_the_agent_already_made(
+    tmp_path: Path, outcome: str
+) -> None:
+    fake = polling_ide(ThreadStatus.WAITING_FOR_ANSWER, "run-2", last_message="Approve the spec?")
+    write_report(tmp_path, json.dumps({**VALID_REPORT, "outcome": outcome}))
+
+    result = AgentExecutor(fake, FakeSourceControl()).poll(poll_ctx(tmp_path))
+
+    assert isinstance(result, Finished)
+    assert result.report.outcome is Outcome(outcome)
+    assert result.report.questions is None
+
+
 def test_poll_waiting_thread_prefers_the_question_the_agent_reported(tmp_path: Path) -> None:
     fake = polling_ide(ThreadStatus.WAITING_FOR_ANSWER, "run-2", last_message="Which DB?")
     write_report(

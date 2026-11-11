@@ -4,6 +4,7 @@ from pathlib import Path
 from code_factory.models import (
     AgentChoice,
     FactoryConfig,
+    Outcome,
     RunFacts,
     RunLease,
     RunSession,
@@ -274,6 +275,8 @@ class AgentExecutor:
                 return RunError(ERROR_RUN_FAILED)
             case TurnState.WAITING:
                 report = read_report(ctx.run_dir, ctx.stage)
+                if report is not None and report.outcome is not Outcome.QUESTIONS:
+                    return Finished(report, facts)
                 return Finished(question_report(report, state), facts)
             case TurnState.FINISHED:
                 return self._settle_idle_turn(ctx, thread_id, running, facts)
