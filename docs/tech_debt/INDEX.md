@@ -67,6 +67,9 @@ Severity (grep-able `Severity:` field):
 - [must] [A dead daemon is not detected or restarted inside the container](active/2026-11-10-daemon-death-undetected.md)
 - [nice] [workflow.md diagrams show tick sending alerts and an external scheduler](active/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md)
 - [must] [The factory image has no code-factory, and `make factory.daemon` discards daemon logs](active/2026-11-11-factory-image-lacks-code-factory-and-daemon-logs.md)
+- [must] [Alert text carries agent-written text to Telegram unredacted](active/2026-11-11-alert-text-is-unredacted-agent-output.md)
+- [must] [The debt feeder keeps feeding after debt tasks fail](active/2026-11-11-debt-feeder-has-no-failure-brake.md)
+- [nice] [Comments and a test name claim token isolation that only holds for environment variables](active/2026-11-11-token-isolation-claims-overstate-scoping.md)
 
 ## Resolved
 - [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)
