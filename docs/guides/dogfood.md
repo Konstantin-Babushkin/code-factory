@@ -114,6 +114,7 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
 - The `code-factory stats` text and `code-factory stats --json`.
 - `code-factory export <id>` for every `done` or `cancelled` task. `export`
   refuses a `failed` task; export it after you cancel it or after a retry ends.
+- The pinned image revision: `docker image inspect code-factory/factory:dev --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'` prints a sha that equals the pin.
 - The `runner_sha` in `code-factory show <id>` of a finished task equals the pin.
 - Anything that broke.
 
