@@ -1377,5 +1377,32 @@ Export (D-17):
   task exports and that only finished tasks export; the finished-only reading was
   taken as the stricter one. Reversible: widen the check to `failed`.
 
+Dogfood protocol (D-04..D-07, D-18):
+
+- **Labels set by agents, strict test, lenient feeder (D-04).** `Severity:` and
+  `Effort: low | high` are set by the filing agent from the rubric in
+  `docs/tech_debt/TEMPLATE.md`, never by a human. `tests/test_tech_debt_labels.py`
+  runs in `make verify` and fails on a missing or invalid label (the match is
+  exact); the feeder's parser stays lenient (Phase 4 D-20). The existing active
+  items were backfilled in one agent pass.
+- **The feeder runs the dogfood (D-05).** `debt_feeder: {enabled: true, prefer:
+  effort}` queues low-effort items first and exercises the Phase 4 feeder in a real
+  run. Options considered: feeder plus Effort tags (chosen), the operator
+  hand-queues, the default severity order. Reversible: one config key.
+- **Gates (D-06).** The shipped default pipeline runs unchanged: discuss and plan
+  are human gates, and the draft PR is the final check, so the scores describe the
+  pipeline users get. The operator merges by hand (L12).
+- **Stop rule (D-07).** Stop when 5 tasks are `done`, `failed` or `cancelled` and at
+  least one reached `human_review` with only gate approvals and answers; hard cap
+  10 tasks. Options considered: 5 finished with one clean (chosen), 5 merged, a
+  fixed time window. The protocol is `docs/guides/dogfood.md`.
+- **Measurement boundary (D-18).** The shipped prompts and the default pipeline are
+  samples; users own their overrides. The improvement loop is per installation
+  (local `stats`, journal facts, export) and nothing is sent anywhere (no
+  telemetry). `<tasks_dir>/templates/` stays empty during the run so the measured
+  surface equals the repo. A change to a shipped default stays a hypothesis until it
+  has run on another target, which needs the L09 `.planning/ROADMAP.md` question
+  answered.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).
