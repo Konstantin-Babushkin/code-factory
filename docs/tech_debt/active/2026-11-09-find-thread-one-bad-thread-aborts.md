@@ -1,6 +1,7 @@
 # One unreadable thread aborts find_thread
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md WR-06), filed by plan 02-08

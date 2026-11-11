@@ -1,6 +1,7 @@
 # Verifier worktrees left behind by a failed cleanup are never retried
 
 Severity: nice
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-12 (verifier session, STAGE-03)

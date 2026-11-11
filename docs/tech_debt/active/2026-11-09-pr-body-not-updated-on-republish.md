@@ -1,6 +1,7 @@
 # PR body is not updated when a changes-requested round re-publishes
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-06 (publish_pr executor, D-11 / D-12)

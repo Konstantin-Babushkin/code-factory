@@ -1,6 +1,7 @@
 # A crash between prompt.md and the intent save leaves an orphan run dir
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-09 (Tick._prepare ordering)

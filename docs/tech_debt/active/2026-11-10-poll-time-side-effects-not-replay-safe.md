@@ -1,6 +1,7 @@
 # Rebase settle and poll-time sends are not replay-safe
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md WR-02, left unfixed by the operator in the gap closure

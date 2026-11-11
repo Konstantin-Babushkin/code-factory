@@ -1,6 +1,7 @@
 # Stale gsd-core installs on the operator machine
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-06
 Source: headless gsd spike (claude -p / codex exec), see docs/design/v0.md §Spike findings

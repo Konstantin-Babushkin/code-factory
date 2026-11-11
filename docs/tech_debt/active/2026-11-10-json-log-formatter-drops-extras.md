@@ -1,6 +1,7 @@
 # JSON log formatter drops extras outside LOG_FIELDS
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-01, partly fixed by plan 03-16 (`traceback` key)

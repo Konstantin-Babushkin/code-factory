@@ -1,6 +1,7 @@
 # SC3 vendor-leak check is one-time greps, not in make verify
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: Phase 2 plan check (W4); accepted as debt by the operator 2026-11-09, no new guard now

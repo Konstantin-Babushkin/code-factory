@@ -1,6 +1,7 @@
 # send_turn and poll adoption logs carry no task id or stage
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: plan 03-03 (stages/agent_run.py)

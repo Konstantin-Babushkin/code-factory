@@ -1,6 +1,7 @@
 # factory.yaml numbers have no bounds
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md WR-12, left unfixed by the operator in the gap closure

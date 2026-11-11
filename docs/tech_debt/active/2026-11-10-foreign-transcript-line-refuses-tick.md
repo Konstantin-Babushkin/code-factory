@@ -1,6 +1,7 @@
 # A malformed foreign transcript line refuses every tick
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: 03-VERIFICATION gap 2 (missing item 3) and review CR-02 second paragraph; the operator has not decided

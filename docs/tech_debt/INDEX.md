@@ -11,6 +11,12 @@ Severity (grep-able `Severity:` field):
             trigger.
 - nice    = cosmetic, speculative, honor-system.
 
+Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder ranks on it):
+- low  = one focused change finishable in one run: a few files, existing
+         patterns, no new decision, no operator action.
+- high = anything else: a design choice or decision-log entry, several modules,
+         infra or the container, an external account or an operator step.
+
 ## Active
 - [must] [Stale gsd-core installs on the operator machine](active/2026-11-06-stale-gsd-installs.md)
 - [must] [Codex verifier deferred; verify stage uses Claude only](active/2026-11-06-codex-verifier-deferred.md)

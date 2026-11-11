@@ -1,6 +1,7 @@
 # Claude transcript fixture is derived, not recorded
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-05 (Claude usage reader)

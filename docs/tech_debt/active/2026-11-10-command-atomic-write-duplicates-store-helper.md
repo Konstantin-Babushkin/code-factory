@@ -1,6 +1,7 @@
 # Command executor's atomic write duplicates the store helper without fsync
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-03, left unfixed by the operator in the gap closure

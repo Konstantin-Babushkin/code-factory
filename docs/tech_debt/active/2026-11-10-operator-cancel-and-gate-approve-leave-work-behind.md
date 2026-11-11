@@ -1,6 +1,7 @@
 # Operator cancel and PR-gate approve leave processes and worktrees
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-04, left unfixed by the operator in the gap closure

@@ -1,6 +1,7 @@
 # Live gh and Telegram smoke runs deferred
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-06
 Source: Phase 2 planning, operator answer (no throwaway repo, no Telegram bot yet)

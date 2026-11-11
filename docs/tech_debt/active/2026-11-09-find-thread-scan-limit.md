@@ -1,6 +1,7 @@
 # find_thread scans only the 50 newest threads
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 02-03 (T3Client.find_thread, RESEARCH Finding 2)

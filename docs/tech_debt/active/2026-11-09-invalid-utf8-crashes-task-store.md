@@ -1,6 +1,7 @@
 # Invalid-UTF-8 task.yaml or factory.yaml crashes the store
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: phase 1 code review WR-01 (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`), reproduced by the phase verifier

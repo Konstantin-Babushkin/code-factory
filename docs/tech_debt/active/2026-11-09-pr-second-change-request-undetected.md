@@ -1,6 +1,7 @@
 # A second change request without an approval in between is not detected
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-11 (PR state at the final gate, D-11)

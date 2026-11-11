@@ -1,6 +1,7 @@
 # `show` reads fixed artifact names
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: Phase 1 planning

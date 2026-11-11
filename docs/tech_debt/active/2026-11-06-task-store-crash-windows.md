@@ -1,6 +1,7 @@
 # Task store crash windows: journal line and reject notes
 
 Severity: nice
+Effort: high
 Status: active
 Date: 2026-11-06
 Source: plan 01-03 (task store hardening), decision D-08

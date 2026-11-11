@@ -102,7 +102,9 @@ dir's `INDEX.md` in the same commit.
 - Known-bad code, missing test, risky shortcut, deferred fix → `docs/tech_debt/active/`.
   Tag `Severity:` — **blocker** (corruption / silent partial success /
   source-of-truth / paid-API drain) | **must** (correctness/maintainability, or
-  deferred with a named trigger) | **nice**.
+  deferred with a named trigger) | **nice**. Also tag `Effort: low | high`
+  (rubric in TEMPLATE.md). The filing agent sets both; a human never assigns
+  labels. `make verify` fails on a missing or invalid label.
 - Blocker → fix it now or stop and ask; never just file it and move on.
 - On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
   `docs/tech_debt/resolved/`, move the INDEX row — in the same commit as the fix.

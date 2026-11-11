@@ -1,6 +1,7 @@
 # t3 start, send and non-idle show fixtures are derived, not recorded
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 02-03 (T3Client find/start/send/show)

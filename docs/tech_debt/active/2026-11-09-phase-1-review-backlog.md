@@ -1,6 +1,7 @@
 # Phase 1 code review backlog (WR-03, 05..08, 11 and info items)
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: phase 1 code review (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`); claims are from reading code, not reproduced except where noted in 01-VERIFICATION.md

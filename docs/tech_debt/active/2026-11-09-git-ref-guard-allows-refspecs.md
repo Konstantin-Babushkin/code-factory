@@ -1,6 +1,7 @@
 # GitClient `_ref` blocks only a leading dash
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md WR-01), filed by plan 02-08

@@ -1,6 +1,7 @@
 # The implement stage skips /gsd-quick when the target has no ROADMAP.md
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: SC7 smoke run 2026-11-10 (03-UAT.md test 4); the implementer's own ai_review summary

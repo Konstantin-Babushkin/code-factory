@@ -1,6 +1,7 @@
 # implement.md runs /gsd-quick, which only Claude can run
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: Plan 03-18 and the 03-20 operator fix list item 5 (the operator did not decide; ASSUMPTION: nothing changes in this phase)

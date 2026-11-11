@@ -1,6 +1,7 @@
 # continue_rebase flags intended conflict-marker lines in staged files
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: plan 02-08 Part A, the WR-03 fix (new finding, not in 02-REVIEW.md)

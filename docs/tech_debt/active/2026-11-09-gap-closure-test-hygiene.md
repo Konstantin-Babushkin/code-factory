@@ -1,6 +1,7 @@
 # 02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: gap-closure re-review of 3a8b61c..c2396f9 (IN-01, IN-02, IN-03)

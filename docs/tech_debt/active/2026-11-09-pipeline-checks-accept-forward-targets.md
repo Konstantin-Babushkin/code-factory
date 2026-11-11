@@ -1,6 +1,7 @@
 # Pipeline loader accepts forward on_fail and meaningless on_reject
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: phase 1 code review WR-04 (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`), confirmed by the phase verifier

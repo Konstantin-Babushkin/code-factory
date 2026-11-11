@@ -1,6 +1,7 @@
 # An invalid factory.yaml silences alerts
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: plan 04-01 (watchdog alerts)

@@ -1,6 +1,7 @@
 # Codex verifier deferred; verify stage uses Claude only
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-06
 Source: M0 container spike — operator deferred Codex login in the `factory` container

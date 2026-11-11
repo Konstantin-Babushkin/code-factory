@@ -1,6 +1,7 @@
 # tick.py mixes rendering, dispatch, reconcile, PR gates and spend in one class
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-11 (03-09 surfaced it at 538 lines)

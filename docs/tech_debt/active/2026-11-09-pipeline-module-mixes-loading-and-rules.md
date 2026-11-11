@@ -1,6 +1,7 @@
 # pipeline.py mixes pipeline loading with the L18 rule checks
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: plan 01-03, which kept the rules in pipeline.py as the plan specified

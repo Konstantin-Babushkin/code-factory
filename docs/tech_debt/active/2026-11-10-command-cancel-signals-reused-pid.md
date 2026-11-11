@@ -1,6 +1,7 @@
 # Command cancel can signal a reused pid
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md WR-07, left unfixed by the operator in the gap closure

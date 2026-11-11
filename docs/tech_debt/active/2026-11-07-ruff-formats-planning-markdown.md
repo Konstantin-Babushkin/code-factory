@@ -1,6 +1,7 @@
 # `make verify` fails on unformatted Python fences in planning markdown
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-07
 Source: Phase 1 planning commit (pre-commit hook rejected `.planning/phases/01-lifecycle-rewrite/01-PATTERNS.md`)

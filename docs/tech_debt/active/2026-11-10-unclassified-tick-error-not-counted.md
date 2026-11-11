@@ -1,6 +1,7 @@
 # An unclassified exception in a tick step is logged but never counted
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-10
 Source: residual of plan 03-16 (per-task isolation writes no state)

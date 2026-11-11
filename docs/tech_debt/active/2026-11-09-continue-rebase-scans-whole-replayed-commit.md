@@ -1,6 +1,7 @@
 # continue_rebase scan and staging cover every path of the replayed commit
 
 Severity: must
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: gap-closure re-review of 3a8b61c..c2396f9 (WR-02)

@@ -1,6 +1,7 @@
 # Detached command run is a process-group leader, not a session leader
 
 Severity: nice
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-04 (command stage executor)

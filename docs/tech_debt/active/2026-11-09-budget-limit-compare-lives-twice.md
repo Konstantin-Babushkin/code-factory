@@ -1,6 +1,7 @@
 # The over-budget comparison lives in lifecycle and in health
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: plan 03-02 (budget skips in `decide_dispatches`, predicates in `health`)

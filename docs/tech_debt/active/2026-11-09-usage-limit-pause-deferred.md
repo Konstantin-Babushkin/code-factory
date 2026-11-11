@@ -1,6 +1,7 @@
 # Usage-limit detection and global pause are deferred
 
 Severity: must
+Effort: high
 Status: active
 Date: 2026-11-09
 Source: plan 03-11 (cost and budgets, D-14, TICK-08)

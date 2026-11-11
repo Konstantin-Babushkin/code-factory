@@ -1,6 +1,7 @@
 # Debt feeder reads every untaken backlog item on each idle tick
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-10
 Source: Phase 4 plan 04-03 (debt feeder)

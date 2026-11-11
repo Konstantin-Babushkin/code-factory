@@ -1,6 +1,7 @@
 # T3 operation names are free-text literals duplicated in MUTATING_OPERATIONS
 
 Severity: nice
+Effort: low
 Status: active
 Date: 2026-11-09
 Source: plan 03-09 (closing the outcome-unknown consumer debt)
