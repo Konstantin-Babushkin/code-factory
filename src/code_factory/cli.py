@@ -47,6 +47,8 @@ from code_factory.ports import (
     UsageFormatError,
 )
 from code_factory.process import ProcessError, run_attached
+from code_factory.scoring import TaskOutcome
+from code_factory.stats import StageStats, StatsReport
 from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
@@ -60,6 +62,8 @@ CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
+MINUTES_PER_HOUR = 60
+SHORT_HASH_LENGTH = 12
 LOG_FIELDS = (
     "task_id",
     "from_stage",
@@ -168,6 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="list tasks")
     status.add_argument("--json", action="store_true", dest="as_json")
     status.add_argument("task_id", nargs="?", help="show only this task")
+
+    stats = commands.add_parser(
+        "stats", help="read-only runs, failures, cycle time and cost per stage and task"
+    )
+    stats.add_argument("--json", action="store_true", dest="as_json")
 
     show = commands.add_parser("show", help="print a task: record, brief, spec, verdict, journal")
     show.add_argument("task_id")
@@ -299,6 +308,78 @@ def status_as_text(report: StatusReport) -> str:
 def handle_status(operations: Operations, args: argparse.Namespace) -> int:
     report = operations.status(args.task_id)
     print(status_as_json(report) if args.as_json else status_as_text(report))
+    return EXIT_OK
+
+
+def minutes_text(minutes: float | None) -> str:
+    if minutes is None:
+        return "-"
+    hours, rest = divmod(round(minutes), MINUTES_PER_HOUR)
+    return f"{hours}h{rest:02d}m"
+
+
+def table_text(rows: list[list[str]]) -> list[str]:
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    return [
+        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        for row in rows
+    ]
+
+
+def stage_row_cells(stage: StageStats) -> list[str]:
+    failures = ",".join(f"{kind.value}={count}" for kind, count in stage.failures.items())
+    prompts = ",".join(digest[:SHORT_HASH_LENGTH] for digest in stage.prompt_hashes)
+    return [
+        stage.stage,
+        str(stage.runs),
+        str(stage.failed),
+        f"{stage.fail_rate:.0%}",
+        str(stage.tasks),
+        f"{stage.runs_per_task:.1f}",
+        failures or "-",
+        prompts or "-",
+    ]
+
+
+def task_row_cells(outcome: TaskOutcome) -> list[str]:
+    return [
+        outcome.task_id,
+        outcome.status.value,
+        outcome.pr_state.value if outcome.pr_state else "-",
+        minutes_text(outcome.cycle_minutes),
+        minutes_text(outcome.minutes_to_pr),
+        f"{outcome.cost_usd:.2f} USD",
+        str(outcome.runs),
+        str(outcome.human_rejects),
+    ]
+
+
+def stats_as_json(report: StatsReport) -> str:
+    return report.model_dump_json(indent=2)
+
+
+def stats_as_text(report: StatsReport) -> str:
+    stage_header = [
+        "stage",
+        "runs",
+        "fails",
+        "fail rate",
+        "tasks",
+        "runs/task",
+        "failures",
+        "prompts",
+    ]
+    task_header = ["task", "status", "pr", "cycle", "to pr", "cost", "runs", "rejects"]
+    stages = [stage_header, *(stage_row_cells(stage) for stage in report.stages)]
+    tasks = [task_header, *(task_row_cells(outcome) for outcome in report.tasks)]
+    lines = ["stages", *table_text(stages), "", "tasks", *table_text(tasks), "", "unreadable tasks"]
+    lines.extend(report.unreadable)
+    return "\n".join(lines)
+
+
+def handle_stats(operations: Operations, args: argparse.Namespace) -> int:
+    report = operations.stats()
+    print(stats_as_json(report) if args.as_json else stats_as_text(report))
     return EXIT_OK
 
 
@@ -501,6 +582,7 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "init": handle_init,
     "add": handle_add,
     "status": handle_status,
+    "stats": handle_stats,
     "approve": handle_approve,
     "reject": handle_reject,
     "hold": handle_hold,

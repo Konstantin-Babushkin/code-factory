@@ -1323,5 +1323,27 @@ Score facts (D-12..D-15):
   dropping cost tracking would also drop `models` (same usage read), so that idea
   must keep the usage read.
 
+Stats (D-16, D-18):
+
+- **Read-only, pure, text and JSON (D-16).** `code-factory stats [--json]` reads
+  `journal.jsonl`, `task.yaml` and the pinned pipeline and writes nothing; it takes
+  no tick lock, like `status`. Two pure modules: `scoring` derives records per task
+  (`RunScore`, `TaskOutcome`), `stats` aggregates them across tasks. A run is the
+  span from the journal line that starts it to the line that ends it, found through
+  four `lifecycle` predicates (`starts_run`, `ends_run`, `is_final_entry`,
+  `enters_pr_gate`), so a hold and resume inside a run is one run and no module
+  outside `lifecycle` names a status. The records are frozen pydantic models, so
+  `--json` is `model_dump_json`. A task whose files cannot be read is listed under
+  unreadable and the rest still aggregate. No LLM judge and no agent writes a score
+  (L03). Rejected: a `scores.jsonl` kept beside the journal (D-12 above).
+- **Hashes on read (D-18).** Each run score carries the sha256 of the pinned stage
+  specs and of its stage's pinned prompt text (null for a stage without a prompt),
+  computed when `stats` reads, never stored. Equal pins give equal hashes, so a
+  shipped prompt and a `templates/` override are told apart by hash. The shipped
+  prompts are samples to be read, not the product: each installation tunes its own
+  prompts against its own `stats` (a per-installation loop), nothing leaves the
+  installation (no telemetry), and `templates/` stays empty during the measurement
+  phase so one set of prompts is what gets measured.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

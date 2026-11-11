@@ -60,6 +60,9 @@ Built so far, all under `src/code_factory/`:
 - `watchdog`: the `code-factory watchdog` shell. Reads the store through a
   reader-only view, probes t3 and disk, runs `tick` once for a `run_tick`
   finding, alerts what survived; writes only `alerts.jsonl`.
+- `scoring`, `stats`: pure derived views over the journal facts and the pinned
+  pipeline (run scores, task outcome, per-stage failure rates); `code-factory
+  stats` reads them and writes nothing (L28, D-16).
 - `debt_feeder`: inside `tick` on an idle conveyor, reads the tech-debt backlog at
   the fetched base and creates one `debt` task per backlog path, forever.
 - `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed

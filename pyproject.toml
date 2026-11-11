@@ -115,6 +115,8 @@ source_modules = [
     "code_factory.ports",
     "code_factory.render",
     "code_factory.reports",
+    "code_factory.scoring",
+    "code_factory.stats",
     "code_factory.task_store",
     "code_factory.usage",
     "code_factory.watchdog",
@@ -166,6 +168,8 @@ source_modules = [
     "code_factory.render",
     "code_factory.reports",
     "code_factory.operations",
+    "code_factory.scoring",
+    "code_factory.stats",
     "code_factory.task_store",
     "code_factory.usage",
     "code_factory.watchdog",
@@ -261,6 +265,24 @@ forbidden_modules = [
     "code_factory.operations",
     "code_factory.cli",
     "code_factory.watchdog",
+]
+
+[[tool.importlinter.contracts]]
+name = "scoring and stats are pure: no store, client, process, tick, stages, operations or cli (L03, D-16)"
+type = "forbidden"
+source_modules = ["code_factory.scoring", "code_factory.stats"]
+forbidden_modules = [
+    "code_factory.task_store",
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.tick",
+    "code_factory.stages",
+    "code_factory.operations",
+    "code_factory.cli",
+    "code_factory.watchdog",
+    "code_factory.alerts",
+    "code_factory.daemon",
+    "code_factory.debt_feeder",
 ]
 
 [[tool.importlinter.contracts]]

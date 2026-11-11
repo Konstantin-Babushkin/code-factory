@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from code_factory import lifecycle
+from code_factory import lifecycle, stats
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     FactoryConfig,
@@ -23,12 +23,15 @@ from code_factory.models import (
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import ProjectRegistry
 from code_factory.reports import REPORT_FILE, StageReport, report_model_for
+from code_factory.scoring import TaskHistory
+from code_factory.stats import StatsReport
 from code_factory.status import Status
 from code_factory.task_store import (
     TaskArtifacts,
     TaskLoadError,
     TaskNotFoundError,
     TaskStore,
+    TaskUnreadableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -363,6 +366,28 @@ class Operations:
             raise TaskNotFoundError(task_id)
         pipelines = {task.id: loaded.pipelines[task.id] for task in tasks}
         return StatusReport(tasks=tasks, pipelines=pipelines, errors=errors)
+
+    def stats(self) -> StatsReport:
+        self.store.load_config()
+        loaded = self.store.load_tasks()
+        unreadable = [f"{error.path.name}: {error.message}" for error in loaded.errors]
+        histories: list[TaskHistory] = []
+        for task in loaded.tasks:
+            try:
+                journal = self.store.read_journal(task.id)
+            except TaskUnreadableError as error:
+                logger.warning(
+                    "task skipped by stats", extra={"task_id": task.id, "reason": error.detail}
+                )
+                unreadable.append(f"{task.id}: {error.detail}")
+                continue
+            histories.append(TaskHistory(task, journal, loaded.pipelines[task.id]))
+        report = stats.stats_report(histories, sorted(unreadable))
+        logger.info(
+            "stats computed",
+            extra={"reason": f"{len(report.tasks)} tasks, {len(report.unreadable)} unreadable"},
+        )
+        return report
 
     def report(self, task_id: str, stage: str, file: Path) -> Path:
         self.store.load_config()

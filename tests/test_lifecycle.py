@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from factories import FIXED_NOW, make_pipeline, make_task, resume_for
+from journals import created, dispatch, end, line
 
 from code_factory.lifecycle import (
     Answer,
@@ -25,16 +26,20 @@ from code_factory.lifecycle import (
     StageDone,
     StageNotInPipelineError,
     describe_position,
+    ends_run,
+    enters_pr_gate,
     event_kind,
     failure_kind,
     has_run_in_flight,
     initial_position,
     is_conveyor_work,
+    is_final_entry,
     needs_human,
     next_run_id,
     pr_event,
     run_key,
     stage_spec,
+    starts_run,
     tasks_at_review_gate,
     transition,
     unknown_stages,
@@ -44,6 +49,7 @@ from code_factory.lifecycle import (
 from code_factory.models import (
     FailureKind,
     GateMode,
+    JournalEntry,
     Outcome,
     Pipeline,
     PrState,
@@ -1591,3 +1597,121 @@ def test_every_failure_kind_is_reachable_from_some_event() -> None:
     reached = {failure_kind(event, stage) for event, stage in cases}
 
     assert reached == set(FailureKind)
+
+
+PUBLISH_STAGE = StageSpec(name="publish", kind=StageKind.PUBLISH_PR, prompt="pr_body.md")
+JOURNAL_PIPELINE = make_pipeline(AGENT_STAGE, COMMAND_STAGE, PUBLISH_STAGE)
+
+
+@pytest.mark.parametrize(
+    ("entry", "starts", "ends", "is_final", "enters_gate"),
+    [
+        pytest.param(created(0, "implement"), False, False, False, False, id="created"),
+        pytest.param(
+            dispatch(1, "implement", "implement:1"), True, False, False, False, id="dispatch"
+        ),
+        pytest.param(
+            end(2, "implement", "implement:1", "checks", Status.QUEUED),
+            False,
+            True,
+            False,
+            False,
+            id="finish-and-advance",
+        ),
+        pytest.param(
+            end(
+                2, "checks", "checks:1", "checks", Status.FAILED, failure=FailureKind.CHECKS_FAILED
+            ),
+            False,
+            True,
+            False,
+            False,
+            id="finish-to-failed",
+        ),
+        pytest.param(
+            line(3, "implement", Status.RUNNING, "implement", Status.HELD, run_id="implement:1"),
+            False,
+            False,
+            False,
+            False,
+            id="hold-inside-a-run",
+        ),
+        pytest.param(
+            line(4, "implement", Status.HELD, "implement", Status.RUNNING, run_id="implement:1"),
+            False,
+            False,
+            False,
+            False,
+            id="resume-inside-a-run",
+        ),
+        pytest.param(
+            line(5, "implement", Status.HELD, None, Status.CANCELLED, run_id="implement:1"),
+            False,
+            True,
+            True,
+            False,
+            id="cancel-a-held-run",
+        ),
+        pytest.param(
+            line(5, "implement", Status.RUNNING, "implement", Status.BLOCKED, run_id="implement:1"),
+            False,
+            True,
+            False,
+            False,
+            id="block-a-run",
+        ),
+        pytest.param(
+            line(5, "implement", Status.BLOCKED, "implement", Status.QUEUED),
+            False,
+            False,
+            False,
+            False,
+            id="answer-a-block",
+        ),
+        pytest.param(
+            end(6, "publish", "publish:1", "publish", Status.WAITING),
+            False,
+            True,
+            False,
+            True,
+            id="wait-at-publish",
+        ),
+        pytest.param(
+            end(6, "checks", "checks:1", "checks", Status.WAITING),
+            False,
+            True,
+            False,
+            False,
+            id="wait-at-another-gate",
+        ),
+        pytest.param(
+            line(7, "publish", Status.WAITING, None, Status.DONE),
+            False,
+            False,
+            True,
+            False,
+            id="approve-to-done",
+        ),
+        pytest.param(
+            end(7, "publish", "publish:1", None, Status.DONE),
+            False,
+            True,
+            True,
+            False,
+            id="finish-to-done",
+        ),
+    ],
+)
+def test_journal_predicates_tell_runs_from_the_rest_of_the_journal(
+    entry: JournalEntry, starts: bool, ends: bool, is_final: bool, enters_gate: bool
+) -> None:
+    assert starts_run(entry) is starts
+    assert ends_run(entry) is ends
+    assert is_final_entry(entry) is is_final
+    assert enters_pr_gate(entry, JOURNAL_PIPELINE) is enters_gate
+
+
+def test_a_journal_line_naming_a_stage_the_pipeline_lacks_never_enters_the_pr_gate() -> None:
+    assert (
+        enters_pr_gate(end(6, "gone", "gone:1", "gone", Status.WAITING), JOURNAL_PIPELINE) is False
+    )

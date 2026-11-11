@@ -8,6 +8,7 @@ from code_factory.models import (
     FactoryConfig,
     FailureKind,
     GateMode,
+    JournalEntry,
     Outcome,
     Pipeline,
     PrState,
@@ -560,6 +561,27 @@ def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
     if task.stage is None or task.status is not Status.WAITING:
         return None
     return _stage(pipeline, task.stage).kind
+
+
+def starts_run(entry: JournalEntry) -> bool:
+    return entry.from_status is Status.QUEUED and entry.to_status is Status.RUNNING
+
+
+def ends_run(entry: JournalEntry) -> bool:
+    return entry.run_id is not None and entry.to_status not in (Status.RUNNING, Status.HELD)
+
+
+def is_final_entry(entry: JournalEntry) -> bool:
+    return entry.to_status in FINISHED_STATUSES
+
+
+def enters_pr_gate(entry: JournalEntry, pipeline: Pipeline) -> bool:
+    if entry.to_status is not Status.WAITING:
+        return False
+    return any(
+        stage.name == entry.to_stage and stage.kind is StageKind.PUBLISH_PR
+        for stage in pipeline.stages
+    )
 
 
 def tasks_at_review_gate(tasks: Sequence[Task], pipelines: Mapping[str, Pipeline]) -> list[Task]:
