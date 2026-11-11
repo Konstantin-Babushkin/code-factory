@@ -178,6 +178,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stats.add_argument("--json", action="store_true", dest="as_json")
 
+    export = commands.add_parser(
+        "export", help="write a finished task's replay fixture to <tasks_dir>/fixtures/<id>/"
+    )
+    export.add_argument("task_id")
+
     show = commands.add_parser("show", help="print a task: record, brief, spec, verdict, journal")
     show.add_argument("task_id")
 
@@ -388,6 +393,11 @@ def handle_stats(operations: Operations, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def handle_export(operations: Operations, args: argparse.Namespace) -> int:
+    print(f"fixture written: {operations.export(args.task_id)}")
+    return EXIT_OK
+
+
 def format_field(value: object) -> str:
     if value is None:
         return "none"
@@ -588,6 +598,7 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "add": handle_add,
     "status": handle_status,
     "stats": handle_stats,
+    "export": handle_export,
     "approve": handle_approve,
     "reject": handle_reject,
     "hold": handle_hold,

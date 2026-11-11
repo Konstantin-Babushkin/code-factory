@@ -1354,5 +1354,28 @@ Stats (D-16, D-18):
   threshold, and a stage that runs rarely never trips it). Reversible: one config
   key and one pure function.
 
+Export (D-17):
+
+- **Fixture in the task store, finished tasks only (D-17).** `code-factory export
+  <id>` writes `<tasks_dir>/fixtures/<id>/`: `brief.md`, `spec.md` and the latest
+  `verdict.json` when present, `artifacts/<name>.json` for every artifact (read
+  generically, no artifact name in code) and `fixture.json` (task id, title, kind,
+  source, base ref and sha, PR url, task outcome, run scores, prompt hashes by
+  stage). It is written last, so a fixture without it is incomplete. The names are
+  checked against one pattern before any write, the task id is resolved through the
+  store first, and the command writes nowhere else. Running it twice rewrites
+  byte-identical files (nothing is appended, nothing carries the wall clock).
+  Task scans ignore `fixtures/` because it does not match the `T-<n>-` directory
+  pattern. Options considered: the task store (chosen; outside the target repo,
+  L13), a committed `tests/fixtures/replay/` in the target repo (puts task content
+  in the repo history). The replay runner stays the idea
+  `2026-11-10-replay-benchmark-model-comparison`.
+- **What "finished" means (planner choice).** The gate is `lifecycle.is_finished`:
+  `done` and `cancelled`. A `failed` task is refused naming its position, because
+  `retry` reopens it and its outcome is not final; export it after the operator
+  cancels it, or after the retry ends. The 05-05 plan text said both that a failed
+  task exports and that only finished tasks export; the finished-only reading was
+  taken as the stricter one. Reversible: widen the check to `failed`.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

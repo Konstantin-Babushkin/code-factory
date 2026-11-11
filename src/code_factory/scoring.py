@@ -69,6 +69,19 @@ class TaskOutcome(FrozenModel):
     pipeline_hash: str
 
 
+class ReplayFixture(FrozenModel):
+    task_id: str
+    title: str
+    kind: TaskKind
+    source: str | None
+    base_ref: str
+    base_sha: str | None
+    pr_url: str | None
+    outcome: TaskOutcome
+    runs: list[RunScore]
+    prompt_hashes: dict[str, str]
+
+
 def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -169,4 +182,21 @@ def task_outcome(history: TaskHistory) -> TaskOutcome:
         diff=diffs[-1] if diffs else None,
         runner_shas=sorted({entry.runner_sha for entry in journal if entry.runner_sha}),
         pipeline_hash=pipeline_hash(history.pipeline),
+    )
+
+
+def replay_fixture(history: TaskHistory) -> ReplayFixture:
+    task = history.task
+    hashes = {name: prompt_hash(history.pipeline, name) for name in history.pipeline.prompts}
+    return ReplayFixture(
+        task_id=task.id,
+        title=task.title,
+        kind=task.kind,
+        source=task.source,
+        base_ref=task.base_ref,
+        base_sha=task.base_sha,
+        pr_url=task.pr_url,
+        outcome=task_outcome(history),
+        runs=run_scores(history),
+        prompt_hashes={name: digest for name, digest in hashes.items() if digest is not None},
     )

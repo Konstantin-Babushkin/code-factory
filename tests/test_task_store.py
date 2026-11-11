@@ -21,8 +21,10 @@ from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
 from code_factory.task_store import (
     DAY_SPEND_FILE,
+    FIXTURES_DIR,
     PIPELINE_FILE,
     ConfigError,
+    InvalidFileNameError,
     LockHeldError,
     PinnedTask,
     StoreError,
@@ -834,3 +836,94 @@ def test_the_day_spend_file_does_not_disturb_task_discovery(tmp_path: Path) -> N
     store.write_day_spend(DaySpend(day=FIXED_NOW.date(), usd=1.0))
 
     assert store.load_tasks().tasks == [task]
+
+
+def test_read_all_artifacts_returns_every_artifact_by_name_in_order(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+    assert store.read_all_artifacts(task.id) == {}
+    store.write_artifact(task.id, "verdict", "{v}")
+    store.write_artifact(task.id, "spec", "{s}")
+    (task_dir / "artifacts" / "notes.txt").write_text("not an artifact", encoding="utf-8")
+
+    artifacts = store.read_all_artifacts(task.id)
+
+    assert list(artifacts.items()) == [("spec", "{s}"), ("verdict", "{v}")]
+
+
+def test_write_fixture_writes_every_file_under_the_fixtures_dir(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, task_dir = create_queued(store)
+    files = {"brief.md": "b", "artifacts/spec.json": "{}", "fixture.json": "{f}"}
+
+    target = store.write_fixture(task.id, files)
+
+    assert target == store.tasks_dir / FIXTURES_DIR / task.id
+    assert {
+        str(path.relative_to(target)): path.read_text(encoding="utf-8")
+        for path in target.rglob("*")
+        if path.is_file()
+    } == files
+    assert not (task_dir / FIXTURES_DIR).exists()
+
+
+def test_write_fixture_twice_replaces_the_files(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.write_fixture(task.id, {"brief.md": "old"})
+    target = store.write_fixture(task.id, {"brief.md": "new"})
+
+    assert (target / "brief.md").read_text(encoding="utf-8") == "new"
+    assert sorted(path.name for path in target.iterdir()) == ["brief.md"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../escape.json",
+        "/etc/passwd.md",
+        "brief.txt",
+        "Brief.md",
+        "brief",
+        "fixture.json.bak",
+        "a/b.json",
+        "artifacts/Spec.json",
+        "artifacts/a/b.json",
+        "artifacts/../x.json",
+        "artifacts/spec.md",
+        "artifacts/.json",
+        ".md",
+    ],
+)
+def test_write_fixture_refuses_a_name_outside_the_fixture_layout_and_writes_nothing(
+    tmp_path: Path, name: str
+) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    with pytest.raises(InvalidFileNameError):
+        store.write_fixture(task.id, {"brief.md": "fine", name: "x"})
+
+    assert not (store.tasks_dir / FIXTURES_DIR).exists()
+
+
+def test_write_fixture_for_an_unknown_task_writes_nothing(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    with pytest.raises(TaskNotFoundError):
+        store.write_fixture("T-0042", {"brief.md": "x"})
+
+    assert not (store.tasks_dir / FIXTURES_DIR).exists()
+
+
+def test_the_fixtures_dir_is_not_a_task_to_the_store_scans(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    store.write_fixture(task.id, {"brief.md": "x"})
+
+    loaded = store.load_tasks()
+
+    assert [t.id for t in loaded.tasks] == [task.id]
+    assert loaded.errors == []
+    assert store.next_task_id() == "T-0002"

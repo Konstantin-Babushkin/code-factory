@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,6 +29,7 @@ LOCK_FILE = ".tick.lock"
 DAEMON_LOCK_FILE = ".daemon.lock"
 ARTIFACTS_DIR = "artifacts"
 FEEDBACK_DIR = "feedback"
+FIXTURES_DIR = "fixtures"
 QUESTIONS_FILE = "questions.md"
 ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
@@ -41,6 +42,9 @@ TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
 TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
 RUN_DIR_PATTERN = re.compile(r"^(\d{2,})-")
 FILE_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
+FIXTURE_NAME_PATTERN = re.compile(
+    rf"(?:{FILE_NAME_PATTERN.pattern}\.(?:md|json)|{ARTIFACTS_DIR}/{FILE_NAME_PATTERN.pattern}\.json)"
+)
 
 
 class StoreError(Exception):
@@ -505,6 +509,28 @@ class TaskStore:
             spec=read_optional_text(task_dir / SPEC_FILE),
             verdict=read_latest_verdict(task_dir / RUNS_DIR),
         )
+
+    def read_all_artifacts(self, task_id: str) -> dict[str, str]:
+        artifacts_dir = self._task_dir(task_id) / ARTIFACTS_DIR
+        if not artifacts_dir.is_dir():
+            return {}
+        return {
+            path.stem: read_task_file(path)
+            for path in sorted(artifacts_dir.glob("*.json"))
+            if FILE_NAME_PATTERN.fullmatch(path.stem)
+        }
+
+    def write_fixture(self, task_id: str, files: Mapping[str, str]) -> Path:
+        self._task_dir(task_id)
+        for name in files:
+            if not FIXTURE_NAME_PATTERN.fullmatch(name):
+                raise InvalidFileNameError(name)
+        target = self.tasks_dir / FIXTURES_DIR / task_id
+        for name, text in files.items():
+            file = target / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            write_text_atomic(file, text)
+        return target
 
     def load_tasks(self) -> LoadedTasks:
         tasks: list[Task] = []

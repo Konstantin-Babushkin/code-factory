@@ -23,10 +23,11 @@ from code_factory.models import (
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import ProjectRegistry
 from code_factory.reports import REPORT_FILE, StageReport, report_model_for
-from code_factory.scoring import TaskHistory
+from code_factory.scoring import TaskHistory, replay_fixture
 from code_factory.stats import StatsReport
 from code_factory.status import Status
 from code_factory.task_store import (
+    ARTIFACTS_DIR,
     TaskArtifacts,
     TaskLoadError,
     TaskNotFoundError,
@@ -63,6 +64,14 @@ class EmptyNotesError(InvalidInputError):
 class EmptyAnswerError(InvalidInputError):
     def __init__(self) -> None:
         super().__init__("answer needs a non-empty --file")
+
+
+class TaskNotFinishedError(InvalidInputError):
+    def __init__(self, task_id: str, position: str) -> None:
+        super().__init__(
+            f"task {task_id} is not finished ({position}); export needs a finished task"
+        )
+        self.task_id = task_id
 
 
 class ReportRejected(InvalidInputError):
@@ -388,6 +397,29 @@ class Operations:
             extra={"reason": f"{len(report.tasks)} tasks, {len(report.unreadable)} unreadable"},
         )
         return report
+
+    def export(self, task_id: str) -> Path:
+        self.store.load_config()
+        pinned = self.store.load_pinned(task_id)
+        if not lifecycle.is_finished(pinned.task):
+            raise TaskNotFinishedError(
+                task_id, lifecycle.describe_position(pinned.task.stage, pinned.task.status)
+            )
+        history = TaskHistory(pinned.task, self.store.read_journal(task_id), pinned.pipeline)
+        artifacts = self.store.read_artifacts(task_id)
+        optional_files = {"spec.md": artifacts.spec, "verdict.json": artifacts.verdict}
+        files = {
+            "brief.md": artifacts.brief,
+            **{name: text for name, text in optional_files.items() if text is not None},
+            **{
+                f"{ARTIFACTS_DIR}/{name}.json": text
+                for name, text in self.store.read_all_artifacts(task_id).items()
+            },
+            "fixture.json": replay_fixture(history).model_dump_json(indent=2),
+        }
+        target = self.store.write_fixture(task_id, files)
+        logger.info("fixture written", extra={"task_id": task_id})
+        return target
 
     def report(self, task_id: str, stage: str, file: Path) -> Path:
         self.store.load_config()

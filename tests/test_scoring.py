@@ -6,9 +6,11 @@ from journals import created, dispatch, end, line
 from code_factory.models import DiffStat, FailureKind, JournalEntry, Pipeline, Task
 from code_factory.pipeline import default_pipeline
 from code_factory.scoring import (
+    ReplayFixture,
     TaskHistory,
     pipeline_hash,
     prompt_hash,
+    replay_fixture,
     run_scores,
     task_outcome,
 )
@@ -211,3 +213,22 @@ def test_a_task_with_an_empty_journal_has_no_times() -> None:
     outcome = task_outcome(history([], make_task(Status.QUEUED)))
 
     assert (outcome.cycle_minutes, outcome.minutes_to_pr, outcome.runs) == (None, None, 0)
+
+
+def test_the_replay_fixture_bundles_task_facts_run_scores_and_prompt_hashes() -> None:
+    task = make_task(Status.DONE).model_copy(
+        update={"base_sha": "sha1", "pr_url": "https://example.test/pull/1", "source": "debt-1"}
+    )
+
+    fixture = replay_fixture(history(FINISHED_JOURNAL, task))
+
+    assert isinstance(fixture, ReplayFixture)
+    assert (fixture.task_id, fixture.base_sha, fixture.pr_url) == (
+        "T-0001",
+        "sha1",
+        "https://example.test/pull/1",
+    )
+    assert fixture.source == "debt-1"
+    assert fixture.outcome == task_outcome(history(FINISHED_JOURNAL, task))
+    assert fixture.runs == run_scores(history(FINISHED_JOURNAL, task))
+    assert fixture.prompt_hashes == {name: prompt_hash(PIPELINE, name) for name in PIPELINE.prompts}
