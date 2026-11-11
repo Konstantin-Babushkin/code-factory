@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 5
 current_phase_name: Dogfood
 status: executing
-stopped_at: Completed 05-03-PLAN.md
-last_updated: "2026-11-11T03:51:34.058Z"
+stopped_at: Completed 05-04-PLAN.md
+last_updated: "2026-11-11T04:25:44.216Z"
 last_activity: 2026-11-11
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 43
-  completed_plans: 40
+  completed_plans: 41
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 ## Current Position
 
 Phase: 5 (Dogfood) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-11-11 — Phase 5 execution started
 
-Progress: [█████████░] 93%
+Progress: [██████████] 95%
 
 Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see ROADMAP "Baseline"); they do not count as completed phases.
 
@@ -93,6 +93,7 @@ Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md
 - [Phase ?]: D-10 acceptance_run session: own worktree branched from the task branch HEAD (operator: a)
 - [Phase ?]: D-09a acceptance check format is a prompt rule, not a structured schema
 - [Phase ?]: 05-03: stages renamed run_checks/ai_review/human_review; pins keep old names (L21); criterion-4 override drops acceptance_run, plan gate stays human (L28)
+- [Phase ?]: 05-04: ten closed FailureKind values, classified by lifecycle.failure_kind from event and stage role flags; Operations._steer writes failure too (flagged ASSUMPTION in L28)
 
 ### Pending Todos
 
@@ -115,8 +116,8 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-11T03:51:33.989Z
-Stopped at: Completed 05-03-PLAN.md
+Last session: 2026-11-11T04:25:44.194Z
+Stopped at: Completed 05-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -163,3 +164,4 @@ Resume file: None
 | Phase 05 P01 | n/a | 3 tasks | 25 files |
 | Phase 05 P02 | 75min | 3 tasks | 28 files |
 | Phase 05 P03 | ~1h | 3 tasks | 41 files |
+| Phase 05 P04 | n/a | 3 tasks | 19 files |
