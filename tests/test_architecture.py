@@ -215,7 +215,7 @@ def test_status_scan_catches_literals_and_status_members() -> None:
 def test_forbidden_names_cover_every_status_and_default_stage() -> None:
     assert len(status_names()) == 8
     assert {"queued", "cancelled"} <= status_names()
-    assert len(default_stage_ids()) == 7
+    assert len(default_stage_ids()) == 8
     assert {"discuss", "review"} <= default_stage_ids()
 
 

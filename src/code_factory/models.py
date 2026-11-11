@@ -89,6 +89,7 @@ class StageSpec(FrozenModel):
     on_fail: StageName | None = None
     on_reject: StageName | None = None
     verifier: bool = False
+    acceptance: bool = False
 
 
 class Pipeline(FrozenModel):

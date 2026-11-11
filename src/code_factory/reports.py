@@ -9,6 +9,7 @@ from code_factory.models import FieldSpec, FieldType, FrozenModel, Outcome, Stag
 
 REPORT_FILE = "report.json"
 VERIFIER_PASS_FIELD = "goal_met"
+ACCEPTANCE_PASS_FIELD = "all_passed"
 NUMERIC_ANNOTATIONS: tuple[object, ...] = (int, float)
 
 FIELD_ANNOTATIONS: dict[FieldType, object] = {
@@ -41,6 +42,21 @@ class VerifierReport(StageReport):
     def ok_needs_goal_met(self) -> Self:
         if self.outcome is Outcome.OK and not self.goal_met:
             raise VerdictContradiction
+        return self
+
+
+class AcceptanceContradiction(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"outcome ok needs {ACCEPTANCE_PASS_FIELD} true on an acceptance stage")
+
+
+class AcceptanceReport(StageReport):
+    all_passed: bool
+
+    @model_validator(mode="after")
+    def ok_needs_all_passed(self) -> Self:
+        if self.outcome is Outcome.OK and not self.all_passed:
+            raise AcceptanceContradiction
         return self
 
 
@@ -103,7 +119,11 @@ def report_model_for(stage: StageSpec) -> type[StageReport]:
         return BUILTIN_REPORTS[stage.kind]
     if stage.produces is None:
         return StageReport
-    base = VerifierReport if stage.verifier else StageReport
+    base: type[StageReport] = StageReport
+    if stage.verifier:
+        base = VerifierReport
+    elif stage.acceptance:
+        base = AcceptanceReport
     return build_report_model(report_model_name(stage.name), stage.produces.fields, base)
 
 

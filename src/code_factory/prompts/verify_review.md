@@ -25,9 +25,11 @@ $feedback
 ## What to do
 
 1. Read the diff of the task branch against its base.
-2. For each acceptance check of the spec, run or inspect what proves it. Never trust a
-   claimed pass, including the report and the check output above.
-3. Record every check you ran in `checks_run` and every problem in `issues`.
+2. For each acceptance check of the spec, inspect the diff and the code and judge whether
+   it holds. Do not run the acceptance checks: the `acceptance_run` stage reproduces them
+   in a fresh session. Never trust a claimed pass, including the report and the check
+   output above.
+3. Record every check you judged in `checks_run` and every problem in `issues`.
 4. Set `goal_met` to true only when every acceptance check holds.
 
 ## Artifact

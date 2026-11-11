@@ -17,7 +17,7 @@ def checked_task_branch(task: Task, branch: str) -> str:
     return _checked(task_branch(task), branch)
 
 
-def checked_verifier_branch(task: Task, run_dir: str, branch: str) -> str:
+def checked_session_branch(task: Task, run_dir: str, branch: str) -> str:
     return _checked(f"{task_branch(task)}-{run_dir}", branch)
 
 

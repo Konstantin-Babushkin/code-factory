@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 ERROR_RUN_FAILED = "agent run failed"
 ERROR_THREAD_GONE = "thread not found"
-ERROR_SESSION_MISSING = "verifier session missing"
+ERROR_SESSION_MISSING = "run session missing"
 ERROR_NO_REPORT_AFTER_NUDGE = "no report after nudge"
 NUDGE_TEXT = (
     "Your last turn ended without a report. "

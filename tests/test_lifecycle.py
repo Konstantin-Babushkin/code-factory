@@ -1036,6 +1036,8 @@ def test_default_pipeline_walks_from_queued_to_done() -> None:
         "verify_cmd:running",
         "verify_review:queued",
         "verify_review:running",
+        "acceptance_run:queued",
+        "acceptance_run:running",
         "review:queued",
         "review:running",
         "review:waiting",

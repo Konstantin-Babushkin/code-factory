@@ -7,6 +7,7 @@ from code_factory.models import (
     RunFacts,
     RunLease,
     RunSession,
+    StageSpec,
     Task,
     ThreadSpec,
     ThreadState,
@@ -33,7 +34,7 @@ from code_factory.stages.agent_run import (
     thread_facts,
     turn_state,
 )
-from code_factory.stages.branches import checked_verifier_branch, task_branch
+from code_factory.stages.branches import checked_session_branch, task_branch
 from code_factory.stages.registry import (
     Finished,
     PollResult,
@@ -56,8 +57,12 @@ def thread_spec(task: Task, config: FactoryConfig) -> ThreadSpec:
     )
 
 
-def verifier_branch(task: Task, run: RunLease) -> str:
-    assert task.branch is not None, "prepare refuses a verifier stage on a task without a branch"
+def runs_in_session(stage: StageSpec) -> bool:
+    return stage.verifier or stage.acceptance
+
+
+def session_branch(task: Task, run: RunLease) -> str:
+    assert task.branch is not None, "prepare refuses a session stage on a task without a branch"
     return f"{task.branch}-{run.run_dir}"
 
 
@@ -80,6 +85,13 @@ def verifier_agent(ctx: StageContext) -> AgentChoice:
     return AgentChoice(verifier.provider, verifier.model)
 
 
+def session_agent(ctx: StageContext) -> AgentChoice | None:
+    if ctx.stage.verifier:
+        return verifier_agent(ctx)
+    implementer = ctx.config.t3
+    return AgentChoice(implementer.provider, implementer.model) if implementer else None
+
+
 def checkout_of(ctx: StageContext) -> Path:
     checkout = ctx.config.target.checkout
     if checkout is None:
@@ -94,16 +106,17 @@ class AgentExecutor:
 
     def prepare(self, ctx: StageContext) -> RunIntent:
         checkout_of(ctx)
-        if ctx.stage.verifier:
-            verifier_agent(ctx)
+        if runs_in_session(ctx.stage):
+            if ctx.stage.verifier:
+                verifier_agent(ctx)
             if ctx.task.branch is None:
-                raise StageSetupError(ctx.stage.name, "the task has no branch to verify")
+                raise StageSetupError(ctx.stage.name, "the task has no branch to run against")
             return RunIntent()
         return RunIntent(baseline_run_id=read_baseline(self.ide, ctx.task.thread_id))
 
     def start(self, ctx: StageContext) -> Started:
-        if ctx.stage.verifier:
-            return self._start_verifier(ctx)
+        if runs_in_session(ctx.stage):
+            return self._start_session(ctx)
         if ctx.task.thread_id is None:
             return self._start_first_turn(ctx)
         thread_id = ctx.task.thread_id
@@ -156,16 +169,16 @@ class AgentExecutor:
             "agent_run_id": agent_run_id,
         }
 
-    def _start_verifier(self, ctx: StageContext) -> Started:
-        agent = verifier_agent(ctx)
+    def _start_session(self, ctx: StageContext) -> Started:
+        agent = session_agent(ctx)
         checkout = checkout_of(ctx)
         assert ctx.task.branch is not None, "prepare refuses a task without a branch"
-        branch = verifier_branch(ctx.task, ctx.run)
+        branch = session_branch(ctx.task, ctx.run)
         found = self.ide.find_thread(checkout, branch)
         if found is not None:
-            return self._adopt_verifier_thread(ctx, found, branch)
+            return self._adopt_session_thread(ctx, found, branch)
         spec = ThreadSpec(
-            title=f"{branch} verify {ctx.task.id}",
+            title=f"{branch} {ctx.stage.name} {ctx.task.id}",
             worktree_base=ctx.task.branch,
             branch=branch,
             agent=agent,
@@ -173,33 +186,33 @@ class AgentExecutor:
         try:
             started = self.ide.start_thread(checkout, ctx.message, spec)
         except ThreadBranchTaken as taken:
-            return self._adopt_verifier_thread(ctx, taken.thread_id, branch)
+            return self._adopt_session_thread(ctx, taken.thread_id, branch)
         extra = self._log_extra(ctx, started.thread_id, started.run_id)
-        logger.info("verifier thread started", extra={**extra, "branch": branch})
+        logger.info("session thread started", extra={**extra, "branch": branch})
         run = ctx.run.model_copy(update={"agent_run_id": started.run_id})
-        return self._verifier_started(run, branch, self.ide.show(started.thread_id))
+        return self._session_started(run, branch, self.ide.show(started.thread_id))
 
-    def _adopt_verifier_thread(self, ctx: StageContext, thread_id: str, branch: str) -> Started:
+    def _adopt_session_thread(self, ctx: StageContext, thread_id: str, branch: str) -> Started:
         state = self.ide.show(thread_id)
         extra = self._log_extra(ctx, thread_id, state.latest_run_id)
-        logger.info("verifier thread adopted", extra={**extra, "branch": branch})
+        logger.info("session thread adopted", extra={**extra, "branch": branch})
         run = ctx.run.model_copy(update={"agent_run_id": state.latest_run_id})
-        return self._verifier_started(run, branch, state)
+        return self._session_started(run, branch, state)
 
-    def _verifier_started(self, run: RunLease, branch: str, state: ThreadState) -> Started:
+    def _session_started(self, run: RunLease, branch: str, state: ThreadState) -> Started:
         session = RunSession(thread_id=state.thread_id, branch=branch, worktree=state.worktree_path)
         run = run.model_copy(update={"heartbeat_at": state.last_activity, "session": session})
         return Started(run, RunFacts())
 
     def poll(self, ctx: StageContext) -> PollResult:
-        if ctx.stage.verifier:
-            return self._poll_verifier(ctx)
+        if runs_in_session(ctx.stage):
+            return self._poll_session(ctx)
         thread_id = ctx.task.thread_id
         if thread_id is None:
             return Running(ctx.run, RunFacts())
         return self._poll_thread(ctx, thread_id)
 
-    def _poll_verifier(self, ctx: StageContext) -> PollResult:
+    def _poll_session(self, ctx: StageContext) -> PollResult:
         session = ctx.run.session
         if session is None:
             logger.warning(ERROR_SESSION_MISSING, extra=self._log_extra(ctx, None, None))
@@ -230,15 +243,15 @@ class AgentExecutor:
         }
         checkout = ctx.config.target.checkout
         if checkout is None or worktree is None:
-            logger.warning("verifier worktree left behind", extra=extra)
+            logger.warning("session worktree left behind", extra=extra)
             return
         try:
-            checked_verifier_branch(ctx.task, ctx.run.run_dir, session.branch)
+            checked_session_branch(ctx.task, ctx.run.run_dir, session.branch)
             self.source_control.clean_up(checkout, worktree, session.branch)
         except SourceControlError as error:
-            logger.warning("verifier worktree left behind", extra={**extra, "reason": str(error)})
+            logger.warning("session worktree left behind", extra={**extra, "reason": str(error)})
             return
-        logger.info("verifier worktree removed", extra=extra)
+        logger.info("session worktree removed", extra=extra)
 
     def _poll_thread(self, ctx: StageContext, thread_id: str) -> PollResult:
         try:
@@ -290,10 +303,10 @@ class AgentExecutor:
                 "run_id": ctx.run.id,
             },
         )
-        if ctx.stage.verifier and ctx.run.session is not None:
+        if runs_in_session(ctx.stage) and ctx.run.session is not None:
             self._release_session(ctx, ctx.run.session, ctx.run.session.worktree)
 
     def workdir(self, ctx: StageContext) -> Path | None:
-        if ctx.stage.verifier:
+        if runs_in_session(ctx.stage):
             return ctx.run.session.worktree if ctx.run.session else None
         return ctx.task.worktree

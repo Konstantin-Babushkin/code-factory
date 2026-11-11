@@ -17,7 +17,7 @@ BRIEF_MARKER = "BRIEF-MARKER-7"
 REPORT_MARKER = "REPORT-MARKER-3"
 VERIFY_MARKER = "VERIFY-MARKER-5"
 BRIEF = f"# Retry cap\n\n{BRIEF_MARKER} use the token {SECRET} to log in\n"
-AGENT_STAGES = frozenset({"discuss", "plan", "implement", "verify_review"})
+AGENT_STAGES = frozenset({"discuss", "plan", "implement", "verify_review", "acceptance_run"})
 OBSERVED_LOGGERS = ("code_factory.tick", "code_factory.stages")
 Line = dict[str, object]
 
@@ -135,20 +135,22 @@ def test_agent_dispatch_and_finish_lines_carry_the_thread_and_run_ends_carry_the
         if line["event"] == "task transition" and line.get("outcome") is not None
     ]
 
-    assert len(dispatched) == len(agent_ends) == 4
+    assert len(dispatched) == len(agent_ends) == 5
     assert [line.get("thread_id") for line in dispatched] == [
         "thread-1",
         "thread-1",
         "thread-1",
         "thread-2",
+        "thread-3",
     ]
     assert [line.get("thread_id") for line in agent_ends] == [
         "thread-1",
         "thread-1",
         "thread-1",
         "thread-2",
+        "thread-3",
     ]
-    assert len(run_ends) == 7
+    assert len(run_ends) == 8
     assert all(isinstance(line.get("cost_usd"), float) for line in run_ends)
     assert sum(float(str(line["cost_usd"])) for line in run_ends) > 0
 

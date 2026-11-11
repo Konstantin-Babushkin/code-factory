@@ -56,8 +56,19 @@ lifecycle:
         checks_run: {type: "list[str]"}
         issues: {type: "list[str]", required: false, default: []}
     on_fail: implement
+  - name: acceptance_run
+    kind: agent
+    prompt: acceptance_run.md
+    acceptance: true
+    consumes: [spec, implementation]
+    produces:
+      name: acceptance_report
+      fields:
+        cases: {type: "list[str]"}
+        all_passed: {type: bool}
+    on_fail: implement
   - name: review
     kind: publish_pr
-    consumes: [spec, implementation, verify_log, verdict]
+    consumes: [spec, implementation, verify_log, verdict, acceptance_report]
     gate: human
     on_reject: implement

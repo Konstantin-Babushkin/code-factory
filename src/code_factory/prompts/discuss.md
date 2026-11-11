@@ -18,7 +18,10 @@ $feedback
 
 1. Read the repository to ground the spec in the real code.
 2. Write the spec file (goal, non-goals, acceptance checks, open questions) in the task
-   directory and set `spec_file` to its path.
+   directory and set `spec_file` to its path. Write every acceptance check as
+   `<steps> -> expected: <result>`: the exact steps a user takes (commands or actions)
+   and the observable result that proves it. "Tests pass" alone is not a check. A later
+   stage (`acceptance_run`) runs each check as written in a fresh session.
 3. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
 
 ## Artifact

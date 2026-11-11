@@ -18,6 +18,7 @@ from code_factory.models import (
     StageSpec,
 )
 from code_factory.reports import (
+    ACCEPTANCE_PASS_FIELD,
     REPORT_RESERVED_FIELDS,
     VERIFIER_PASS_FIELD,
     numeric_field_names,
@@ -118,6 +119,14 @@ def local_messages(stage: StageSpec) -> list[str]:
     if stage.verifier and is_agent and not produces_required_bool(stage, VERIFIER_PASS_FIELD):
         messages.append(
             f"a verifier stage must produce a required bool field {VERIFIER_PASS_FIELD}"
+        )
+    if stage.acceptance and not is_agent:
+        messages.append("acceptance is only valid on an agent stage")
+    if stage.acceptance and stage.verifier:
+        messages.append("a stage cannot be both verifier and acceptance")
+    if stage.acceptance and is_agent and not produces_required_bool(stage, ACCEPTANCE_PASS_FIELD):
+        messages.append(
+            f"an acceptance stage must produce a required bool field {ACCEPTANCE_PASS_FIELD}"
         )
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")

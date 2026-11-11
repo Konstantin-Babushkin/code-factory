@@ -319,6 +319,34 @@ def test_verifier_report_accepts_every_other_verdict(outcome: str, goal_met: boo
     assert report.outcome is Outcome(outcome)
 
 
+def acceptance_model() -> type[StageReport]:
+    stage = next(stage for stage in default_pipeline().stages if stage.name == "acceptance_run")
+    return report_model_for(stage)
+
+
+def acceptance_of(outcome: str, all_passed: bool) -> dict[str, object]:
+    return {
+        "outcome": outcome,
+        "cases": ["1. c | ran: x | expected: y | observed: z"],
+        "all_passed": all_passed,
+    }
+
+
+def test_acceptance_report_rejects_ok_with_all_passed_false() -> None:
+    with pytest.raises(ValidationError, match="outcome ok needs all_passed true"):
+        acceptance_model().model_validate(acceptance_of("ok", all_passed=False))
+
+
+@pytest.mark.parametrize(
+    ("outcome", "all_passed"),
+    [("ok", True), ("fail", False), ("needs_human", False), ("questions", False)],
+)
+def test_acceptance_report_accepts_every_other_outcome(outcome: str, all_passed: bool) -> None:
+    report = acceptance_model().model_validate(acceptance_of(outcome, all_passed))
+
+    assert report.outcome is Outcome(outcome)
+
+
 def test_a_non_verifier_stage_with_a_goal_met_field_is_not_constrained() -> None:
     stage = StageSpec(
         name="probe",

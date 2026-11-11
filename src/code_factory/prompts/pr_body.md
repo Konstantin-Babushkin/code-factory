@@ -14,4 +14,8 @@ $verify_log
 
 $verdict
 
+## Acceptance run (a fresh agent session ran each acceptance check; evidence, not proof)
+
+$acceptance_report
+
 Cost $cost over $attempts runs.

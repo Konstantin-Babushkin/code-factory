@@ -26,7 +26,7 @@ from code_factory.models import (
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import SourceControlError
 from code_factory.reports import REPORT_FILE
-from code_factory.stages.agent import AgentExecutor, verifier_branch
+from code_factory.stages.agent import AgentExecutor, session_branch
 from code_factory.stages.agent_run import ERROR_RUN_FAILED, ERROR_THREAD_GONE
 from code_factory.stages.registry import (
     Finished,
@@ -118,8 +118,8 @@ def started_verifier(rig: Rigging, run_dir: Path) -> tuple[StageContext, str]:
     return ctx_of(run_dir, run=started.run), started.run.session.thread_id
 
 
-def test_verifier_branch_is_the_task_branch_plus_the_run_dir() -> None:
-    assert verifier_branch(task_of(), lease_of()) == VERIFIER_BRANCH
+def test_session_branch_is_the_task_branch_plus_the_run_dir() -> None:
+    assert session_branch(task_of(), lease_of()) == VERIFIER_BRANCH
 
 
 def test_start_runs_the_verifier_in_a_fresh_thread_on_the_verifier_model(tmp_path: Path) -> None:
@@ -243,7 +243,7 @@ def test_a_failed_cleanup_logs_and_never_blocks_the_verdict(
         result = rig.executor().poll(ctx)
 
     assert isinstance(result, Finished)
-    [record] = [r for r in caplog.records if r.message == "verifier worktree left behind"]
+    [record] = [r for r in caplog.records if r.message == "session worktree left behind"]
     assert getattr(record, "branch") == VERIFIER_BRANCH  # noqa: B009
     assert getattr(record, "path") == str(session_worktree())  # noqa: B009
 
@@ -265,7 +265,7 @@ def test_a_session_branch_the_runner_did_not_choose_is_left_behind(
 
     assert isinstance(result, Finished)
     assert rig.source_control.cleaned == []
-    [record] = [r for r in caplog.records if r.message == "verifier worktree left behind"]
+    [record] = [r for r in caplog.records if r.message == "session worktree left behind"]
     assert "branch guard" in getattr(record, "reason")  # noqa: B009
 
 
@@ -429,8 +429,10 @@ def test_end_to_end_with_fakes_the_second_thread_gives_the_verdict(tmp_path: Pat
 
     assert done.thread_id == "thread-1"
     assert done.worktree == dispatched.worktree
-    assert done.run is None or done.run.session is None
-    assert done.stage == "review"
+    assert done.stage == "acceptance_run"
+    assert done.run is not None
+    assert done.run.session is not None
+    assert done.run.session.thread_id == "thread-3"
     assert [branch for _, _, branch in rig.source_control.cleaned] == [
         dispatched.run.session.branch
     ]

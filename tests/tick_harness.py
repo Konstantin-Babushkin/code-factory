@@ -57,6 +57,11 @@ VERDICT: dict[str, object] = {
     "checks_run": ["make verify"],
     "issues": [],
 }
+ACCEPTANCE_REPORT: dict[str, object] = {
+    "outcome": "ok",
+    "cases": ["1. cap | ran: make verify | expected: exit 0 | observed: ok | pass"],
+    "all_passed": True,
+}
 FAILED_VERIFY_LOG: dict[str, object] = {
     "outcome": "fail",
     "exit_code": 2,
@@ -67,6 +72,7 @@ REVIEW_ARTIFACTS: dict[str, dict[str, object]] = {
     "implementation": IMPLEMENTATION,
     "verify_log": VERIFY_LOG,
     "verdict": VERDICT,
+    "acceptance_report": ACCEPTANCE_REPORT,
 }
 
 

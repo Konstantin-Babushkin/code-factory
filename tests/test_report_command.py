@@ -308,6 +308,37 @@ def test_path_outside_both_worktrees_is_rejected(
     assert scene.run_dir_names() == []
 
 
+def test_ok_acceptance_with_all_passed_false_is_rejected_and_nothing_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    run_dir = "01-acceptance_run"
+    lease = RunLease(id="acceptance_run:1", run_dir=run_dir)
+    seed_task(store, make_task(Status.RUNNING, stage="acceptance_run", run=lease))
+    assert store.create_run_dir(TASK_ID, "acceptance_run") == run_dir
+    monkeypatch.chdir(tmp_path)
+    report = tmp_path / "acceptance.json"
+    report.write_text(
+        json.dumps({"outcome": "ok", "cases": ["1. a | fail"], "all_passed": False}),
+        encoding="utf-8",
+    )
+
+    code, _, err = run_cli(
+        capsys,
+        "--tasks-dir",
+        str(store.tasks_dir),
+        "report",
+        TASK_ID,
+        "acceptance_run",
+        "--file",
+        str(report),
+    )
+
+    assert code == 1
+    assert "outcome ok needs all_passed true on an acceptance stage" in err
+    assert not (store.run_dir_path(TASK_ID, run_dir) / "report.json").exists()
+
+
 def test_ok_verdict_with_goal_met_false_is_rejected_and_nothing_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

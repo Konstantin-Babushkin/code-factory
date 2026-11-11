@@ -189,6 +189,7 @@ def body_inputs(**artifacts: str) -> PrBodyInputs:
         "implementation": "summary: done",
         "verify_log": "exit_code: 0",
         "verdict": "goal_met: true",
+        "acceptance_report": "all_passed: true",
     }
     return PrBodyInputs("T-0001", {**blocks, **artifacts}, 1.234, 7)
 

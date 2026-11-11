@@ -26,8 +26,17 @@ from code_factory.pipeline import (
 )
 from code_factory.task_store import dump_yaml
 
-AGENT_STAGES = {"discuss", "plan", "implement", "verify_review"}
-DEFAULT_ORDER = ["discuss", "plan", "implement", "rebase", "verify_cmd", "verify_review", "review"]
+AGENT_STAGES = {"discuss", "plan", "implement", "verify_review", "acceptance_run"}
+DEFAULT_ORDER = [
+    "discuss",
+    "plan",
+    "implement",
+    "rebase",
+    "verify_cmd",
+    "verify_review",
+    "acceptance_run",
+    "review",
+]
 
 
 def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
@@ -36,10 +45,10 @@ def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
     )
 
 
-def test_default_pipeline_has_seven_stages_and_five_templates() -> None:
+def test_default_pipeline_has_eight_stages_and_six_templates() -> None:
     pipeline = default_pipeline()
 
-    assert len(pipeline.stages) == 7
+    assert len(pipeline.stages) == 8
     assert set(pipeline.prompts) == AGENT_STAGES | {"review"}
 
 
@@ -48,14 +57,20 @@ def test_default_pipeline_order_runs_rebase_before_verification() -> None:
     review = pipeline.stages[-1]
 
     assert [stage.name for stage in pipeline.stages] == DEFAULT_ORDER
-    assert review.consumes == ["spec", "implementation", "verify_log", "verdict"]
+    assert review.consumes == [
+        "spec",
+        "implementation",
+        "verify_log",
+        "verdict",
+        "acceptance_report",
+    ]
 
 
 def test_shipped_files_are_package_resources() -> None:
     package = resources.files("code_factory")
 
     assert (package / "default_pipeline.yaml").is_file()
-    for prompt in ("discuss", "plan", "implement", "verify_review", "pr_body"):
+    for prompt in ("discuss", "plan", "implement", "verify_review", "acceptance_run", "pr_body"):
         assert (package / "prompts" / f"{prompt}.md").is_file()
 
 
@@ -567,6 +582,10 @@ def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
 
     assert pipeline.prompts["review"] == read_prompt("pr_body.md", None)
     assert "$verify_log" in pipeline.prompts["review"]
+    assert (
+        "## Acceptance run (a fresh agent session ran each acceptance check; "
+        "evidence, not proof)\n\n$acceptance_report"
+    ) in pipeline.prompts["review"]
 
 
 def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
@@ -630,6 +649,18 @@ def test_only_verify_review_is_a_verifier_in_the_default_pipeline() -> None:
     assert verifiers == ["verify_review"]
 
 
+def test_exactly_one_default_stage_is_an_acceptance_stage() -> None:
+    acceptance = [stage.name for stage in default_pipeline().stages if stage.acceptance]
+
+    assert acceptance == ["acceptance_run"]
+
+
+def test_default_artifact_names_verify_log_and_verdict_are_unchanged() -> None:
+    produced = {s.produces.name for s in default_pipeline().stages if s.produces is not None}
+
+    assert {"verify_log", "verdict", "acceptance_report"} <= produced
+
+
 def verdict_produces(**fields: FieldSpec) -> ProducesSpec:
     return ProducesSpec(name="idea", fields=fields)
 
@@ -640,6 +671,67 @@ def test_a_verifier_on_an_agent_stage_passes() -> None:
     )
 
     assert check_pipeline(two_stages(think=verifier)) == []
+
+
+def test_an_acceptance_stage_on_an_agent_stage_passes() -> None:
+    acceptance = think_stage(
+        acceptance=True,
+        produces=verdict_produces(all_passed=FieldSpec(type=FieldType.BOOL)),
+    )
+
+    assert check_pipeline(two_stages(think=acceptance)) == []
+
+
+def test_acceptance_on_a_command_stage_is_a_load_error_naming_the_stage() -> None:
+    stage = StageSpec(name="ship", kind=StageKind.COMMAND, acceptance=True)
+
+    problems = check_pipeline(two_stages(ship=stage))
+
+    assert ("ship", "acceptance is only valid on an agent stage") in [
+        (p.stage, p.message) for p in problems
+    ]
+
+
+def test_a_stage_cannot_be_both_verifier_and_acceptance() -> None:
+    both = think_stage(
+        verifier=True,
+        acceptance=True,
+        produces=verdict_produces(
+            goal_met=FieldSpec(type=FieldType.BOOL), all_passed=FieldSpec(type=FieldType.BOOL)
+        ),
+    )
+
+    problems = check_pipeline(two_stages(think=both))
+
+    assert ("think", "a stage cannot be both verifier and acceptance") in [
+        (p.stage, p.message) for p in problems
+    ]
+
+
+@pytest.mark.parametrize(
+    "produces",
+    [
+        pytest.param(None, id="no produces"),
+        pytest.param(verdict_produces(), id="no fields"),
+        pytest.param(verdict_produces(goal_met=FieldSpec(type=FieldType.BOOL)), id="no all_passed"),
+        pytest.param(
+            verdict_produces(all_passed=FieldSpec(type=FieldType.STR)), id="all_passed str"
+        ),
+        pytest.param(
+            verdict_produces(
+                all_passed=FieldSpec(type=FieldType.BOOL, required=False, default=True)
+            ),
+            id="all_passed not required",
+        ),
+    ],
+)
+def test_an_acceptance_stage_must_produce_a_required_bool_all_passed(
+    produces: ProducesSpec | None,
+) -> None:
+    problems = check_pipeline(two_stages(think=think_stage(acceptance=True, produces=produces)))
+
+    [acceptance_problem] = [p for p in problems if "all_passed" in p.message]
+    assert acceptance_problem.stage == "think"
 
 
 @pytest.mark.parametrize(

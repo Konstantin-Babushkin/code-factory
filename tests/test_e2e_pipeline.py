@@ -19,6 +19,7 @@ from fakes import (
 
 from code_factory import lifecycle
 from code_factory.models import (
+    AgentChoice,
     FieldSpec,
     FieldType,
     GateMode,
@@ -72,6 +73,14 @@ VERDICT_REPORT: dict[str, object] = {
     "goal_met": True,
     "checks_run": ["cap read from config"],
     "issues": [],
+}
+ACCEPTANCE_CASE = (
+    "1. cap read from config | ran: uv run pytest -q | expected: exit 0 | observed: 3 passed | pass"
+)
+ACCEPTANCE_REPORT: dict[str, object] = {
+    "outcome": "ok",
+    "cases": [ACCEPTANCE_CASE],
+    "all_passed": True,
 }
 
 
@@ -218,7 +227,9 @@ def agent_turn(scene: Scene, report: Mapping[str, object], *, files: Sequence[st
     report_file.write_text(json.dumps(report), encoding="utf-8")
     scene.monkeypatch.chdir(worktree)
     scene.cli("report", task.id, stage, "--file", str(report_file))
-    scene.add_usage(worktree, VERIFIER.model if session else IMPLEMENTER.model)
+    pipeline = scene.store.load_pinned(task.id).pipeline
+    is_verifier = lifecycle.stage_spec(pipeline, stage).verifier
+    scene.add_usage(worktree, VERIFIER.model if is_verifier else IMPLEMENTER.model)
     scene.ide.finish(thread_id)
 
 
@@ -292,6 +303,8 @@ def run_to_review_gate(
     agent_turn(scene, {**IMPLEMENT_REPORT, "summary": summary})
     drive(scene, until=is_at("verify_review", Status.RUNNING))
     agent_turn(scene, VERDICT_REPORT)
+    drive(scene, until=is_at("acceptance_run", Status.RUNNING))
+    agent_turn(scene, ACCEPTANCE_REPORT)
     return drive(scene, until=is_at("review", Status.WAITING))
 
 
@@ -315,9 +328,62 @@ def test_a_task_travels_the_default_pipeline_to_a_draft_pr_at_the_review_gate(
         "rebase",
         "verify_cmd",
         "verify_review",
+        "acceptance_run",
         "review",
     ]
     assert scene.source_control.pushed == [(task.worktree, task.branch)]
+
+
+def test_acceptance_run_reproduces_the_checks_in_a_third_thread_and_the_pr_carries_the_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = make_scene(tmp_path, capsys, monkeypatch)
+
+    task = run_to_review_gate(scene, tmp_path)
+
+    [_, verifier_thread, acceptance_thread] = scene.ide.started
+    assert verifier_thread.spec.agent == AgentChoice(VERIFIER.provider, VERIFIER.model)
+    assert "Stage: acceptance_run" in acceptance_thread.message
+    assert acceptance_thread.spec.agent == AgentChoice(IMPLEMENTER.provider, IMPLEMENTER.model)
+    assert acceptance_thread.spec.worktree_base == task.branch
+    assert task.branch is not None
+    assert acceptance_thread.spec.branch.startswith(f"{task.branch}-")
+    assert acceptance_thread.spec.branch.endswith("-acceptance_run")
+    assert all("Stage: acceptance_run" not in sent.message for sent in scene.ide.sent)
+    cleaned_branches = [branch for _, _, branch in scene.source_control.cleaned]
+    assert acceptance_thread.spec.branch in cleaned_branches
+    [draft] = scene.host.created
+    assert "## Acceptance run" in draft.body
+    assert ACCEPTANCE_CASE in " ".join(draft.body.split())
+
+
+def test_a_failed_acceptance_case_sends_the_task_back_to_implement_with_the_case_as_feedback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = make_scene(tmp_path, capsys, monkeypatch)
+    add_task(scene, tmp_path)
+    drive(scene, until=is_at("discuss", Status.RUNNING))
+    agent_turn(scene, SPEC_REPORT, files=["spec.md"])
+    drive(scene, until=is_at("discuss", Status.WAITING))
+    scene.cli("approve", TASK_ID)
+    drive(scene, until=is_at("plan", Status.RUNNING))
+    agent_turn(scene, PLAN_REPORT, files=["plan.md"])
+    drive(scene, until=is_at("plan", Status.WAITING))
+    scene.cli("approve", TASK_ID)
+    drive(scene, until=is_at("implement", Status.RUNNING))
+    agent_turn(scene, IMPLEMENT_REPORT)
+    drive(scene, until=is_at("verify_review", Status.RUNNING))
+    agent_turn(scene, VERDICT_REPORT)
+    drive(scene, until=is_at("acceptance_run", Status.RUNNING))
+    failing_case = "1. cap | ran: uv run pytest -q | expected: exit 0 | observed: 1 failed | fail"
+    agent_turn(scene, {"outcome": "fail", "cases": [failing_case], "all_passed": False})
+
+    scene.tick()
+
+    queued = scene.task()
+    assert (queued.stage, queued.status) == ("implement", Status.QUEUED)
+    feedback = " ".join(scene.store.read_feedback(TASK_ID, "implement").split())
+    assert " ".join(failing_case.split()) in feedback
 
 
 def next_task_dir(scene: Scene) -> str:
@@ -342,8 +408,7 @@ def test_stage_messages_carry_the_approved_artifacts_and_the_runner_proof(
     assert "goal: retry cap lives in factory.yaml" in implement_message
     assert "- cap read from config" in implement_message
     assert "- edit config loader" in implement_message
-    [verifier_thread] = scene.ide.started[-1:]
-    assert "Stage: verify_review" in verifier_thread.message
+    verifier_thread = next(t for t in scene.ide.started if "Stage: verify_review" in t.message)
     assert "exit_code: 0" in verifier_thread.message
     review = (scene.store.tasks_dir / next_task_dir(scene) / "review.md").read_text(
         encoding="utf-8"
@@ -368,6 +433,8 @@ def test_reject_reruns_implement_with_the_notes_and_a_merged_pr_ends_the_task(
     agent_turn(scene, IMPLEMENT_REPORT)
     drive(scene, until=is_at("verify_review", Status.RUNNING))
     agent_turn(scene, VERDICT_REPORT)
+    drive(scene, until=is_at("acceptance_run", Status.RUNNING))
+    agent_turn(scene, ACCEPTANCE_REPORT)
     again = drive(scene, until=is_at("review", Status.WAITING))
     assert again.pr_url == at_review.pr_url
 

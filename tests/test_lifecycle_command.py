@@ -8,7 +8,9 @@ from code_factory.models import PipelineFile
 from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
-DEFAULT_NAMES = "discuss, plan, implement, rebase, verify_cmd, verify_review, review"
+DEFAULT_NAMES = (
+    "discuss, plan, implement, rebase, verify_cmd, verify_review, acceptance_run, review"
+)
 
 
 def write_override(store: TaskStore, lifecycle: object) -> None:

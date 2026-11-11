@@ -4,8 +4,8 @@ from factories import make_task
 from code_factory.ports import SourceControlError
 from code_factory.stages.branches import (
     ForeignBranchError,
+    checked_session_branch,
     checked_task_branch,
-    checked_verifier_branch,
     task_branch,
 )
 from code_factory.status import Status
@@ -45,7 +45,7 @@ def test_a_foreign_task_branch_is_refused_naming_both_values(hostile: str) -> No
 
 
 def test_the_runner_chosen_verifier_branch_passes() -> None:
-    assert checked_verifier_branch(TASK, RUN_DIR, VERIFIER_BRANCH) == VERIFIER_BRANCH
+    assert checked_session_branch(TASK, RUN_DIR, VERIFIER_BRANCH) == VERIFIER_BRANCH
 
 
 @pytest.mark.parametrize(
@@ -53,4 +53,4 @@ def test_the_runner_chosen_verifier_branch_passes() -> None:
 )
 def test_a_foreign_verifier_branch_is_refused(hostile: str) -> None:
     with pytest.raises(ForeignBranchError):
-        checked_verifier_branch(TASK, RUN_DIR, hostile)
+        checked_session_branch(TASK, RUN_DIR, hostile)
