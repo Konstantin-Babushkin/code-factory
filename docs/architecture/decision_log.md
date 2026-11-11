@@ -1016,8 +1016,10 @@ Alerts:
   run up to `alerts.max_send_attempts` (default 5); then one error line and no
   more retries. The ledger keeps attempts and last error.
 - **Text (D-05).** Two lines: the subject (200 chars), then
-  `<stage> <status>: <evidence>` (evidence 1000 chars, ellipsis; no stage or
-  status for a watchdog alert). No recovery messages, no template. The
+  `<stage> <status>: <evidence>` (evidence 300 chars, ellipsis; no stage or
+  status for a watchdog alert). The Telegram client sends HTML: the subject
+  bold, file names in code spans (a bare `spec.md` is linked as a domain),
+  URLs left tappable. No recovery messages, no template. The
   `code-factory show <id>` line was dropped after the first live run: the task
   id is already in the subject and the command needs the container wrapper.
   Resolves debt `2026-11-09-telegram-no-length-cap`.

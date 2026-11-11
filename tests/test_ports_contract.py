@@ -1,4 +1,6 @@
+import html
 import json
+import re
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
@@ -382,6 +384,10 @@ class NotifierCase:
 NotifierBuilder = Callable[[bool], NotifierCase]
 
 
+def plain_text(telegram_html: str) -> str:
+    return html.unescape(re.sub(r"</?(?:b|code)>", "", telegram_html))
+
+
 @pytest.fixture(params=["fake", "telegram-http"])
 def build_notifier(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
@@ -408,7 +414,8 @@ def build_notifier(
                 base_url=server.base_url,
             )
             return NotifierCase(
-                client, lambda: [json.loads(item.body)["text"] for item in server.requests]
+                client,
+                lambda: [plain_text(json.loads(item.body)["text"]) for item in server.requests],
             )
 
         yield build_fake if request.param == "fake" else build_real

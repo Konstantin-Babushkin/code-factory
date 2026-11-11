@@ -9,7 +9,7 @@ import pytest
 from http_stub import Reply, serve, serve_raw
 from redaction import assert_secret_absent
 
-from code_factory.clients.telegram import TelegramClient
+from code_factory.clients.telegram import TelegramClient, to_telegram_html
 from code_factory.ports import Notifier, NotifierError
 
 TOKEN = "123456:SECRET-TG-0001"
@@ -57,7 +57,7 @@ def full_backlog_url() -> Iterator[str]:
             yield f"http://127.0.0.1:{port}"
 
 
-def test_send_posts_chat_id_and_text_to_the_bot_api(caplog: pytest.LogCaptureFixture) -> None:
+def test_send_posts_chat_id_and_html_text_to_the_bot_api(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
 
     with serve([Reply()]) as server:
@@ -67,12 +67,42 @@ def test_send_posts_chat_id_and_text_to_the_bot_api(caplog: pytest.LogCaptureFix
     request = server.requests[0]
     assert request.path == f"/bot{TOKEN}/sendMessage"
     assert request.content_type == "application/json"
-    assert json.loads(request.body) == {"chat_id": DESTINATION, "text": "task T-0001 waiting"}
+    assert json.loads(request.body) == {
+        "chat_id": DESTINATION,
+        "text": "<b>task T-0001 waiting</b>",
+        "parse_mode": "HTML",
+    }
     sent = [r for r in caplog.records if r.getMessage() == "telegram message sent"]
     assert len(sent) == 1
     assert vars(sent[0])["http_status"] == 200
     assert_secret_absent("task T-0001 waiting", records=caplog.records)
     assert_secret_absent(TOKEN, records=caplog.records)
+
+
+def test_the_first_line_is_bold_and_the_rest_is_plain() -> None:
+    assert to_telegram_html("T-1 title\nplan waiting: approve or reject") == (
+        "<b>T-1 title</b>\nplan waiting: approve or reject"
+    )
+
+
+def test_file_names_go_into_code_spans_so_telegram_does_not_link_them() -> None:
+    text = to_telegram_html("T-1 title\nplan blocked: edit docs/guides/dogfood.md and spec.md")
+
+    assert text.endswith("edit <code>docs/guides/dogfood.md</code> and <code>spec.md</code>")
+
+
+def test_a_subject_with_a_file_name_is_not_wrapped_in_bold() -> None:
+    assert to_telegram_html("T-1 fix spec.md\nx") == "T-1 fix <code>spec.md</code>\nx"
+
+
+def test_urls_stay_tappable() -> None:
+    text = to_telegram_html("T-1 title\nhuman_review waiting: https://github.com/o/r/pull/7")
+
+    assert text.endswith("waiting: https://github.com/o/r/pull/7")
+
+
+def test_markup_characters_are_escaped() -> None:
+    assert to_telegram_html("a <b> & c\nx < y") == "<b>a &lt;b&gt; &amp; c</b>\nx &lt; y"
 
 
 FAILURE_REPLIES = {

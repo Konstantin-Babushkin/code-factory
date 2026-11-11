@@ -15,7 +15,7 @@ from code_factory.ports import Notifier, NotifierError
 logger = logging.getLogger(__name__)
 
 ALERTS_LEDGER_FILE = "alerts.jsonl"
-MAX_DETAIL_CHARS = 1000
+MAX_DETAIL_CHARS = 300
 MAX_SUBJECT_CHARS = 200
 MAX_ERROR_CHARS = 300
 ELLIPSIS = "…"
