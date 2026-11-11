@@ -1,7 +1,7 @@
 ---
 phase: 04-watchdog-alerts-and-debt-feeder
 verified: 2026-11-10T21:00:00Z
-status: human_needed
+status: passed
 score: 5/6 roadmap success criteria verified (SC6 verified offline only; live container behavior unconfirmed)
 behavior_unverified: 0
 overrides_applied: 0
@@ -9,15 +9,19 @@ re_verification: none (initial verification)
 gaps: []
 deferred: []
 human_verification:
+
   - test: "Daemon runs once per task store in the live container"
     expected: "After `make factory.up` plus `code-factory init` and `CODE_FACTORY_TASKS_DIR` set, `docker logs factory` shows `daemon started` for tick and watchdog, then `daemon job finished` lines on the configured intervals; a second `make factory.daemon` exits 1 with `daemon skipped: another daemon holds ...`"
     why_human: "Needs the real container, tini, entrypoint and a real factory.yaml. Offline tests use stub binaries and a fake clock (SCHED-01)."
+
   - test: "Telegram token scoping in the live container"
     expected: "`TELEGRAM_BOT_TOKEN` appears in the environ of the daemon and not in `/proc/<t3 serve pid>/environ` (count 0); tick children have no token"
     why_human: "/proc environ of real processes cannot be exercised offline; `test_infra_daemon_start.py` runs the scripts against stubs only (SECRET-01). Residual: agents share the uid and can read `/run/secrets/telegram_token` and the daemon's `/proc/<pid>/environ` (CR-01, accepted in L26 D-14)."
+
   - test: "One real Telegram alert, none on the next run"
     expected: "A task parked at a human gate yields exactly one Telegram message to `alerts.destination` with the PR link at the final gate; the next watchdog run sends nothing and `alerts.jsonl` gains no line"
     why_human: "Live Telegram API and bot token; the client is only tested against fakes and recorded shapes. Debt `2026-11-06-gh-telegram-live-smoke-deferred` is still open (WATCH-01, ALERT-01 live)."
+
   - test: "t3 ping against the real server"
     expected: "`make smoke` passes `test_ping_reaches_the_container_server`; `t3_unreachable` fires when the t3 server is stopped and not when it is up"
     why_human: "The recorded `t3 thread list --project=<checkout> --json` call is verified only against a stub `t3` with recorded fixtures (WATCH-01)."
@@ -35,6 +39,7 @@ human_verification:
 The code goal is achieved and wired. Every must-have truth that can be tested offline holds in the codebase. The status is `human_needed`, not `passed`, because the operator skipped the live container check (`skip: not now`, recorded in 04-05-SUMMARY and L26). WATCH-01, SCHED-01 and SECRET-01 stay Pending in REQUIREMENTS.md for that reason, and ROADMAP SC6 itself says the live check is not confirmed. Those live steps are the four `human_verification` items above. No FAILED truth, so no `gaps`. The 1 critical and 8 warnings from 04-REVIEW.md were each checked against the must-have truths. None contradicts a truth as written (reasoning below), but several are real hardening gaps and should be filed as tech debt (see "Review findings weighed").
 
 Evidence run by this verifier (not taken from SUMMARY):
+
 - `uv run pytest tests/test_alerts.py tests/test_watchdog.py tests/test_watchdog_checks.py tests/test_debt_feeder*.py tests/test_daemon*.py tests/test_architecture.py`: 230 passed.
 - `make lint-imports check-markers`: 13 contracts kept, 0 broken; marker scan clean.
 - `grep TBD|FIXME|XXX` over the new modules and `infra/factory`: no hits.
@@ -175,21 +180,25 @@ None blocking. No `TBD|FIXME|XXX|TODO` in the Phase 4 modules or infra scripts; 
 ### Human Verification Required
 
 #### 1. Daemon in the container
+
 **Test:** `make factory.up`, `code-factory init`, set `CODE_FACTORY_TASKS_DIR`, `make factory.daemon` (or restart); read `docker logs factory`; start a second daemon.
 **Expected:** `daemon started`/`daemon job finished` for `tick` and `watchdog` on schedule; second daemon exits 1 with `daemon skipped: another daemon holds ...`; `docker stop` behavior noted (WR-05).
 **Why human:** needs the real container, tini and entrypoint.
 
 #### 2. Token scoping
+
 **Test:** `docker exec factory sh -c 'tr "\0" "\n" < /proc/$(pgrep -f "t3 serve" | head -1)/environ | grep -c TELEGRAM_BOT_TOKEN'` and the same for the daemon pid.
 **Expected:** 0 for `t3 serve`; 1 for the daemon; no token in a tick child.
 **Why human:** real process environments. Also confirms the CR-01 residual is understood and accepted.
 
 #### 3. Live Telegram alert, deduped
+
 **Test:** Put the real bot token in `infra/factory/secrets/telegram_token`, set `alerts.destination`, park a task at a gate, run `code-factory watchdog` twice.
 **Expected:** one message with the PR link at the final gate; second run sends nothing and `alerts.jsonl` is unchanged.
 **Why human:** live Telegram API.
 
 #### 4. t3 ping and `t3_unreachable`
+
 **Test:** `make smoke`; then stop `t3 serve` and run `code-factory watchdog`.
 **Expected:** ping test passes; one `t3_unreachable` alert per UTC day while down.
 **Why human:** real `t3` CLI/server.

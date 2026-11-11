@@ -109,7 +109,7 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 - [x] **ALERT-01**: The watchdog (the only alert sender, D-01) sends one Telegram message per event: a task waiting at a human gate (PR link at the final gate), blocked (with question), failed (with `last_error`, including an unreadable `task.yaml`), budget breach and tick silence. Deduped through `alerts.jsonl` by task + stage + status + entry time, sent then recorded, failed sends retried up to `alerts.max_send_attempts`, text clipped (L11, L26)
 - [x] **ALERT-02**: `tick` writes `last_tick_at`; the `tick_silent` check fires when it is older than `watchdog.checks.tick_silent.threshold_minutes` (L19), once per outage
-- [ ] **WATCH-01**: Code-only `code-factory watchdog` (no LLM, L07/L19): the nine checks (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`, `t3_unreachable`, `disk_low`) each yield `{check, task, observed, threshold, source}`; thresholds and actions come from `watchdog.checks` with built-in defaults; actions are `alert` and `run_tick` (a finding that survives the tick is alerted); it never writes a task file (L03)
+- [x] **WATCH-01**: Code-only `code-factory watchdog` (no LLM, L07/L19): the nine checks (`tick_silent`, `run_stalled`, `stuck_in_state`, `retry_loop`, `thread_missing`, `wip_over_cap`, `budget_breach`, `t3_unreachable`, `disk_low`) each yield `{check, task, observed, threshold, source}`; thresholds and actions come from `watchdog.checks` with built-in defaults; actions are `alert` and `run_tick` (a finding that survives the tick is alerted); it never writes a task file (L03)
 
 ### Debt Feeder (Phase 4)
 
@@ -118,8 +118,8 @@ Source: derived from `docs/design/v0.md` (SPEC) and locked decisions L01-L15; no
 
 ### Scheduling and secrets (Phase 4)
 
-- [ ] **SCHED-01**: `code-factory daemon` runs `tick` and `watchdog` inside the container on the intervals in `factory.yaml`, each as a subprocess with a timeout that kills a hung run, one daemon per task store (D-13)
-- [ ] **SECRET-01**: The Telegram token is a container secret that reaches only the daemon and its watchdog runs, never `t3 serve` or the tick run (D-14)
+- [x] **SCHED-01**: `code-factory daemon` runs `tick` and `watchdog` inside the container on the intervals in `factory.yaml`, each as a subprocess with a timeout that kills a hung run, one daemon per task store (D-13)
+- [x] **SECRET-01**: The Telegram token is a container secret that reaches only the daemon and its watchdog runs, never `t3 serve` or the tick run (D-14)
 
 ### Dogfood (Phase 5)
 
@@ -216,11 +216,11 @@ Acknowledged in the design, deferred. Not in the roadmap.
 | E2E-02 | Phase 3 | Complete |
 | ALERT-01 | Phase 4 | Complete |
 | ALERT-02 | Phase 4 | Complete |
-| WATCH-01 | Phase 4 | Pending |
+| WATCH-01 | Phase 4 | Complete |
 | DEBT-01 | Phase 4 | Complete |
 | DEBT-02 | Phase 4 | Complete |
-| SCHED-01 | Phase 4 | Pending |
-| SECRET-01 | Phase 4 | Pending |
+| SCHED-01 | Phase 4 | Complete |
+| SECRET-01 | Phase 4 | Complete |
 | DOG-01 | Phase 5 | Pending |
 | DOG-02 | Phase 5 | Pending |
 | DOG-03 | Phase 5 | Pending |

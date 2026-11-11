@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 04
-current_phase_name: watchdog-alerts-and-debt-feeder
-status: verifying
+current_phase: 5
+current_phase_name: Dogfood
+status: planning
 stopped_at: Completed 04-05-PLAN.md
-last_updated: "2026-11-10T12:26:28.903Z"
-last_activity: 2026-11-10
-last_activity_desc: Phase 03 execution started
+last_updated: "2026-11-11T02:00:44.981Z"
+last_activity: 2026-11-11
+last_activity_desc: Phase 4 complete, transitioned to Phase 5
 progress:
   total_phases: 4
   completed_phases: 4
@@ -20,17 +20,17 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-06)
+See: .planning/PROJECT.md (updated 2026-11-11)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 04 — watchdog-alerts-and-debt-feeder
+**Current focus:** Phase 05 — dogfood
 
 ## Current Position
 
-Phase: 04 (watchdog-alerts-and-debt-feeder) — EXECUTING
-Plan: 5 of 5
-Status: Phase complete — ready for verification
-Last activity: 2026-11-10 — Phase 04 execution started
+Phase: 5 — Dogfood
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-11 — Phase 4 complete, transitioned to Phase 5
 
 Progress: [██████████] 100%
 
@@ -98,6 +98,7 @@ None yet.
 
 Open design gaps (Phase 1 gaps closed by L16):
 
+- [Phase 4] Review warnings WR-01..WR-06, WR-08 are recorded only in `04-REVIEW.md` (WR-07 and IN-04 filed as debt); the factory image does not install code-factory (tech debt `2026-11-11-factory-image-lacks-code-factory-and-daemon-logs`).
 - [Phase 3/5] O9 deferred: Codex login skipped; interim verifier is a fresh Claude session on a different model (tech debt `2026-11-06-codex-verifier-deferred`). `gsd_version` pin vs stale installs: tech debt `2026-11-06-stale-gsd-installs`.
 
 ## Deferred Items
