@@ -23,6 +23,7 @@ services:
     volumes:
       - factory-data:/factory
       - t3-home:/home/factory/.t3
+      - claude-projects:/home/factory/.claude/projects
       - codex-state:/home/factory/.codex-state
     security_opt:
       - no-new-privileges:true
@@ -40,4 +41,5 @@ secrets:
 volumes:
   factory-data:
   t3-home:
+  claude-projects:
   codex-state:

@@ -53,6 +53,20 @@ the running container (`install_build`). Restore the pin afterwards with
 and never run the smoke during a dogfood run. See tech debt
 `2026-11-11-smoke-replaces-pinned-runner`.
 
+## Claude sessions survive recreation
+
+`/home/factory/.claude/projects` holds the Claude session transcripts, and T3 resumes a
+task thread from them. It is the `claude-projects` volume. Before it was one, every
+`make factory.up` that recreated the container made T3 answer "No conversation found with
+session ID" for each open task, and the task failed on every retry. Moving to this setup
+the first time, copy the old transcripts in before recreating:
+
+```
+docker compose -f infra/factory/compose.yaml exec -T factory tar -C /home/factory/.claude/projects -cf - . > claude-projects.tar
+make factory.up
+docker compose -f infra/factory/compose.yaml exec -T factory tar -C /home/factory/.claude/projects -xf - < claude-projects.tar
+```
+
 ## Watch container threads in the host T3 UI
 
 Settings → Environments → **Add environment**, paste the pairing URL from

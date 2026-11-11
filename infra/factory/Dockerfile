@@ -45,6 +45,10 @@ RUN for attempt in 1 2 3 4 5; do t3 --version && exit 0; sleep $((attempt * 5));
 RUN pnpm dlx @opengsd/gsd-core@${GSD_VERSION} --claude --global < /dev/null \
  && cat /home/factory/.claude/gsd-core/VERSION
 
+# Claude resumes a task thread from its session transcript; the compose file mounts a volume here
+# so a container recreation does not strand every open thread (created now so it is factory-owned).
+RUN mkdir -p /home/factory/.claude/projects
+
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state
 

@@ -1479,5 +1479,18 @@ Gates from the T3 thread (2026-11-11, operator decision after the first live run
   Telegram buttons (needs a bot listener, kept as an idea). Dogfood protocol: a gate
   click in the thread counts as an operator input like `approve`.
 
+First live run, findings (2026-11-11):
+
+- **Sessions survive recreation.** Claude session transcripts lived in the container's
+  writable layer, so each `make factory.up` made every open task thread fail with "No
+  conversation found with session ID". `/home/factory/.claude/projects` is now the
+  `claude-projects` volume (the rest of `~/.claude`, with the GSD install, stays in the
+  image). A one-time copy is in the container guide.
+- **A report outranks the thread's run id.** Human messages in a task thread start
+  new T3 runs, so the thread's latest run no longer matched the stage's run and the
+  poll waited forever for a stage that had already reported. A valid `ok`, `fail` or
+  `needs_human` report now finishes the stage once the thread is idle or waiting for a
+  click; a busy thread still waits, and no report still waits or nudges.
+
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).
