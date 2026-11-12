@@ -1,0 +1,12 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "GitClient.push and clean_up now run a pure _branch guard first (cf/ regex, no '..', no trailing '.'/'.lock') that raises 'invalid branch' before any git process; push sends refs/heads/<b>:refs/heads/<b>; _ref is unchanged for base refs and SHAs. Added table tests for 9 bad names on both methods, a refspec argv test and a keep-main test; resolved the debt item. One commit bb6bc75. c1-c4 print ALL REJECTED / ALL ACCEPTED / REFSPEC OK / MAIN KEPT; test_git_client 97 passed; make verify EXIT=0 (2229 passed).",
+  "files_touched": [
+    "src/code_factory/clients/git.py",
+    "tests/test_git_client.py",
+    "docs/tech_debt/INDEX.md",
+    "docs/tech_debt/resolved/2026-11-09-git-ref-guard-allows-refspecs.md"
+  ],
+  "review_notes": []
+}
