@@ -33,6 +33,15 @@ WORKTREE_GONE_MARKERS = ("is not a working tree", "No such file or directory")
 BRANCH_GONE_MARKERS = ("not found",)
 REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
+UNSUPPORTED_PATH = "unsupported path"
+REPLACEMENT_CHAR = "\ufffd"
+STAGE_FROM_STDIN = (
+    "--literal-pathspecs",
+    "add",
+    "-A",
+    "--pathspec-from-file=-",
+    "--pathspec-file-nul",
+)
 
 
 @dataclass(frozen=True)
@@ -58,6 +67,15 @@ def _parse_worktrees(porcelain_z: str) -> list[_Worktree]:
             worktrees.append(_Worktree(path, ref))
             path = None
     return worktrees
+
+
+def _parse_paths(nul_separated: str) -> tuple[str, ...]:
+    names = tuple(name for name in nul_separated.split("\0") if name)
+    undecodable = [name for name in names if REPLACEMENT_CHAR in name]
+    if undecodable:
+        logger.warning("git path not utf-8", extra={"count": len(undecodable)})
+        raise _error("diff", f"{UNSUPPORTED_PATH}: {undecodable[0]!r}")
+    return names
 
 
 def _parse_numstat(numstat: str) -> DiffStat:
@@ -156,7 +174,7 @@ class GitClient:
             )
             return Conflict(with_markers)
         if candidates:
-            staged = self._run("add", worktree, ["add", "-A", "--", *candidates])
+            staged = self._run("add", worktree, STAGE_FROM_STDIN, stdin_text="\0".join(candidates))
             if staged.returncode != 0:
                 raise self._failure("add", staged)
         result = self._run(CONTINUE_OPERATION, worktree, ["rebase", "--continue"])
@@ -286,10 +304,10 @@ class GitClient:
         return Conflict(files)
 
     def _unmerged(self, worktree: Path) -> tuple[str, ...]:
-        result = self._run("diff", worktree, ["diff", "--name-only", "--diff-filter=U"])
+        result = self._run("diff", worktree, ["diff", "--name-only", "-z", "--diff-filter=U"])
         if result.returncode != 0:
             raise self._failure("diff", result)
-        return tuple(sorted({line for line in result.stdout.splitlines() if line}))
+        return tuple(sorted(set(_parse_paths(result.stdout))))
 
     def _staged(self, worktree: Path) -> tuple[str, ...]:
         # staged deletions are dropped: git add by pathspec fails on a path that is gone
@@ -298,7 +316,7 @@ class GitClient:
         )
         if result.returncode != 0:
             raise self._failure("diff", result)
-        return tuple(name for name in result.stdout.split("\0") if name)
+        return _parse_paths(result.stdout)
 
     def _has_markers(self, path: Path) -> bool:
         if not path.is_file():
@@ -306,13 +324,16 @@ class GitClient:
         text = path.read_text(encoding="utf-8", errors="replace")
         return any(line.startswith(CONFLICT_MARKERS) for line in text.splitlines())
 
-    def _run(self, operation: str, path: Path, args: Sequence[str]) -> ProcessResult:
+    def _run(
+        self, operation: str, path: Path, args: Sequence[str], stdin_text: str | None = None
+    ) -> ProcessResult:
         try:
             return run(
                 (*self._argv_prefix, "-C", str(path), *args),
                 cwd=None,
                 env=self._env,
                 timeout=self._timeout_seconds,
+                stdin_text=stdin_text,
             )
         except ProcessError as error:
             raise _error(operation, redact(str(error), self._secrets)) from None

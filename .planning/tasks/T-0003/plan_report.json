@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "One commit in clients/git.py + tests + debt docs: _run forwards stdin; a shared NUL-split parser for _unmerged (now -z) and _staged raises SourceControlError 'unsupported path' on U+FFFD names; continue_rebase stages via 'git --literal-pathspecs add -A --pathspec-from-file=- --pathspec-file-nul' with NUL-joined stdin; four named tests; both debt items resolved. Covers all five spec checks.",
+  "steps": [
+    "1. git.py: GitClient._run gains stdin_text kwarg forwarded to process.run.",
+    "2. git.py: add _paths parser (split NUL, reject U+FFFD with warning log + _error('diff','unsupported path: ...')); _unmerged uses -z and _paths (sorted, deduped); _staged uses _paths.",
+    "3. git.py: continue_rebase stages with ['--literal-pathspecs','add','-A','--pathspec-from-file=-','--pathspec-file-nul'] and stdin_text='\\0'.join(candidates).",
+    "4. tests/test_git_client.py: add the four named tests (rename, non-ASCII/space/glob/binary, non-ASCII conflict name, undecodable path raises and rebase stays in progress).",
+    "5. docs/tech_debt: resolve both items (Status, Resolved in, git mv to resolved/, move INDEX rows).",
+    "6. make verify exit 0 + run spec check 2; single Conventional Commit, excluding .planning/tasks/."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0003-2026-11-09-co-23a3b6bee0b3e290/.planning/tasks/T-0003/plan.md"
+}

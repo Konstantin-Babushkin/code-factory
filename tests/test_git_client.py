@@ -219,6 +219,83 @@ def test_continue_after_a_commit_that_deletes_another_file_finishes_the_rebase(
     assert not (repos.worktree / "d.txt").exists()
 
 
+def branch_commit_conflicting_on_a(repos: Repos, add_files: Callable[[Path], None]) -> None:
+    add_files(repos.worktree)
+    (repos.worktree / "a.txt").write_text("branch\ntwo\n", encoding="utf-8")
+    git(repos.worktree, repos.env, "add", "-A")
+    git(repos.worktree, repos.env, "commit", "--message", "feat: branch files")
+    commit_file(repos.checkout, repos.env, "a.txt", "main\ntwo\n", "feat: main edit")
+
+
+def head_tree(repos: Repos) -> list[str]:
+    listing = git(repos.worktree, repos.env, "ls-tree", "-r", "-z", "--name-only", "HEAD")
+    return [name for name in listing.split("\0") if name]
+
+
+def rename_old_to_new(root: Path) -> None:
+    (root / "old.txt").rename(root / "new.txt")
+
+
+def test_continue_stages_a_renamed_file_from_the_replayed_commit(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "old.txt", "x\n", "feat: add old")
+    branch_commit_conflicting_on_a(repos, rename_old_to_new)
+    first = client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert first == Conflict(files=("a.txt",))
+    assert outcome == Clean()
+    assert "new.txt" in head_tree(repos)
+    assert "old.txt" not in head_tree(repos)
+
+
+def add_awkward_files(root: Path) -> None:
+    for name in ("café.txt", "with space.txt", "g[1].txt"):
+        (root / name).write_text("text\n", encoding="utf-8")
+    (root / "bin.dat").write_bytes(b"\x00\x01\xff\x00")
+
+
+def test_continue_stages_non_ascii_space_and_binary_paths(repos: Repos, client: GitClient) -> None:
+    branch_commit_conflicting_on_a(repos, add_awkward_files)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Clean()
+    assert {"café.txt", "with space.txt", "g[1].txt", "bin.dat"} <= set(head_tree(repos))
+
+
+def test_conflict_on_a_non_ascii_file_reports_the_real_name(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos, "café.txt")
+
+    first = client.rebase(repos.worktree, "main")
+    second = client.continue_rebase(repos.worktree)
+
+    assert first == Conflict(files=("café.txt",))
+    assert second == Conflict(files=("café.txt",))
+
+
+def add_undecodable_file(root: Path) -> None:
+    (root / os.fsdecode(b"bad\xff.txt")).write_text("b\n", encoding="utf-8")
+
+
+def test_continue_raises_on_an_undecodable_path(repos: Repos, client: GitClient) -> None:
+    branch_commit_conflicting_on_a(repos, add_undecodable_file)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    with pytest.raises(SourceControlError, match="unsupported path"):
+        client.continue_rebase(repos.worktree)
+
+    assert client.rebase_in_progress(repos.worktree)
+
+
 def test_continue_reports_the_conflict_of_the_next_commit(repos: Repos, client: GitClient) -> None:
     commit_file(repos.worktree, repos.env, "a.txt", "branch\ntwo\n", "feat: branch a")
     commit_file(repos.worktree, repos.env, "b.txt", "branch b\n", "feat: branch b")
