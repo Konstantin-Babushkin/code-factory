@@ -50,7 +50,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Rebase settle and poll-time sends are not replay-safe](active/2026-11-10-poll-time-side-effects-not-replay-safe.md)
 - [must] [Publish commits unverified leftovers and steers spec and plan files into the PR](active/2026-11-10-publish-commits-unverified-leftovers.md)
 - [must] [Command cancel can signal a reused pid](active/2026-11-10-command-cancel-signals-reused-pid.md)
-- [must] [factory.yaml numbers have no bounds](active/2026-11-10-config-numbers-unbounded.md)
 - [must] [JSON log formatter drops extras outside LOG_FIELDS](active/2026-11-10-json-log-formatter-drops-extras.md)
 - [must] [Command executor's atomic write duplicates the store helper without fsync](active/2026-11-10-command-atomic-write-duplicates-store-helper.md)
 - [must] [Operator cancel and PR-gate approve leave processes and worktrees](active/2026-11-10-operator-cancel-and-gate-approve-leave-work-behind.md)
@@ -70,6 +69,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
 
 ## Resolved
+- [must] [factory.yaml numbers have no bounds](resolved/2026-11-10-config-numbers-unbounded.md)
 - [must] [Process timeout kills only the direct child](resolved/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Pipeline loader accepts forward on_fail and meaningless on_reject](resolved/2026-11-09-pipeline-checks-accept-forward-targets.md)
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)
