@@ -307,7 +307,7 @@ def test_a_crash_after_the_command_spawn_launches_the_process_once(tmp_path: Pat
 
     with pytest.raises(SimulatedCrash):
         rig.tick()
-    assert not rig.exists("runs/01-run_checks/pid")
+    assert rig.exists("runs/01-run_checks/pid")
     rig.tick()
     finish_command(rig, 0, "1348 passed\n")
     rig.tick()
