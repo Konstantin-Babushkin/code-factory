@@ -24,6 +24,7 @@ from code_factory.ports import (
     AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     ThreadBranchTaken,
+    ThreadLookupUncertain,
     ThreadNotFound,
 )
 
@@ -274,6 +275,12 @@ def show_json(branch: str | None) -> str:
     return json.dumps(shown)
 
 
+def unknown_status_show_json() -> str:
+    shown = json.loads(fixture_text("thread_show_idle.json"))
+    shown["thread"]["status"] = "weird-status"
+    return json.dumps(shown)
+
+
 def dispatch(tmp_path: Path, *routes: Route) -> tuple[DispatchStub, T3Client]:
     stub = make_dispatch_stub(tmp_path / "bin", "t3", routes)
     return stub, T3Client((str(stub.script),), env=stub_env(), timeout_seconds=5)
@@ -335,6 +342,67 @@ def test_find_thread_skips_a_thread_that_vanished_between_list_and_show(tmp_path
     )
 
     assert client.find_thread(CHECKOUT, BRANCH) == "mcp:1"
+
+
+def unreadable_routes(last_branch: str) -> tuple[Route, ...]:
+    return (
+        Route("thread list *", stdout=list_json("a", "b", "c")),
+        Route("thread show mcp:0 *", stderr="boom", exit_code=1),
+        Route("thread show mcp:1 *", stdout=unknown_status_show_json()),
+        Route("thread show mcp:2 *", stdout=show_json(last_branch)),
+    )
+
+
+def test_find_thread_skips_an_unreadable_thread_and_still_matches_a_later_one(
+    tmp_path: Path,
+) -> None:
+    _, client = dispatch(tmp_path, *unreadable_routes(BRANCH))
+
+    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:2"
+
+
+def test_find_thread_with_no_match_after_an_unreadable_thread_is_lookup_uncertain(
+    tmp_path: Path,
+) -> None:
+    _, client = dispatch(tmp_path, *unreadable_routes("cf/other"))
+
+    with pytest.raises(ThreadLookupUncertain) as caught:
+        client.find_thread(CHECKOUT, BRANCH)
+
+    assert not isinstance(caught.value, AgentIDEUnavailable)
+    assert caught.value.thread_ids == ("mcp:0", "mcp:1")
+    assert caught.value.branch == BRANCH
+
+
+def test_find_thread_propagates_unavailable_from_show(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json("a", "b")),
+        Route("thread show mcp:0 *", stderr=fixture_text("err_server_down.txt"), exit_code=1),
+        Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
+    )
+
+    with pytest.raises(AgentIDEUnavailable):
+        client.find_thread(CHECKOUT, BRANCH)
+
+    assert ["thread", "show", "mcp:1", "--json", "--messages=1"] not in stub.calls()
+
+
+def test_find_thread_logs_a_warning_naming_each_unreadable_thread(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, client = dispatch(tmp_path, *unreadable_routes(BRANCH))
+
+    with caplog.at_level(logging.INFO):
+        client.find_thread(CHECKOUT, BRANCH)
+
+    recs = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and record.getMessage() == "t3 thread unreadable"
+    ]
+    assert [vars(r)["thread_id"] for r in recs] == ["mcp:0", "mcp:1"]
+    assert all(vars(r)["branch"] == BRANCH for r in recs)
 
 
 def test_find_thread_scans_at_most_fifty_threads_and_logs_the_count(
