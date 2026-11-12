@@ -37,7 +37,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [send_turn and poll adoption logs carry no task id or stage](active/2026-11-09-agent-run-logs-lack-task-id.md)
 - [nice] [SC3 vendor-leak check is one-time greps, not in make verify](active/2026-11-09-vendor-leak-guard-not-in-verify.md)
 - [must] [GitClient `_ref` blocks only a leading dash](active/2026-11-09-git-ref-guard-allows-refspecs.md)
-- [must] [Unmerged paths with non-ASCII names come back quoted](active/2026-11-09-git-unmerged-paths-quoted.md)
 - [must] [`clean_up` treats broad errors as already gone](active/2026-11-09-git-clean-up-broad-gone-markers.md)
 - [must] [One unreadable thread aborts find_thread](active/2026-11-09-find-thread-one-bad-thread-aborts.md)
 - [must] [Two client error branches have no test](active/2026-11-09-client-untested-error-branches.md)
@@ -48,7 +47,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [gh-stub contract cases for open vs closed PR only test the stub](active/2026-11-09-gh-contract-cases-test-the-stub.md)
 - [nice] [Telegram bad-token smoke test requires a real token it does not use](active/2026-11-09-telegram-bad-token-smoke-needs-token.md)
 - [must] [continue_rebase flags intended conflict-marker lines in staged files](active/2026-11-09-marker-scan-flags-intended-marker-lines.md)
-- [must] [continue_rebase scan and staging cover every path of the replayed commit](active/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
 - [nice] [02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log](active/2026-11-09-gap-closure-test-hygiene.md)
 - [nice] [The over-budget comparison lives in lifecycle and in health](active/2026-11-09-budget-limit-compare-lives-twice.md)
 - [must] [PR body is not updated when a changes-requested round re-publishes](active/2026-11-09-pr-body-not-updated-on-republish.md)
@@ -80,6 +78,8 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
 
 ## Resolved
+- [must] [Unmerged paths with non-ASCII names come back quoted](resolved/2026-11-09-git-unmerged-paths-quoted.md)
+- [must] [continue_rebase scan and staging cover every path of the replayed commit](resolved/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
 - [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)
 - [must] [SC7 live conveyor smoke not yet run](resolved/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)

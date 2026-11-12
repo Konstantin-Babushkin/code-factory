@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0003 commit "fix(git): stage replayed-commit paths via NUL stdin and reject non-UTF-8 names"
 Date: 2026-11-09
 Source: gap-closure re-review of 3a8b61c..c2396f9 (WR-02)
 Related files:
