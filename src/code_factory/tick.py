@@ -27,6 +27,7 @@ from code_factory.models import (
     DiffStat,
     FactoryConfig,
     JournalEntry,
+    Organize,
     Outcome,
     Pipeline,
     RunFacts,
@@ -34,6 +35,7 @@ from code_factory.models import (
     StageKind,
     StageSpec,
     Task,
+    ThreadOutboxEntry,
 )
 from code_factory.pipeline import BRIEF
 from code_factory.ports import (
@@ -45,6 +47,7 @@ from code_factory.ports import (
     CodeHostError,
     SourceControl,
     SourceControlError,
+    ThreadNotFound,
     UsageFormatError,
 )
 from code_factory.process import ProcessStartError, redact, secret_values
@@ -77,6 +80,7 @@ from code_factory.task_store import (
     TaskLoadError,
     TaskStore,
 )
+from code_factory.thread_status import thread_outbox_entry
 from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
 
 logger = logging.getLogger(__name__)
@@ -92,6 +96,7 @@ PERMANENT_RUN_ERRORS = (
 
 FEEDBACK_FAIL = "The previous {stage} run reported fail:\n\n{block}"
 FEEDBACK_ERROR = "The previous {stage} run did not finish: {error}"
+THREAD_ARCHIVE_MAX_ATTEMPTS = 10
 ERROR_STAGE_FAIL = "stage {stage} reported fail"
 ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
@@ -116,6 +121,16 @@ class Collaborators:
     usage: CompositeUsage
     gsd_version: Callable[[], str | None]
     runner_sha: str | None = None
+
+
+def thread_log_extra(entry: ThreadOutboxEntry, **more: object) -> dict[str, object]:
+    return {
+        "task_id": entry.task_id,
+        "thread_id": entry.thread_id,
+        "stage": None,
+        "attempt": entry.attempts + 1,
+        **more,
+    }
 
 
 class TickRefusedError(Exception):
@@ -297,6 +312,11 @@ class Tick:
         raise refusal
 
     def _run_locked(self, config: FactoryConfig) -> TickReport:
+        report = self._reconcile_and_dispatch(config)
+        self._flush_thread_updates()
+        return report
+
+    def _reconcile_and_dispatch(self, config: FactoryConfig) -> TickReport:
         applied: list[AppliedEvent] = []
         before = self.store.load_tasks()
         self._log_unreadable(before.errors)
@@ -567,10 +587,6 @@ class Tick:
             logger.exception("cleanup failed", extra={**extra, "reason": str(error)})
             return False
         logger.info("worktree and branch removed", extra=extra)
-        logger.info(
-            "thread not archived: t3 0.1.7 has no thread archive",
-            extra={**extra, "thread_id": task.thread_id},
-        )
         return True
 
     def _reconcile(
@@ -1010,6 +1026,7 @@ class Tick:
             models=models or [],
         )
         self.store.save_transition(new, entry)
+        self._queue_thread_update(task, new, event, stage)
         logger.info(
             "task transition",
             extra={
@@ -1032,6 +1049,90 @@ class Tick:
             },
         )
         return new
+
+    def _queue_thread_update(
+        self, task: Task, new: Task, event: lifecycle.Event, stage: StageSpec | None
+    ) -> None:
+        entry = thread_outbox_entry(task, new, event, stage)
+        if entry is None:
+            return
+        try:
+            self.store.queue_thread_update(entry)
+        except OSError as error:
+            logger.warning(
+                "thread update not queued",
+                extra={
+                    "task_id": entry.task_id,
+                    "thread_id": entry.thread_id,
+                    "reason": str(error),
+                },
+            )
+
+    def _flush_thread_updates(self) -> None:
+        try:
+            entries = self.store.thread_updates()
+        except OSError as error:
+            logger.warning(
+                "thread status update failed", extra={"action": "list", "reason": str(error)}
+            )
+            return
+        for entry in entries:
+            try:
+                self._send_thread_update(entry)
+            except AssertionError:
+                raise
+            except Exception as error:
+                reason = f"{type(error).__name__}: {error}"
+                logger.warning(
+                    "thread status update failed",
+                    extra=thread_log_extra(entry, action="flush", reason=reason),
+                )
+
+    def _send_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        self._thread_call(
+            entry, "rename", partial(self.ide.rename_thread, entry.thread_id, entry.title)
+        )
+        organize = entry.organize
+        if organize is None:
+            self.store.drop_thread_update(entry.task_id)
+            return
+        failure = self._thread_call(
+            entry, organize.value, partial(self.ide.organize_thread, entry.thread_id, organize)
+        )
+        if organize is not Organize.ARCHIVE:
+            self.store.drop_thread_update(entry.task_id)
+        elif failure is None:
+            self.store.drop_thread_update(entry.task_id)
+            logger.info("thread archived", extra=thread_log_extra(entry))
+        else:
+            self._keep_or_abandon_archive(entry, failure)
+
+    def _thread_call(
+        self, entry: ThreadOutboxEntry, action: str, call: Callable[[], None]
+    ) -> str | None:
+        try:
+            call()
+        except (AgentIDEError, OSError) as error:
+            if isinstance(error, ThreadNotFound) and action == Organize.ARCHIVE.value:
+                logger.info("thread already gone", extra=thread_log_extra(entry, action=action))
+                return None
+            reason = redact(str(error), self.secrets)
+            logger.warning(
+                "thread status update failed",
+                extra=thread_log_extra(entry, action=action, reason=reason),
+            )
+            return reason
+        return None
+
+    def _keep_or_abandon_archive(self, entry: ThreadOutboxEntry, reason: str) -> None:
+        attempts = entry.attempts + 1
+        if attempts >= THREAD_ARCHIVE_MAX_ATTEMPTS:
+            self.store.drop_thread_update(entry.task_id)
+            logger.warning("thread archive abandoned", extra=thread_log_extra(entry, reason=reason))
+            return
+        self.store.save_thread_update(
+            entry.model_copy(update={"attempts": attempts, "last_error": reason})
+        )
 
     def _applied(self, new: Task, event: lifecycle.Event) -> AppliedEvent:
         position = lifecycle.describe_position(new.stage, new.status)

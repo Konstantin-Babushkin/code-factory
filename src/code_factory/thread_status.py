@@ -6,6 +6,7 @@ from code_factory.models import (
     Outcome,
     StageSpec,
     Task,
+    ThreadOutboxEntry,
     ThreadUpdate,
     session_title,
     task_number,
@@ -18,6 +19,7 @@ __all__ = [
     "TITLE_LIMIT",
     "session_title",
     "task_number",
+    "thread_outbox_entry",
     "thread_title",
     "thread_update",
 ]
@@ -30,6 +32,18 @@ def thread_update(
     label = _label(before if is_failed else after)
     title = thread_title(after.id, label, after.title, is_failed=is_failed)
     return ThreadUpdate(title, _organize(after, event))
+
+
+def thread_outbox_entry(
+    before: Task, after: Task, event: lifecycle.Event, from_stage: StageSpec | None
+) -> ThreadOutboxEntry | None:
+    thread_id = after.thread_id or before.thread_id
+    if thread_id is None:
+        return None
+    update = thread_update(before, after, event, from_stage)
+    return ThreadOutboxEntry(
+        task_id=after.id, thread_id=thread_id, title=update.title, organize=update.organize
+    )
 
 
 def _label(task: Task) -> str:

@@ -18,7 +18,13 @@ from code_factory.lifecycle import (
 from code_factory.models import Organize, Outcome, RunLease, Task, ThreadUpdate
 from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
-from code_factory.thread_status import TITLE_LIMIT, task_number, thread_title, thread_update
+from code_factory.thread_status import (
+    TITLE_LIMIT,
+    task_number,
+    thread_outbox_entry,
+    thread_title,
+    thread_update,
+)
 
 S = Status
 PIPELINE = default_pipeline()
@@ -167,3 +173,26 @@ def test_thread_update_follows_the_transition(row: Row) -> None:
     update = thread_update(row.before, after, row.event, from_stage)
 
     assert update == ThreadUpdate(row.title, row.organize)
+
+
+def test_a_task_without_a_thread_has_no_outbox_entry() -> None:
+    before = leased("implement")
+    event = finished_stage("implement", Outcome.OK)
+
+    after = transition(before, event, PIPELINE)
+
+    assert thread_outbox_entry(before, after, event, stage_spec(PIPELINE, "implement")) is None
+
+
+def test_the_outbox_entry_names_the_thread_the_task_had_before_the_transition() -> None:
+    before = leased("implement").model_copy(update={"thread_id": "thread-7"})
+    event = finished_stage("implement", Outcome.OK)
+    after = transition(before, event, PIPELINE).model_copy(update={"thread_id": None})
+
+    entry = thread_outbox_entry(before, after, event, stage_spec(PIPELINE, "implement"))
+
+    assert entry is not None
+    assert (entry.task_id, entry.thread_id) == ("T-0001", "thread-7")
+    assert (
+        entry.title == thread_update(before, after, event, stage_spec(PIPELINE, "implement")).title
+    )
