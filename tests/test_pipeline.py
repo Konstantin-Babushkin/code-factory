@@ -620,6 +620,28 @@ def default_stage_specs() -> list[StageSpec]:
     return default_pipeline().stages
 
 
+def test_prompt_template_that_is_not_utf8_is_a_pipeline_problem(tmp_path: Path) -> None:
+    (tmp_path / "discuss.md").write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(PipelineError) as raised:
+        resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
+
+    assert [str(p) for p in raised.value.problems] == [
+        "stage discuss: prompt discuss.md is not valid UTF-8"
+    ]
+
+
+def test_gate_note_that_is_not_utf8_is_a_pipeline_problem(tmp_path: Path) -> None:
+    (tmp_path / "gate.md").write_bytes(b"\xff")
+
+    with pytest.raises(PipelineError) as raised:
+        resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
+
+    assert [str(p) for p in raised.value.problems] == [
+        "pipeline: prompt gate.md is not valid UTF-8"
+    ]
+
+
 def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
     pipeline = default_pipeline()
 

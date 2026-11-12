@@ -478,6 +478,15 @@ def test_load_config_invalid_yaml(tmp_path: Path) -> None:
         TaskStore(tmp_path).load_config()
 
 
+def test_load_config_that_is_not_utf8_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / "factory.yaml").write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(ConfigError) as raised:
+        TaskStore(tmp_path).load_config()
+
+    assert raised.value.detail == "not valid UTF-8"
+
+
 def test_load_config_rejects_wip_review_cap_out_of_range(tmp_path: Path) -> None:
     payload = make_config().model_dump(mode="json") | {"wip_review_cap": 11}
     (tmp_path / "factory.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
@@ -540,6 +549,20 @@ def test_pipeline_yaml_that_is_not_utf8_is_a_load_error(tmp_path: Path) -> None:
 
     assert loaded.tasks == [good]
     assert [error.message for error in loaded.errors] == ["pipeline.yaml is not valid UTF-8"]
+
+
+def test_task_yaml_that_is_not_utf8_is_a_load_error(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    good, _ = create_queued(store)
+    bad_dir = store.tasks_dir / "T-0002-bad"
+    bad_dir.mkdir()
+    write_pipeline_yaml(bad_dir)
+    (bad_dir / "task.yaml").write_bytes(b"\xff\xfe\x00")
+
+    loaded = store.load_tasks()
+
+    assert loaded.tasks == [good]
+    assert [error.message for error in loaded.errors] == ["task.yaml is not valid UTF-8"]
 
 
 def test_create_run_dir_numbers_runs_after_the_highest_existing_one(tmp_path: Path) -> None:

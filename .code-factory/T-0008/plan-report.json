@@ -1,0 +1,12 @@
+{
+  "outcome": "ok",
+  "summary": "Mirror the existing pipeline.yaml handling: catch UnicodeDecodeError in read_task (TaskUnreadableError 'task.yaml is not valid UTF-8') and load_config (ConfigError 'not valid UTF-8'); add PromptUnreadableError raised by read_prompt and turned into a PipelineProblem in build_pipeline (no fallback to shipped prompts). Existing callers already catch and log these errors. Four not_utf8 tests, debt item moved to resolved, one commit, make verify. Branch fast-forwarded to origin/main b9b670e first.",
+  "steps": [
+    "1. task_store.read_task: except UnicodeDecodeError -> TaskUnreadableError(task_dir, 'task.yaml is not valid UTF-8'); test test_task_yaml_that_is_not_utf8_is_a_load_error in tests/test_task_store.py (checks 1-3)",
+    "2. TaskStore.load_config: except UnicodeDecodeError -> ConfigError(path, 'not valid UTF-8'); test test_load_config_that_is_not_utf8_is_a_config_error (check 4)",
+    "3. pipeline.py: new PromptUnreadableError; read_prompt raises it on bad bytes; build_pipeline records PipelineProblem(stage.name|None, 'prompt <name> is not valid UTF-8'); tests test_prompt_template_that_is_not_utf8_is_a_pipeline_problem and test_gate_note_that_is_not_utf8_is_a_pipeline_problem in tests/test_pipeline.py (checks 5-7)",
+    "4. Debt item: Status resolved + Resolved in line, git mv to docs/tech_debt/resolved/, move INDEX row to top of Resolved (check 9)",
+    "5. pytest -k not_utf8 (5 passed, check 8), run checks 1-7, make verify (check 10), one Conventional Commit fix(store): report invalid UTF-8 in task, config and prompt files"
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0008-2026-11-09-in-2c5e4638aec404d5/.code-factory/T-0008/plan.md"
+}

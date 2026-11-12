@@ -1,0 +1,19 @@
+{
+  "outcome": "ok",
+  "summary": "Fix commit b4b1d6d: read_task turns invalid UTF-8 into TaskUnreadableError 'task.yaml is not valid UTF-8' (per-task load error, other tasks keep loading/dispatching); TaskStore.load_config raises ConfigError 'not valid UTF-8'; read_prompt raises new PromptUnreadableError, which build_pipeline records as a PipelineProblem ('stage discuss: prompt discuss.md is not valid UTF-8' / 'pipeline: prompt gate.md is not valid UTF-8') with no fallback to the shipped prompt. Four new not_utf8 tests; debt item moved to resolved/ with its INDEX row in the same commit. Plus a GSD quick-task docs commit and a clean merge of origin/main (1bfa0f0). Spec checks 1-9 re-run on the merged tree all match; make verify exit 0: 2272 passed, 6 deselected.",
+  "files_touched": [
+    "src/code_factory/task_store.py",
+    "src/code_factory/pipeline.py",
+    "tests/test_task_store.py",
+    "tests/test_pipeline.py",
+    "docs/tech_debt/resolved/2026-11-09-invalid-utf8-crashes-task-store.md",
+    "docs/tech_debt/INDEX.md",
+    ".planning/STATE.md",
+    ".planning/quick/261112-78d-invalid-utf8-task-config-and-prompt-file/261112-78d-PLAN.md",
+    ".planning/quick/261112-78d-invalid-utf8-task-config-and-prompt-file/261112-78d-SUMMARY.md",
+    ".planning/quick/261112-78d-invalid-utf8-task-config-and-prompt-file/261112-78d-VERIFICATION.md"
+  ],
+  "review_notes": [
+    "Built-in prompt files are also checked for broken encoding, which the spec listed as out of scope; harmless, same error message."
+  ]
+}
