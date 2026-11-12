@@ -225,7 +225,7 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "STATE.md" not in template
 
 
-SHIPPED_BODY = read_prompt("pr_body.md", None) or ""
+SHIPPED_BODY = read_prompt("pr_body.md", ()) or ""
 ROLES = {"headline": PrRole.SUMMARY, "notes": PrRole.NOTE, "secret_id": PrRole.HIDDEN}
 
 

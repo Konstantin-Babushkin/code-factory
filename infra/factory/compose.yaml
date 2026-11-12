@@ -16,6 +16,7 @@ services:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost
       CODE_FACTORY_TASKS_DIR: ${CODE_FACTORY_TASKS_DIR:-}
+      CODE_FACTORY_CUSTOMIZATIONS_DIR: /home/factory/.config/code-factory
     secrets:
       - gh_token
       - claude_token
@@ -25,6 +26,8 @@ services:
       - t3-home:/home/factory/.t3
       - claude-projects:/home/factory/.claude/projects
       - codex-state:/home/factory/.codex-state
+      # operator customizations, shared by every store (L14); git-ignored in the repo
+      - ../../customizations:/home/factory/.config/code-factory:ro
     security_opt:
       - no-new-privileges:true
     cap_drop:

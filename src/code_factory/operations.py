@@ -240,7 +240,7 @@ class Operations:
     ) -> Task:
         config = self.store.load_config()
         try:
-            pipeline = resolve_pipeline(config, self.store.templates_dir)
+            pipeline = resolve_pipeline(config, self.store.template_dirs)
         except PipelineError as error:
             logger.warning(
                 "task not created: pipeline invalid",
@@ -538,7 +538,7 @@ class Operations:
     def check_pipeline(self) -> PipelineCheck:
         config = self.store.load_config()
         try:
-            pipeline = resolve_pipeline(config, self.store.templates_dir)
+            pipeline = resolve_pipeline(config, self.store.template_dirs)
         except PipelineError as error:
             logger.warning("pipeline rejected", extra={"reason": f"{len(error.problems)} problems"})
             raise

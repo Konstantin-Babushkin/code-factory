@@ -128,6 +128,16 @@ Stage prompts are `string.Template` files rendered with `substitute()` (fails on
 unknown variables). No loops or conditionals in templates; logic stays in code.
 Reason: no new dependency. Operator decision (2026-11-06).
 
+Lookup order (2026-11-12, operator): the store's `templates/`, then the
+operator's `<customizations>/templates/`, then the shipped `prompts/`. The first
+file found wins and is pinned into the task's pipeline when the task is created.
+`<customizations>` comes from `CODE_FACTORY_CUSTOMIZATIONS_DIR` (unset: skipped).
+In the container it is the repo's git-ignored `customizations/` dir, bind-mounted
+read-only at `~/.config/code-factory`; `make factory.up` creates it. Reason: one
+operator runs several stores and wants the same personal overrides (e.g. a gate
+note in Russian, `gate.md`) in all of them; a store override stays for a store
+that needs its own. Shipped defaults stay in English.
+
 ## L15 — Runtime dependencies: pydantic + pyyaml
 
 Task files, config, journal entries and agent outputs are pydantic v2 models;

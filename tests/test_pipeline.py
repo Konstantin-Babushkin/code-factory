@@ -25,7 +25,7 @@ from code_factory.pipeline import (
     resolve_pipeline,
     unknown_config_stage_keys,
 )
-from code_factory.task_store import dump_yaml
+from code_factory.task_store import TaskStore, dump_yaml
 
 AGENT_STAGES = {"discuss", "plan", "implement", "ai_review", "acceptance_run"}
 DEFAULT_ORDER = [
@@ -97,9 +97,9 @@ def test_shipped_files_are_package_resources() -> None:
 def test_read_prompt_prefers_templates_dir_over_shipped_file(tmp_path: Path) -> None:
     (tmp_path / "discuss.md").write_text("custom discuss", encoding="utf-8")
 
-    assert read_prompt("discuss.md", tmp_path) == "custom discuss"
-    assert read_prompt("discuss.md", None) != "custom discuss"
-    assert read_prompt("nope.md", tmp_path) is None
+    assert read_prompt("discuss.md", (tmp_path,)) == "custom discuss"
+    assert read_prompt("discuss.md", ()) != "custom discuss"
+    assert read_prompt("nope.md", (tmp_path,)) is None
 
 
 def test_duplicate_stage_names_name_the_stage() -> None:
@@ -112,7 +112,30 @@ def test_resolve_pipeline_raises_on_duplicate_stage_names() -> None:
     stage = StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md")
 
     with pytest.raises(PipelineError, match="stage build"):
-        resolve_pipeline(config_with([stage, stage]), None)
+        resolve_pipeline(config_with([stage, stage]), ())
+
+
+def test_read_prompt_takes_the_first_directory_that_has_the_file(tmp_path: Path) -> None:
+    store, user = tmp_path / "store", tmp_path / "user"
+    store.mkdir()
+    user.mkdir()
+    (user / "gate.md").write_text("user gate", encoding="utf-8")
+    (user / "plan.md").write_text("user plan", encoding="utf-8")
+    (store / "plan.md").write_text("store plan", encoding="utf-8")
+
+    assert read_prompt("plan.md", (store, user)) == "store plan"
+    assert read_prompt("gate.md", (store, user)) == "user gate"
+    assert read_prompt("discuss.md", (store, user)) == read_prompt("discuss.md", ())
+
+
+def test_store_template_dirs_put_the_store_before_customizations(tmp_path: Path) -> None:
+    custom = tmp_path / "custom"
+
+    assert TaskStore(tmp_path).template_dirs == (tmp_path / "templates",)
+    assert TaskStore(tmp_path, custom).template_dirs == (
+        tmp_path / "templates",
+        custom / "templates",
+    )
 
 
 def test_resolve_pipeline_reports_every_missing_prompt() -> None:
@@ -122,7 +145,7 @@ def test_resolve_pipeline_reports_every_missing_prompt() -> None:
     ]
 
     with pytest.raises(PipelineError) as raised:
-        resolve_pipeline(config_with(stages), None)
+        resolve_pipeline(config_with(stages), ())
 
     assert [problem.stage for problem in raised.value.problems] == ["think", "act"]
 
@@ -540,7 +563,7 @@ def test_resolve_pipeline_rejects_config_keys_naming_no_stage(
     config: FactoryConfig, message: str
 ) -> None:
     with pytest.raises(PipelineError) as raised:
-        resolve_pipeline(config, None)
+        resolve_pipeline(config, ())
 
     assert [str(problem) for problem in raised.value.problems] == [message]
 
@@ -548,7 +571,7 @@ def test_resolve_pipeline_rejects_config_keys_naming_no_stage(
 def test_resolve_pipeline_accepts_config_keys_naming_stages() -> None:
     config = config_with_keys(caps={"implement": 2}, timeouts={"discuss": 20})
 
-    assert resolve_pipeline(config, None) == default_pipeline()
+    assert resolve_pipeline(config, ()) == default_pipeline()
 
 
 def test_config_keys_are_checked_against_the_resolved_pipeline(tmp_path: Path) -> None:
@@ -560,7 +583,7 @@ def test_config_keys_are_checked_against_the_resolved_pipeline(tmp_path: Path) -
     config = config_with_keys(caps={"implement": 2}).model_copy(update={"lifecycle": stages})
 
     with pytest.raises(PipelineError, match="stage_caps names unknown stage implement"):
-        resolve_pipeline(config, tmp_path)
+        resolve_pipeline(config, (tmp_path,))
 
 
 @pytest.mark.parametrize(
@@ -600,27 +623,27 @@ def default_stage_specs() -> list[StageSpec]:
 def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
     pipeline = default_pipeline()
 
-    assert pipeline.prompts["human_review"] == read_prompt("pr_body.md", None)
+    assert pipeline.prompts["human_review"] == read_prompt("pr_body.md", ())
     assert "$details" in pipeline.prompts["human_review"]
 
 
 def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
     (tmp_path / "pr_body.md").write_text("Task $task: $spec\n", encoding="utf-8")
 
-    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
 
     assert pipeline.prompts["human_review"] == "Task $task: $spec\n"
 
 
 def test_the_gate_note_is_pinned_from_the_shipped_template() -> None:
-    assert default_pipeline().gate_note == read_prompt("gate.md", None)
+    assert default_pipeline().gate_note == read_prompt("gate.md", ())
     assert default_pipeline().gate_note.startswith("Done:")
 
 
 def test_a_gate_note_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
     (tmp_path / "gate.md").write_text("Сделано: <строка>\n", encoding="utf-8")
 
-    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
 
     assert pipeline.gate_note == "Сделано: <строка>\n"
 
@@ -634,13 +657,13 @@ def test_pr_body_with_a_placeholder_the_stage_does_not_provide_is_a_load_error(
     with pytest.raises(
         PipelineError, match=rf"stage human_review: prompt uses unknown placeholder \${placeholder}"
     ):
-        resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+        resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
 
 
 def test_pr_body_may_use_cost_and_attempts(tmp_path: Path) -> None:
     (tmp_path / "pr_body.md").write_text("$task $cost $attempts $verdict\n", encoding="utf-8")
 
-    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), (tmp_path,))
 
     assert pipeline.prompts["human_review"] == "$task $cost $attempts $verdict\n"
 
@@ -651,7 +674,7 @@ def test_the_shipped_pr_body_fits_a_stage_that_consumes_nothing() -> None:
         StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
     ]
 
-    pipeline = resolve_pipeline(config_with(stages), None)
+    pipeline = resolve_pipeline(config_with(stages), ())
 
     assert [stage.name for stage in pipeline.stages] == ["build", "ship"]
 

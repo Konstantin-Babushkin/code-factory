@@ -56,6 +56,7 @@ from code_factory.usage import CompositeUsage
 from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
+CUSTOMIZATIONS_DIR_ENV = "CODE_FACTORY_CUSTOMIZATIONS_DIR"
 CLI_PROGRAM = "code-factory"
 WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
@@ -246,6 +247,11 @@ def resolve_tasks_dir(option: Path | None) -> Path | None:
         return option
     from_env = os.environ.get(TASKS_DIR_ENV)
     return Path(from_env) if from_env else None
+
+
+def customizations_dir(environ: Mapping[str, str]) -> Path | None:
+    value = environ.get(CUSTOMIZATIONS_DIR_ENV)
+    return Path(value) if value else None
 
 
 def handle_init(operations: Operations, args: argparse.Namespace) -> int:
@@ -698,7 +704,7 @@ def main(
         )
         return EXIT_USAGE_ERROR
     operations = Operations(
-        TaskStore(tasks_dir),
+        TaskStore(tasks_dir, customizations_dir(os.environ)),
         now=lambda: datetime.now(UTC),
         ide=T3Client.from_environ(os.environ) if ide is None else ide,
     )
