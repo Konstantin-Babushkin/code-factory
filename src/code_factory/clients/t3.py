@@ -25,6 +25,7 @@ from code_factory.ports import (
     AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     ThreadBranchTaken,
+    ThreadLookupUncertain,
     ThreadNotFound,
 )
 from code_factory.process import (
@@ -357,13 +358,25 @@ class T3Client:
         for item in items:
             if title_branch(item.title) == branch:
                 return item.thread_id
+        unreadable: list[str] = []
         for item in items:
             try:
                 shown = self.show(item.thread_id)
             except ThreadNotFound:
                 continue
+            except AgentIDEUnavailable, AgentIDEOutcomeUnknown:
+                raise
+            except AgentIDEError as error:
+                logger.warning(
+                    "t3 thread unreadable",
+                    extra={"thread_id": item.thread_id, "branch": branch, "error": str(error)},
+                )
+                unreadable.append(item.thread_id)
+                continue
             if shown.branch == branch:
                 return item.thread_id
+        if unreadable:
+            raise ThreadLookupUncertain(branch, tuple(unreadable))
         return None
 
     def _run(
