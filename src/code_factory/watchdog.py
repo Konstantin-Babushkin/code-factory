@@ -12,6 +12,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    MetadataFailure,
     Task,
     WatchdogAction,
 )
@@ -181,6 +182,7 @@ class Watchdog:
             },
             day_spend=self._day_spend(),
             free_mb=self._free_mb(config),
+            metadata_failure=self._metadata_failure(),
         )
         base = self._with_t3_probes(base, config)
         try:
@@ -191,6 +193,13 @@ class Watchdog:
                 extra={"source": LAST_TICK_SOURCE, "reason": str(error)},
             )
             return replace(base, is_tick_time_readable=False)
+
+    def _metadata_failure(self) -> MetadataFailure | None:
+        try:
+            return self._collaborators.ide.metadata_failure()
+        except (AgentIDEError, OSError) as error:
+            logger.warning("t3 token state unreadable", extra={"reason": str(error)})
+            return None
 
     def _with_t3_probes(self, base: WatchdogSnapshot, config: FactoryConfig) -> WatchdogSnapshot:
         checkout = config.target.checkout

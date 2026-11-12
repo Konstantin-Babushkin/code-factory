@@ -286,6 +286,7 @@ class WatchdogChecks(FrozenModel):
     wip_over_cap: AlertCheck = Field(default_factory=AlertCheck)
     budget_breach: AlertCheck = Field(default_factory=AlertCheck)
     t3_unreachable: AlertCheck = Field(default_factory=AlertCheck)
+    t3_token: AlertCheck = Field(default_factory=AlertCheck)
     disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
 
 
