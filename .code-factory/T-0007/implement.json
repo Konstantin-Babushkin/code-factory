@@ -1,12 +1,15 @@
 {
   "outcome": "ok",
   "questions": null,
-  "summary": "GitClient.push and clean_up now run a pure _branch guard first (cf/ regex, no '..', no trailing '.'/'.lock') that raises 'invalid branch' before any git process; push sends refs/heads/<b>:refs/heads/<b>; _ref is unchanged for base refs and SHAs. Added table tests for 9 bad names on both methods, a refspec argv test and a keep-main test; resolved the debt item. One commit bb6bc75. c1-c4 print ALL REJECTED / ALL ACCEPTED / REFSPEC OK / MAIN KEPT; test_git_client 97 passed; make verify EXIT=0 (2229 passed).",
+  "summary": "Branch guard work unchanged from the last run (commit 3be16d5, rebased): push and clean_up refuse non-cf/ branches with 'invalid branch' before git runs, push sends refs/heads/<b>:refs/heads/<b>, debt item resolved. Fixed the acceptance failure: two CLI tests read the operator's CODE_FACTORY_CUSTOMIZATIONS_DIR from the container env; a new autouse conftest fixture drops it and CODE_FACTORY_TASKS_DIR (commit 13034d1). With the operator env still set: make verify EXIT=0 (2260 passed), c1-c4 ALL REJECTED / ALL ACCEPTED / REFSPEC OK / MAIN KEPT, test_git_client 97 passed.",
   "files_touched": [
     "src/code_factory/clients/git.py",
     "tests/test_git_client.py",
+    "tests/conftest.py",
     "docs/tech_debt/INDEX.md",
     "docs/tech_debt/resolved/2026-11-09-git-ref-guard-allows-refspecs.md"
   ],
-  "review_notes": []
+  "review_notes": [
+    "Added a separate test-only fix so the suite ignores the operator's factory settings; two unrelated tests failed inside the container without it."
+  ]
 }
