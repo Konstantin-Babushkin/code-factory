@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: commit "fix(tick): send a pending settle before the next transition replaces it" (T-0009); flush-before-replace, the spec order, so no new decision
 Date: 2026-11-12
 Source: T-0009 step 6 (found while writing tests/test_tick_thread_status.py)
 Related files:

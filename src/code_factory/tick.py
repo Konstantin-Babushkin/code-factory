@@ -1057,6 +1057,7 @@ class Tick:
         if entry is None:
             return
         try:
+            self._send_replaced_organize(entry)
             self.store.queue_thread_update(entry)
         except OSError as error:
             logger.warning(
@@ -1077,16 +1078,28 @@ class Tick:
             )
             return
         for entry in entries:
-            try:
-                self._send_thread_update(entry)
-            except AssertionError:
-                raise
-            except Exception as error:
-                reason = f"{type(error).__name__}: {error}"
-                logger.warning(
-                    "thread status update failed",
-                    extra=thread_log_extra(entry, action="flush", reason=reason),
-                )
+            self._flush_thread_update(entry)
+
+    def _send_replaced_organize(self, entry: ThreadOutboxEntry) -> None:
+        # A settle or mark_unread replaced by a plain rename would be lost; send it now,
+        # before the next stage's message, as the per-transition hook did (L29).
+        if entry.organize is not None:
+            return
+        pending = self.store.thread_update(entry.task_id)
+        if pending is not None and pending.organize in (Organize.SETTLE, Organize.MARK_UNREAD):
+            self._flush_thread_update(pending)
+
+    def _flush_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        try:
+            self._send_thread_update(entry)
+        except AssertionError:
+            raise
+        except Exception as error:
+            reason = f"{type(error).__name__}: {error}"
+            logger.warning(
+                "thread status update failed",
+                extra=thread_log_extra(entry, action="flush", reason=reason),
+            )
 
     def _send_thread_update(self, entry: ThreadOutboxEntry) -> None:
         self._thread_call(

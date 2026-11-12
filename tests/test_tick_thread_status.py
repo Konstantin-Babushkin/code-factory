@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeAgentIDE
-from tick_harness import PLAN, SPEC, TASK_ID, THREAD, Rig, rig_for
+from tick_harness import BRANCH, IMPLEMENTATION, PLAN, SPEC, TASK_ID, THREAD, Rig, rig_for
 
 from code_factory.models import (
     BudgetConfig,
@@ -14,7 +14,9 @@ from code_factory.models import (
     Organize,
     Pipeline,
     PrState,
+    T3Config,
     ThreadOutboxEntry,
+    VerifierConfig,
 )
 from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
@@ -151,6 +153,40 @@ def test_a_passed_stage_renames_the_thread_and_settles_it(tmp_path: Path) -> Non
 
     assert rig.ide.renamed[-1] == (THREAD, f"0001 ai_review · {TITLE}")
     assert rig.ide.organized == [(THREAD, Organize.SETTLE)]
+    assert rig.store.thread_updates() == []
+
+
+def test_a_settle_is_sent_before_the_next_stage_dispatched_in_the_same_tick_replaces_it(
+    tmp_path: Path,
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.configure(
+        t3=T3Config(provider="claudeAgent", model="claude-opus-5-5"),
+        verifier=VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5"),
+    )
+    rig.seed(
+        "run_checks",
+        artifacts={"spec": SPEC, "plan": PLAN, "implementation": IMPLEMENTATION},
+        changes={"branch": BRANCH},
+    )
+    rig.tick()
+    finish_command(rig, 0, "output\n")
+
+    rig.tick()
+
+    assert rig.task().stage == "ai_review"
+    assert rig.task().run is not None
+    assert (THREAD, Organize.SETTLE) in rig.ide.organized
+    assert rig.ide.renamed[-1] == (THREAD, f"0001 ai_review · {TITLE}")
+    assert rig.store.thread_updates() == []
+
+
+def test_an_archive_is_not_sent_early_when_a_plain_rename_follows(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.store.save_thread_update(entry(Organize.ARCHIVE))
+    stage_passed(rig)
+
+    assert Organize.ARCHIVE in [action for _, action in rig.ide.organized]
     assert rig.store.thread_updates() == []
 
 

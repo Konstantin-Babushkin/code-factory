@@ -71,9 +71,9 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Verifier and acceptance session threads are never archived](active/2026-11-12-session-threads-not-archived.md)
 - [must] [An old T3 MCP token session can stay valid after a re-mint](active/2026-11-12-t3-old-token-session-not-revoked.md)
 - [nice] [test_kill_group_stops_the_child_and_its_forked_helper can raise ProcessLookupError](active/2026-11-12-kill-group-test-races-on-proc-read.md)
-- [must] [A settle is replaced when the next stage dispatches in the same tick](active/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
 
 ## Resolved
+- [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
 - [must] [Process timeout kills only the direct child](resolved/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Pipeline loader accepts forward on_fail and meaningless on_reject](resolved/2026-11-09-pipeline-checks-accept-forward-targets.md)
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)

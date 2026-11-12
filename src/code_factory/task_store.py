@@ -483,7 +483,7 @@ class TaskStore:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
 
     def queue_thread_update(self, entry: ThreadOutboxEntry) -> None:
-        existing = self._read_thread_update(self._thread_update_path(entry.task_id))
+        existing = self.thread_update(entry.task_id)
         if existing is not None and existing.organize is Organize.ARCHIVE:
             entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
         self.save_thread_update(entry)
@@ -499,6 +499,9 @@ class TaskStore:
             return []
         entries = (self._read_thread_update(path) for path in sorted(outbox.glob("*.json")))
         return [entry for entry in entries if entry is not None]
+
+    def thread_update(self, task_id: str) -> ThreadOutboxEntry | None:
+        return self._read_thread_update(self._thread_update_path(task_id))
 
     def drop_thread_update(self, task_id: str) -> None:
         self._thread_update_path(task_id).unlink(missing_ok=True)
