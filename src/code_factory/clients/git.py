@@ -1,5 +1,6 @@
 import logging
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -24,7 +25,9 @@ CHILD_ENV_KEYS = ("PATH", "HOME")
 NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
 REMOTE = "origin"
 BRANCH_PATTERN = re.compile(r"cf(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
-CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>")
+MARKER_CHARS = ("<", ">")
+DEFAULT_MARKER_SIZE = 7
+PICK_SIDES = ("HEAD", "REBASE_HEAD")
 CONTINUE_OPERATION = "rebase --continue"
 ABORT_OPERATION = "rebase --abort"
 NO_REBASE_DETAIL = "no rebase in progress"
@@ -88,6 +91,29 @@ def _parse_paths(nul_separated: str) -> tuple[str, ...]:
         logger.warning("git path not utf-8", extra={"count": len(undecodable)})
         raise _error("diff", f"{UNSUPPORTED_PATH}: {undecodable[0]!r}")
     return names
+
+
+def _marker_lines(text: str, size: int) -> Counter[str]:
+    found: Counter[str] = Counter()
+    for line in text.splitlines():
+        for char in MARKER_CHARS:
+            marker = char * size
+            if line == marker or line.startswith(marker + " "):
+                found[line] += 1
+    return found
+
+
+def _marker_size(value: str) -> int:
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    return DEFAULT_MARKER_SIZE
+
+
+def _has_unexplained_markers(current: Counter[str], baselines: Sequence[Counter[str]]) -> bool:
+    return any(
+        count > max((baseline[line] for baseline in baselines), default=0)
+        for line, count in current.items()
+    )
 
 
 def _parse_numstat(numstat: str) -> DiffStat:
@@ -178,7 +204,7 @@ class GitClient:
         if not self.rebase_in_progress(worktree):
             raise _error(CONTINUE_OPERATION, NO_REBASE_DETAIL)
         candidates = tuple(sorted({*self._unmerged(worktree), *self._staged(worktree)}))
-        with_markers = tuple(name for name in candidates if self._has_markers(worktree / name))
+        with_markers = tuple(name for name in candidates if self._has_new_markers(worktree, name))
         if with_markers:
             logger.info(
                 "git rebase has unresolved markers",
@@ -347,11 +373,48 @@ class GitClient:
             raise self._failure("diff", result)
         return _parse_paths(result.stdout)
 
-    def _has_markers(self, path: Path) -> bool:
+    def _has_new_markers(self, worktree: Path, name: str) -> bool:
+        path = worktree / name
         if not path.is_file():
             return False
-        text = path.read_text(encoding="utf-8", errors="replace")
-        return any(line.startswith(CONFLICT_MARKERS) for line in text.splitlines())
+        size = self._marker_size_of(worktree, name)
+        current = _marker_lines(path.read_text(encoding="utf-8", errors="replace"), size)
+        if not current:
+            return False
+        sides: tuple[str, ...] = PICK_SIDES
+        if not self._rebase_head_exists(worktree):
+            logger.warning("rebase head missing")
+            sides = ("HEAD",)
+        baselines = [_marker_lines(self._blob_text(worktree, side, name), size) for side in sides]
+        return _has_unexplained_markers(current, baselines)
+
+    def _marker_size_of(self, worktree: Path, name: str) -> int:
+        result = self._run(
+            "check-attr", worktree, ["check-attr", "-z", "conflict-marker-size", "--", name]
+        )
+        if result.returncode != 0:
+            raise self._failure("check-attr", result)
+        fields = result.stdout.split("\0")
+        if len(fields) < 3:
+            raise _error("check-attr", "unreadable output")
+        return _marker_size(fields[2])
+
+    def _rebase_head_exists(self, worktree: Path) -> bool:
+        result = self._run(
+            "rev-parse", worktree, ["rev-parse", "--verify", "--quiet", "REBASE_HEAD"]
+        )
+        if result.returncode not in (0, 1):
+            raise self._failure("rev-parse", result)
+        return result.returncode == 0
+
+    def _blob_text(self, worktree: Path, rev: str, name: str) -> str:
+        exists = self._run("cat-file", worktree, ["cat-file", "-e", f"{rev}:{name}"])
+        if exists.returncode != 0:
+            return ""
+        shown = self._run("show", worktree, ["show", f"{rev}:{name}"])
+        if shown.returncode != 0:
+            raise self._failure("show", shown)
+        return shown.stdout
 
     def _run(
         self, operation: str, path: Path, args: Sequence[str], stdin_text: str | None = None

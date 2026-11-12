@@ -1,0 +1,25 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "reviewer_summary": "Rebase continue no longer treats real conflict-marker-looking lines (docs, fixtures) as leftovers; only lines neither side contains are flagged.",
+  "goal": "GitClient.continue_rebase flags a path only when its worktree content has '<'/'>' marker lines (exact conflict-marker-size, default 7) occurring more often than in both HEAD:<path> and REBASE_HEAD:<path>, so intended marker lines in replayed files no longer block a rebase while git-written leftovers still return Conflict.",
+  "non_goals": [
+    "No change to rebase, abort_rebase, _rebase_outcome, _unmerged, _staged or the rebase stage.",
+    "No detection of lone ======= or ||||||| leftovers.",
+    "Accepted fail-closed false positive: a resolution keeping marker lines from both sides beyond either side's count still returns Conflict.",
+    "No non-UTF-8 content handling beyond errors='replace'."
+  ],
+  "acceptance_checks": [
+    "bash .code-factory/T-0010/checks/c1.sh -> expected: output is exactly ADDED FILE KEPT",
+    "bash .code-factory/T-0010/checks/c2.sh -> expected: output is exactly EDITED FILE KEPT",
+    "bash .code-factory/T-0010/checks/c3.sh -> expected: output is exactly LEFTOVER CAUGHT",
+    "bash .code-factory/T-0010/checks/c4.sh -> expected: output is exactly MARKER SIZE HONORED",
+    "bash .code-factory/T-0010/checks/c5.sh -> expected: output is exactly NEW MARKER CAUGHT",
+    "uv run pytest -q tests/test_git_client.py 2>&1 | tail -1 -> expected: a line containing ' passed' and not containing 'failed'",
+    "grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-09-marker-scan-flags-intended-marker-lines.md; test ! -e docs/tech_debt/active/2026-11-09-marker-scan-flags-intended-marker-lines.md && echo MOVED -> expected: two lines, 1 then MOVED",
+    "make verify; echo EXIT=$? -> expected: last line EXIT=0"
+  ],
+  "open_questions": [],
+  "ambiguity": 0.15,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0010-2026-11-09-ma-b7f70609c58f57cb/.code-factory/T-0010/spec.md"
+}

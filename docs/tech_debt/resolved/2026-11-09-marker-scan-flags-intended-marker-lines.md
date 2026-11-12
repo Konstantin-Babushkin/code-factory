@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0010 commit "fix(git): ignore conflict-marker lines either side of the pick already has"
 Date: 2026-11-09
 Source: plan 02-08 Part A, the WR-03 fix (new finding, not in 02-REVIEW.md)
 Related files:

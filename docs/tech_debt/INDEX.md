@@ -41,7 +41,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [T3 positional arguments are not guarded against a leading dash](active/2026-11-09-t3-positional-args-unguarded.md)
 - [nice] [gh-stub contract cases for open vs closed PR only test the stub](active/2026-11-09-gh-contract-cases-test-the-stub.md)
 - [nice] [Telegram bad-token smoke test requires a real token it does not use](active/2026-11-09-telegram-bad-token-smoke-needs-token.md)
-- [must] [continue_rebase flags intended conflict-marker lines in staged files](active/2026-11-09-marker-scan-flags-intended-marker-lines.md)
 - [nice] [02-08 tests: tautological fake case, timing-dependent socket helpers, thin Telegram failure log](active/2026-11-09-gap-closure-test-hygiene.md)
 - [nice] [The over-budget comparison lives in lifecycle and in health](active/2026-11-09-budget-limit-compare-lives-twice.md)
 - [must] [PR body is not updated when a changes-requested round re-publishes](active/2026-11-09-pr-body-not-updated-on-republish.md)
@@ -75,6 +74,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 ## Resolved
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)
 - [must] [`clean_up` treats broad errors as already gone](resolved/2026-11-09-git-clean-up-broad-gone-markers.md)
+- [must] [continue_rebase flags intended conflict-marker lines in staged files](resolved/2026-11-09-marker-scan-flags-intended-marker-lines.md)
 - [must] [GitClient `_ref` blocks only a leading dash](resolved/2026-11-09-git-ref-guard-allows-refspecs.md)
 - [must] [One unreadable thread aborts find_thread](resolved/2026-11-09-find-thread-one-bad-thread-aborts.md)
 - [must] [Unmerged paths with non-ASCII names come back quoted](resolved/2026-11-09-git-unmerged-paths-quoted.md)
