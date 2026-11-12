@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from code_factory.fsutil import write_text_atomic
 from code_factory.models import Outcome, RunFacts, RunLease
 from code_factory.process import (
     ProcessStartError,
@@ -61,12 +62,6 @@ def spawn_with_env(argv: Sequence[str], env: Mapping[str, str]) -> int:
     return spawn_detached(argv, env=env)
 
 
-def write_file_atomic(target: Path, text: str) -> None:
-    temporary = target.with_name(f".{target.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(target)
-
-
 class CommandExecutor:
     def __init__(
         self,
@@ -90,13 +85,13 @@ class CommandExecutor:
             logger.info("command re-attached", extra=_log_extra(ctx))
             return Started(ctx.run, RunFacts())
         started_marker = ctx.run_dir / STARTED_FILE
-        write_file_atomic(started_marker, "")
+        write_text_atomic(started_marker, "")
         try:
             pid = self.spawn(_wrapper_argv(ctx, worktree), self._child_env())
         except ProcessStartError:
             started_marker.unlink(missing_ok=True)
             raise
-        write_file_atomic(ctx.run_dir / PID_FILE, f"{pid}\n")
+        write_text_atomic(ctx.run_dir / PID_FILE, f"{pid}\n")
         logger.info("command started", extra={**_log_extra(ctx), "pid": pid})
         return Started(ctx.run, RunFacts())
 
