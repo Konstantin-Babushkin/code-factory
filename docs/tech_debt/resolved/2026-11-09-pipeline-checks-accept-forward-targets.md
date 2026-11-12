@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(pipeline): reject forward on_fail/on_reject and on_reject without a gate"
 Date: 2026-11-09
 Source: phase 1 code review WR-04 (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`), confirmed by the phase verifier
 Related files:
