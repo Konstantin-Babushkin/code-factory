@@ -431,6 +431,15 @@ class ThreadUpdate:
     organize: Organize | None
 
 
+class ThreadOutboxEntry(FrozenModel):
+    task_id: str
+    thread_id: str
+    title: str
+    organize: Organize | None
+    attempts: int = Field(default=0, ge=0)
+    last_error: str | None = None
+
+
 @dataclass(frozen=True)
 class MetadataFailure:
     failed_at: datetime
