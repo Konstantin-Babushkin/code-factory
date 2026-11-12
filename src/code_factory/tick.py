@@ -22,6 +22,7 @@ from code_factory.health import (
 )
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
+    GATE_APPROVE_LABEL,
     DaySpend,
     DiffStat,
     FactoryConfig,
@@ -95,6 +96,7 @@ ERROR_STAGE_FAIL = "stage {stage} reported fail"
 ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
 REASON_DISPATCH = "dispatch"
+REASON_THREAD_APPROVE = "thread approve"
 REASON_RUN_FAILED = "run failed"
 REASON_CANNOT_START = "stage cannot start"
 REASON_TASK_BUDGET = "task budget reached"
@@ -259,6 +261,7 @@ class Tick:
         self.usage = collaborators.usage
         self.code_host_for = collaborators.code_host_for
         self.source_control = collaborators.source_control
+        self.ide = collaborators.ide
         self.feeder = DebtFeeder(store, collaborators.source_control, now)
         self.executors = build_executors(
             ide=collaborators.ide,
@@ -311,7 +314,7 @@ class Tick:
                     )
                 )
         loaded = self.store.load_tasks()
-        gated = self._check_publish_gates(loaded, config)
+        gated = [*self._check_publish_gates(loaded, config), *self._check_thread_gates(loaded)]
         applied.extend(gated)
         if gated:
             loaded = self.store.load_tasks()
@@ -514,6 +517,39 @@ class Tick:
         committed = self._commit(task, after, event, pr_reason(event), pipeline)
         return [self._applied(committed, event)]
 
+    def _check_thread_gates(self, loaded: LoadedTasks) -> list[AppliedEvent]:
+        applied: list[AppliedEvent] = []
+        for task in loaded.tasks:
+            pipeline = loaded.pipelines[task.id]
+            if lifecycle.waiting_at_thread_gate(task, pipeline):
+                applied.extend(
+                    self._isolated(
+                        task, "thread gate", partial(self._check_thread_gate, task, pipeline)
+                    )
+                )
+        return applied
+
+    def _check_thread_gate(self, task: Task, pipeline: Pipeline) -> list[AppliedEvent]:
+        assert task.stage is not None, "checked by the caller"
+        assert task.thread_id is not None, "checked by the caller"
+        extra = {"task_id": task.id, "stage": task.stage, "attempt": task.attempt}
+        since = lifecycle.gate_window_start(self.store.read_journal(task.id), task.stage)
+        if since is None:
+            logger.warning("thread gate not checked", extra={**extra, "reason": "no run start"})
+            return []
+        try:
+            questions = self.ide.answered_questions(task.thread_id)
+        except AgentIDEError as error:
+            logger.warning("thread gate unavailable", extra={**extra, "reason": str(error)})
+            return []
+        if lifecycle.clicked_gate_label(questions, since) != GATE_APPROVE_LABEL:
+            return []
+        logger.info("gate approved from thread", extra=extra)
+        event = lifecycle.Approve()
+        after = lifecycle.transition(task, event, pipeline)
+        committed = self._commit(task, after, event, REASON_THREAD_APPROVE, pipeline)
+        return [self._applied(committed, event)]
+
     def _clean_up(self, task: Task, checkout: Path) -> bool:
         extra = {
             "task_id": task.id,
@@ -688,7 +724,9 @@ class Tick:
             produces_schema=produces_schema_text(stage),
         )
         try:
-            return render_stage_message(stage, pipeline.prompts[stage.name], inputs)
+            return render_stage_message(
+                stage, pipeline.prompts[stage.name], inputs, pipeline.gate_note
+            )
         except KeyError as error:
             raise StageSetupError(stage.name, f"prompt input {error} is unavailable") from error
 

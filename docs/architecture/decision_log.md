@@ -1478,6 +1478,21 @@ Gates from the T3 thread (2026-11-11, operator decision after the first live run
   a permission `ask` rule (T3 threads run `full-access`, tested live: ignored);
   Telegram buttons (needs a bot listener, kept as an idea). Dogfood protocol: a gate
   click in the thread counts as an operator input like `approve`.
+- **Amended 2026-11-12 (operator): buttons right after the report.** The operator
+  had to type to the agent before the buttons showed. Now the agent, right after
+  `code-factory report` succeeds, writes a short note (shape from the `gate.md`
+  template, L14) and asks with the buttons at once. A click counts if it came after
+  the latest start of this stage's run (journal `queued -> running`), not after the
+  gate entry: the agent asks before tick has moved the task to the gate, so a fast
+  click would otherwise be refused. Approve: the agent does nothing more; each tick
+  reads the clicks of tasks waiting at an agent gate and applies `Approve`
+  (journal reason `thread approve`), at most one tick (2 min) after the click. Reject:
+  the agent asks what to change and runs `gate <id> reject --notes ...` as before.
+  `gate <id> approve` stays for an agent that runs it anyway. Options considered:
+  `gate` applying the pending report itself (two writers of the same transition,
+  rejected); the runner sending the buttons once the task is at the gate (a send
+  starts a paid agent turn, rejected). A T3 outage at the check is logged and the
+  next tick tries again.
 
 First live run, findings (2026-11-11):
 

@@ -27,6 +27,7 @@ from code_factory.reports import (
 
 DEFAULT_PIPELINE_FILE = "default_pipeline.yaml"
 PROMPTS_DIR = "prompts"
+GATE_NOTE_TEMPLATE = "gate.md"
 BRIEF = "brief"
 BUILTIN_PLACEHOLDERS = frozenset({"produces_schema", "feedback", "task"})
 PR_BODY_TEMPLATE = "pr_body.md"
@@ -353,9 +354,16 @@ def build_pipeline(stages: list[StageSpec], templates_dir: Path | None) -> Pipel
             missing.append(PipelineProblem(stage.name, message))
         else:
             prompts[stage.name] = text
+    gate_note = ""
+    if any(stage.gate is GateMode.HUMAN and stage.kind is StageKind.AGENT for stage in stages):
+        note = read_prompt(GATE_NOTE_TEMPLATE, templates_dir)
+        if note is None:
+            missing.append(PipelineProblem(None, f"prompt {GATE_NOTE_TEMPLATE} not found"))
+        else:
+            gate_note = note
     if missing:
         raise PipelineError(missing)
-    pipeline = Pipeline(stages=stages, prompts=prompts)
+    pipeline = Pipeline(stages=stages, prompts=prompts, gate_note=gate_note)
     problems = check_pipeline(pipeline)
     if problems:
         raise PipelineError(problems)

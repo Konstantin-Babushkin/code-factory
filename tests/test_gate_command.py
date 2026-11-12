@@ -5,15 +5,17 @@ import pytest
 from factories import FIXED_NOW, init_store, make_task, run_cli, seed_task
 from fakes import FakeAgentIDE
 
-from code_factory.models import AnsweredQuestion, FailureKind
+from code_factory.models import AnsweredQuestion, FailureKind, JournalEntry
 from code_factory.ports import AgentIDEUnavailable
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
 S = Status
 THREAD = "thread-1"
+RUN_START = FIXED_NOW - timedelta(minutes=10)
 AFTER_GATE = FIXED_NOW + timedelta(minutes=1)
-BEFORE_GATE = FIXED_NOW - timedelta(minutes=1)
+BEFORE_GATE_AFTER_REPORT = FIXED_NOW - timedelta(minutes=1)
+BEFORE_RUN = RUN_START - timedelta(minutes=1)
 BUTTONS = ("Approve", "Reject")
 
 
@@ -30,7 +32,19 @@ def store_waiting_at(
     store = init_store(tmp_path / "store")
     task = make_task(status, stage=stage).model_copy(update={"thread_id": thread})
     seed_task(store, task)
+    store.save_transition(task, run_start(stage))
     return store
+
+
+def run_start(stage: str) -> JournalEntry:
+    return JournalEntry(
+        at=RUN_START,
+        from_stage=stage,
+        from_status=S.QUEUED,
+        to_stage=stage,
+        to_status=S.RUNNING,
+        reason="dispatch",
+    )
 
 
 def ide_with(*questions: AnsweredQuestion) -> FakeAgentIDE:
@@ -88,9 +102,27 @@ def test_the_latest_decision_click_wins(tmp_path: Path, capsys: pytest.CaptureFi
     assert position(store) == ("plan", S.QUEUED)
 
 
+def test_a_click_before_tick_reached_the_gate_still_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_waiting_at(tmp_path)
+
+    code, _, _ = gate(
+        capsys,
+        store,
+        ide_with(click("Reject", at=BEFORE_GATE_AFTER_REPORT)),
+        "reject",
+        "--notes",
+        "x",
+    )
+
+    assert code == 0
+    assert position(store) == ("discuss", S.QUEUED)
+
+
 REFUSED_CLICKS = {
     "no question was asked": ([], "no answered"),
-    "the click is older than the gate": ([click("Approve", at=BEFORE_GATE)], "no answered"),
+    "the click is older than the stage run": ([click("Approve", at=BEFORE_RUN)], "no answered"),
     "the question is still unanswered": ([click(None)], "no answered"),
     "the question had other buttons": ([click("Yes", options=("Yes", "No"))], "no answered"),
     "the human chose the other button": ([click("Reject")], "chose 'Reject'"),

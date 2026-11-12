@@ -51,26 +51,36 @@ def report_contract(task_id: str, stage: str) -> str:
     return f"When done, run:\n\n{report_command(task_id, stage)}\n"
 
 
-def gate_contract(task_id: str, stage: str) -> str:
+def gate_contract(task_id: str, stage: str, note: str) -> str:
+    shape = f"\n\nWrite the note in this shape:\n\n{note.strip()}" if note.strip() else ""
     return (
         "## After you report\n\n"
-        "The task then waits for a human decision. If the human writes to you, answer them. "
-        "When they are ready to decide, ask with the AskUserQuestion tool: one question, "
+        "The task then waits for a human decision. Do not wait for the human to write first. "
+        "Right after the report command succeeds:\n\n"
+        "1. Write the human a short note on what you produced.\n"
+        "2. Ask with the AskUserQuestion tool: one question, "
         f'"Approve {stage}?", with exactly two options, "{GATE_APPROVE_LABEL}" and '
-        f'"{GATE_REJECT_LABEL}". Wait for the click; never decide for them. Then run '
-        f"`code-factory gate {task_id} approve`, or `code-factory gate {task_id} reject "
-        '--notes "<what to change, in plain words>"` if they rejected. The command checks '
-        "the click and refuses without one.\n"
+        f'"{GATE_REJECT_LABEL}". Wait for the click; never decide for them.\n'
+        f"3. {GATE_APPROVE_LABEL}: end your turn. The runner reads the click and moves the "
+        "task on.\n"
+        f"4. {GATE_REJECT_LABEL}: ask what to change, wait for the answer, then run "
+        f'`code-factory gate {task_id} reject --notes "<what to change, in plain words>"`. '
+        "The command checks the click and refuses without one.\n\n"
+        "If the human writes instead of clicking, answer them, then ask with the buttons "
+        f"again.{shape}\n"
     )
 
 
-def render_stage_message(stage: StageSpec, template: str, inputs: PromptInputs) -> str:
+def render_stage_message(
+    stage: StageSpec, template: str, inputs: PromptInputs, gate_note: str = ""
+) -> str:
     values = {name: inputs.artifacts[name] for name in stage.consumes}
     values.update(
         task=inputs.task_id, feedback=inputs.feedback, produces_schema=inputs.produces_schema
     )
     body = Template(template).substitute(values).rstrip("\n")
-    gate = f"{gate_contract(inputs.task_id, stage.name)}\n" if stage.gate is GateMode.HUMAN else ""
+    is_gated = stage.gate is GateMode.HUMAN
+    gate = f"{gate_contract(inputs.task_id, stage.name, gate_note)}\n" if is_gated else ""
     return f"{body}\n\n{gate}{report_contract(inputs.task_id, stage.name)}"
 
 

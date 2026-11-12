@@ -102,6 +102,7 @@ class StageSpec(FrozenModel):
 class Pipeline(FrozenModel):
     stages: list[StageSpec] = Field(min_length=1)
     prompts: dict[StageName, str] = Field(default_factory=dict)
+    gate_note: str = ""
 
 
 class PipelineFile(FrozenModel):

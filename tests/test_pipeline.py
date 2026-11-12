@@ -612,6 +612,19 @@ def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
     assert pipeline.prompts["human_review"] == "Task $task: $spec\n"
 
 
+def test_the_gate_note_is_pinned_from_the_shipped_template() -> None:
+    assert default_pipeline().gate_note == read_prompt("gate.md", None)
+    assert default_pipeline().gate_note.startswith("Done:")
+
+
+def test_a_gate_note_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
+    (tmp_path / "gate.md").write_text("Сделано: <строка>\n", encoding="utf-8")
+
+    pipeline = resolve_pipeline(config_with(default_stage_specs()), tmp_path)
+
+    assert pipeline.gate_note == "Сделано: <строка>\n"
+
+
 @pytest.mark.parametrize("placeholder", ["feedback", "unknown", "produces_schema"])
 def test_pr_body_with_a_placeholder_the_stage_does_not_provide_is_a_load_error(
     tmp_path: Path, placeholder: str
