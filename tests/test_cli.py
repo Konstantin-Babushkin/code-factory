@@ -22,7 +22,7 @@ TWO_STAGE_OVERRIDE: list[dict[str, object]] = [
 
 def run_cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     try:
-        code = cli.main(list(argv), projects=FakeAgentIDE())
+        code = cli.main(list(argv), ide=FakeAgentIDE())
     except SystemExit as usage_exit:
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()

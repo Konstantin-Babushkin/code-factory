@@ -55,6 +55,12 @@ class FieldType(StrEnum):
     PATH = "path"
 
 
+class PrRole(StrEnum):
+    SUMMARY = "summary"
+    NOTE = "note"
+    HIDDEN = "hidden"
+
+
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=40)]
 StageName = Identifier
 ArtifactName = Identifier
@@ -70,6 +76,7 @@ class FieldSpec(FrozenModel):
     values: list[str] | None = None
     minimum: float | None = None
     maximum: float | None = None
+    pr: PrRole | None = None
 
 
 class ProducesSpec(FrozenModel):
@@ -370,6 +377,16 @@ class ThreadState(FrozenModel):
     latest_run_id: str | None
     active_run_id: str | None
     link: str | None
+
+
+GATE_APPROVE_LABEL = "Approve"
+GATE_REJECT_LABEL = "Reject"
+
+
+class AnsweredQuestion(FrozenModel):
+    options: list[str]
+    answers: dict[str, str]
+    completed_at: AwareDatetime
 
 
 class TokenUsage(FrozenModel):

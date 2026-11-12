@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0003 commit "fix(git): stage replayed-commit paths via NUL stdin and reject non-UTF-8 names"
 Date: 2026-11-09
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md WR-02), filed by plan 02-08
 Related files:

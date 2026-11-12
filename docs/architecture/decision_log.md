@@ -1015,9 +1015,14 @@ Alerts:
   may repeat one message, never lose one. A failed send is retried on the next
   run up to `alerts.max_send_attempts` (default 5); then one error line and no
   more retries. The ledger keeps attempts and last error.
-- **Text (D-05).** Subject (200 chars), stage, status, one evidence line (1000
-  chars, ellipsis) and `code-factory show <id>`. No recovery messages, no
-  template. Resolves debt `2026-11-09-telegram-no-length-cap`.
+- **Text (D-05).** Two lines: the subject (200 chars), then
+  `<stage> <status>: <evidence>` (evidence 300 chars, ellipsis; no stage or
+  status for a watchdog alert). The Telegram client sends HTML: the subject
+  bold, file names in code spans (a bare `spec.md` is linked as a domain),
+  URLs left tappable. No recovery messages, no template. The
+  `code-factory show <id>` line was dropped after the first live run: the task
+  id is already in the subject and the command needs the container wrapper.
+  Resolves debt `2026-11-09-telegram-no-length-cap`.
 - **Events (D-06).** Waiting at a human gate (PR link at the final gate),
   blocked (question), failed (`last_error`, including an unreadable
   `task.yaml`), budget breach, tick silence. Amends L11: the global-pause alert
@@ -1403,6 +1408,89 @@ Dogfood protocol (D-04..D-07, D-18):
   surface equals the repo. A change to a shipped default stays a hypothesis until it
   has run on another target, which needs the L09 `.planning/ROADMAP.md` question
   answered.
+
+First live run (2026-11-11, trial T-0001):
+
+- **`discuss` tests its own checks.** The first spec had two acceptance checks no
+  correct diff could satisfy together (a regex that dropped the `+- ...` line the
+  other check required), so `acceptance_run` returned `needs_human` after a full run.
+  Escalating there is right: the tester must not rewrite an approved spec, and `fail`
+  would send an unfixable defect to the implementer until the attempt cap. The fix is
+  upstream: the `discuss` prompt now makes the author run each check on a sample of
+  the correct output and compare the checks with each other. Options considered:
+  prompt change (chosen), letting `ai_review` auto-accept a flagged contradiction
+  (weakens the independent tester; wait for `stats` to show how often `needs_human`
+  happens), leave it. Reversible: prompt text only.
+
+PR description (2026-11-11, operator decision after reading PR #1):
+
+- **Problem.** The PR body was a 9 KB YAML dump: 55 lines of pytest dots, YAML
+  escaping, container paths, and every check in full. Nobody reads that.
+- **Decision.** The visible part is at most five short lines: a one-sentence
+  summary, `Closes debt: <path>` for a feeder task, `Checks passed`, up to two
+  "Before you merge" notes, and a collapsed `Details` with every artifact as
+  Markdown. Cost, run count, test and criteria counts and diff size are not in the
+  PR (`stats` has them). Red never shows: a task reaches `human_review` only after
+  every `on_fail` stage passed.
+- **L18 kept.** The renderer names no artifact. A field says its role in the
+  pipeline yaml (`pr: summary | note | hidden`); the gates line comes from the
+  stages that have `on_fail`; a `command` artifact is shown by its stage kind. The
+  shipped `pr_body.md` has no artifact placeholder, so the criterion-4 override no
+  longer needs its own template. Old placeholders (`$spec`, `$cost`, ...) still
+  work in a user template, now filled with Markdown.
+- **Notes are plain words.** `review_notes` (implementation, acceptance_report) and
+  the verifier's `issues` are written for a reviewer who has not seen the task: what
+  happened and what it means for merging, no commands or regexes. Limits in code:
+  summary 160 characters, 2 notes of 120. The wording is prompt-only and unproven
+  until live runs.
+- **Options considered.** Markdown rendering only (about 4 KB); this layout (about
+  0.3 KB visible); prompt changes only (unreliable). `reviewer_summary` is optional
+  so older specs and tests still load. Reversible: template and prompts.
+
+Gates from the T3 thread (2026-11-11, operator decision after the first live runs):
+
+- **Problem.** An operator had to run `code-factory approve` in a shell. The person
+  is already in T3 talking to the agent, and a typed "LGTM" cannot be trusted: an
+  agent cannot prove who wrote it, and keywords are brittle.
+- **Decision.** The agent asks with T3's own choice buttons (Claude's
+  `AskUserQuestion`, shown by T3 as a `user_input_request`) with exactly the
+  options `Approve` and `Reject`, waits for the click, then runs
+  `code-factory gate <id> approve` or `gate <id> reject --notes ...`. The runner
+  stays the only writer: `gate` reads the thread transcript and refuses unless a
+  button question was answered after the stage finished and the answer matches the
+  requested decision. Measured live on 2026-11-11: the transcript item records
+  `questionAnswer.answers` and `completedAt` (about 3.5 s after the question).
+- **Where the check reads.** `GET /api/orchestration/threads/<id>/transcript` on the
+  local T3 server, with a bearer token minted per check by `t3 auth session issue
+  --scope orchestration:read --ttl 2m` and the header `x-t3-orchestration-protocol:
+  2`. Pinned to `t3 0.1.7`; the T3 client owns the route, header and shapes and has a
+  contract test, so an upgrade fails loudly.
+- **What it does not prove.** The item has no "answered by" field. A click and an API
+  answer look alike, and an agent with a shell in the container could mint its own
+  token and answer its own question. The check is safe against misreading and mistakes,
+  not against an agent that cheats on purpose. The journal reason says `thread`.
+- **Scope.** Agent stages with `gate: human` (discuss, plan). `human_review` stays on
+  GitHub (merge, request changes, close). The CLI `approve`, `reject` and `answer`
+  stay for operators who prefer them. Blocked-question answers through buttons and the
+  thread link in the Telegram alert are follow-ups.
+- **Options considered.** Keywords in a thread message (brittle, rejected); the agent
+  running `approve` after any user message (proves only that a human spoke, rejected);
+  a permission `ask` rule (T3 threads run `full-access`, tested live: ignored);
+  Telegram buttons (needs a bot listener, kept as an idea). Dogfood protocol: a gate
+  click in the thread counts as an operator input like `approve`.
+
+First live run, findings (2026-11-11):
+
+- **Sessions survive recreation.** Claude session transcripts lived in the container's
+  writable layer, so each `make factory.up` made every open task thread fail with "No
+  conversation found with session ID". `/home/factory/.claude/projects` is now the
+  `claude-projects` volume (the rest of `~/.claude`, with the GSD install, stays in the
+  image). A one-time copy is in the container guide.
+- **A report outranks the thread's run id.** Human messages in a task thread start
+  new T3 runs, so the thread's latest run no longer matched the stage's run and the
+  poll waited forever for a stage that had already reported. A valid `ok`, `fail` or
+  `needs_human` report now finishes the stage once the thread is idle or waiting for a
+  click; a busy thread still waits, and no report still waits or nudges.
 
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).

@@ -347,7 +347,7 @@ def _evidence(task: Task, kind: NeedsHuman, snapshot: WatchdogSnapshot) -> str:
             pipeline = snapshot.pipelines[task.id]
             if waiting_at_pr_gate(task, pipeline) and task.pr_url is not None:
                 return task.pr_url
-            return "waiting for approve or reject"
+            return "approve or reject"
         case NeedsHuman.BLOCKED:
             return snapshot.questions.get(task.id) or "needs a human answer"
         case NeedsHuman.FAILED:

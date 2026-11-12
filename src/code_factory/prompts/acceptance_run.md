@@ -37,6 +37,10 @@ $feedback
    Clip `observed` to the lines that show the result, at most 5 lines. Never print
    environment variables, tokens or credentials.
 6. Set `all_passed` to true only when every check has a case and every case passed.
+7. Notes for the reviewer: `review_notes` holds only a check that passed on an operator answer or was judged by its purpose rather than literally. Write each note in plain words for a person who has not seen
+   the task: what happened and what it means for merging. No commands, regexes, flags or
+   file internals. At most 2 notes, each under 25 words. Leave the list empty when there is
+   nothing to say.
 
 ## Artifact
 

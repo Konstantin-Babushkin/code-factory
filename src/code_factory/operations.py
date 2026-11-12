@@ -3,6 +3,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -10,8 +11,11 @@ from pydantic import ValidationError
 from code_factory import lifecycle, stats
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
+    GATE_APPROVE_LABEL,
+    GATE_REJECT_LABEL,
     FactoryConfig,
     FieldType,
+    GateMode,
     JournalEntry,
     Pipeline,
     StageKind,
@@ -21,7 +25,7 @@ from code_factory.models import (
     TaskKind,
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
-from code_factory.ports import ProjectRegistry
+from code_factory.ports import AgentIDE
 from code_factory.reports import REPORT_FILE, StageReport, report_model_for
 from code_factory.scoring import TaskHistory, replay_fixture
 from code_factory.stats import StatsReport
@@ -64,6 +68,37 @@ class EmptyNotesError(InvalidInputError):
 class EmptyAnswerError(InvalidInputError):
     def __init__(self) -> None:
         super().__init__("answer needs a non-empty --file")
+
+
+class GateDecision(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
+GATE_LABELS = {GateDecision.APPROVE: GATE_APPROVE_LABEL, GateDecision.REJECT: GATE_REJECT_LABEL}
+
+
+class GateUnavailableError(InvalidInputError):
+    def __init__(self, task_id: str, detail: str) -> None:
+        super().__init__(f"task {task_id} cannot be decided from its thread: {detail}")
+        self.task_id = task_id
+
+
+class GateNotConfirmedError(InvalidInputError):
+    def __init__(self, task_id: str) -> None:
+        super().__init__(
+            f"task {task_id} has no answered {GATE_APPROVE_LABEL}/{GATE_REJECT_LABEL} button "
+            "question since the stage finished; ask the human with those buttons first"
+        )
+        self.task_id = task_id
+
+
+class GateMismatchError(InvalidInputError):
+    def __init__(self, task_id: str, clicked: str, requested: str) -> None:
+        super().__init__(
+            f"task {task_id}: the human chose {clicked!r} but {requested!r} was requested"
+        )
+        self.task_id = task_id
 
 
 class TaskNotFinishedError(InvalidInputError):
@@ -186,16 +221,14 @@ def report_worktrees(task: Task) -> list[Path]:
 
 
 class Operations:
-    def __init__(
-        self, store: TaskStore, now: Callable[[], datetime], projects: ProjectRegistry
-    ) -> None:
+    def __init__(self, store: TaskStore, now: Callable[[], datetime], ide: AgentIDE) -> None:
         self.store = store
         self.now = now
-        self.projects = projects
+        self.ide = ide
 
     def init(self, repo_url: str, checkout: Path) -> Path:
         config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
-        self.projects.ensure_project(checkout)
+        self.ide.ensure_project(checkout)
         logger.info("agent ide project ensured")
         return self.store.initialize(config)
 
@@ -254,10 +287,57 @@ class Operations:
     def approve(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Approve(), "operator approve")
 
+    def gate(self, task_id: str, decision: GateDecision, notes: str) -> StateChange:
+        clicked = self._clicked_label(task_id)
+        if clicked != GATE_LABELS[decision]:
+            raise GateMismatchError(task_id, clicked, GATE_LABELS[decision])
+        if decision is GateDecision.APPROVE:
+            return self._steer(task_id, lifecycle.Approve(), "thread approve")
+        return self._reject(task_id, notes, needs_respec=False, reason="thread reject")
+
     def reject(self, task_id: str, notes: str, needs_respec: bool) -> StateChange:
+        reason = "operator reject respec" if needs_respec else "operator reject"
+        return self._reject(task_id, notes, needs_respec, reason)
+
+    def _clicked_label(self, task_id: str) -> str:
+        pinned = self.store.load_pinned(task_id)
+        task = pinned.task
+        if task.stage is None or lifecycle.needs_human(task) is not lifecycle.NeedsHuman.AT_GATE:
+            raise GateUnavailableError(task_id, "it is not waiting at a gate")
+        stage = lifecycle.stage_spec(pinned.pipeline, task.stage)
+        if stage.kind is not StageKind.AGENT or stage.gate is not GateMode.HUMAN:
+            raise GateUnavailableError(task_id, f"{stage.name} is not an agent stage with a gate")
+        if task.thread_id is None:
+            raise GateUnavailableError(task_id, "it has no thread")
+        entered = [
+            entry.at
+            for entry in self.store.read_journal(task_id)
+            if entry.to_stage == task.stage and entry.to_status is task.status
+        ]
+        if not entered:
+            raise GateUnavailableError(task_id, "its journal has no entry for this gate")
+        offered = {GATE_APPROVE_LABEL, GATE_REJECT_LABEL}
+        decisions = [
+            question
+            for question in self.ide.answered_questions(task.thread_id)
+            if question.completed_at >= entered[-1] and offered <= set(question.options)
+        ]
+        if not decisions:
+            logger.warning("gate refused", extra={"task_id": task_id, "reason": "no button click"})
+            raise GateNotConfirmedError(task_id)
+        chosen = {answer for answer in decisions[-1].answers.values() if answer in offered}
+        if len(chosen) != 1:
+            raise GateNotConfirmedError(task_id)
+        clicked = chosen.pop()
+        logger.info(
+            "gate decision read from thread",
+            extra={"task_id": task_id, "stage": task.stage, "reason": clicked},
+        )
+        return clicked
+
+    def _reject(self, task_id: str, notes: str, needs_respec: bool, reason: str) -> StateChange:
         if not notes.strip():
             raise EmptyNotesError
-        reason = "operator reject respec" if needs_respec else "operator reject"
 
         def write_notes(_old: Task, new: Task, at: datetime) -> None:
             assert new.stage is not None, "a rejected task is queued at a stage (L22)"

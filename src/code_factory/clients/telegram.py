@@ -1,5 +1,7 @@
+import html
 import json
 import logging
+import re
 from collections.abc import Mapping
 from http.client import HTTPException
 from typing import Self
@@ -19,6 +21,23 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 NO_DESCRIPTION = "no description"
 MISSING_TOKEN = f"{TOKEN_ENV} is not set"
 REQUEST_FAILED = "telegram request failed"
+# Telegram links a bare `spec.md` (.md is a country domain); a code span is never linked.
+FILE_OR_URL = re.compile(r"(https?://\S+)|([\w./-]*\w\.[A-Za-z]\w*)")
+
+
+def _code_file_names(text: str) -> str:
+    def mark(match: re.Match[str]) -> str:
+        return match.group(0) if match.group(1) else f"<code>{match.group(2)}</code>"
+
+    return FILE_OR_URL.sub(mark, html.escape(text, quote=False))
+
+
+def to_telegram_html(text: str) -> str:
+    subject, separator, rest = text.partition("\n")
+    head = _code_file_names(subject)
+    if "<code>" not in head:
+        head = f"<b>{head}</b>"
+    return head + separator + _code_file_names(rest)
 
 
 class _Reply(BaseModel):
@@ -66,7 +85,13 @@ class TelegramClient:
         try:
             request = Request(
                 f"{self._base_url}/bot{self._token}/sendMessage",
-                data=json.dumps({"chat_id": self._destination, "text": text}).encode(),
+                data=json.dumps(
+                    {
+                        "chat_id": self._destination,
+                        "text": to_telegram_html(text),
+                        "parse_mode": "HTML",
+                    }
+                ).encode(),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )

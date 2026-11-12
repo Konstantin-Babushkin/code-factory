@@ -159,7 +159,7 @@ def test_init_through_the_fake_seam_registers_the_checkout(
 
     code = cli.main(
         ["--tasks-dir", str(store), "init", "--target", URL, "--checkout", str(checkout)],
-        projects=fake,
+        ide=fake,
     )
 
     assert code == 0
@@ -176,7 +176,7 @@ def test_init_through_the_fake_seam_leaves_nothing_when_registration_fails(
 
     code = cli.main(
         ["--tasks-dir", str(store), "init", "--target", URL, "--checkout", str(tmp_path / "r")],
-        projects=fake,
+        ide=fake,
     )
 
     assert code == 1
@@ -197,7 +197,7 @@ def test_operations_init_registers_the_project_before_creating_the_store(tmp_pat
     operations = Operations(
         TaskStore(store),
         now=lambda: NOW,
-        projects=FakeAgentIDE(error=AgentIDEError("project add", "x")),
+        ide=FakeAgentIDE(error=AgentIDEError("project add", "x")),
     )
 
     with pytest.raises(AgentIDEError):

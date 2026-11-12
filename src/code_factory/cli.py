@@ -30,6 +30,7 @@ from code_factory.lifecycle import (
 from code_factory.models import FactoryConfig, JournalEntry, Task
 from code_factory.operations import (
     DEFAULT_PRIORITY,
+    GateDecision,
     InvalidInputError,
     Operations,
     StateChange,
@@ -38,11 +39,11 @@ from code_factory.operations import (
 )
 from code_factory.pipeline import PipelineError, default_pipeline_text
 from code_factory.ports import (
+    AgentIDE,
     AgentIDEError,
     CodeHostError,
     Notifier,
     NotifierError,
-    ProjectRegistry,
     SourceControlError,
     UsageFormatError,
 )
@@ -216,6 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("stop", help="halt the conveyor: tick does nothing until start")
     commands.add_parser("start", help="lift the stop set by code-factory stop")
+
+    gate = commands.add_parser(
+        "gate", help="decide a gate the human answered with the Approve/Reject buttons in T3"
+    )
+    gate.add_argument("task_id")
+    gate.add_argument("decision", choices=[decision.value for decision in GateDecision])
+    gate.add_argument("--notes", help="what to change, in plain words (needed for reject)")
 
     reject = commands.add_parser("reject", help="send a task back with notes")
     reject.add_argument("task_id")
@@ -539,6 +547,11 @@ def handle_approve(operations: Operations, args: argparse.Namespace) -> int:
     return print_state_change(operations.approve(args.task_id))
 
 
+def handle_gate(operations: Operations, args: argparse.Namespace) -> int:
+    decision = GateDecision(args.decision)
+    return print_state_change(operations.gate(args.task_id, decision, args.notes or ""))
+
+
 def handle_reject(operations: Operations, args: argparse.Namespace) -> int:
     return print_state_change(operations.reject(args.task_id, args.notes, args.respec))
 
@@ -600,6 +613,7 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "stats": handle_stats,
     "export": handle_export,
     "approve": handle_approve,
+    "gate": handle_gate,
     "reject": handle_reject,
     "hold": handle_hold,
     "resume": handle_resume,
@@ -667,7 +681,7 @@ def default_watchdog_collaborators(
 def main(
     argv: Sequence[str] | None = None,
     *,
-    projects: ProjectRegistry | None = None,
+    ide: AgentIDE | None = None,
     collaborators: Collaborators | None = None,
     watchdog: WatchdogCollaborators | None = None,
 ) -> int:
@@ -686,7 +700,7 @@ def main(
     operations = Operations(
         TaskStore(tasks_dir),
         now=lambda: datetime.now(UTC),
-        projects=T3Client.from_environ(os.environ) if projects is None else projects,
+        ide=T3Client.from_environ(os.environ) if ide is None else ide,
     )
     try:
         if args.command == "tick" and not args.dry_run:

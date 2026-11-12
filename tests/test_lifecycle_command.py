@@ -5,7 +5,7 @@ import yaml
 from factories import init_store, run_cli
 
 from code_factory.models import GateMode, PipelineFile, ProducesSpec, StageKind, StageSpec
-from code_factory.pipeline import default_stages, read_prompt
+from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
 DEFAULT_NAMES = (
@@ -41,18 +41,6 @@ def criterion_four_override(command: str = "uv run lint-imports") -> list[StageS
         on_fail="implement",
     )
     return [*stages[: first_command + 1], contracts, *stages[first_command + 1 :]]
-
-
-def pr_body_without_acceptance() -> str:
-    shipped = read_prompt("pr_body.md", None)
-    assert shipped is not None
-    before, rest = shipped.split("## Acceptance run", 1)
-    return before + rest.split("$acceptance_report\n\n", 1)[1]
-
-
-def write_pr_body_without_acceptance(store: TaskStore) -> None:
-    store.templates_dir.mkdir(exist_ok=True)
-    (store.templates_dir / "pr_body.md").write_text(pr_body_without_acceptance(), encoding="utf-8")
 
 
 def override_as_yaml(stages: list[StageSpec]) -> list[object]:
@@ -268,11 +256,10 @@ def test_criterion_four_override_keeps_both_human_gates_before_the_code_runs() -
     assert by_name["human_review"].consumes == ["spec", "implementation", "verify_log", "verdict"]
 
 
-def test_criterion_four_override_passes_check_with_a_store_pr_body(
+def test_criterion_four_override_passes_check_with_the_shipped_pr_body(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path)
-    write_pr_body_without_acceptance(store)
     write_override(store, override_as_yaml(criterion_four_override()))
 
     code, out, _ = check(capsys, tmp_path)
@@ -281,10 +268,12 @@ def test_criterion_four_override_passes_check_with_a_store_pr_body(
     assert f"pipeline ok (override): {CRITERION_FOUR_NAMES}" in out.splitlines()
 
 
-def test_criterion_four_override_with_the_shipped_pr_body_names_the_missing_artifact(
+def test_a_store_pr_body_naming_a_dropped_artifact_is_a_check_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path)
+    store.templates_dir.mkdir(exist_ok=True)
+    (store.templates_dir / "pr_body.md").write_text("$acceptance_report\n", encoding="utf-8")
     write_override(store, override_as_yaml(criterion_four_override()))
 
     code, _, err = check(capsys, tmp_path)

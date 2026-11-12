@@ -29,7 +29,7 @@ from code_factory.models import (
 )
 from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
-from code_factory.ports import ProjectRegistry
+from code_factory.ports import AgentIDE
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 from code_factory.task_store import DAY_SPEND_FILE, LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
@@ -102,7 +102,7 @@ def make_pipeline(*stages: StageSpec) -> Pipeline:
 
 def init_store(root: Path) -> TaskStore:
     store = TaskStore(root)
-    Operations(store, now=lambda: FIXED_NOW, projects=FakeAgentIDE()).init(REPO_URL, CHECKOUT)
+    Operations(store, now=lambda: FIXED_NOW, ide=FakeAgentIDE()).init(REPO_URL, CHECKOUT)
     return store
 
 
@@ -176,14 +176,14 @@ def set_config_block(store: TaskStore, **blocks: object) -> None:
 def run_cli(
     capsys: pytest.CaptureFixture[str],
     *argv: str,
-    projects: ProjectRegistry | None = None,
+    ide: AgentIDE | None = None,
     collaborators: Collaborators | None = None,
     watchdog: WatchdogCollaborators | None = None,
 ) -> tuple[int, str, str]:
     try:
         code = cli.main(
             list(argv),
-            projects=FakeAgentIDE() if projects is None else projects,
+            ide=FakeAgentIDE() if ide is None else ide,
             collaborators=collaborators or fake_collaborators(),
             watchdog=watchdog or watchdog_collaborators(),
         )

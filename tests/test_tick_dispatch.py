@@ -13,6 +13,7 @@ from tick_harness import (
     SPEC,
     TASK_ID,
     THREAD,
+    VERDICT,
     VERIFY_LOG,
     rig_for,
 )
@@ -224,6 +225,26 @@ def test_rebase_stage_is_started_and_the_base_sha_is_saved_on_the_task(tmp_path:
     assert rig.source_control.rebased == [(task.worktree, "base-sha-1")]
 
 
+def test_publish_body_leads_with_summary_debt_item_and_notes(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    artifacts = {
+        **REVIEW_ARTIFACTS,
+        "spec": {**SPEC, "reviewer_summary": "Makes the retry cap configurable."},
+        "verdict": {**VERDICT, "issues": ["The new error path has no test."]},
+    }
+    rig.seed("human_review", artifacts=artifacts, changes={"source": "docs/tech_debt/active/x.md"})
+    rig.store.create_run_dir(TASK_ID, "discuss")
+    rig.store.create_run_dir(TASK_ID, "plan")
+
+    rig.tick()
+
+    visible = rig.read("review.md").split("<details>")[0]
+    assert visible.splitlines()[0] == "Makes the retry cap configurable."
+    assert "Closes debt: docs/tech_debt/active/x.md" in visible
+    assert "\u2705 Checks passed" in visible
+    assert "- The new error path has no test." in visible
+
+
 def test_publish_stage_saves_the_rendered_body_as_review_md_and_opens_one_draft_pr(
     tmp_path: Path,
 ) -> None:
@@ -239,8 +260,8 @@ def test_publish_stage_saves_the_rendered_body_as_review_md_and_opens_one_draft_
     task = rig.task()
     assert created.body == review
     assert "goal: retry cap lives in factory.yaml" in review
-    assert "output_tail: 1348 passed" in review
-    assert "Cost 1.50 USD over 2 runs." in review
+    assert "exit 0 — 1348 passed" in review
+    assert "USD" not in review
     assert (task.pr_url, task.pr_state) == ("https://code.example/o/r/pull/1", PrState.OPEN)
     assert rig.source_control.pushed == [(task.worktree, BRANCH)]
 

@@ -22,7 +22,15 @@ $feedback
    `<steps> -> expected: <result>`: the exact steps a user takes (commands or actions)
    and the observable result that proves it. "Tests pass" alone is not a check. A later
    stage (`acceptance_run`) runs each check as written in a fresh session.
-3. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
+3. Set `reviewer_summary` to one plain sentence (under 160 characters) that says what
+   changes and why, for a reviewer who has not seen the task. No commands or jargon.
+4. Test your own checks before you finish. A check that no correct result can pass wastes
+   the whole run and stops it for a human. For each check, write down the output a correct
+   implementation would give, then run the check's command or filter (`grep`, `sed`, a
+   regex) on that sample, for example with `printf` piped through it. It must produce the
+   expected result. Then compare the checks with each other: no check may need an output
+   that another check's filter removes. Fix or drop any check that fails this.
+5. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
 
 ## Artifact
 
@@ -32,7 +40,8 @@ $produces_schema
 
 ## Outcome
 
-- `ok`: the spec is complete and every acceptance check can be run.
+- `ok`: the spec is complete, every acceptance check can be run, and one correct result
+  satisfies all checks together.
 - `questions`: you cannot finish without answers; put them in `open_questions`.
 - `needs_human`: the brief needs a human decision you cannot frame as a question.
 - `fail`: you could not produce a spec (broken repository, missing access).

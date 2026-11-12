@@ -11,6 +11,7 @@ from code_factory.models import (
     GateMode,
     Pipeline,
     ProducesSpec,
+    PrRole,
     StageKind,
     StageSpec,
     TargetConfig,
@@ -50,6 +51,25 @@ def test_default_pipeline_has_eight_stages_and_six_templates() -> None:
 
     assert len(pipeline.stages) == 8
     assert set(pipeline.prompts) == AGENT_STAGES | {"human_review"}
+
+
+def test_default_pipeline_marks_the_fields_the_pr_body_shows() -> None:
+    roles = {
+        (stage.produces.name, field): spec.pr
+        for stage in default_pipeline().stages
+        if stage.produces is not None
+        for field, spec in stage.produces.fields.items()
+        if spec.pr is not None
+    }
+
+    assert roles[("spec", "reviewer_summary")] is PrRole.SUMMARY
+    for artifact, field in (
+        ("implementation", "review_notes"),
+        ("verdict", "issues"),
+        ("acceptance_report", "review_notes"),
+    ):
+        assert roles[(artifact, field)] is PrRole.NOTE
+    assert roles[("spec", "spec_file")] is PrRole.HIDDEN
 
 
 def test_default_pipeline_order_runs_rebase_before_verification() -> None:
@@ -581,11 +601,7 @@ def test_pr_body_default_is_pinned_under_the_publish_stage() -> None:
     pipeline = default_pipeline()
 
     assert pipeline.prompts["human_review"] == read_prompt("pr_body.md", None)
-    assert "$verify_log" in pipeline.prompts["human_review"]
-    assert (
-        "## Acceptance run (a fresh agent session ran each acceptance check; "
-        "evidence, not proof)\n\n$acceptance_report"
-    ) in pipeline.prompts["human_review"]
+    assert "$details" in pipeline.prompts["human_review"]
 
 
 def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
@@ -616,14 +632,15 @@ def test_pr_body_may_use_cost_and_attempts(tmp_path: Path) -> None:
     assert pipeline.prompts["human_review"] == "$task $cost $attempts $verdict\n"
 
 
-def test_pr_body_shipped_template_does_not_fit_a_stage_that_consumes_nothing() -> None:
+def test_the_shipped_pr_body_fits_a_stage_that_consumes_nothing() -> None:
     stages = [
         StageSpec(name="build", kind=StageKind.AGENT, prompt="discuss.md", consumes=["brief"]),
         StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
     ]
 
-    with pytest.raises(PipelineError, match=r"unknown placeholder \$spec"):
-        resolve_pipeline(config_with(stages), None)
+    pipeline = resolve_pipeline(config_with(stages), None)
+
+    assert [stage.name for stage in pipeline.stages] == ["build", "ship"]
 
 
 def test_pr_body_missing_from_a_pinned_publish_stage_is_a_load_error() -> None:

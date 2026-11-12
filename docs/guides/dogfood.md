@@ -59,15 +59,19 @@ alerts: {destination: <chat id>}   # optional
 The feeder queues one debt item whenever nothing is queued or running, low effort
 first (D-05). You do not add tasks.
 
-- At the discuss gate, read the spec with `code-factory show <id>`. Check that every
-  acceptance check has steps and an expected result. Then `code-factory approve <id>`
-  or `code-factory reject <id> --notes "..."`. Same at the plan gate (D-06).
+- At the discuss gate, read the spec (`runs/01-discuss/spec_file-spec.md` in the task
+  directory until `show` prints it). Check that every acceptance check has steps and an
+  expected result. Then decide in the T3 thread: tell the agent what you want, and answer
+  its Approve / Reject buttons; the agent runs `code-factory gate`. A shell
+  `code-factory approve <id>` or `reject <id> --notes "..."` also works. Same at the plan
+  gate (D-06). A button click counts as an operator input like `approve`.
 - Answer agent questions only with `code-factory answer <id> --file <path>`.
-- Never edit a task file, never type into a task thread, and never `hold` or
-  `retry` a task you want to count as unattended.
-- At `human_review`, read the PR body: spec, implementation, verify log, reviewer
-  verdict, acceptance run. Merge the PR on GitHub by hand, request changes, or close
-  it. code-factory never merges (L12).
+- Never edit a task file, never steer the work in a task thread beyond the gate decision,
+  and never `hold` or `retry` a task you want to count as unattended.
+- At `human_review`, read the PR body: a one-line summary, the checks line, the
+  "Before you merge" notes if any, and the collapsed Details (spec, implementation,
+  verify result, reviewer verdict, acceptance run). Merge the PR on GitHub by hand,
+  request changes, or close it. code-factory never merges (L12).
 
 ## Stop rule
 
@@ -92,14 +96,12 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
    `import_contracts` with `run: uv run lint-imports` and `on_fail: implement` right
    after `run_checks`. `human_review` consumes spec, implementation, verify_log and
    verdict.
-3. Write the shipped PR body without its `## Acceptance run` section to
-   `<tasks_dir>/templates/pr_body.md` (the L18 load rule: a dropped artifact needs
-   a template without its placeholder).
+3. Leave `<tasks_dir>/templates/` empty: the shipped PR body names no artifact, so
+   it fits the shorter list (L28).
 4. `code-factory lifecycle check` prints `pipeline ok (override): ...`.
 5. `code-factory add "Criterion 4 override check" --brief <file>` with a one-file
    docs brief.
-6. Remove the `lifecycle:` key and `<tasks_dir>/templates/pr_body.md`.
-   `code-factory lifecycle check` prints the default again. `code-factory start`.
+6. Remove the `lifecycle:` key. `code-factory lifecycle check` prints the default again. `code-factory start`.
 7. The task keeps its pinned override list (L21). Approve its gates and merge or
    close its PR.
 8. It shows in `code-factory stats` with its own prompt hash.
@@ -114,6 +116,7 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
 - The `code-factory stats` text and `code-factory stats --json`.
 - `code-factory export <id>` for every `done` or `cancelled` task. `export`
   refuses a `failed` task; export it after you cancel it or after a retry ends.
+- The pinned image revision: `docker image inspect code-factory/factory:dev --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'` prints a sha that equals the pin.
 - The `runner_sha` in `code-factory show <id>` of a finished task equals the pin.
 - Anything that broke.
 

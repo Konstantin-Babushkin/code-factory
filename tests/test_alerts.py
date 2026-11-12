@@ -42,13 +42,13 @@ def ledger_records(tmp_path: Path) -> list[dict[str, object]]:
 def test_evidence_at_the_limit_renders_unchanged() -> None:
     text = "x" * MAX_DETAIL_CHARS
 
-    assert text in render_alert(alert(evidence=text)).splitlines()
+    assert render_alert(alert(evidence=text)).splitlines()[1] == f"plan: {text}"
 
 
 def test_evidence_over_the_limit_is_clipped_with_an_ellipsis() -> None:
     lines = render_alert(alert(evidence="x" * (MAX_DETAIL_CHARS + 1))).splitlines()
 
-    assert "x" * (MAX_DETAIL_CHARS - 1) + ELLIPSIS in lines
+    assert lines[1] == "plan: " + "x" * (MAX_DETAIL_CHARS - 1) + ELLIPSIS
 
 
 def test_a_long_subject_is_clipped() -> None:
@@ -83,13 +83,21 @@ def test_the_longest_message_stays_under_the_telegram_budget() -> None:
 def test_evidence_whitespace_collapses_to_one_line() -> None:
     lines = render_alert(alert(evidence="first\n\nsecond\tthird   fourth")).splitlines()
 
-    assert "first second third fourth" in lines
+    assert lines[1] == "plan: first second third fourth"
 
 
-def test_a_task_alert_ends_with_show_and_a_watchdog_alert_with_status() -> None:
-    assert render_alert(alert()).splitlines()[-1] == "code-factory show t-1"
+def test_a_task_alert_is_two_lines_with_stage_status_and_evidence() -> None:
+    task_alert = Alert(
+        key="k", subject="T-1 title", evidence="approve or reject", stage="plan", status="waiting"
+    )
+
+    assert render_alert(task_alert).splitlines() == ["T-1 title", "plan waiting: approve or reject"]
+
+
+def test_a_watchdog_alert_is_two_lines_with_bare_evidence() -> None:
     plain = Alert(key="k", subject="watchdog: tick_silent", evidence="e")
-    assert render_alert(plain).splitlines()[-1] == "code-factory status"
+
+    assert render_alert(plain).splitlines() == ["watchdog: tick_silent", "e"]
 
 
 def test_truncation_is_logged_with_lengths_only(

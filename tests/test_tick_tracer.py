@@ -231,7 +231,6 @@ def test_tick_leaves_the_task_alone_while_the_idle_thread_is_an_older_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store, fake = dispatched_store(tmp_path, capsys)
-    submit_report(capsys, store, tmp_path)
     fake.states[THREAD] = idle_state("run-0")
     before = without_last_tick(snapshot_store(store.tasks_dir))
 
@@ -240,6 +239,21 @@ def test_tick_leaves_the_task_alone_while_the_idle_thread_is_an_older_run(
     assert code == 0
     assert without_last_tick(snapshot_store(store.tasks_dir)) == before
     assert store.load_task("T-0001").status is Status.RUNNING
+
+
+def test_tick_finishes_the_stage_on_its_report_when_a_later_human_run_is_latest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, fake = dispatched_store(tmp_path, capsys)
+    submit_report(capsys, store, tmp_path)
+    fake.states[THREAD] = idle_state("run-9")
+
+    code, _, _ = run_cli(capsys, *store_args(store), "tick", collaborators=fake_collaborators(fake))
+
+    task = store.load_task("T-0001")
+    assert code == 0
+    assert (task.status, task.stage) == (Status.WAITING, "discuss")
+    assert store.read_journal("T-0001")[-1].reason == "stage done ok"
 
 
 def test_tick_nudges_an_idle_thread_without_a_report_once_and_records_it_on_the_lease(

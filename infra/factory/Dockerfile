@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim
 
-ARG T3_VERSION=0.1.7
-ARG CLAUDE_CODE_VERSION=2.1.318
-ARG CODEX_VERSION=0.167.0
+ARG T3_VERSION=0.1.9
+ARG CLAUDE_CODE_VERSION=2.1.322
+ARG CODEX_VERSION=0.167.2
 ARG GSD_VERSION=1.20.1
 ARG PNPM_VERSION=12.18.0
 ARG UV_VERSION=0.12.21
@@ -44,6 +44,10 @@ RUN for attempt in 1 2 3 4 5; do t3 --version && exit 0; sleep $((attempt * 5));
 # gsd only for Claude: Claude implements via /gsd-quick; Codex only verifies with our own prompt.
 RUN pnpm dlx @opengsd/gsd-core@${GSD_VERSION} --claude --global < /dev/null \
  && cat /home/factory/.claude/gsd-core/VERSION
+
+# Claude resumes a task thread from its session transcript; the compose file mounts a volume here
+# so a container recreation does not strand every open thread (created now so it is factory-owned).
+RUN mkdir -p /home/factory/.claude/projects
 
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state

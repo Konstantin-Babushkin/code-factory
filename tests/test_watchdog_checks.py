@@ -108,7 +108,7 @@ def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_url() -> None:
 def test_a_task_waiting_at_an_agent_gate_alerts_to_approve_or_reject() -> None:
     task = make_task(Status.WAITING, stage="plan")
 
-    assert only_alert(snapshot_for(task)).evidence == "waiting for approve or reject"
+    assert only_alert(snapshot_for(task)).evidence == "approve or reject"
 
 
 def test_a_blocked_task_alerts_with_its_questions() -> None:

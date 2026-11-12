@@ -30,7 +30,9 @@ PROMPTS_DIR = "prompts"
 BRIEF = "brief"
 BUILTIN_PLACEHOLDERS = frozenset({"produces_schema", "feedback", "task"})
 PR_BODY_TEMPLATE = "pr_body.md"
-PR_BODY_PLACEHOLDERS = frozenset({"task", "cost", "attempts"})
+PR_BODY_PLACEHOLDERS = frozenset(
+    {"task", "cost", "attempts", "summary", "debt", "gates", "notes", "details"}
+)
 RESERVED_NAMES = frozenset({BRIEF, "feedback", "task", "produces_schema"})
 FIRST_STAGE_MESSAGE = (
     "first stage must be an agent stage: only an agent stage creates the task thread and worktree"
