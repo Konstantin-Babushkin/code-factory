@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "In git.py, replace the full-file '<<<<<<<'/'>>>>>>>' scan with pure marker-line counting at the path's conflict-marker-size; flag a path only when a marker line occurs more often in the worktree than in HEAD:<path> and REBASE_HEAD:<path> (HEAD-only with a warning if REBASE_HEAD is missing). Add table and real-git tests, move the debt item to resolved, make verify, one commit.",
+  "steps": [
+    "1. Pure functions in git.py: _marker_lines(text,size)->Counter, _marker_size(value)->int (default 7), _has_unexplained_markers(current, baselines)->bool; MARKER_CHARS replaces CONFLICT_MARKERS.",
+    "2. GitClient reads: _marker_size_of via check-attr -z, _rebase_head_exists via rev-parse --verify --quiet, _blob_text via cat-file -e then show (absent path -> '').",
+    "3. Replace _has_markers with _has_new_markers in continue_rebase (HEAD-only + 'rebase head missing' warning fallback); delete dead code; checks c1-c5 print their OK lines.",
+    "4. Tests in tests/test_git_client.py: parametrized tables for the pure functions, real-git tests mirroring c1-c5, REBASE_HEAD-missing wrapper test; existing tests unchanged.",
+    "5. Resolve debt item: Status resolved, Resolved in commit message, git mv to resolved/, move INDEX row.",
+    "6. make verify exit 0; single commit 'fix(git): ignore conflict-marker lines either side of the pick already has'."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0010-2026-11-09-ma-b7f70609c58f57cb/.code-factory/T-0010/plan.md"
+}

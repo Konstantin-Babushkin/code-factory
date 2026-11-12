@@ -2,6 +2,7 @@ import logging
 import os
 import shlex
 import shutil
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +11,13 @@ from gitrepos import BRANCH, Repos, commit_file, git, make_conflict, make_repos
 from redaction import assert_secret_absent
 from stubs import make_stub, stub_env, write_script
 
-from code_factory.clients.git import PROGRAM, GitClient
+from code_factory.clients.git import (
+    PROGRAM,
+    GitClient,
+    _has_unexplained_markers,
+    _marker_lines,
+    _marker_size,
+)
 from code_factory.models import Clean, Conflict, DiffStat
 from code_factory.ports import PushRejected, SourceControl, SourceControlError
 
@@ -356,6 +363,167 @@ def test_continue_surfaces_a_failing_git_step_as_git_error(
 def test_continue_without_a_rebase_in_progress_raises(repos: Repos, client: GitClient) -> None:
     with pytest.raises(SourceControlError, match="no rebase in progress"):
         client.continue_rebase(repos.worktree)
+
+
+INTENDED = "intro\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\nend\n"
+DOC = "docs/merge.md"
+
+
+@pytest.mark.parametrize(
+    ("text", "size", "expected"),
+    [
+        ("<<<<<<< HEAD", 7, {"<<<<<<< HEAD": 1}),
+        ("<<<<<<<", 7, {"<<<<<<<": 1}),
+        (">>>>>>> abc (msg)", 7, {">>>>>>> abc (msg)": 1}),
+        ("<<<<<<<<", 7, {}),
+        ("<<<<<<<x", 7, {}),
+        ("=======\n|||||||", 7, {}),
+        ("<<<<<<<<<< HEAD", 10, {"<<<<<<<<<< HEAD": 1}),
+        ("<<<<<<<<<< HEAD", 7, {}),
+        ("<<<<<<< x\r\n<<<<<<< x\n", 7, {"<<<<<<< x": 2}),
+    ],
+)
+def test_marker_lines_count_exact_size_markers(
+    text: str, size: int, expected: dict[str, int]
+) -> None:
+    assert _marker_lines(text, size) == Counter(expected)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("10", 10), ("unspecified", 7), ("unset", 7), ("set", 7), ("0", 7), ("", 7)],
+)
+def test_marker_size_defaults_to_seven(value: str, expected: int) -> None:
+    assert _marker_size(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("current", "baselines", "expected"),
+    [
+        ({}, [{"<<<<<<< a": 1}], False),
+        ({"<<<<<<< a": 1}, [{}, {"<<<<<<< a": 1}], False),
+        ({"<<<<<<< a": 2}, [{"<<<<<<< a": 1}, {"<<<<<<< a": 1}], True),
+        ({"<<<<<<< a": 1}, [{"<<<<<<< b": 1}, {}], True),
+        ({"<<<<<<< a": 1}, [], True),
+    ],
+)
+def test_unexplained_markers_exceed_every_side(
+    current: dict[str, int], baselines: list[dict[str, int]], expected: bool
+) -> None:
+    sides = [Counter(baseline) for baseline in baselines]
+    assert _has_unexplained_markers(Counter(current), sides) is expected
+
+
+def add_intended_doc(root: Path) -> None:
+    (root / "docs").mkdir(exist_ok=True)
+    (root / DOC).write_text(INTENDED, encoding="utf-8")
+
+
+def put_doc_on_main_and_branch(repos: Repos) -> None:
+    add_intended_doc(repos.checkout)
+    git(repos.checkout, repos.env, "add", DOC)
+    git(repos.checkout, repos.env, "commit", "--message", "docs: merge guide")
+    git(repos.worktree, repos.env, "reset", "--hard", "main")
+
+
+def test_continue_keeps_intended_markers_in_a_file_the_commit_adds(
+    repos: Repos, client: GitClient
+) -> None:
+    branch_commit_conflicting_on_a(repos, add_intended_doc)
+    first = client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert first == Conflict(files=("a.txt",))
+    assert outcome == Clean()
+    assert git(repos.worktree, repos.env, "show", f"HEAD:{DOC}") == INTENDED.strip()
+
+
+def test_continue_keeps_intended_markers_in_a_file_head_already_has(
+    repos: Repos, client: GitClient
+) -> None:
+    put_doc_on_main_and_branch(repos)
+
+    def edit_doc(root: Path) -> None:
+        (root / DOC).write_text(INTENDED.replace("intro", "intro v2"), encoding="utf-8")
+
+    branch_commit_conflicting_on_a(repos, edit_doc)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Clean()
+    assert git(repos.worktree, repos.env, "show", f"HEAD:{DOC}").startswith("intro v2")
+
+
+def test_continue_refuses_staged_leftover_markers_in_a_file_with_intended_markers(
+    repos: Repos, client: GitClient
+) -> None:
+    put_doc_on_main_and_branch(repos)
+    commit_file(repos.worktree, repos.env, DOC, INTENDED.replace("intro", "ib"), "docs: b")
+    commit_file(repos.checkout, repos.env, DOC, INTENDED.replace("intro", "im"), "docs: m")
+    first = client.rebase(repos.worktree, "main")
+    git(repos.worktree, repos.env, "add", DOC)
+    head_before = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert first == Conflict(files=(DOC,))
+    assert outcome == Conflict(files=(DOC,))
+    assert client.rebase_in_progress(repos.worktree)
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head_before
+
+
+def test_continue_honors_conflict_marker_size(repos: Repos, client: GitClient) -> None:
+    commit_file(
+        repos.checkout, repos.env, ".gitattributes", "a.txt conflict-marker-size=10\n", "attrs"
+    )
+    git(repos.worktree, repos.env, "reset", "--hard", "main")
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    written = (repos.worktree / "a.txt").read_text(encoding="utf-8")
+
+    left = client.continue_rebase(repos.worktree)
+    (repos.worktree / "a.txt").write_text("merged\n<<<<<<< example\ntwo\n", encoding="utf-8")
+    done = client.continue_rebase(repos.worktree)
+
+    assert "<<<<<<<<<< HEAD" in written
+    assert left == Conflict(files=("a.txt",))
+    assert done == Clean()
+
+
+def test_continue_refuses_a_new_marker_line_from_neither_side(
+    repos: Repos, client: GitClient
+) -> None:
+    make_conflict(repos)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\n<<<<<<< example\ntwo\n", encoding="utf-8")
+
+    outcome = client.continue_rebase(repos.worktree)
+
+    assert outcome == Conflict(files=("a.txt",))
+    assert client.rebase_in_progress(repos.worktree)
+
+
+def test_continue_without_rebase_head_uses_head_only_and_warns(
+    repos: Repos, client: GitClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    branch_commit_conflicting_on_a(repos, add_intended_doc)
+    client.rebase(repos.worktree, "main")
+    (repos.worktree / "a.txt").write_text("merged\ntwo\n", encoding="utf-8")
+    script = write_script(
+        tmp_path / "git-no-rebase-head",
+        'case "$*" in *"--verify --quiet REBASE_HEAD"*) exit 1;; esac\nexec git "$@"',
+    )
+    no_rebase_head = GitClient((str(script),), env=repos.env, timeout_seconds=30)
+
+    with caplog.at_level(logging.WARNING, logger="code_factory"):
+        outcome = no_rebase_head.continue_rebase(repos.worktree)
+
+    assert outcome == Conflict(files=(DOC,))
+    assert "rebase head missing" in [r.getMessage() for r in caplog.records]
 
 
 def test_abort_restores_the_branch_head(repos: Repos, client: GitClient) -> None:
