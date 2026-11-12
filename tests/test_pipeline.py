@@ -637,7 +637,7 @@ def test_pr_body_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:
 
 def test_the_gate_note_is_pinned_from_the_shipped_template() -> None:
     assert default_pipeline().gate_note == read_prompt("gate.md", ())
-    assert default_pipeline().gate_note.startswith("Done:")
+    assert default_pipeline().gate_note.startswith("Result:")
 
 
 def test_a_gate_note_in_the_store_overrides_the_shipped_one(tmp_path: Path) -> None:

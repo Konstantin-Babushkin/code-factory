@@ -80,6 +80,7 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
     message = render_stage_message(gated, "Do it.", inputs(brief="b"))
 
     assert "Do not wait for the human to write first" in message
+    assert "as a chat message. Not in your thinking" in message
     assert 'AskUserQuestion tool: one question, "Approve write?"' in message
     assert '"Approve" and "Reject"' in message
     assert "code-factory gate T-0001 approve" not in message
