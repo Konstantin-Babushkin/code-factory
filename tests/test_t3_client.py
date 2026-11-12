@@ -639,3 +639,10 @@ def test_ping_with_a_missing_project_is_a_plain_ide_error(tmp_path: Path) -> Non
         client_with(stub).ping(Path("/factory/repos/r"))
 
     assert not isinstance(caught.value, AgentIDEUnavailable)
+
+
+def test_find_thread_with_a_non_list_output_is_a_shape_error(tmp_path: Path) -> None:
+    _, client = dispatch(tmp_path, Route("thread list *", stdout="{}"))
+
+    with pytest.raises(AgentIDEError, match="unexpected output shape"):
+        client.find_thread(CHECKOUT, BRANCH)

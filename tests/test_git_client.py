@@ -885,3 +885,10 @@ def test_diff_stat_rejects_an_option_like_base_before_running_git(
 ) -> None:
     with pytest.raises(SourceControlError, match="invalid ref"):
         client.diff_stat(repos.worktree, "--output=x")
+
+
+def test_a_git_binary_that_cannot_start_is_a_source_control_error(repos: Repos) -> None:
+    missing = GitClient((str(repos.worktree / "no-such-git"),), env=repos.env, timeout_seconds=30)
+
+    with pytest.raises(SourceControlError, match="cannot start no-such-git"):
+        missing.diff_stat(repos.worktree, "main")
