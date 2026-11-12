@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": 10,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"threadId\":\"mcp:00000000-0000-4000-8000-000000000001\",\"action\":\"rename\",\"commandId\":\"command:mcp:client%3Asession-id-placeholder:thread-update:mcp%3A00000000-0000-4000-8000-000000000001:rename:00000000-0000-4000-8000-0000000000c1\",\"sequence\":19513,\"title\":\"0000 implement · recorded fixture\",\"titleRegeneration\":null,\"linkedPullRequest\":null,\"updatedAt\":\"2026-11-12T05:52:06.727Z\"}"
+      }
+    ],
+    "structuredContent": {
+      "threadId": "mcp:00000000-0000-4000-8000-000000000001",
+      "action": "rename",
+      "commandId": "command:mcp:client%3Asession-id-placeholder:thread-update:mcp%3A00000000-0000-4000-8000-000000000001:rename:00000000-0000-4000-8000-0000000000c1",
+      "sequence": 19513,
+      "title": "0000 implement · recorded fixture",
+      "titleRegeneration": null,
+      "linkedPullRequest": null,
+      "updatedAt": "2026-11-12T05:52:06.727Z"
+    },
+    "isError": false
+  }
+}

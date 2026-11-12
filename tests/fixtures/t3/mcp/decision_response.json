@@ -1,0 +1,3 @@
+{
+  "redirectTo": "http://127.0.0.1:9/callback?code=auth-code-placeholder&state=state-placeholder&iss=http%3A%2F%2F127.0.0.1%3A7331"
+}

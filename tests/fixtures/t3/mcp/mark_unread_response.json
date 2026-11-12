@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"sequence\":19520}"
+      }
+    ],
+    "structuredContent": {
+      "sequence": 19520
+    },
+    "isError": false
+  }
+}
