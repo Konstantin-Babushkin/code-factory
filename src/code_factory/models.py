@@ -419,6 +419,38 @@ class AgentChoice:
     model: str
 
 
+class Organize(StrEnum):
+    SETTLE = "settle"
+    MARK_UNREAD = "mark_unread"
+    ARCHIVE = "archive"
+
+
+@dataclass(frozen=True)
+class ThreadUpdate:
+    title: str
+    organize: Organize | None
+
+
+TITLE_LIMIT = 99
+FAILED_MARK = "✗"
+CLIPPED_MARK = "…"
+
+
+def task_number(task_id: str) -> str:
+    return task_id.removeprefix("T-")
+
+
+def clip_title(text: str) -> str:
+    if len(text) <= TITLE_LIMIT:
+        return text
+    return text[: TITLE_LIMIT - len(CLIPPED_MARK)] + CLIPPED_MARK
+
+
+def thread_title(task_id: str, label: str, work: str, *, is_failed: bool) -> str:
+    mark = f" {FAILED_MARK}" if is_failed else ""
+    return clip_title(f"{task_number(task_id)} {label}{mark} · {' '.join(work.split())}")
+
+
 def title_branch(title: str) -> str:
     return title.split(" ", 1)[0]
 
