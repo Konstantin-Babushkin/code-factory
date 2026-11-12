@@ -1,0 +1,29 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "The runner now renames, settles, marks unread and archives each task's T3 thread on every stage change, so progress is visible in T3.",
+  "goal": "On every task transition the runner updates the task's main T3 thread over T3's MCP endpoint with a self-minted OAuth token: rename to 'NNNN <stage> · <task title>' (with a ✗ mark on a failed stage), settle after a passed stage with no human work, mark_unread when a human is needed, archive on done/cancelled (retried next tick). All calls are best-effort: they never fail a tick and never write task.yaml. find_thread matches the task number as the title's first word, confirmed by branch. Full design in spec.md.",
+  "non_goals": [
+    "No status messages via thread send and no Telegram progress lines.",
+    "No unsettle, pin, snooze or regenerate_title.",
+    "Verifier/acceptance session threads are not renamed after start, settled or archived.",
+    "No retroactive archive of threads of already-finished tasks.",
+    "No new runtime or dev dependency.",
+    "No operator CLI command for the MCP token."
+  ],
+  "acceptance_checks": [
+    "uv run pytest tests/test_thread_status.py -q 2>&1 | tail -1 | grep -cE '^[0-9]+ passed' -> expected: prints 1 (title building and the settle/mark_unread/archive table test all pass)",
+    "uv run pytest tests/test_t3_mcp.py tests/test_t3_mcp_contract.py -q 2>&1 | tail -1 | grep -cE '^[0-9]+ passed' -> expected: prints 1 (MCP client, token expiry/re-mint/revoke, failure branches and recorded-payload contract tests pass)",
+    "uv run pytest tests/test_tick_thread_status.py -q -k mcp_failure 2>&1 | tail -1 | grep -cE '^[0-9]+ passed' -> expected: prints 1 (at least one selected test proves a failed MCP call does not fail the tick and does not write task.yaml, and all selected tests pass)",
+    "uv run pytest tests -q -k test_find_thread_matches_task_number_title 2>&1 | tail -1 | grep -cE '^[0-9]+ passed' -> expected: prints 1 (find_thread finds a thread titled 'NNNN <stage> · ...')",
+    "uv run python -c \"from code_factory.thread_status import thread_title as t; print(t('T-0003','run_checks','client error branch tests',is_failed=False)); print(t('T-0003','run_checks','client error branch tests',is_failed=True)); print(len(t('T-0003','implement','word '*50,is_failed=False)))\" -> expected: exactly three lines: '0003 run_checks · client error branch tests', '0003 run_checks ✗ · client error branch tests', '99'",
+    "grep -rn 'thread not archived' src tests; echo \"exit=$?\" -> expected: no match lines, only 'exit=1'",
+    "uv run python -c \"import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'])\" -> expected: ['pydantic>=2.14.3', 'pyyaml>=6.0.3']",
+    "grep -c '^| mcp/[^|]* | recorded ' tests/fixtures/t3/README.md -> expected: a number of 6 or more (recorded OAuth/MCP payload fixtures are listed)",
+    "make verify; echo \"exit=$?\" -> expected: the last line is 'exit=0'"
+  ],
+  "open_questions": [
+    "ASSUMPTION (implementer verifies on the live server, not blocking): whether /mcp needs initialize + Mcp-Session-Id before tools/call, and where the OAuth session id for revoke comes from; spec.md says what to do in each case."
+  ],
+  "ambiguity": 0.25,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0009-task-threads--7c47ce2ca2835a08/.code-factory/T-0009/spec.md"
+}

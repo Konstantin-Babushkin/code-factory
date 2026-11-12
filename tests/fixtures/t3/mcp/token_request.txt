@@ -1,0 +1,1 @@
+grant_type=authorization_code&code=auth-code-placeholder&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcallback&client_id=client-id-placeholder&code_verifier=code-verifier-placeholder&resource=http%3A%2F%2F127.0.0.1%3A7331%2Fmcp

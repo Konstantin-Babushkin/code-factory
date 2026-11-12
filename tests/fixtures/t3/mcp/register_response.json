@@ -1,0 +1,14 @@
+{
+  "client_id": "client-id-placeholder",
+  "client_name": "cf-record-t0009",
+  "redirect_uris": [
+    "http://127.0.0.1:9/callback"
+  ],
+  "grant_types": [
+    "authorization_code"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}

@@ -26,6 +26,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    MetadataFailure,
     Pipeline,
     Task,
     WatchdogAction,
@@ -34,6 +35,7 @@ from code_factory.models import (
 LAST_TICK_SOURCE = "last_tick_at"
 JOURNAL_SOURCE = "journal.jsonl"
 T3_DETAIL_CHARS = 200
+T3_TOKEN_SOURCE = "t3_mcp_token.json"
 
 
 class CheckName(StrEnum):
@@ -45,6 +47,7 @@ class CheckName(StrEnum):
     WIP_OVER_CAP = "wip_over_cap"
     BUDGET_BREACH = "budget_breach"
     T3_UNREACHABLE = "t3_unreachable"
+    T3_TOKEN = "t3_token"
     DISK_LOW = "disk_low"
 
 
@@ -85,6 +88,7 @@ class WatchdogSnapshot:
     t3: T3Probe | None = None
     missing_threads: Mapping[str, str] = field(default_factory=dict)
     free_mb: Mapping[str, int] = field(default_factory=dict)
+    metadata_failure: MetadataFailure | None = None
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -259,6 +263,22 @@ def t3_unreachable(snapshot: WatchdogSnapshot) -> list[Finding]:
     ]
 
 
+def t3_token(snapshot: WatchdogSnapshot) -> list[Finding]:
+    failure = snapshot.metadata_failure
+    if failure is None:
+        return []
+    return [
+        Finding(
+            CheckName.T3_TOKEN,
+            None,
+            failure.last_error[:T3_DETAIL_CHARS],
+            "token mint ok",
+            T3_TOKEN_SOURCE,
+            f"{CheckName.T3_TOKEN}:{failure.failed_at.isoformat()}",
+        )
+    ]
+
+
 def thread_missing(snapshot: WatchdogSnapshot) -> list[Finding]:
     return [
         Finding(
@@ -299,6 +319,7 @@ def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
         + wip_over_cap(snapshot)
         + budget_breach(snapshot)
         + t3_unreachable(snapshot)
+        + t3_token(snapshot)
         + thread_missing(snapshot)
         + disk_low(snapshot)
     )
@@ -319,6 +340,7 @@ def action_of(finding: Finding, config: FactoryConfig) -> WatchdogAction:
         CheckName.WIP_OVER_CAP: checks.wip_over_cap.action,
         CheckName.BUDGET_BREACH: checks.budget_breach.action,
         CheckName.T3_UNREACHABLE: checks.t3_unreachable.action,
+        CheckName.T3_TOKEN: checks.t3_token.action,
         CheckName.DISK_LOW: checks.disk_low.action,
     }
     return actions[finding.check]

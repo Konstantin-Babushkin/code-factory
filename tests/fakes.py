@@ -10,6 +10,8 @@ from code_factory.models import (
     Conflict,
     DiffStat,
     FactoryConfig,
+    MetadataFailure,
+    Organize,
     PrRef,
     PrState,
     SendReceipt,
@@ -98,7 +100,12 @@ class FakeAgentIDE:
     pings: list[Path] = field(default_factory=list)
     latest_runs: dict[str, str] = field(default_factory=dict)
     answered: dict[str, list[AnsweredQuestion]] = field(default_factory=dict)
+    renamed: list[tuple[str, str]] = field(default_factory=list)
+    organized: list[tuple[str, Organize]] = field(default_factory=list)
     error: AgentIDEError | None = None
+    metadata_error: AgentIDEError | None = None
+    archive_error: AgentIDEError | None = None
+    failure: MetadataFailure | None = None
     worktree_root: Path | None = None
     clock: Callable[[], datetime] | None = None
     _run_count: int = 0
@@ -115,9 +122,24 @@ class FakeAgentIDE:
         self._raise_scripted_error()
         return list(self.answered.get(thread_id, []))
 
-    def find_thread(self, checkout: Path, branch: str) -> str | None:
+    def rename_thread(self, thread_id: str, title: str) -> None:
+        self.renamed.append((thread_id, title))
+        if self.metadata_error is not None:
+            raise self.metadata_error
+
+    def organize_thread(self, thread_id: str, action: Organize) -> None:
+        self.organized.append((thread_id, action))
+        if self.metadata_error is not None:
+            raise self.metadata_error
+        if action is Organize.ARCHIVE and self.archive_error is not None:
+            raise self.archive_error
+
+    def metadata_failure(self) -> MetadataFailure | None:
+        return self.failure
+
+    def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None:
         self._raise_scripted_error()
-        del checkout
+        del checkout, task_id
         return self.threads.get(branch)
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:

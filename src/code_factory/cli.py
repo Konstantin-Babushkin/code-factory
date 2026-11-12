@@ -58,6 +58,7 @@ from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 CUSTOMIZATIONS_DIR_ENV = "CODE_FACTORY_CUSTOMIZATIONS_DIR"
 CLI_PROGRAM = "code-factory"
+T3_TOKEN_FILE = "t3_mcp_token.json"
 WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
@@ -635,9 +636,9 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
 }
 
 
-def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
+def default_collaborators(environ: Mapping[str, str], tasks_dir: Path) -> Collaborators:
     return Collaborators(
-        ide=T3Client.from_environ(environ),
+        ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         code_host_for=lambda checkout: GitHubClient.from_environ(environ, checkout=checkout),
         source_control=GitClient.from_environ(environ),
         environ=environ,
@@ -679,7 +680,7 @@ def default_watchdog_collaborators(
     return WatchdogCollaborators(
         notifier_for=notifier_for,
         run_tick=run_tick,
-        ide=T3Client.from_environ(environ),
+        ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
     )
 
@@ -710,7 +711,7 @@ def main(
     )
     try:
         if args.command == "tick" and not args.dry_run:
-            collaborators = collaborators or default_collaborators(os.environ)
+            collaborators = collaborators or default_collaborators(os.environ, tasks_dir)
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
         if args.command == "daemon":
             return handle_daemon(operations.store, os.environ)

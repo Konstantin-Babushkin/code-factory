@@ -12,6 +12,8 @@ from code_factory.models import (
     Task,
     ThreadSpec,
     ThreadState,
+    session_title,
+    thread_title,
 )
 from code_factory.ports import (
     AgentIDE,
@@ -52,11 +54,14 @@ from code_factory.stages.registry import (
 logger = logging.getLogger(__name__)
 
 
-def thread_spec(task: Task, config: FactoryConfig) -> ThreadSpec:
-    branch = task_branch(task)
+def thread_spec(task: Task, config: FactoryConfig, stage_name: str) -> ThreadSpec:
     agent = AgentChoice(config.t3.provider, config.t3.model) if config.t3 else None
     return ThreadSpec(
-        title=f"{branch} {task.title}", worktree_base=task.base_ref, branch=branch, agent=agent
+        title=thread_title(task.id, stage_name, task.title, is_failed=False),
+        worktree_base=task.base_ref,
+        branch=task_branch(task),
+        task_id=task.id,
+        agent=agent,
     )
 
 
@@ -129,12 +134,12 @@ class AgentExecutor:
     def _start_first_turn(self, ctx: StageContext) -> Started:
         checkout = checkout_of(ctx)
         branch = task_branch(ctx.task)
-        found = self.ide.find_thread(checkout, branch)
+        found = self.ide.find_thread(checkout, branch, ctx.task.id)
         if found is not None:
             return self._adopt_thread(ctx, found)
         try:
             started = self.ide.start_thread(
-                checkout, ctx.message, thread_spec(ctx.task, ctx.config)
+                checkout, ctx.message, thread_spec(ctx.task, ctx.config, ctx.stage.name)
             )
         except ThreadBranchTaken as taken:
             return self._adopt_thread(ctx, taken.thread_id)
@@ -177,13 +182,14 @@ class AgentExecutor:
         checkout = checkout_of(ctx)
         assert ctx.task.branch is not None, "prepare refuses a task without a branch"
         branch = session_branch(ctx.task, ctx.run)
-        found = self.ide.find_thread(checkout, branch)
+        found = self.ide.find_thread(checkout, branch, ctx.task.id)
         if found is not None:
             return self._adopt_session_thread(ctx, found, branch)
         spec = ThreadSpec(
-            title=f"{branch} {ctx.stage.name} {ctx.task.id}",
+            title=session_title(ctx.task.id, ctx.stage.name, ctx.task.title),
             worktree_base=ctx.task.branch,
             branch=branch,
+            task_id=ctx.task.id,
             agent=agent,
         )
         try:

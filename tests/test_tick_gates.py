@@ -5,9 +5,17 @@ from pathlib import Path
 
 import pytest
 from factories import CHECKOUT, REPO_URL
-from tick_harness import PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, Rig, rig_for
+from tick_harness import PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, THREAD, Rig, rig_for
 
-from code_factory.models import Pipeline, PrState, StageKind, StageSpec, TargetConfig, Task
+from code_factory.models import (
+    Organize,
+    Pipeline,
+    PrState,
+    StageKind,
+    StageSpec,
+    TargetConfig,
+    Task,
+)
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import CodeHostError, SourceControlError
 from code_factory.status import Status
@@ -69,8 +77,9 @@ def test_a_merged_pr_cleans_up_and_finishes_the_task(
     assert rig.source_control.cleaned == [(CHECKOUT, task.worktree, task.branch)]
     assert journal_reasons(rig)[-1] == "pr merged"
     assert [applied.event for applied in report.applied] == ["approve"]
-    (note,) = records_named(caplog, "thread not archived: t3 0.1.7 has no thread archive")
-    assert getattr(note, "task_id", "") == TASK_ID
+    assert rig.ide.organized == [(THREAD, Organize.ARCHIVE)]
+    assert rig.ide.renamed[-1] == (THREAD, "0001 done · Sample task")
+    assert records_named(caplog, "thread archived")
 
 
 def test_a_failed_cleanup_keeps_the_task_waiting_and_the_next_tick_retries_it(
