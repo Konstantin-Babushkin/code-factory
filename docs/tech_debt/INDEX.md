@@ -27,7 +27,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [Debt feeder reads every untaken backlog item on each idle tick](active/2026-11-10-feeder-reads-every-item-each-idle-tick.md)
 - [nice] [Verifier worktrees left behind by a failed cleanup are never retried](active/2026-11-09-verifier-worktree-leftovers-have-no-sweeper.md)
 - [must] [`show` reads fixed artifact names](active/2026-11-07-show-fixed-artifact-names.md)
-- [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](active/2026-11-09-invalid-utf8-crashes-task-store.md)
 - [must] [Pipeline loader accepts forward on_fail and meaningless on_reject](active/2026-11-09-pipeline-checks-accept-forward-targets.md)
 - [must] [Phase 1 code review backlog (WR-03, 05..08, 11 and info items)](active/2026-11-09-phase-1-review-backlog.md)
 - [must] [t3 start, send and non-idle show fixtures are derived, not recorded](active/2026-11-09-t3-fixtures-partly-derived.md)
@@ -74,6 +73,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
 
 ## Resolved
+- [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)
 - [must] [`clean_up` treats broad errors as already gone](resolved/2026-11-09-git-clean-up-broad-gone-markers.md)
 - [must] [GitClient `_ref` blocks only a leading dash](resolved/2026-11-09-git-ref-guard-allows-refspecs.md)
 - [must] [One unreadable thread aborts find_thread](resolved/2026-11-09-find-thread-one-bad-thread-aborts.md)

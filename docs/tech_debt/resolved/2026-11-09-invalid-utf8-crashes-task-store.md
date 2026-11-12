@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: fix(store): report invalid UTF-8 in task, config and prompt files
 Date: 2026-11-09
 Source: phase 1 code review WR-01 (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`), reproduced by the phase verifier
 Related files:

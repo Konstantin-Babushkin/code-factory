@@ -175,6 +175,8 @@ def read_task(task_dir: Path) -> Task:
         task = Task.model_validate(raw)
     except OSError as error:
         raise TaskUnreadableError(task_dir, f"cannot read {TASK_FILE}: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise TaskUnreadableError(task_dir, f"{TASK_FILE} is not valid UTF-8") from error
     except yaml.YAMLError as error:
         raise TaskUnreadableError(task_dir, f"{TASK_FILE} is not valid YAML: {error}") from error
     except ValidationError as error:
@@ -313,6 +315,8 @@ class TaskStore:
             raise ConfigError(path, "missing; run `code-factory init --target <repo_url>` first")
         try:
             raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except UnicodeDecodeError as error:
+            raise ConfigError(path, "not valid UTF-8") from error
         except yaml.YAMLError as error:
             raise ConfigError(path, f"not valid YAML: {error}") from error
         try:
