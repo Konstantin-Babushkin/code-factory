@@ -1,0 +1,24 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "reviewer_summary": "Git push and branch cleanup now refuse any branch that is not a plain factory cf/ branch, so a bad name can never overwrite or delete main.",
+  "goal": "GitClient.push and GitClient.clean_up refuse, before running git, any branch that is not a plain cf/ factory branch name (error 'invalid branch'), and push sends an explicit refs/heads/<b>:refs/heads/<b> refspec; _ref stays as is for base refs and SHAs.",
+  "non_goals": [
+    "No change to _ref or to fetch_base, list_files_at_ref, read_file_at_ref, rebase, diff_stat.",
+    "clean_up keeps 'git push origin --delete <short name>': the full-ref form changes the missing-remote-ref signal and GitHub behaviour is unverified.",
+    "No change to caller guards in stages/branches.py or to the cf/<id>-<slug> naming scheme.",
+    "No shelling out to git check-ref-format; pure regex check."
+  ],
+  "acceptance_checks": [
+    "From the repo root: bash .code-factory/T-0007/checks/c1.sh -> expected: output is exactly ALL REJECTED (push and clean_up reject main, HEAD:refs/heads/main, a:b, cf/a:b, cf/a..b, whitespace, trailing slash, cf/, cf//a, .lock, @{, ~, ^, ?, *, [, backslash, refs/heads/cf/a, -x, empty, +cf/a with 'invalid branch' before git runs)",
+    "From the repo root: bash .code-factory/T-0007/checks/c2.sh -> expected: output is exactly ALL ACCEPTED (cf/T-0001, real task and session branch names pass the guard and reach git)",
+    "From the repo root: bash .code-factory/T-0007/checks/c3.sh -> expected: output is exactly REFSPEC OK (push argv ends with 'push --force-with-lease origin refs/heads/cf/T-0001:refs/heads/cf/T-0001' and origin's cf/T-0001 equals the worktree HEAD)",
+    "From the repo root: bash .code-factory/T-0007/checks/c4.sh -> expected: output is exactly MAIN KEPT (clean_up(checkout, unregistered path, 'main') raises 'invalid branch' and main still exists locally and on origin)",
+    "uv run pytest -q tests/test_git_client.py 2>&1 | tail -1 -> expected: a line containing ' passed' and not containing 'failed'",
+    "grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-09-git-ref-guard-allows-refspecs.md; test ! -e docs/tech_debt/active/2026-11-09-git-ref-guard-allows-refspecs.md && echo MOVED -> expected: two lines, 1 then MOVED",
+    "make verify; echo EXIT=$? -> expected: last line EXIT=0"
+  ],
+  "open_questions": [],
+  "ambiguity": 0.1,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0007-2026-11-09-gi-287b548ef04af95d/.code-factory/T-0007/spec.md"
+}

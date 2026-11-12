@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "Add a pure module-level _branch guard (cf/ regex, no '..', no trailing '.'/'.lock') used as the first statement of push and clean_up, switch push to an explicit refs/heads/<b>:refs/heads/<b> refspec, keep _ref for base refs/SHAs, add table tests, and move the debt item to resolved in the same single commit.",
+  "steps": [
+    "1. git.py: add import re, BRANCH_PATTERN = cf(/[A-Za-z0-9_][A-Za-z0-9._-]*)+, and _branch(value, operation) raising _error(operation, 'invalid branch: ...') unless the value fully matches, has no '..' and does not end in '.' or '.lock'.",
+    "2. git.py: push and clean_up call _branch instead of self._ref as their first statement; _ref and other callers unchanged. Check c1 ALL REJECTED, c2 ALL ACCEPTED, c4 MAIN KEPT.",
+    "3. git.py: push argv becomes push --force-with-lease origin refs/heads/<b>:refs/heads/<b>; clean_up's push --delete stays short-name. Check c3 REFSPEC OK.",
+    "4. tests/test_git_client.py: switch the two option-like tests to match 'invalid branch'; add parametrized rejection tests for push and clean_up (repo unchanged), a clean_up-of-main-via-unregistered-path test, and a push-refspec argv test via a logging wrapper. Check pytest on the file passes.",
+    "5. git mv the debt item to docs/tech_debt/resolved/, set Status: resolved plus Resolved in: <commit subject>, move the INDEX row from Active to Resolved. Check c6 prints 1 then MOVED.",
+    "6. make verify -> EXIT=0, re-run c1-c4, commit once as 'fix(git): refuse non-factory branches in push and clean_up'. Rollback: git revert."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0007-2026-11-09-gi-287b548ef04af95d/.code-factory/T-0007/plan.md"
+}
