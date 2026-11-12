@@ -117,6 +117,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261112-5ul | tests hermetic against runner env | 2026-11-12 | 8df5a4a | Verified | [261112-5ul-tests-hermetic-against-runner-env](./quick/261112-5ul-tests-hermetic-against-runner-env/) |
 | 261112-78d | invalid UTF-8 task, config and prompt files report clean errors (T-0008) | 2026-11-12 | b4b1d6d | Verified | [261112-78d-invalid-utf8-task-config-and-prompt-file](./quick/261112-78d-invalid-utf8-task-config-and-prompt-file/) |
 | 261112-7bl | T-0010 continue_rebase ignores intended conflict-marker lines | 2026-11-12 | 8a994d9 | Verified | [261112-7bl-t-0010-continue-rebase-ignores-intended-](./quick/261112-7bl-t-0010-continue-rebase-ignores-intended-/) |
+| 261112-8un | pipeline target checks (T-0012) | 2026-11-12 | f4ddce5 | Verified | [261112-8un-pipeline-target-checks](./quick/261112-8un-pipeline-target-checks/) |
 
 ## Deferred Items
 

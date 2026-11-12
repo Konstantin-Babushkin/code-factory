@@ -288,10 +288,22 @@ RULE_ROWS = [
         id="on_fail names an unknown stage",
     ),
     pytest.param(
-        two_stages(ship=ship_stage(on_reject="ghost")),
+        two_stages(ship=ship_stage(on_reject="ghost", gate=GateMode.HUMAN)),
         "ship",
         "ghost",
         id="on_reject names an unknown stage",
+    ),
+    pytest.param(
+        two_stages(think=think_stage(on_fail="ship")),
+        "think",
+        "later stage ship",
+        id="on_fail names a later stage",
+    ),
+    pytest.param(
+        two_stages(ship=ship_stage(on_reject="think")),
+        "ship",
+        "only valid with gate human or auto",
+        id="on_reject on a gate none stage",
     ),
     pytest.param(
         pipeline_of(think_stage(), ship_stage(), prompts={"think": "Do $nope."}),
@@ -482,6 +494,32 @@ def test_each_rule_reports_one_problem_naming_the_stage(
 
     assert [problem.stage for problem in problems] == [stage]
     assert fragment in problems[0].message
+
+
+@pytest.mark.parametrize(
+    "pipeline",
+    [
+        pytest.param(
+            two_stages(
+                think=think_stage(on_fail="think"),
+                ship=ship_stage(gate=GateMode.HUMAN, on_reject="think"),
+            ),
+            id="self on_fail and earlier on_reject",
+        ),
+        pytest.param(
+            two_stages(ship=ship_stage(gate=GateMode.HUMAN, on_reject="ship")),
+            id="self on_reject on a human gate",
+        ),
+        pytest.param(
+            two_stages(
+                think=think_stage(gate=GateMode.AUTO, gate_field="score", on_reject="think")
+            ),
+            id="on_reject on an auto gate",
+        ),
+    ],
+)
+def test_self_and_earlier_targets_pass(pipeline: Pipeline) -> None:
+    assert check_pipeline(pipeline) == []
 
 
 def test_consuming_brief_is_always_allowed() -> None:

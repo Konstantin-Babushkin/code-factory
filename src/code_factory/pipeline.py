@@ -153,6 +153,8 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append("gate auto needs gate_field")
     if stage.gate is not GateMode.AUTO and stage.gate_field is not None:
         messages.append(f"gate_field {stage.gate_field} is only valid with gate auto")
+    if stage.gate is GateMode.NONE and stage.on_reject is not None:
+        messages.append(f"on_reject {stage.on_reject} is only valid with gate human or auto")
     if stage.produces is not None and stage.produces.name in RESERVED_NAMES:
         messages.append(f"artifact name {stage.produces.name} is reserved")
     return messages
@@ -253,9 +255,23 @@ def unseen_consumes_messages(stage: StageSpec, available: set[str]) -> list[str]
     ]
 
 
+def target_messages(
+    label: str, target: str | None, index: int, stage_index: dict[str, int]
+) -> list[str]:
+    if target is None:
+        return []
+    if target not in stage_index:
+        return [f"{label} names unknown stage {target}"]
+    if stage_index[target] > index:
+        return [f"{label} names later stage {target}"]
+    return []
+
+
 def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
     problems: list[PipelineProblem] = []
-    stage_names = {stage.name for stage in pipeline.stages}
+    stage_index: dict[str, int] = {}
+    for index, stage in enumerate(pipeline.stages):
+        stage_index.setdefault(stage.name, index)
     seen_stages: set[str] = set()
     available = {BRIEF}
     for index, stage in enumerate(pipeline.stages):
@@ -270,9 +286,8 @@ def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
             if stage.produces.name in available:
                 messages.append(f"duplicate artifact name {stage.produces.name}")
             available.add(stage.produces.name)
-        for label, target in (("on_fail", stage.on_fail), ("on_reject", stage.on_reject)):
-            if target is not None and target not in stage_names:
-                messages.append(f"{label} names unknown stage {target}")
+        messages.extend(target_messages("on_fail", stage.on_fail, index, stage_index))
+        messages.extend(target_messages("on_reject", stage.on_reject, index, stage_index))
         problems.extend(stage_problems(stage, messages))
     return problems
 
