@@ -56,7 +56,8 @@ T3_FIXTURES = Path(__file__).parent / "fixtures" / "t3"
 GH_FIXTURES = Path(__file__).parent / "fixtures" / "gh"
 CHECKOUT = Path("/factory/repos/spike")
 BRANCH = "cf/T-0001"
-SPEC = ThreadSpec(f"{BRANCH} discuss", "main", BRANCH)
+TASK_ID = "T-0001"
+SPEC = ThreadSpec("0001 discuss · Sample task", "main", BRANCH, TASK_ID)
 KNOWN_THREAD_ID = "mcp:00000000-0000-4000-8000-000000000001"
 ALREADY_EXISTS_OUTPUT = "ProjectAlreadyExistsError: project already exists"
 
@@ -131,6 +132,10 @@ def build_ide(request: pytest.FixtureRequest, tmp_path: Path) -> IdeBuilder:
             Route("thread send nope *", stderr=t3_fixture("err_send_not_found.txt"), exit_code=1),
             Route("project add *", stdout=ALREADY_EXISTS_OUTPUT, exit_code=1),
         ]
+        if world.branch_holder is not None:
+            holder = json.loads(t3_fixture("thread_show_idle.json"))
+            holder["thread"]["branch"] = BRANCH
+            routes.append(Route(f"thread show {world.branch_holder} *", stdout=json.dumps(holder)))
         if world.shown is not None:
             routes += [
                 Route(
@@ -151,7 +156,7 @@ def build_ide(request: pytest.FixtureRequest, tmp_path: Path) -> IdeBuilder:
 def test_a_free_branch_has_no_thread_and_a_thread_can_be_started(build_ide: IdeBuilder) -> None:
     ide = build_ide(IdeWorld())
 
-    assert ide.find_thread(CHECKOUT, BRANCH) is None
+    assert ide.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
     started = ide.start_thread(CHECKOUT, "go", SPEC)
 
     assert started.thread_id != ""
@@ -170,7 +175,7 @@ def test_a_send_that_times_out_has_an_unknown_outcome(build_ide: IdeBuilder) -> 
 def test_a_taken_branch_is_found_and_cannot_start_a_second_thread(build_ide: IdeBuilder) -> None:
     ide = build_ide(IdeWorld(branch_holder="mcp:taken"))
 
-    assert ide.find_thread(CHECKOUT, BRANCH) == "mcp:taken"
+    assert ide.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:taken"
     with pytest.raises(ThreadBranchTaken) as taken:
         ide.start_thread(CHECKOUT, "go", SPEC)
 

@@ -480,7 +480,8 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   `thread send`, where t3 may already have acted) are the classified errors; on
   `AgentIDEOutcomeUnknown` the caller checks `find_thread` or
   `show().latest_run_id` before repeating the call (amended 2026-11-09, plan
-  02-08, review WR-05).
+  02-08, review WR-05). (Amended by L29: the first word is the task number;
+  `find_thread` matches it and confirms the branch.)
 - **GitHub client (P2-D07 amended, P2-D15).** cwd = checkout; the PR body goes
   through `--body-file=-` on stdin. `PrAlreadyExists` is decided by gh's message
   text (gh checks open PRs only); `find_pr` uses `--state=all`. `state` is checked

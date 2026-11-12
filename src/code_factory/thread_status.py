@@ -7,6 +7,7 @@ from code_factory.models import (
     StageSpec,
     Task,
     ThreadUpdate,
+    session_title,
     task_number,
     thread_title,
 )
@@ -15,6 +16,7 @@ from code_factory.status import FINISHED_STATUSES
 __all__ = [
     "FAILED_MARK",
     "TITLE_LIMIT",
+    "session_title",
     "task_number",
     "thread_title",
     "thread_update",

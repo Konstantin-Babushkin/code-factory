@@ -18,7 +18,8 @@ from code_factory.models import (
     ThreadStart,
     ThreadState,
     ThreadStatus,
-    title_branch,
+    task_number,
+    title_first_word,
 )
 from code_factory.ports import (
     AgentIDEError,
@@ -188,7 +189,7 @@ class T3Client:
             raise error
         logger.info("t3 reachable")
 
-    def find_thread(self, checkout: Path, branch: str) -> str | None:
+    def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None:
         operation = "thread list"
         result = self._run(operation, ["thread", "list", f"--project={checkout}", "--json"])
         if result.returncode != 0:
@@ -198,16 +199,16 @@ class T3Client:
             items = _LIST_ADAPTER.validate_json(result.stdout)[:FIND_THREAD_SCAN_LIMIT]
         except ValueError:
             raise AgentIDEError(operation, "unexpected output shape") from None
-        found = self._thread_on_branch(items, branch)
+        found = self._thread_on_branch(items, branch, task_number(task_id))
         logger.info(
             "t3 thread lookup",
-            extra={"branch": branch, "count": len(items), "thread_id": found},
+            extra={"branch": branch, "task_id": task_id, "count": len(items), "thread_id": found},
         )
         return found
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:
         operation = "thread start"
-        existing = self.find_thread(checkout, spec.branch)
+        existing = self.find_thread(checkout, spec.branch, spec.task_id)
         if existing is not None:
             logger.info(
                 "t3 branch already has a thread",
@@ -354,30 +355,38 @@ class T3Client:
             raise AgentIDEError(operation, "unexpected output shape")
         return [entry for entry in entries if isinstance(entry, dict)]
 
-    def _thread_on_branch(self, items: Sequence[_ListItem], branch: str) -> str | None:
-        for item in items:
-            if title_branch(item.title) == branch:
-                return item.thread_id
+    def _thread_on_branch(self, items: Sequence[_ListItem], branch: str, number: str) -> str | None:
         unreadable: list[str] = []
+        numbered = [item for item in items if title_first_word(item.title) == number]
+        for item in numbered:
+            if self._is_on_branch(item, branch, unreadable):
+                return item.thread_id
         for item in items:
-            try:
-                shown = self.show(item.thread_id)
-            except ThreadNotFound:
-                continue
-            except AgentIDEUnavailable, AgentIDEOutcomeUnknown:
-                raise
-            except AgentIDEError as error:
-                logger.warning(
-                    "t3 thread unreadable",
-                    extra={"thread_id": item.thread_id, "branch": branch, "error": str(error)},
-                )
-                unreadable.append(item.thread_id)
-                continue
-            if shown.branch == branch:
+            if title_first_word(item.title) == branch:
+                return item.thread_id
+        numbered_ids = {item.thread_id for item in numbered}
+        for item in items:
+            if item.thread_id not in numbered_ids and self._is_on_branch(item, branch, unreadable):
                 return item.thread_id
         if unreadable:
             raise ThreadLookupUncertain(branch, tuple(unreadable))
         return None
+
+    def _is_on_branch(self, item: _ListItem, branch: str, unreadable: list[str]) -> bool:
+        try:
+            shown = self.show(item.thread_id)
+        except ThreadNotFound:
+            return False
+        except AgentIDEUnavailable, AgentIDEOutcomeUnknown:
+            raise
+        except AgentIDEError as error:
+            logger.warning(
+                "t3 thread unreadable",
+                extra={"thread_id": item.thread_id, "branch": branch, "error": str(error)},
+            )
+            unreadable.append(item.thread_id)
+            return False
+        return shown.branch == branch
 
     def _run(
         self, operation: str, args: Sequence[str], stdin_text: str | None = None

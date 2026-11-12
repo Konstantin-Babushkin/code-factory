@@ -115,9 +115,9 @@ class FakeAgentIDE:
         self._raise_scripted_error()
         return list(self.answered.get(thread_id, []))
 
-    def find_thread(self, checkout: Path, branch: str) -> str | None:
+    def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None:
         self._raise_scripted_error()
-        del checkout
+        del checkout, task_id
         return self.threads.get(branch)
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:

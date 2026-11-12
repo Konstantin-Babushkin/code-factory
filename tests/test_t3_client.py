@@ -253,6 +253,7 @@ def test_show_failure_redacts_a_known_secret(
 
 CHECKOUT = Path("/factory/repos/spike")
 BRANCH = "cf/T-0001"
+TASK_ID = "T-0001"
 MESSAGE = "MESSAGE-BODY-MARKER please implement the thing"
 OTHER_THREAD = "mcp:00000000-0000-4000-8000-000000000002"
 LIST_CALL = ["thread", "list", f"--project={CHECKOUT}", "--json"]
@@ -288,7 +289,11 @@ def dispatch(tmp_path: Path, *routes: Route) -> tuple[DispatchStub, T3Client]:
 
 def spec(agent: AgentChoice | None = None, worktree_base: str = "main") -> ThreadSpec:
     return ThreadSpec(
-        title=f"{BRANCH} discuss", worktree_base=worktree_base, branch=BRANCH, agent=agent
+        title="0001 discuss · Sample task",
+        worktree_base=worktree_base,
+        branch=BRANCH,
+        task_id=TASK_ID,
+        agent=agent,
     )
 
 
@@ -299,17 +304,57 @@ def lookup_record(records: list[logging.LogRecord]) -> logging.LogRecord:
 def test_find_thread_with_no_threads_is_none_after_one_list_call(tmp_path: Path) -> None:
     stub, client = dispatch(tmp_path, EMPTY_LIST_ROUTE)
 
-    assert client.find_thread(CHECKOUT, BRANCH) is None
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
     assert stub.calls() == [LIST_CALL]
 
 
-def test_find_thread_matches_a_title_without_calling_show(tmp_path: Path) -> None:
+def test_find_thread_still_finds_a_legacy_branch_first_title(tmp_path: Path) -> None:
     stub, client = dispatch(
         tmp_path, Route("thread list *", stdout=list_json("operator thread", f"{BRANCH} discuss"))
     )
 
-    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:1"
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:1"
     assert stub.calls() == [LIST_CALL]
+
+
+def test_find_thread_matches_task_number_title(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json("operator thread", "0009 implement · some work")),
+        Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH, "T-0009") == "mcp:1"
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:1", "--json", "--messages=1"]]
+
+
+def test_find_thread_skips_a_same_number_session_thread_on_another_branch(
+    tmp_path: Path,
+) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route(
+            "thread list *",
+            stdout=list_json("0001 ai_review session · work", "0001 implement · work"),
+        ),
+        Route("thread show mcp:0 *", stdout=show_json(f"{BRANCH}-session-1")),
+        Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:1"
+    assert len(stub.calls()) == 3
+
+
+def test_find_thread_never_shows_the_same_thread_twice(tmp_path: Path) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json("0001 ai_review session · work", "other")),
+        Route("thread show *", stdout=show_json("cf/other")),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
+    shown = [call[2] for call in stub.calls() if call[1] == "show"]
+    assert sorted(shown) == ["mcp:0", "mcp:1"]
 
 
 def test_find_thread_matches_the_shown_branch_when_the_title_does_not(tmp_path: Path) -> None:
@@ -319,7 +364,7 @@ def test_find_thread_matches_the_shown_branch_when_the_title_does_not(tmp_path: 
         Route("thread show mcp:0 *", stdout=show_json(BRANCH)),
     )
 
-    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:0"
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:0"
     assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:0", "--json", "--messages=1"]]
 
 
@@ -330,7 +375,7 @@ def test_find_thread_does_not_match_a_branch_that_only_shares_a_prefix(tmp_path:
         Route("thread show *", stdout=show_json(f"{BRANCH}1")),
     )
 
-    assert client.find_thread(CHECKOUT, BRANCH) is None
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
 
 
 def test_find_thread_skips_a_thread_that_vanished_between_list_and_show(tmp_path: Path) -> None:
@@ -341,7 +386,7 @@ def test_find_thread_skips_a_thread_that_vanished_between_list_and_show(tmp_path
         Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
     )
 
-    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:1"
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:1"
 
 
 def unreadable_routes(last_branch: str) -> tuple[Route, ...]:
@@ -358,7 +403,7 @@ def test_find_thread_skips_an_unreadable_thread_and_still_matches_a_later_one(
 ) -> None:
     _, client = dispatch(tmp_path, *unreadable_routes(BRANCH))
 
-    assert client.find_thread(CHECKOUT, BRANCH) == "mcp:2"
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:2"
 
 
 def test_find_thread_with_no_match_after_an_unreadable_thread_is_lookup_uncertain(
@@ -367,7 +412,7 @@ def test_find_thread_with_no_match_after_an_unreadable_thread_is_lookup_uncertai
     _, client = dispatch(tmp_path, *unreadable_routes("cf/other"))
 
     with pytest.raises(ThreadLookupUncertain) as caught:
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
     assert not isinstance(caught.value, AgentIDEUnavailable)
     assert caught.value.thread_ids == ("mcp:0", "mcp:1")
@@ -383,7 +428,7 @@ def test_find_thread_propagates_unavailable_from_show(tmp_path: Path) -> None:
     )
 
     with pytest.raises(AgentIDEUnavailable):
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
     assert ["thread", "show", "mcp:1", "--json", "--messages=1"] not in stub.calls()
 
@@ -394,7 +439,7 @@ def test_find_thread_logs_a_warning_naming_each_unreadable_thread(
     _, client = dispatch(tmp_path, *unreadable_routes(BRANCH))
 
     with caplog.at_level(logging.INFO):
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
     recs = [
         record
@@ -415,7 +460,7 @@ def test_find_thread_scans_at_most_fifty_threads_and_logs_the_count(
     )
 
     with caplog.at_level(logging.INFO):
-        assert client.find_thread(CHECKOUT, BRANCH) is None
+        assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
 
     assert len(stub.calls()) == 1 + 50
     record = lookup_record(caplog.records)
@@ -429,7 +474,7 @@ def test_find_thread_with_an_unknown_project_is_an_error_not_unavailable(tmp_pat
     )
 
     with pytest.raises(AgentIDEError) as caught:
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
     assert not isinstance(caught.value, AgentIDEUnavailable)
 
@@ -445,7 +490,7 @@ def test_start_thread_on_a_free_branch_sends_the_message_on_stdin(tmp_path: Path
         "start",
         str(CHECKOUT),
         "-",
-        f"--title={BRANCH} discuss",
+        "--title=0001 discuss · Sample task",
         "--worktree=main",
         f"--branch={BRANCH}",
         "--json",
@@ -567,7 +612,7 @@ def test_start_and_send_keep_the_message_out_of_argv_and_logs(
 
 
 def find_attempt(client: T3Client) -> object:
-    return client.find_thread(CHECKOUT, BRANCH)
+    return client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
 
 def start_attempt(client: T3Client) -> object:
@@ -660,7 +705,7 @@ def test_a_timeout_on_thread_list_stays_unavailable(tmp_path: Path) -> None:
     client = hanging_client(tmp_path, "thread list")
 
     with pytest.raises(AgentIDEUnavailable) as caught:
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)
 
     assert not isinstance(caught.value, AgentIDEOutcomeUnknown)
 
@@ -713,4 +758,4 @@ def test_find_thread_with_a_non_list_output_is_a_shape_error(tmp_path: Path) -> 
     _, client = dispatch(tmp_path, Route("thread list *", stdout="{}"))
 
     with pytest.raises(AgentIDEError, match="unexpected output shape"):
-        client.find_thread(CHECKOUT, BRANCH)
+        client.find_thread(CHECKOUT, BRANCH, TASK_ID)

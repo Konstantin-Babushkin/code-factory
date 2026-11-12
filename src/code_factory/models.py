@@ -451,18 +451,22 @@ def thread_title(task_id: str, label: str, work: str, *, is_failed: bool) -> str
     return clip_title(f"{task_number(task_id)} {label}{mark} · {' '.join(work.split())}")
 
 
-def title_branch(title: str) -> str:
+def session_title(task_id: str, stage: str, work: str) -> str:
+    return clip_title(f"{task_number(task_id)} {stage} session · {' '.join(work.split())}")
+
+
+def title_first_word(title: str) -> str:
     return title.split(" ", 1)[0]
 
 
 class ThreadTitleError(ValueError):
-    def __init__(self, title: str, branch: str) -> None:
+    def __init__(self, title: str, task_id: str) -> None:
         super().__init__(
-            f"thread title {title!r} must start with branch {branch!r} "
-            "followed by a space or nothing"
+            f"thread title {title!r} must start with the task number "
+            f"{task_number(task_id)!r} followed by a space or nothing"
         )
         self.title = title
-        self.branch = branch
+        self.task_id = task_id
 
 
 @dataclass(frozen=True)
@@ -470,11 +474,12 @@ class ThreadSpec:
     title: str
     worktree_base: str
     branch: str
+    task_id: str
     agent: AgentChoice | None = None
 
     def __post_init__(self) -> None:
-        if title_branch(self.title) != self.branch:
-            raise ThreadTitleError(self.title, self.branch)
+        if title_first_word(self.title) != task_number(self.task_id):
+            raise ThreadTitleError(self.title, self.task_id)
 
 
 @dataclass(frozen=True)
