@@ -10,6 +10,7 @@ File: `src/code_factory/process.py`.
   ```python
   START_TICKS_FIELD = 19  # field 22 of /proc/<pid>/stat, counted after "pid (comm)"
 
+
   def process_start_ticks(pid: int) -> int | None:
       try:
           stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
