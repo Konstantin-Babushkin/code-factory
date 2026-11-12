@@ -45,6 +45,16 @@ class ThreadBranchTaken(AgentIDEError):
         self.thread_id = thread_id
 
 
+class ThreadLookupUncertain(AgentIDEError):
+    def __init__(self, branch: str, thread_ids: tuple[str, ...]) -> None:
+        super().__init__(
+            "find thread",
+            f"branch {branch} unknown, unreadable threads: {', '.join(thread_ids)}",
+        )
+        self.branch = branch
+        self.thread_ids = thread_ids
+
+
 class CodeHostError(Exception):
     def __init__(self, operation: str, detail: str) -> None:
         super().__init__(f"{operation} failed: {detail}")

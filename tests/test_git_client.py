@@ -487,6 +487,31 @@ def remote_branches(repos: Repos) -> str:
     return git(repos.checkout, repos.env, "ls-remote", "--heads", "origin", BRANCH)
 
 
+def heads_snapshot(repos: Repos) -> tuple[str, str]:
+    local = git(
+        repos.checkout,
+        repos.env,
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/heads",
+    )
+    remote = git(repos.checkout, repos.env, "ls-remote", "--heads", "origin")
+    return local, remote
+
+
+INVALID_BRANCHES = [
+    "main",
+    "HEAD:refs/heads/main",
+    "cf/a:b",
+    "cf/a..b",
+    "cf/a b",
+    "cf/a/",
+    "cf/",
+    "refs/heads/cf/a",
+    "cf/a.lock",
+]
+
+
 def test_push_creates_the_remote_branch_then_accepts_an_amended_history(
     repos: Repos, client: GitClient
 ) -> None:
@@ -525,8 +550,41 @@ def test_push_with_a_lost_lease_raises_push_rejected(
 def test_push_rejects_an_option_like_branch_before_running_git(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(SourceControlError, match="invalid ref"):
+    with pytest.raises(SourceControlError, match="invalid branch"):
         client.push(repos.worktree, "-x")
+
+
+@pytest.mark.parametrize("branch", INVALID_BRANCHES)
+def test_push_refuses_a_non_factory_branch_and_leaves_the_remote_alone(
+    repos: Repos, client: GitClient, branch: str
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    before = heads_snapshot(repos)
+
+    with pytest.raises(SourceControlError, match="invalid branch"):
+        client.push(repos.worktree, branch)
+
+    assert heads_snapshot(repos) == before
+    assert remote_branches(repos) == ""
+
+
+def test_push_sends_an_explicit_refs_heads_refspec(repos: Repos, tmp_path: Path) -> None:
+    script = write_script(
+        tmp_path / "git-logging",
+        'printf \'%s\\n\' "$*" >> "${0%/*}/git-argv.log"\nexec git "$@"\n',
+    )
+    logging_client = GitClient((str(script),), env=repos.env, timeout_seconds=30)
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+
+    logging_client.push(repos.worktree, BRANCH)
+
+    logged = (tmp_path / "git-argv.log").read_text(encoding="utf-8").splitlines()
+    pushes = [line for line in logged if " push " in line]
+    assert pushes == [
+        f"-C {repos.worktree} push --force-with-lease origin "
+        f"refs/heads/{BRANCH}:refs/heads/{BRANCH}"
+    ]
+    assert remote_branches(repos).split()[0] == git(repos.worktree, repos.env, "rev-parse", "HEAD")
 
 
 def test_push_of_an_unknown_branch_is_a_plain_git_error(repos: Repos, client: GitClient) -> None:
@@ -791,10 +849,38 @@ def test_clean_up_raises_on_any_other_failure(
 def test_clean_up_rejects_an_option_like_branch_before_running_git(
     repos: Repos, client: GitClient
 ) -> None:
-    with pytest.raises(SourceControlError, match="invalid ref"):
+    with pytest.raises(SourceControlError, match="invalid branch"):
         client.clean_up(repos.checkout, repos.worktree, "-D")
 
     assert repos.worktree.exists()
+
+
+@pytest.mark.parametrize("branch", INVALID_BRANCHES)
+def test_clean_up_refuses_a_non_factory_branch_and_deletes_nothing(
+    repos: Repos, client: GitClient, branch: str
+) -> None:
+    client.push(repos.worktree, BRANCH)
+    before = heads_snapshot(repos)
+
+    with pytest.raises(SourceControlError, match="invalid branch"):
+        client.clean_up(repos.checkout, repos.worktree, branch)
+
+    assert repos.worktree.exists()
+    assert heads_snapshot(repos) == before
+
+
+def test_clean_up_of_main_through_an_unregistered_path_keeps_main(
+    repos: Repos, client: GitClient
+) -> None:
+    client.push(repos.worktree, BRANCH)
+    before = heads_snapshot(repos)
+
+    with pytest.raises(SourceControlError, match="invalid branch"):
+        client.clean_up(repos.checkout, repos.checkout.parent / "gone", "main")
+
+    assert git(repos.checkout, repos.env, "branch", "--list", "main") != ""
+    assert git(repos.checkout, repos.env, "ls-remote", "--heads", "origin", "main") != ""
+    assert heads_snapshot(repos) == before
 
 
 def test_from_environ_passes_only_path_home_and_non_interactive_git_settings(

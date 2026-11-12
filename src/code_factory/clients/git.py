@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -22,6 +23,7 @@ PROGRAM = ("git",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
 REMOTE = "origin"
+BRANCH_PATTERN = re.compile(r"cf(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
 CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>")
 CONTINUE_OPERATION = "rebase --continue"
 ABORT_OPERATION = "rebase --abort"
@@ -52,6 +54,16 @@ class _Worktree:
 
 def _error(operation: str, detail: str) -> SourceControlError:
     return SourceControlError(f"git {operation}", detail)
+
+
+def _branch(value: str, operation: str) -> None:
+    is_plain = (
+        BRANCH_PATTERN.fullmatch(value) is not None
+        and ".." not in value
+        and not value.endswith((".", ".lock"))
+    )
+    if not is_plain:
+        raise _error(operation, f"invalid branch: {value!r}")
 
 
 def _parse_worktrees(porcelain_z: str) -> list[_Worktree]:
@@ -206,9 +218,10 @@ class GitClient:
         return True
 
     def push(self, worktree: Path, branch: str) -> None:
-        self._ref(branch, "push")
+        _branch(branch, "push")
         self._require_head_on(worktree, branch)
-        result = self._run("push", worktree, ["push", "--force-with-lease", REMOTE, branch])
+        refspec = f"refs/heads/{branch}:refs/heads/{branch}"
+        result = self._run("push", worktree, ["push", "--force-with-lease", REMOTE, refspec])
         if result.returncode != 0:
             detail = failure_detail(result, self._secrets)
             if any(marker in result.stderr for marker in PUSH_REJECTED_MARKERS):
@@ -218,7 +231,7 @@ class GitClient:
         logger.info("branch pushed", extra={"branch": branch})
 
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
-        self._ref(branch, "clean up")
+        _branch(branch, "clean up")
         if self._bound_worktree(checkout, worktree, branch) is None:
             if worktree.exists():
                 logger.warning(
