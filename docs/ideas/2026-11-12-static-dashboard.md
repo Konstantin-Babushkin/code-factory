@@ -23,5 +23,4 @@ The operator sees what every task is doing, and why one is stuck, without readin
 task store. No database, no new writer of task state (L03), stdlib only (L15).
 
 ## Next step
-Decide the port and whether `make factory.up` exposes it, then plan it as one change
-next to L29's transition hook.
+Decided as L30 (port 127.0.0.1:7332, after L29). Queued as a conveyor task, held until T-0009 merges.

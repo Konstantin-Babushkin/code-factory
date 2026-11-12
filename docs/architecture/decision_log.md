@@ -1581,3 +1581,26 @@ schemas: a contract test against the recorded shapes fails loudly on an upgrade.
 Reason: T3 is the operator's main window; silent stages and a growing list of
 finished threads both send the operator back to the shell. Operator decision
 (2026-11-12).
+
+## L30 — A static HTML dashboard, rendered by tick, served on host localhost
+
+The operator wants one page that shows every task's lifecycle without a shell.
+Each tick renders `dashboard.html` into the task store from the same data as
+`status --json`, through a pure render function (table-tested). One row per task:
+id, stage, status, time in stage, attempt, last error, thread title and PR link.
+The page refreshes itself with a meta refresh. Rendering is not task state: a failed
+render is logged and the tick goes on (L03).
+
+- **Serving.** A stdlib `http.server` (L15) serves only that file, read-only, from
+  the container. `compose.yaml` publishes it on `127.0.0.1:7332` of the host, next to
+  T3's `7331`. Open it in a browser on the host or in a T3 preview tab.
+- **Process.** Started by `entrypoint.sh` beside `factory-daemon`. It gets no
+  secrets.
+- **Not chosen.** A file opened by hand (no live refresh on the host); a LAN or
+  tunnel port (needs auth); Grafana/Prometheus (new services); `status --watch`
+  (a shell, which is what the operator wants to avoid).
+- **Order.** Lands after L29 (T-0009), so the dashboard shows the thread titles and
+  states L29 sets, and the two do not collide in tick's transition hook.
+
+Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
+the task store. Operator decision (2026-11-12).
