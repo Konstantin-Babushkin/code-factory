@@ -66,7 +66,7 @@ def worth_dollars(amount: float, *, model: str = "m") -> TokenUsage:
 
 def priced_rig(tmp_path: Path, prices: Mapping[str, ModelPrice] = DOLLAR_PRICES) -> Rig:
     rig = rig_for(tmp_path)
-    rig.configure(prices=dict(prices))
+    rig.configure(prices=dict(prices), budget_usd=BudgetConfig(per_task=15.0))
     return rig
 
 
@@ -295,6 +295,20 @@ def test_a_queued_task_over_its_budget_fails_without_a_dispatch(tmp_path: Path) 
     assert (task.status, task.cost_usd, task.last_error) == (Status.FAILED, 15.0, TASK_BUDGET_ERROR)
     assert rig.ide.started == []
     assert [decision.reason for decision in report.decisions] == [DecisionReason.TASK_BUDGET]
+
+
+def test_without_a_task_cap_any_task_spend_still_dispatches(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    rig.configure(budget_usd=BudgetConfig())
+    rig.seed("discuss", has_thread=False, changes={"cost_usd": 10_000.0})
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    assert log_records(caplog, "task budget reached") == []
+    assert rig.task().status is Status.RUNNING
 
 
 @pytest.mark.parametrize(

@@ -801,7 +801,10 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   `retry` needs a higher `budget_usd.per_task`. A day at `per_day` skips every dispatch with
   reason `daily_budget` while running work continues. Amended 2026-11-12: `per_day` is
   optional and unset by default; unset means no daily cap, no `daily_budget` skip and no
-  day-level `budget_breach` alert. `per_task` keeps its default. Skip reasons are checked
+  day-level `budget_breach` alert. Amended 2026-11-12 (operator): `per_task` is optional and
+  unset by default too; unset means no per-task cap, no `task_budget` skip or fail and no
+  per-task `budget_breach` alert. With both unset nothing caps paid-API spend; set them in
+  `factory.yaml` to cap it. Skip reasons are checked
   in the order `daily_budget`, `task_budget`, `backoff`, all before the WIP,
   stage-cap and `max_running` rules; a backed-off task takes no slot.
   `BudgetExceeded` works from `queued` and `running`. A `retry` of a task whose

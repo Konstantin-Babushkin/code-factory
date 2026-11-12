@@ -217,6 +217,8 @@ def _day_budget_finding(snapshot: WatchdogSnapshot) -> list[Finding]:
 
 def _task_budget_findings(snapshot: WatchdogSnapshot) -> list[Finding]:
     per_task = snapshot.config.budget_usd.per_task
+    if per_task is None:
+        return []
     return [
         Finding(
             CheckName.BUDGET_BREACH,

@@ -5,6 +5,7 @@ from factories import FIXED_NOW, make_config, make_pipeline, make_task
 
 from code_factory.lifecycle import DecisionReason, DispatchDecision, decide_dispatches
 from code_factory.models import (
+    BudgetConfig,
     FactoryConfig,
     GateMode,
     Pipeline,
@@ -19,6 +20,7 @@ from code_factory.status import PARKED_STATUSES, Status
 S = Status
 R = DecisionReason
 PIPELINE = default_pipeline()
+TASK_CAPPED = make_config().model_copy(update={"budget_usd": BudgetConfig(per_task=15.0)})
 
 
 def task(number: int, status: Status, *, stage: str = "discuss", **fields: object) -> Task:
@@ -311,13 +313,19 @@ def test_a_backed_off_task_does_not_take_the_running_slot() -> None:
 def test_task_budget_skips_a_task_that_spent_exactly_the_limit() -> None:
     spent = task(1, S.QUEUED, cost_usd=15.0)
 
-    assert decide([spent]) == [DispatchDecision("T-0001", None, R.TASK_BUDGET)]
+    assert decide([spent], TASK_CAPPED) == [DispatchDecision("T-0001", None, R.TASK_BUDGET)]
+
+
+def test_without_a_task_cap_any_spend_still_dispatches() -> None:
+    spent = task(1, S.QUEUED, cost_usd=1_000_000.0)
+
+    assert decide([spent])[0].reason is R.SLOT_FREE
 
 
 def test_task_budget_lets_a_task_one_micro_dollar_under_the_limit_dispatch() -> None:
     under = task(1, S.QUEUED, cost_usd=14.999999)
 
-    assert decide([under])[0].reason is R.SLOT_FREE
+    assert decide([under], TASK_CAPPED)[0].reason is R.SLOT_FREE
 
 
 def test_day_budget_skips_every_queued_task_and_keeps_other_reasons() -> None:
@@ -351,7 +359,7 @@ def test_day_budget_is_checked_before_task_budget_and_backoff() -> None:
 def test_task_budget_is_checked_before_backoff() -> None:
     both = task(1, S.QUEUED, cost_usd=15.0, not_before=FIXED_NOW + timedelta(minutes=1))
 
-    assert decide([both])[0].reason is R.TASK_BUDGET
+    assert decide([both], TASK_CAPPED)[0].reason is R.TASK_BUDGET
 
 
 def test_backoff_is_checked_before_the_slot_rules() -> None:

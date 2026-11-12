@@ -692,7 +692,8 @@ def _pause_reason(
 ) -> DecisionReason | None:
     if is_day_over_budget:
         return DecisionReason.DAILY_BUDGET
-    if task.cost_usd >= config.budget_usd.per_task:
+    per_task = config.budget_usd.per_task
+    if per_task is not None and task.cost_usd >= per_task:
         return DecisionReason.TASK_BUDGET
     if task.not_before is not None and task.not_before > now:
         return DecisionReason.BACKOFF
