@@ -4,6 +4,7 @@ import pytest
 from factories import FIXED_NOW, make_task, resume_for
 
 from code_factory.models import (
+    BudgetConfig,
     DaySpend,
     FactoryConfig,
     JournalEntry,
@@ -36,6 +37,7 @@ from code_factory.watchdog_checks import (
 )
 
 CONFIG = FactoryConfig(target=TargetConfig(repo_url="git@github.com:o/r.git"))
+DAY_CAPPED_CONFIG = CONFIG.model_copy(update={"budget_usd": BudgetConfig(per_day=100.0)})
 PR_URL = "https://github.com/o/r/pull/7"
 GATE_STAGE = "human_review"
 
@@ -463,13 +465,17 @@ def spend(usd: float, day_offset: int = 0) -> DaySpend:
 
 @pytest.mark.parametrize(("usd", "finding_count"), [(99.99, 0), (100.0, 1), (100.01, 1)])
 def test_budget_breach_day_fires_at_the_daily_budget(usd: float, finding_count: int) -> None:
-    findings = budget_breach(snapshot_with(day_spend=spend(usd)))
+    findings = budget_breach(snapshot_with(config=DAY_CAPPED_CONFIG, day_spend=spend(usd)))
 
     assert len(findings) == finding_count
 
 
+def test_budget_breach_day_stays_silent_when_no_daily_cap_is_set() -> None:
+    assert budget_breach(snapshot_with(day_spend=spend(1_000_000.0))) == []
+
+
 def test_budget_breach_day_reports_evidence_and_is_keyed_by_the_date() -> None:
-    [finding] = budget_breach(snapshot_with(day_spend=spend(123.456)))
+    [finding] = budget_breach(snapshot_with(config=DAY_CAPPED_CONFIG, day_spend=spend(123.456)))
 
     assert finding.check is CheckName.BUDGET_BREACH
     assert finding.task_id is None

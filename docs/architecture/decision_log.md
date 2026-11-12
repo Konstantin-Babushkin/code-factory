@@ -799,7 +799,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   `TASK_BUDGET` decision then fails the task at dispatch; only a `Running` poll
   is cancelled and failed, and a `Deferred` poll waits a tick. The warning says a
   `retry` needs a higher `budget_usd.per_task`. A day at `per_day` skips every dispatch with
-  reason `daily_budget` while running work continues. Skip reasons are checked
+  reason `daily_budget` while running work continues. Amended 2026-11-12: `per_day` is
+  optional and unset by default; unset means no daily cap, no `daily_budget` skip and no
+  day-level `budget_breach` alert. `per_task` keeps its default. Skip reasons are checked
   in the order `daily_budget`, `task_budget`, `backoff`, all before the WIP,
   stage-cap and `max_running` rules; a backed-off task takes no slot.
   `BudgetExceeded` works from `queued` and `running`. A `retry` of a task whose

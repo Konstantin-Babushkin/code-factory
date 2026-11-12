@@ -217,7 +217,7 @@ class StatsConfig(FrozenModel):
 
 class BudgetConfig(FrozenModel):
     per_task: float = 15.0
-    per_day: float = 100.0
+    per_day: float | None = None
 
 
 class ModelPrice(FrozenModel):

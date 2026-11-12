@@ -43,7 +43,7 @@ t3: {provider: <implementer provider>, model: <implementer model>}
 verifier: {provider: <provider>, model: <a different model than t3>}
 debt_feeder: {enabled: true, prefer: effort}
 stats: {flag_after: 3}
-budget_usd: {per_task: <usd>, per_day: <usd>}
+budget_usd: {per_task: <usd>, per_day: <usd>}   # per_day optional; unset = no daily cap
 prices: {<implementer model>: {input: .., output: .., cache_write: .., cache_read: ..}, <verifier model>: {..}}
 alerts: {destination: <chat id>}   # optional
 ```
