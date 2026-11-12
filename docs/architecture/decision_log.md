@@ -1596,7 +1596,10 @@ finished threads both send the operator back to the shell. Operator decision
   queued archive stays an archive. This replaces the `t3_archive_pending.json` file
   of the spec. The tick drains the outbox at the end of `_run_locked` on every return
   path, so a crash between the transition and the call replays on the next tick. An
-  operator `cancel` or `approve` reaches T3 on the next tick, not at once.
+  operator `cancel` or `approve` reaches T3 on the next tick, not at once. When a
+  rename-only entry would replace a queued settle or mark_unread (a stage passes and
+  the next one dispatches in the same tick), the tick sends the queued entry first,
+  so the settle reaches T3 before the next stage's message.
 - **Calls.** Rename first, then settle, mark_unread or archive. A failed rename,
   settle or mark_unread is logged (`thread status update failed`) and dropped. A
   failed archive stays queued with its attempt count and is retried every tick; after
