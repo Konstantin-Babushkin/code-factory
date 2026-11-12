@@ -5,10 +5,10 @@ current_phase: 5
 current_phase_name: Dogfood
 status: executing
 stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-11-12T04:28:55.089Z"
+last_updated: "2026-11-12T05:39:22.316Z"
 last_activity: 2026-11-12
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: 8df5a4a3748f493d99069202d83895c5c0ed228c
+state_head: b4b1d6d8cdc1c7444125202c57bee325da12d87b
 progress:
   total_phases: 5
   completed_phases: 4
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-12 - Completed quick task 261112-5ul: tests hermetic against runner env
+Last activity: 2026-11-12 - Completed quick task 261112-78d: invalid UTF-8 task, config and prompt files report clean errors (T-0008)
 
 Progress: [██████████] 98%
 
@@ -115,6 +115,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261112-3gf | skip unreadable threads in find_thread (T-0005) | 2026-11-12 | d16a6f6 | Verified | [261112-3gf-skip-unreadable-threads-in-find-thread-t](./quick/261112-3gf-skip-unreadable-threads-in-find-thread-t/) |
 | 261112-3s1 | clean-up refuses while worktree remains | 2026-11-12 | cfe4803 | Verified | [261112-3s1-clean-up-refuses-while-worktree-remains](./quick/261112-3s1-clean-up-refuses-while-worktree-remains/) |
 | 261112-5ul | tests hermetic against runner env | 2026-11-12 | 8df5a4a | Verified | [261112-5ul-tests-hermetic-against-runner-env](./quick/261112-5ul-tests-hermetic-against-runner-env/) |
+| 261112-78d | invalid UTF-8 task, config and prompt files report clean errors (T-0008) | 2026-11-12 | b4b1d6d | Verified | [261112-78d-invalid-utf8-task-config-and-prompt-file](./quick/261112-78d-invalid-utf8-task-config-and-prompt-file/) |
 
 ## Deferred Items
 
