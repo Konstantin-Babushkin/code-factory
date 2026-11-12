@@ -57,7 +57,9 @@ def gate_contract(task_id: str, stage: str, note: str) -> str:
         "## After you report\n\n"
         "The task then waits for a human decision. Do not wait for the human to write first. "
         "Right after the report command succeeds:\n\n"
-        "1. Write the human a short note on what you produced.\n"
+        "1. Write the human a note on what you produced, as a chat message. Not in your "
+        "thinking: the human sees only messages. They have not read your file and decide "
+        "from this note alone, so say what will change and how it is checked.\n"
         "2. Ask with the AskUserQuestion tool: one question, "
         f'"Approve {stage}?", with exactly two options, "{GATE_APPROVE_LABEL}" and '
         f'"{GATE_REJECT_LABEL}". Wait for the click; never decide for them.\n'

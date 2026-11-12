@@ -1,6 +1,7 @@
-Done: <one line: what you produced>
-Decisions: <up to 3 bullets, one line each>
-Risks: <up to 2 bullets, or "none">
-File: <path to the file you wrote>
+Result: <1-2 lines: what will be different after this>
+Approach: <up to 3 bullets: key choices>
+Check: <how we will know it works, 1 line>
+Open: <risks or questions, or "none">
+File: <path>
 
-Plain words for a busy reader. No ids, field names or jargon. At most 6 lines.
+Plain words, for a reader who has not seen the file. At most 8 lines.
