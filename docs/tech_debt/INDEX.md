@@ -35,7 +35,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [send_turn and poll adoption logs carry no task id or stage](active/2026-11-09-agent-run-logs-lack-task-id.md)
 - [nice] [SC3 vendor-leak check is one-time greps, not in make verify](active/2026-11-09-vendor-leak-guard-not-in-verify.md)
 - [nice] [ProcessStartError blames the program when cwd is missing](active/2026-11-09-process-start-error-blames-program.md)
-- [must] [Process timeout kills only the direct child](active/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Redaction knows only env secrets and exact substrings](active/2026-11-09-redaction-env-only-substring-only.md)
 - [nice] [T3 positional arguments are not guarded against a leading dash](active/2026-11-09-t3-positional-args-unguarded.md)
 - [nice] [gh-stub contract cases for open vs closed PR only test the stub](active/2026-11-09-gh-contract-cases-test-the-stub.md)
@@ -71,6 +70,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
 
 ## Resolved
+- [must] [Process timeout kills only the direct child](resolved/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Pipeline loader accepts forward on_fail and meaningless on_reject](resolved/2026-11-09-pipeline-checks-accept-forward-targets.md)
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)
 - [must] [`clean_up` treats broad errors as already gone](resolved/2026-11-09-git-clean-up-broad-gone-markers.md)

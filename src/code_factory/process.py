@@ -50,21 +50,25 @@ def run(
     stdin_text: str | None = None,
 ) -> ProcessResult:
     program = Path(argv[0]).name
-    stdin_kwargs = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
     started = time.monotonic()
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             list(argv),
             cwd=cwd,
             env=dict(env),
-            capture_output=True,
+            stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
-            check=False,
-            **stdin_kwargs,
+            start_new_session=True,
         )
+        try:
+            stdout, stderr = process.communicate(stdin_text, timeout=timeout)
+        except BaseException:
+            _kill_process_group(process)
+            raise
     except subprocess.TimeoutExpired:
         logger.warning(
             "process timed out",
@@ -82,14 +86,14 @@ def run(
         "process finished",
         extra={
             "command": program,
-            "exit_code": completed.returncode,
+            "exit_code": process.returncode,
             "duration_ms": int(duration_seconds * 1000),
         },
     )
     return ProcessResult(
-        returncode=completed.returncode,
-        stdout=completed.stdout,
-        stderr=completed.stderr,
+        returncode=process.returncode,
+        stdout=stdout,
+        stderr=stderr,
         duration_seconds=duration_seconds,
     )
 
@@ -174,6 +178,15 @@ def secret_values(environ: Mapping[str, str]) -> tuple[str, ...]:
 def failure_detail(result: ProcessResult, secrets: Iterable[str]) -> str:
     text = result.stderr.strip() or result.stdout.strip() or NO_OUTPUT
     return redact(text, secrets)[:MAX_DETAIL_CHARS]
+
+
+def _kill_process_group(process: subprocess.Popen[str]) -> None:
+    # helpers such as git-remote-https or ssh share the group and would outlive the child
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        logger.info("process group already gone", extra={"pid": process.pid})
+    process.communicate()
 
 
 def _elapsed_ms(started: float) -> int:

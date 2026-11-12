@@ -408,3 +408,25 @@ def test_run_attached_logs_program_exit_code_and_duration_only(
     assert record.getMessage() == "process finished"
     assert (record.__dict__["command"], record.__dict__["exit_code"]) == ("sh", 4)
     assert "SECRET" not in str(vars(record))
+
+
+def test_run_timeout_kills_a_forked_helper_too(tmp_path: Path) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"sleep 30 >/dev/null 2>&1 & echo $! > {pid_file}; wait"
+    started = time.monotonic()
+
+    with pytest.raises(ProcessTimeoutError):
+        run(["sh", "-c", script], cwd=None, env=stub_env(), timeout=0.5)
+
+    assert time.monotonic() - started < 5
+    helper_pid = read_pid(pid_file)
+    assert helper_pid is not None
+    assert wait_until(lambda: not is_alive(helper_pid))
+
+
+def test_run_puts_the_child_in_its_own_session() -> None:
+    result = run(["sh", "-c", "cat /proc/$$/stat"], cwd=None, env=stub_env(), timeout=5)
+
+    pid = result.stdout.split()[0]
+    session = result.stdout.rsplit(")", 1)[1].split()[3]
+    assert session == pid
