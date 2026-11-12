@@ -39,7 +39,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [GitClient `_ref` blocks only a leading dash](active/2026-11-09-git-ref-guard-allows-refspecs.md)
 - [must] [`clean_up` treats broad errors as already gone](active/2026-11-09-git-clean-up-broad-gone-markers.md)
 - [must] [One unreadable thread aborts find_thread](active/2026-11-09-find-thread-one-bad-thread-aborts.md)
-- [must] [Two client error branches have no test](active/2026-11-09-client-untested-error-branches.md)
 - [nice] [ProcessStartError blames the program when cwd is missing](active/2026-11-09-process-start-error-blames-program.md)
 - [must] [Process timeout kills only the direct child](active/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Redaction knows only env secrets and exact substrings](active/2026-11-09-redaction-env-only-substring-only.md)
@@ -80,6 +79,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 ## Resolved
 - [must] [Unmerged paths with non-ASCII names come back quoted](resolved/2026-11-09-git-unmerged-paths-quoted.md)
 - [must] [continue_rebase scan and staging cover every path of the replayed commit](resolved/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
+- [must] [Two client error branches have no test](resolved/2026-11-09-client-untested-error-branches.md)
 - [must] [Telegram send has no 4096-character cap](resolved/2026-11-09-telegram-no-length-cap.md)
 - [must] [SC7 live conveyor smoke not yet run](resolved/2026-11-10-sc7-live-conveyor-smoke-deferred.md)
 - [must] [Design v0 and workflow.md still describe the old fixed lifecycle](resolved/2026-11-07-design-docs-old-lifecycle.md)
