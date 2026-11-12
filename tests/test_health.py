@@ -286,6 +286,10 @@ def test_task_budget_is_over_at_the_limit_not_below_it(cost: float, expected: bo
     assert is_over_task_budget(cost, config_with(budget_usd={"per_task": 15})) is expected
 
 
+def test_task_budget_is_never_over_when_no_task_cap_is_set() -> None:
+    assert is_over_task_budget(1_000_000.0, config_with()) is False
+
+
 @pytest.mark.parametrize(("spend", "expected"), [(99.99, False), (100.0, True), (100.01, True)])
 def test_day_budget_is_over_at_the_limit_not_below_it(spend: float, expected: bool) -> None:
     assert is_over_day_budget(spend, config_with(budget_usd={"per_day": 100})) is expected

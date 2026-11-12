@@ -37,6 +37,7 @@ from code_factory.watchdog_checks import (
 )
 
 CONFIG = FactoryConfig(target=TargetConfig(repo_url="git@github.com:o/r.git"))
+TASK_CAPPED_CONFIG = CONFIG.model_copy(update={"budget_usd": BudgetConfig(per_task=15.0)})
 DAY_CAPPED_CONFIG = CONFIG.model_copy(update={"budget_usd": BudgetConfig(per_day=100.0)})
 PR_URL = "https://github.com/o/r/pull/7"
 GATE_STAGE = "human_review"
@@ -495,13 +496,19 @@ def test_budget_breach_day_ignores_a_figure_for_another_day_or_none() -> None:
 def test_budget_breach_task_fires_at_the_task_budget(cost: float, finding_count: int) -> None:
     task = make_task(Status.QUEUED, stage="implement").model_copy(update={"cost_usd": cost})
 
-    assert len(budget_breach(snapshot_with(task))) == finding_count
+    assert len(budget_breach(snapshot_with(task, config=TASK_CAPPED_CONFIG))) == finding_count
+
+
+def test_budget_breach_task_stays_silent_when_no_task_cap_is_set() -> None:
+    task = make_task(Status.RUNNING, stage="implement").model_copy(update={"cost_usd": 1_000_000.0})
+
+    assert budget_breach(snapshot_with(task)) == []
 
 
 def test_budget_breach_task_reports_evidence() -> None:
     task = make_task(Status.RUNNING, stage="implement").model_copy(update={"cost_usd": 15.5})
 
-    [finding] = budget_breach(snapshot_with(task))
+    [finding] = budget_breach(snapshot_with(task, config=TASK_CAPPED_CONFIG))
 
     assert finding.task_id == "T-0001"
     assert finding.observed == "15.50 USD"
@@ -514,7 +521,7 @@ def test_budget_breach_task_reports_evidence() -> None:
 def test_budget_breach_task_skips_failed_and_finished_tasks(status: Status) -> None:
     task = make_task(status, stage="implement").model_copy(update={"cost_usd": 50.0})
 
-    assert budget_breach(snapshot_with(task)) == []
+    assert budget_breach(snapshot_with(task, config=TASK_CAPPED_CONFIG)) == []
 
 
 def snapshot_probed(
