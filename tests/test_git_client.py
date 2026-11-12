@@ -1,5 +1,6 @@
 import logging
 import os
+import shlex
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -65,6 +66,18 @@ def failing_git(env: dict[str, str], directory: Path, subcommand: str) -> GitCli
     script = write_script(
         directory / f"git-{subcommand.replace(' ', '-')}-fails",
         f'case "$*" in *"{subcommand}"*) echo "fatal: cannot {subcommand}" >&2; exit 1;; esac\n'
+        'exec git "$@"',
+    )
+    return GitClient((str(script),), env=env, timeout_seconds=30)
+
+
+def faking_worktree_remove(
+    env: dict[str, str], directory: Path, stderr: str, exit_code: int
+) -> GitClient:
+    script = write_script(
+        directory / "git-worktree-remove-fake",
+        f'case "$*" in *"worktree remove"*)'
+        f" echo {shlex.quote(stderr)} >&2; exit {exit_code};; esac\n"
         'exec git "$@"',
     )
     return GitClient((str(script),), env=env, timeout_seconds=30)
@@ -613,11 +626,98 @@ def test_clean_up_never_removes_a_directory_git_does_not_know_as_a_worktree(
     stranger.mkdir()
     (stranger / "keep.txt").write_text("keep\n", encoding="utf-8")
 
-    with pytest.raises(SourceControlError, match="branch delete"):
+    with pytest.raises(SourceControlError, match="not a registered worktree"):
         client.clean_up(repos.checkout, stranger, BRANCH)
 
     assert (stranger / "keep.txt").exists()
     assert repos.worktree.exists()
+
+
+def warning_paths(caplog: pytest.LogCaptureFixture, message: str) -> list[str]:
+    return [
+        vars(r)["path"]
+        for r in caplog.records
+        if r.getMessage() == message and r.levelno == logging.WARNING
+    ]
+
+
+def test_clean_up_refuses_an_unregistered_directory_and_keeps_both_branches(
+    repos: Repos, client: GitClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    client.push(repos.worktree, BRANCH)
+    git(repos.checkout, repos.env, "worktree", "remove", "--force", str(repos.worktree))
+    repos.worktree.mkdir()
+    (repos.worktree / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    with (
+        caplog.at_level(logging.INFO, logger="code_factory"),
+        pytest.raises(SourceControlError, match="not a registered worktree"),
+    ):
+        client.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert (repos.worktree / "keep.txt").exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) != ""
+    assert remote_branches(repos) != ""
+    assert "task git state removed" not in [r.getMessage() for r in caplog.records]
+    assert warning_paths(caplog, "worktree path is not a registered worktree") == [
+        str(repos.worktree)
+    ]
+
+
+def test_clean_up_refuses_when_worktree_remove_leaves_the_directory(
+    repos: Repos, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = faking_worktree_remove(repos.env, tmp_path, "", 0)
+
+    with (
+        caplog.at_level(logging.INFO, logger="code_factory"),
+        pytest.raises(SourceControlError, match="still present"),
+    ):
+        broken.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert repos.worktree.exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) != ""
+    assert "task git state removed" not in [r.getMessage() for r in caplog.records]
+    assert warning_paths(caplog, "worktree still present after removal") == [str(repos.worktree)]
+
+
+def test_clean_up_refuses_a_not_a_working_tree_reply_while_the_directory_exists(
+    repos: Repos, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = faking_worktree_remove(
+        repos.env, tmp_path, f"fatal: '{repos.worktree}' is not a working tree", 128
+    )
+
+    with (
+        caplog.at_level(logging.INFO, logger="code_factory"),
+        pytest.raises(SourceControlError, match="still present"),
+    ):
+        broken.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert repos.worktree.exists()
+    assert git(repos.checkout, repos.env, "branch", "--list", BRANCH) != ""
+    assert "task git state removed" not in [r.getMessage() for r in caplog.records]
+    assert warning_paths(caplog, "worktree still present after removal") == [str(repos.worktree)]
+
+
+def test_clean_up_does_not_treat_no_such_file_as_gone(
+    repos: Repos, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = faking_worktree_remove(
+        repos.env,
+        tmp_path,
+        f"fatal: cannot change to '{repos.worktree}': No such file or directory",
+        128,
+    )
+
+    with (
+        caplog.at_level(logging.INFO, logger="code_factory"),
+        pytest.raises(SourceControlError, match="worktree remove"),
+    ):
+        broken.clean_up(repos.checkout, repos.worktree, BRANCH)
+
+    assert repos.worktree.exists()
+    assert "git state already gone" not in [r.getMessage() for r in caplog.records]
 
 
 def test_clean_up_of_a_worktree_removed_earlier_still_deletes_both_branches(

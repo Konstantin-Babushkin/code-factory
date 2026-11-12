@@ -37,7 +37,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [send_turn and poll adoption logs carry no task id or stage](active/2026-11-09-agent-run-logs-lack-task-id.md)
 - [nice] [SC3 vendor-leak check is one-time greps, not in make verify](active/2026-11-09-vendor-leak-guard-not-in-verify.md)
 - [must] [GitClient `_ref` blocks only a leading dash](active/2026-11-09-git-ref-guard-allows-refspecs.md)
-- [must] [`clean_up` treats broad errors as already gone](active/2026-11-09-git-clean-up-broad-gone-markers.md)
 - [must] [One unreadable thread aborts find_thread](active/2026-11-09-find-thread-one-bad-thread-aborts.md)
 - [nice] [ProcessStartError blames the program when cwd is missing](active/2026-11-09-process-start-error-blames-program.md)
 - [must] [Process timeout kills only the direct child](active/2026-11-09-process-timeout-kills-only-child.md)
@@ -77,6 +76,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
 
 ## Resolved
+- [must] [`clean_up` treats broad errors as already gone](resolved/2026-11-09-git-clean-up-broad-gone-markers.md)
 - [must] [Unmerged paths with non-ASCII names come back quoted](resolved/2026-11-09-git-unmerged-paths-quoted.md)
 - [must] [continue_rebase scan and staging cover every path of the replayed commit](resolved/2026-11-09-continue-rebase-scans-whole-replayed-commit.md)
 - [must] [Two client error branches have no test](resolved/2026-11-09-client-untested-error-branches.md)
