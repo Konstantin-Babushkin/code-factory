@@ -240,7 +240,7 @@ class Operations:
     ) -> Task:
         config = self.store.load_config()
         try:
-            pipeline = resolve_pipeline(config, self.store.templates_dir)
+            pipeline = resolve_pipeline(config, self.store.template_dirs)
         except PipelineError as error:
             logger.warning(
                 "task not created: pipeline invalid",
@@ -309,26 +309,13 @@ class Operations:
             raise GateUnavailableError(task_id, f"{stage.name} is not an agent stage with a gate")
         if task.thread_id is None:
             raise GateUnavailableError(task_id, "it has no thread")
-        entered = [
-            entry.at
-            for entry in self.store.read_journal(task_id)
-            if entry.to_stage == task.stage and entry.to_status is task.status
-        ]
-        if not entered:
-            raise GateUnavailableError(task_id, "its journal has no entry for this gate")
-        offered = {GATE_APPROVE_LABEL, GATE_REJECT_LABEL}
-        decisions = [
-            question
-            for question in self.ide.answered_questions(task.thread_id)
-            if question.completed_at >= entered[-1] and offered <= set(question.options)
-        ]
-        if not decisions:
+        since = lifecycle.gate_window_start(self.store.read_journal(task_id), task.stage)
+        if since is None:
+            raise GateUnavailableError(task_id, "its journal has no run of this stage")
+        clicked = lifecycle.clicked_gate_label(self.ide.answered_questions(task.thread_id), since)
+        if clicked is None:
             logger.warning("gate refused", extra={"task_id": task_id, "reason": "no button click"})
             raise GateNotConfirmedError(task_id)
-        chosen = {answer for answer in decisions[-1].answers.values() if answer in offered}
-        if len(chosen) != 1:
-            raise GateNotConfirmedError(task_id)
-        clicked = chosen.pop()
         logger.info(
             "gate decision read from thread",
             extra={"task_id": task_id, "stage": task.stage, "reason": clicked},
@@ -551,7 +538,7 @@ class Operations:
     def check_pipeline(self) -> PipelineCheck:
         config = self.store.load_config()
         try:
-            pipeline = resolve_pipeline(config, self.store.templates_dir)
+            pipeline = resolve_pipeline(config, self.store.template_dirs)
         except PipelineError as error:
             logger.warning("pipeline rejected", extra={"reason": f"{len(error.problems)} problems"})
             raise

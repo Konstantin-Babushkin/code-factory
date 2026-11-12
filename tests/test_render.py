@@ -74,15 +74,31 @@ def test_message_ends_with_the_runner_appended_report_contract() -> None:
     assert message.count("code-factory report") == 1
 
 
-def test_a_human_gate_stage_message_tells_the_agent_to_ask_with_buttons_then_run_gate() -> None:
+def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -> None:
     gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
 
     message = render_stage_message(gated, "Do it.", inputs(brief="b"))
 
+    assert "Do not wait for the human to write first" in message
     assert 'AskUserQuestion tool: one question, "Approve write?"' in message
     assert '"Approve" and "Reject"' in message
-    assert "code-factory gate T-0001 approve" in message
+    assert "code-factory gate T-0001 approve" not in message
+    assert "code-factory gate T-0001 reject --notes" in message
     assert message.endswith(CONTRACT)
+
+
+def test_the_gate_note_shape_is_shown_when_the_pipeline_has_one() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    message = render_stage_message(gated, "Do it.", inputs(brief="b"), "Done: <one line>\n")
+
+    assert "Write the note in this shape:\n\nDone: <one line>" in message
+
+
+def test_no_gate_note_shape_without_a_note() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    assert "in this shape" not in render_stage_message(gated, "Do it.", inputs(brief="b"))
 
 
 def test_a_stage_without_a_human_gate_gets_no_gate_paragraph() -> None:
@@ -209,7 +225,7 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "STATE.md" not in template
 
 
-SHIPPED_BODY = read_prompt("pr_body.md", None) or ""
+SHIPPED_BODY = read_prompt("pr_body.md", ()) or ""
 ROLES = {"headline": PrRole.SUMMARY, "notes": PrRole.NOTE, "secret_id": PrRole.HIDDEN}
 
 

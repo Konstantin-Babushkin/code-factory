@@ -159,7 +159,7 @@ class DebtFeeder:
             _skip(SKIP_NO_CHECKOUT)
             return None
         try:
-            pipeline = resolve_pipeline(config, self.store.templates_dir)
+            pipeline = resolve_pipeline(config, self.store.template_dirs)
         except PipelineError as error:
             _skip(f"pipeline invalid: {len(error.problems)} problems")
             return None

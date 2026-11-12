@@ -205,7 +205,7 @@ def test_minimal_config_gets_v0_defaults() -> None:
     assert config.stage_timeout_minutes == {}
     assert config.max_attempts_per_stage == 3
     assert (config.backoff.base_seconds, config.backoff.max_seconds) == (60, 1800)
-    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (15, 100)
+    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (15, None)
     assert config.target.base_ref == "main"
     assert config.target.verify_command == "make verify"
     assert config.t3 is None

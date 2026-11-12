@@ -21,5 +21,8 @@ wheels/
 # Runner archive baked into the factory image (L28)
 infra/factory/runner/
 
+# Operator customizations (templates/ overrides for every store, L14)
+customizations/
+
 # Local secrets and smoke vars (FACTORY_*_TOKEN, TELEGRAM_BOT_TOKEN, CF_SMOKE_*)
 .env

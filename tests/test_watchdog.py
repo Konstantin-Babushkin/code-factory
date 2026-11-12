@@ -672,6 +672,7 @@ def test_a_task_not_yet_stuck_sends_nothing(tmp_path: Path) -> None:
 
 def test_the_day_spend_file_drives_the_daily_budget_alert(tmp_path: Path) -> None:
     store = fresh_store(tmp_path)
+    set_config_block(store, budget_usd={"per_day": 100.0})
     store.write_day_spend(DaySpend(day=FIXED_NOW.date(), usd=100.0))
     fake = FakeNotifier()
     before = snapshot_store(store.tasks_dir)

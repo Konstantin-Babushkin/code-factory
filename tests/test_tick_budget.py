@@ -23,6 +23,7 @@ from tick_harness import (
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.lifecycle import DecisionReason
 from code_factory.models import (
+    BudgetConfig,
     DaySpend,
     ModelPrice,
     T3Config,
@@ -307,6 +308,7 @@ def test_a_day_at_the_budget_skips_every_dispatch_and_running_work_continues(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, spend: float, is_dispatched: bool
 ) -> None:
     rig = priced_rig(tmp_path)
+    rig.configure(budget_usd=BudgetConfig(per_day=100.0))
     running_discuss(rig)
     rig.write_report(SPEC)
     rig.settle_thread()
@@ -327,6 +329,7 @@ def test_the_daily_budget_log_names_the_spend(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = priced_rig(tmp_path)
+    rig.configure(budget_usd=BudgetConfig(per_day=100.0))
     rig.seed("discuss", has_thread=False)
     rig.usage.extra = [worth_dollars(100.0)]
 
@@ -336,6 +339,20 @@ def test_the_daily_budget_log_names_the_spend(
     (record,) = log_records(caplog, "daily budget reached")
     assert getattr(record, "cost_usd", 0.0) == 100.0
     assert rig.task().status is Status.QUEUED
+
+
+def test_without_a_daily_cap_any_spend_still_dispatches(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = priced_rig(tmp_path)
+    rig.seed("discuss", has_thread=False)
+    rig.usage.extra = [worth_dollars(10_000.0)]
+
+    with caplog.at_level(logging.INFO):
+        rig.tick()
+
+    assert log_records(caplog, "daily budget reached") == []
+    assert rig.task().status is Status.RUNNING
 
 
 @pytest.mark.parametrize(

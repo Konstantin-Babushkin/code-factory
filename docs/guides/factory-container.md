@@ -20,6 +20,27 @@ make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
 
+## Personal customizations (all stores)
+
+`customizations/templates/<name>.md` in the repo root (git-ignored) overrides a
+shipped prompt for every store; a store's own `templates/` still wins (L14). The
+dir is mounted read-only, so edit it on the host. A change applies to tasks created
+after it: templates are pinned per task. Example, gate notes in short Russian:
+
+```
+mkdir -p customizations/templates
+cat > customizations/templates/gate.md <<'EOF'
+Сделано: <одна строка: что ты сделал>
+Решения: <до 3 пунктов, по строке>
+Риски: <до 2 пунктов или «нет»>
+Файл: <путь к файлу>
+
+Пиши по-русски, коротко и простыми словами. Без id, названий полей и жаргона. Не больше 6 строк.
+EOF
+```
+
+A new bind mount needs a container recreate: `make factory.up` after `make factory.down`.
+
 ## Update the pinned runner
 
 The runner in the image is the `git archive` of one commit (L28), never the

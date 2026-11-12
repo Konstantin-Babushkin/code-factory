@@ -441,3 +441,31 @@ def test_reject_help_describes_respec_as_restart_from_the_first_stage(
 
     assert code == 0
     assert "restart from the first pipeline stage" in " ".join(out.split())
+
+
+def test_a_new_task_pins_the_gate_note_from_the_customizations_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    custom = tmp_path / "customizations"
+    (custom / "templates").mkdir(parents=True)
+    (custom / "templates" / "gate.md").write_text("Сделано: <строка>\n", encoding="utf-8")
+    monkeypatch.setenv("CODE_FACTORY_CUSTOMIZATIONS_DIR", str(custom))
+
+    code, _, _ = run_cli(capsys, *base, "add", "Add retry cap")
+
+    assert code == 0
+    assert TaskStore(store).load_pinned("T-0001").pipeline.gate_note == "Сделано: <строка>\n"
+
+
+def test_without_the_customizations_env_the_shipped_gate_note_is_pinned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    monkeypatch.delenv("CODE_FACTORY_CUSTOMIZATIONS_DIR", raising=False)
+
+    run_cli(capsys, *base, "add", "Add retry cap")
+
+    assert TaskStore(store).load_pinned("T-0001").pipeline.gate_note == default_pipeline().gate_note

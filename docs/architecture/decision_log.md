@@ -128,6 +128,16 @@ Stage prompts are `string.Template` files rendered with `substitute()` (fails on
 unknown variables). No loops or conditionals in templates; logic stays in code.
 Reason: no new dependency. Operator decision (2026-11-06).
 
+Lookup order (2026-11-12, operator): the store's `templates/`, then the
+operator's `<customizations>/templates/`, then the shipped `prompts/`. The first
+file found wins and is pinned into the task's pipeline when the task is created.
+`<customizations>` comes from `CODE_FACTORY_CUSTOMIZATIONS_DIR` (unset: skipped).
+In the container it is the repo's git-ignored `customizations/` dir, bind-mounted
+read-only at `~/.config/code-factory`; `make factory.up` creates it. Reason: one
+operator runs several stores and wants the same personal overrides (e.g. a gate
+note in Russian, `gate.md`) in all of them; a store override stays for a store
+that needs its own. Shipped defaults stay in English.
+
 ## L15 — Runtime dependencies: pydantic + pyyaml
 
 Task files, config, journal entries and agent outputs are pydantic v2 models;
@@ -789,7 +799,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   `TASK_BUDGET` decision then fails the task at dispatch; only a `Running` poll
   is cancelled and failed, and a `Deferred` poll waits a tick. The warning says a
   `retry` needs a higher `budget_usd.per_task`. A day at `per_day` skips every dispatch with
-  reason `daily_budget` while running work continues. Skip reasons are checked
+  reason `daily_budget` while running work continues. Amended 2026-11-12: `per_day` is
+  optional and unset by default; unset means no daily cap, no `daily_budget` skip and no
+  day-level `budget_breach` alert. `per_task` keeps its default. Skip reasons are checked
   in the order `daily_budget`, `task_budget`, `backoff`, all before the WIP,
   stage-cap and `max_running` rules; a backed-off task takes no slot.
   `BudgetExceeded` works from `queued` and `running`. A `retry` of a task whose
@@ -1478,6 +1490,21 @@ Gates from the T3 thread (2026-11-11, operator decision after the first live run
   a permission `ask` rule (T3 threads run `full-access`, tested live: ignored);
   Telegram buttons (needs a bot listener, kept as an idea). Dogfood protocol: a gate
   click in the thread counts as an operator input like `approve`.
+- **Amended 2026-11-12 (operator): buttons right after the report.** The operator
+  had to type to the agent before the buttons showed. Now the agent, right after
+  `code-factory report` succeeds, writes a short note (shape from the `gate.md`
+  template, L14) and asks with the buttons at once. A click counts if it came after
+  the latest start of this stage's run (journal `queued -> running`), not after the
+  gate entry: the agent asks before tick has moved the task to the gate, so a fast
+  click would otherwise be refused. Approve: the agent does nothing more; each tick
+  reads the clicks of tasks waiting at an agent gate and applies `Approve`
+  (journal reason `thread approve`), at most one tick (2 min) after the click. Reject:
+  the agent asks what to change and runs `gate <id> reject --notes ...` as before.
+  `gate <id> approve` stays for an agent that runs it anyway. Options considered:
+  `gate` applying the pending report itself (two writers of the same transition,
+  rejected); the runner sending the buttons once the task is at the gate (a send
+  starts a paid agent turn, rejected). A T3 outage at the check is logged and the
+  next tick tries again.
 
 First live run, findings (2026-11-11):
 
@@ -1494,3 +1521,63 @@ First live run, findings (2026-11-11):
 
 Reason: L06, the runner must not run from the tree it modifies. Operator
 decisions (2026-11-10 discussion, 05-CONTEXT D-01..D-19).
+
+## L29 — Task threads carry live status through T3's MCP endpoint
+
+The operator watches tasks in T3, but agentless stages (`rebase`, `command`) never
+touch the thread, so a running task looks idle. The runner now sets thread
+metadata on every stage transition, never by sending a message (a send starts an
+agent turn, costs tokens and races the next stage's prompt).
+
+- **Title.** `NNNN <stage> · <few words of work done>`, e.g.
+  `0003 run_checks · client error branch tests`. Renamed on each transition, plus a
+  failure mark when a stage fails. This amends L23: a title's first word is the task
+  number, not the branch; `find_thread` matches on that number.
+- **Settle.** A stage that passed and leaves no work for a human settles the thread.
+  The next `thread send` brings it back to active by itself, so the runner never
+  unsettles.
+- **Needs a human** (gate, blocked question, failure the watchdog alerts on):
+  `mark_unread`, never settle.
+- **Archive** when the task ends (`done`, `cancelled`). This replaces the L24
+  TICK-04 note "thread not archived" and bounds `find_thread`'s scan (debt
+  `2026-11-09-find-thread-scan-limit`).
+- **Failure handling.** Title, settle and mark_unread are cosmetic: a failed call is
+  logged and the tick goes on, with no retry. A failed archive is logged and retried
+  on the next tick. None of them writes `task.yaml` (L03).
+- **Transport.** `t3` 0.1.9 has no CLI command for any of this; the CLI is a thin
+  MCP client of the server's `/mcp` and exposes only list/start/send/show. The
+  runner calls the MCP tools `t3_thread_update` (rename) and `t3_thread_organize`
+  (settle, mark_unread, archive) itself, over MCP JSON-RPC with stdlib `urllib`
+  (L15: no new dependency). All of it stays in `clients/t3.py`; the rest of the
+  code sees typed calls.
+- **Token.** A token from `t3 auth session issue --subject mcp-client` is refused
+  on every change to our threads (`runtime_mode_escalation_denied`: its runtime-mode
+  ceiling is `approval-required`, task threads run `full-access`), and no CLI flag
+  raises the ceiling. The runner instead runs T3's own MCP OAuth flow headless:
+  register a client (`/oauth/mcp/register`), mint a 5-minute pairing code with the
+  standard scopes (`t3 auth pairing create`), approve with
+  `{_tag: pairing-code, access: full-access}` (`/oauth/mcp/decision`), exchange the
+  code with PKCE (`/oauth/mcp/token`). The token lives 30 days. It is runtime state,
+  not an operator secret (L27): kept as a mode-600 file on the `factory-data`
+  volume, re-minted 3 days before expiry or on a 401, the old session revoked. A
+  failed re-mint sends one Telegram alert and the runner keeps working without
+  thread metadata. No new privilege: anyone with a shell in the container can
+  already run `t3 auth`.
+- **Not used.** `thread send` status lines (agent turn per transition); Telegram
+  progress lines (Telegram is for alerts, L11); waiting for upstream CLI commands
+  (operator: don't).
+
+Evidence (spike on a throwaway thread, t3 0.1.9, 2026-11-12): rename shows at once
+in `show` and `list`, starts no run (`runCount` unchanged), survives the next turn,
+keeps 99 characters and emoji; settle on an idle thread applies at once and the
+thread stays in `list`/`show`; `send` to a settled thread starts a run and unsettles
+it; an archived thread leaves `list`, `show` by id still works, `send` is refused
+("is archived and cannot receive messages"), unarchive restores it; the OAuth token
+renamed and settled a `full-access` thread; `t3 auth session revoke` makes it 401.
+Pairing codes scoped to `orchestration:read/operate` cannot grant `full-access`.
+The OAuth payloads (`client_id` format, `AuthMcpApprovalDecision`) are T3-internal
+schemas: a contract test against the recorded shapes fails loudly on an upgrade.
+
+Reason: T3 is the operator's main window; silent stages and a growing list of
+finished threads both send the operator back to the shell. Operator decision
+(2026-11-12).

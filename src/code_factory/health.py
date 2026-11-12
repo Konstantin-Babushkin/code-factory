@@ -94,4 +94,5 @@ def is_over_task_budget(cost_usd: float, config: FactoryConfig) -> bool:
 
 
 def is_over_day_budget(spend_usd: float, config: FactoryConfig) -> bool:
-    return spend_usd >= config.budget_usd.per_day
+    limit = config.budget_usd.per_day
+    return limit is not None and spend_usd >= limit

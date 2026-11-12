@@ -1,4 +1,5 @@
 import keyword
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -27,6 +28,7 @@ from code_factory.reports import (
 
 DEFAULT_PIPELINE_FILE = "default_pipeline.yaml"
 PROMPTS_DIR = "prompts"
+GATE_NOTE_TEMPLATE = "gate.md"
 BRIEF = "brief"
 BUILTIN_PLACEHOLDERS = frozenset({"produces_schema", "feedback", "task"})
 PR_BODY_TEMPLATE = "pr_body.md"
@@ -89,9 +91,10 @@ def default_stages() -> list[StageSpec]:
         raise PipelineError(problems_from_validation(error, raw, "lifecycle")) from error
 
 
-def read_prompt(name: str, templates_dir: Path | None) -> str | None:
-    if templates_dir is not None and (templates_dir / name).is_file():
-        return (templates_dir / name).read_text(encoding="utf-8")
+def read_prompt(name: str, template_dirs: Sequence[Path]) -> str | None:
+    for directory in template_dirs:
+        if (directory / name).is_file():
+            return (directory / name).read_text(encoding="utf-8")
     shipped = resources.files("code_factory") / PROMPTS_DIR / name
     return shipped.read_text(encoding="utf-8") if shipped.is_file() else None
 
@@ -340,22 +343,29 @@ def check_pipeline(pipeline: Pipeline) -> list[PipelineProblem]:
     ]
 
 
-def build_pipeline(stages: list[StageSpec], templates_dir: Path | None) -> Pipeline:
+def build_pipeline(stages: list[StageSpec], template_dirs: Sequence[Path]) -> Pipeline:
     prompts: dict[str, str] = {}
     missing: list[PipelineProblem] = []
     for stage in stages:
         name = template_name_of(stage)
         if name is None:
             continue
-        text = read_prompt(name, templates_dir)
+        text = read_prompt(name, template_dirs)
         if text is None:
             message = f"prompt {name} not found in templates/ or shipped prompts"
             missing.append(PipelineProblem(stage.name, message))
         else:
             prompts[stage.name] = text
+    gate_note = ""
+    if any(stage.gate is GateMode.HUMAN and stage.kind is StageKind.AGENT for stage in stages):
+        note = read_prompt(GATE_NOTE_TEMPLATE, template_dirs)
+        if note is None:
+            missing.append(PipelineProblem(None, f"prompt {GATE_NOTE_TEMPLATE} not found"))
+        else:
+            gate_note = note
     if missing:
         raise PipelineError(missing)
-    pipeline = Pipeline(stages=stages, prompts=prompts)
+    pipeline = Pipeline(stages=stages, prompts=prompts, gate_note=gate_note)
     problems = check_pipeline(pipeline)
     if problems:
         raise PipelineError(problems)
@@ -377,8 +387,8 @@ def unknown_config_stage_keys(
     ]
 
 
-def resolve_pipeline(config: FactoryConfig, templates_dir: Path | None) -> Pipeline:
-    pipeline = build_pipeline(config.lifecycle or default_stages(), templates_dir)
+def resolve_pipeline(config: FactoryConfig, template_dirs: Sequence[Path]) -> Pipeline:
+    pipeline = build_pipeline(config.lifecycle or default_stages(), template_dirs)
     problems = unknown_config_stage_keys(config, frozenset(s.name for s in pipeline.stages))
     if problems:
         raise PipelineError(problems)
@@ -386,7 +396,7 @@ def resolve_pipeline(config: FactoryConfig, templates_dir: Path | None) -> Pipel
 
 
 def default_pipeline() -> Pipeline:
-    return build_pipeline(default_stages(), None)
+    return build_pipeline(default_stages(), ())
 
 
 def parse_pinned(raw: object) -> Pipeline:

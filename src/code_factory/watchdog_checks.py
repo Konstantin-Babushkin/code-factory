@@ -198,14 +198,17 @@ def wip_over_cap(snapshot: WatchdogSnapshot) -> list[Finding]:
 def _day_budget_finding(snapshot: WatchdogSnapshot) -> list[Finding]:
     spend = snapshot.day_spend
     today = day_start(snapshot.now).date()
-    if spend is None or spend.day != today or not is_over_day_budget(spend.usd, snapshot.config):
+    limit = snapshot.config.budget_usd.per_day
+    if limit is None or spend is None or spend.day != today:
+        return []
+    if not is_over_day_budget(spend.usd, snapshot.config):
         return []
     return [
         Finding(
             CheckName.BUDGET_BREACH,
             None,
             f"{spend.usd:.2f} USD spent today",
-            f"budget_usd.per_day {snapshot.config.budget_usd.per_day:.2f}",
+            f"budget_usd.per_day {limit:.2f}",
             "day_spend.json",
             f"{CheckName.BUDGET_BREACH}:day:{today.isoformat()}",
         )

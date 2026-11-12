@@ -10,3 +10,4 @@ Good ideas not for now, so they survive past the session. One file per item.
 - [Replay benchmark for model and prompt comparison](2026-11-10-replay-benchmark-model-comparison.md)
 - [LLM judge on top of mechanical run scores](2026-11-10-llm-judge-run-scoring.md)
 - [Show agentless stage progress in T3](2026-11-12-t3-progress-for-agentless-stages.md)
+- [Static HTML dashboard rendered by tick](2026-11-12-static-dashboard.md)

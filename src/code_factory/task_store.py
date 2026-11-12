@@ -262,8 +262,9 @@ def read_latest_verdict(runs_dir: Path) -> str | None:
 
 
 class TaskStore:
-    def __init__(self, tasks_dir: Path) -> None:
+    def __init__(self, tasks_dir: Path, customizations_dir: Path | None = None) -> None:
         self.tasks_dir = tasks_dir
+        self.customizations_dir = customizations_dir
 
     @property
     def config_path(self) -> Path:
@@ -272,6 +273,12 @@ class TaskStore:
     @property
     def templates_dir(self) -> Path:
         return self.tasks_dir / TEMPLATES_DIR
+
+    @property
+    def template_dirs(self) -> tuple[Path, ...]:
+        if self.customizations_dir is None:
+            return (self.templates_dir,)
+        return (self.templates_dir, self.customizations_dir / TEMPLATES_DIR)
 
     def initialize(self, config: FactoryConfig) -> Path:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)

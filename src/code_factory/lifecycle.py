@@ -5,6 +5,9 @@ from enum import StrEnum
 from typing import NoReturn, assert_never
 
 from code_factory.models import (
+    GATE_APPROVE_LABEL,
+    GATE_REJECT_LABEL,
+    AnsweredQuestion,
     FactoryConfig,
     FailureKind,
     GateMode,
@@ -610,6 +613,31 @@ def pr_event(task: Task, state: PrState) -> Event | None:
             return PrObserved(PrState.OPEN)
         case _:
             assert_never(state)
+
+
+def waiting_at_thread_gate(task: Task, pipeline: Pipeline) -> bool:
+    if task.stage is None or task.status is not Status.WAITING or task.thread_id is None:
+        return False
+    stage = _stage(pipeline, task.stage)
+    return stage.kind is StageKind.AGENT and stage.gate is GateMode.HUMAN
+
+
+def gate_window_start(journal: Sequence[JournalEntry], stage: str) -> datetime | None:
+    starts = [entry.at for entry in journal if entry.to_stage == stage and starts_run(entry)]
+    return starts[-1] if starts else None
+
+
+def clicked_gate_label(questions: Sequence[AnsweredQuestion], since: datetime) -> str | None:
+    offered = {GATE_APPROVE_LABEL, GATE_REJECT_LABEL}
+    decisions = [
+        question
+        for question in questions
+        if question.completed_at >= since and offered <= set(question.options)
+    ]
+    if not decisions:
+        return None
+    chosen = {answer for answer in decisions[-1].answers.values() if answer in offered}
+    return chosen.pop() if len(chosen) == 1 else None
 
 
 def unknown_stages(task: Task, pipeline: Pipeline) -> list[str]:

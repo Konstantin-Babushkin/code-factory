@@ -102,6 +102,7 @@ class StageSpec(FrozenModel):
 class Pipeline(FrozenModel):
     stages: list[StageSpec] = Field(min_length=1)
     prompts: dict[StageName, str] = Field(default_factory=dict)
+    gate_note: str = ""
 
 
 class PipelineFile(FrozenModel):
@@ -216,7 +217,7 @@ class StatsConfig(FrozenModel):
 
 class BudgetConfig(FrozenModel):
     per_task: float = 15.0
-    per_day: float = 100.0
+    per_day: float | None = None
 
 
 class ModelPrice(FrozenModel):

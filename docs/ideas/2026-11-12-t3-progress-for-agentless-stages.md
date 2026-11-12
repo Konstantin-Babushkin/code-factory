@@ -21,7 +21,9 @@ T3 is the operator's main window into a task. Silent stages look like hangs, so 
 goes to the shell to check, which is what the conveyor is meant to remove.
 
 ## Next step
-Check first how T3 can show a message without waking the agent: `thread send` starts a
-new agent turn, which costs money and may race the next stage's prompt. Options to compare:
-a non-agent note or status field in T3 (if one exists), the thread title or label, or a
-Telegram line instead. Revisit when the next change touches stage dispatch in `tick`.
+Decided as L29 (2026-11-12): no status messages. The runner renames the thread
+(`NNNN <stage> · <work>`), settles it after a passed stage, marks it unread when a
+human is needed and archives it when the task ends, through T3's MCP endpoint with a
+self-minted OAuth token. The spike evidence is in L29. Next: plan and build it
+(`clients/t3.py` MCP client + token store, transition hook in `tick`). The dashboard
+for detail lives in `2026-11-12-static-dashboard.md`.
