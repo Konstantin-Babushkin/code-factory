@@ -19,7 +19,12 @@ from code_factory.clients.git import (
     _marker_size,
 )
 from code_factory.models import Clean, Conflict, DiffStat
-from code_factory.ports import PushRejected, SourceControl, SourceControlError
+from code_factory.ports import (
+    PushRejected,
+    SourceControl,
+    SourceControlError,
+    StaleLockError,
+)
 
 
 @pytest.fixture
@@ -1246,3 +1251,37 @@ def test_a_git_binary_that_cannot_start_is_a_source_control_error(repos: Repos) 
 
     with pytest.raises(SourceControlError, match="cannot start no-such-git"):
         missing.diff_stat(repos.worktree, "main")
+
+
+def test_a_stale_index_lock_raises_stale_lock_error_and_keeps_the_file(
+    repos: Repos, client: GitClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    lock = repos.worktree / git(repos.worktree, repos.env, "rev-parse", "--git-path", "index.lock")
+    lock.touch()
+    (repos.worktree / "new.txt").write_text("x\n", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(StaleLockError) as raised:
+        client.commit_leftovers(repos.worktree, "chore: leftovers")
+
+    assert isinstance(raised.value, SourceControlError)
+    assert Path(raised.value.lock_path).resolve() == lock.resolve()
+    assert raised.value.operation == "git add"
+    assert lock.exists()
+    assert "git lock file left behind" in [r.getMessage() for r in caplog.records]
+
+
+def test_a_stale_lock_on_push_raises_stale_lock_error(repos: Repos, tmp_path: Path) -> None:
+    lock_path = "/x/.git/refs/heads/b.lock"
+    script = write_script(
+        tmp_path / "git-push-locked",
+        f'case "$*" in *" push "*) '
+        f"echo \"fatal: Unable to create '{lock_path}': File exists.\" >&2; exit 128;; esac\n"
+        'exec git "$@"',
+    )
+    client = GitClient((str(script),), env=repos.env, timeout_seconds=30)
+
+    with pytest.raises(StaleLockError) as raised:
+        client.push(repos.worktree, BRANCH)
+
+    assert raised.value.lock_path == lock_path
+    assert raised.value.operation == "git push"

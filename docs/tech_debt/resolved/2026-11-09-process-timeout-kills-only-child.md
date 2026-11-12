@@ -2,8 +2,9 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-09
+Resolved in: T-0013 commit "fix(process): kill the whole process group on timeout; type stale git locks"
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md IN-02), filed by plan 02-08
 Related files:
 - src/code_factory/process.py:54 (`run`, `subprocess.run` timeout)

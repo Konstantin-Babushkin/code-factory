@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Self
 
 from code_factory.models import Clean, Conflict, DiffStat
-from code_factory.ports import PushRejected, SourceControlError
+from code_factory.ports import PushRejected, SourceControlError, StaleLockError
 from code_factory.process import (
     ProcessError,
     ProcessResult,
@@ -28,6 +28,7 @@ BRANCH_PATTERN = re.compile(r"cf(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
 MARKER_CHARS = ("<", ">")
 DEFAULT_MARKER_SIZE = 7
 PICK_SIDES = ("HEAD", "REBASE_HEAD")
+STALE_LOCK_PATTERN = re.compile(r"Unable to create '(.+?\.lock)': File exists")
 CONTINUE_OPERATION = "rebase --continue"
 ABORT_OPERATION = "rebase --abort"
 NO_REBASE_DETAIL = "no rebase in progress"
@@ -253,6 +254,9 @@ class GitClient:
             if any(marker in result.stderr for marker in PUSH_REJECTED_MARKERS):
                 logger.warning("push rejected", extra={"branch": branch})
                 raise PushRejected(branch, f"git push: {detail}")
+            stale_lock = self._stale_lock("push", result)
+            if stale_lock is not None:
+                raise stale_lock
             raise _error("push", detail)
         logger.info("branch pushed", extra={"branch": branch})
 
@@ -431,7 +435,17 @@ class GitClient:
             raise _error(operation, redact(str(error), self._secrets)) from None
 
     def _failure(self, operation: str, result: ProcessResult) -> SourceControlError:
+        stale_lock = self._stale_lock(operation, result)
+        if stale_lock is not None:
+            return stale_lock
         return _error(operation, failure_detail(result, self._secrets))
+
+    def _stale_lock(self, operation: str, result: ProcessResult) -> StaleLockError | None:
+        found = STALE_LOCK_PATTERN.search(result.stderr)
+        if found is None:
+            return None
+        logger.warning("git lock file left behind", extra={"operation": f"git {operation}"})
+        return StaleLockError(f"git {operation}", redact(found.group(1), self._secrets))
 
     def _ref(self, value: str, operation: str) -> None:
         if not value or value.startswith("-"):

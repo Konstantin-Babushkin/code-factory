@@ -78,6 +78,14 @@ class SourceControlError(Exception):
         self.detail = detail
 
 
+class StaleLockError(SourceControlError):
+    def __init__(self, operation: str, lock_path: str) -> None:
+        super().__init__(
+            operation, f"{lock_path} is left behind; remove it once no git process is running"
+        )
+        self.lock_path = lock_path
+
+
 class PushRejected(SourceControlError):
     def __init__(self, branch: str, detail: str) -> None:
         super().__init__("push", detail)
