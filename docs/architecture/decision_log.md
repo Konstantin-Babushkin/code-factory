@@ -925,6 +925,8 @@ verify run"), amends L08**
   attempt; the old turn may still run while the stage is re-dispatched.
 - **TICK-04, "thread archived".** Not possible in t3 0.1.7 (no archive command).
   A merged task is finished after cleanup and an info line notes that.
+  (Superseded by L29: t3 0.1.9 archives through its MCP endpoint and the runner
+  archives the thread of a task that ends.)
 - **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
 - **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
   day-budget skip, and writes nothing, `last_tick_at` included.
@@ -1585,6 +1587,30 @@ schemas: a contract test against the recorded shapes fails loudly on an upgrade.
 Reason: T3 is the operator's main window; silent stages and a growing list of
 finished threads both send the operator back to the shell. Operator decision
 (2026-11-12).
+
+**Implementation (T-0009).**
+
+- **Outbox.** Every transition, from `tick` and from operator commands (`Operations`),
+  queues one entry per task in `{tasks_dir}/thread_outbox/{task_id}.json` (title,
+  organize action, attempts, last error). A newer entry replaces an older one, but a
+  queued archive stays an archive. This replaces the `t3_archive_pending.json` file
+  of the spec. The tick drains the outbox at the end of `_run_locked` on every return
+  path, so a crash between the transition and the call replays on the next tick. An
+  operator `cancel` or `approve` reaches T3 on the next tick, not at once.
+- **Calls.** Rename first, then settle, mark_unread or archive. A failed rename,
+  settle or mark_unread is logged (`thread status update failed`) and dropped. A
+  failed archive stays queued with its attempt count and is retried every tick; after
+  10 attempts it is dropped with `thread archive abandoned`. `ThreadNotFound` on
+  archive counts as success. Nothing here writes `task.yaml` or the journal.
+- **Token.** `{tasks_dir}/t3_mcp_token.json`, mode 0600, holds the access token, its
+  expiry, the session id and, after a failed mint, the failure fields. A failed mint
+  is retried at most once per hour. The watchdog check `t3_token` (alert only, on by
+  default) sends one Telegram alert per failure episode.
+- **Titles.** The pure helpers (`task_number`, `thread_title`, `session_title`) live
+  in `models.py`, not in `thread_status.py`, because the stages import contract forbids
+  `lifecycle`, which `thread_status` imports; `thread_status` re-exports them.
+- **Rollback.** Revert the commits. At runtime, delete `t3_mcp_token.json` to force a
+  fresh mint or `thread_outbox/` to drop pending updates; neither is task state.
 
 ## L30 — A static HTML dashboard, rendered by tick, served on host localhost
 
