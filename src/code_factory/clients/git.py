@@ -31,7 +31,7 @@ NO_REBASE_DETAIL = "no rebase in progress"
 CLEAN_UP_OPERATION = "clean up"
 LIST_OPERATION = "worktree list"
 PUSH_REJECTED_MARKERS = ("[rejected]", "stale info")
-WORKTREE_GONE_MARKERS = ("is not a working tree", "No such file or directory")
+WORKTREE_GONE_MARKERS = ("is not a working tree",)
 BRANCH_GONE_MARKERS = ("not found",)
 REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
@@ -233,6 +233,12 @@ class GitClient:
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None:
         _branch(branch, "clean up")
         if self._bound_worktree(checkout, worktree, branch) is None:
+            if worktree.exists():
+                logger.warning(
+                    "worktree path is not a registered worktree",
+                    extra={"branch": branch, "path": str(worktree)},
+                )
+                raise _error(CLEAN_UP_OPERATION, f"{worktree} is not a registered worktree")
             logger.info("worktree already gone", extra={"branch": branch, "path": str(worktree)})
         else:
             self._remove_step(
@@ -243,6 +249,7 @@ class GitClient:
                 branch,
             )
         self._remove_step("worktree prune", checkout, ["worktree", "prune"], (), branch)
+        self._require_worktree_gone(checkout, worktree, branch)
         self._remove_step(
             "branch delete", checkout, ["branch", "-D", branch], BRANCH_GONE_MARKERS, branch
         )
@@ -277,6 +284,15 @@ class GitClient:
             detail = f"{worktree} is checked out on {actual}, not {branch}"
             raise _error(CLEAN_UP_OPERATION, detail)
         return found
+
+    def _require_worktree_gone(self, checkout: Path, worktree: Path, branch: str) -> None:
+        if not worktree.exists() and self._bound_worktree(checkout, worktree, branch) is None:
+            return
+        logger.warning(
+            "worktree still present after removal",
+            extra={"branch": branch, "path": str(worktree)},
+        )
+        raise _error(CLEAN_UP_OPERATION, f"{worktree} still present after worktree remove")
 
     def _require_head_on(self, worktree: Path, branch: str) -> None:
         result = self._run("symbolic-ref", worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"])
