@@ -1,0 +1,535 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="34" skipped="0" tests="59" time="17.662" timestamp="2026-11-12T06:04:26.671732+00:00" hostname="cccefc0532db"><testcase classname="tests.test_t3_mcp" name="test_rename_thread_calls_t3_thread_update_with_the_recorded_arguments" time="0.510"><failure message="ValueError: not enough values to unpack (expected 2, got 0)">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_rename_thread_calls_t3_th0')
+
+    def test_rename_thread_calls_t3_thread_update_with_the_recorded_arguments(tmp_path: Path) -&gt; None:
+        with serve([INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       initialize, call = server.requests
+        ^^^^^^^^^^^^^^^^
+E       ValueError: not enough values to unpack (expected 2, got 0)
+
+tests/test_t3_mcp.py:158: ValueError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments[settle-settle_request.json-settle_response.json]" time="0.504"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_organize_thread_calls_t3_0')
+action = &lt;Organize.SETTLE: 'settle'&gt;, request_fixture = 'settle_request.json'
+reply_fixture = 'settle_response.json'
+
+    @pytest.mark.parametrize(
+        ("action", "request_fixture", "reply_fixture"),
+        [
+            (Organize.SETTLE, "settle_request.json", "settle_response.json"),
+            (Organize.MARK_UNREAD, "mark_unread_request.json", "mark_unread_response.json"),
+            (Organize.ARCHIVE, "archive_request.json", "archive_response.json"),
+        ],
+    )
+    def test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments(
+        tmp_path: Path, action: Organize, request_fixture: str, reply_fixture: str
+    ) -&gt; None:
+        with serve([INIT, Reply(body=mcp_text(reply_fixture))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.organize_thread(THREAD, action)
+    
+&gt;       assert call_params(server.requests[1]) == recorded_params(request_fixture)
+                           ^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_t3_mcp.py:183: IndexError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments[mark_unread-mark_unread_request.json-mark_unread_response.json]" time="0.504"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_organize_thread_calls_t3_1')
+action = &lt;Organize.MARK_UNREAD: 'mark_unread'&gt;
+request_fixture = 'mark_unread_request.json'
+reply_fixture = 'mark_unread_response.json'
+
+    @pytest.mark.parametrize(
+        ("action", "request_fixture", "reply_fixture"),
+        [
+            (Organize.SETTLE, "settle_request.json", "settle_response.json"),
+            (Organize.MARK_UNREAD, "mark_unread_request.json", "mark_unread_response.json"),
+            (Organize.ARCHIVE, "archive_request.json", "archive_response.json"),
+        ],
+    )
+    def test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments(
+        tmp_path: Path, action: Organize, request_fixture: str, reply_fixture: str
+    ) -&gt; None:
+        with serve([INIT, Reply(body=mcp_text(reply_fixture))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.organize_thread(THREAD, action)
+    
+&gt;       assert call_params(server.requests[1]) == recorded_params(request_fixture)
+                           ^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_t3_mcp.py:183: IndexError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments[archive-archive_request.json-archive_response.json]" time="0.504"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_organize_thread_calls_t3_2')
+action = &lt;Organize.ARCHIVE: 'archive'&gt;, request_fixture = 'archive_request.json'
+reply_fixture = 'archive_response.json'
+
+    @pytest.mark.parametrize(
+        ("action", "request_fixture", "reply_fixture"),
+        [
+            (Organize.SETTLE, "settle_request.json", "settle_response.json"),
+            (Organize.MARK_UNREAD, "mark_unread_request.json", "mark_unread_response.json"),
+            (Organize.ARCHIVE, "archive_request.json", "archive_response.json"),
+        ],
+    )
+    def test_organize_thread_calls_t3_thread_organize_with_the_recorded_arguments(
+        tmp_path: Path, action: Organize, request_fixture: str, reply_fixture: str
+    ) -&gt; None:
+        with serve([INIT, Reply(body=mcp_text(reply_fixture))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.organize_thread(THREAD, action)
+    
+&gt;       assert call_params(server.requests[1]) == recorded_params(request_fixture)
+                           ^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_t3_mcp.py:183: IndexError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_the_mcp_session_is_initialized_once_and_reused" time="0.504"><failure message="AssertionError: assert [] == ['initialize'... 'tools/call']&#10;  &#10;  Right contains 3 more items, first extra item: 'initialize'&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_mcp_session_is_initia0')
+
+    def test_the_mcp_session_is_initialized_once_and_reused(tmp_path: Path) -&gt; None:
+        with serve([INIT, RENAME_OK, SETTLE_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+            rig.client.organize_thread(THREAD, Organize.SETTLE)
+    
+        methods = [json.loads(request.body)["method"] for request in server.requests]
+&gt;       assert methods == ["initialize", "tools/call", "tools/call"]
+E       AssertionError: assert [] == ['initialize'... 'tools/call']
+E         
+E         Right contains 3 more items, first extra item: 'initialize'
+E         Use -v to get more diff
+
+tests/test_t3_mcp.py:195: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_stale_mcp_session_is_initialized_again_and_the_call_retried" time="0.505"><failure message="AssertionError: assert 0 == 4&#10; +  where 0 = len([])&#10; +    where [] = RecordingServer(base_url='http://127.0.0.1:39471', requests=[]).requests">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_stale_mcp_session_is_in0')
+
+    def test_a_stale_mcp_session_is_initialized_again_and_the_call_retried(tmp_path: Path) -&gt; None:
+        fresh = Reply(body=INIT.body, headers={"mcp-session-id": "mcp-session-2"})
+        with serve([INIT, Reply(status=404, body=""), fresh, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert len(server.requests) == 4
+E       AssertionError: assert 0 == 4
+E        +  where 0 = len([])
+E        +    where [] = RecordingServer(base_url='http://127.0.0.1:39471', requests=[]).requests
+
+tests/test_t3_mcp.py:206: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_stored_valid_token_is_reused_without_registering" time="0.504"><failure message="AssertionError: assert [] == ['/mcp', '/mcp']&#10;  &#10;  Right contains 2 more items, first extra item: '/mcp'&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_stored_valid_token_is_r0')
+
+    def test_a_stored_valid_token_is_reused_without_registering(tmp_path: Path) -&gt; None:
+        with serve([INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert paths(server.requests) == ["/mcp", "/mcp"]
+E       AssertionError: assert [] == ['/mcp', '/mcp']
+E         
+E         Right contains 2 more items, first extra item: '/mcp'
+E         Use -v to get more diff
+
+tests/test_t3_mcp.py:217: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_token_inside_the_three_day_window_is_reminted_and_the_old_session_revoked" time="0.503"><failure message="AssertionError: assert [] == ['/oauth/mcp/.../mcp', '/mcp']&#10;  &#10;  Right contains 5 more items, first extra item: '/oauth/mcp/register'&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_token_inside_the_three_0')
+
+    def test_a_token_inside_the_three_day_window_is_reminted_and_the_old_session_revoked(
+        tmp_path: Path,
+    ) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=2))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert paths(server.requests) == [*MINT_PATHS, "/mcp", "/mcp"]
+E       AssertionError: assert [] == ['/oauth/mcp/.../mcp', '/mcp']
+E         
+E         Right contains 5 more items, first extra item: '/oauth/mcp/register'
+E         Use -v to get more diff
+
+tests/test_t3_mcp.py:230: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_an_expired_token_is_reminted" time="0.505"><failure message="AssertionError: assert [] == ['/oauth/mcp/.../mcp', '/mcp']&#10;  &#10;  Right contains 5 more items, first extra item: '/oauth/mcp/register'&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_an_expired_token_is_remin0')
+
+    def test_an_expired_token_is_reminted(tmp_path: Path) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=-1))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert paths(server.requests) == [*MINT_PATHS, "/mcp", "/mcp"]
+E       AssertionError: assert [] == ['/oauth/mcp/.../mcp', '/mcp']
+E         
+E         Right contains 5 more items, first extra item: '/oauth/mcp/register'
+E         Use -v to get more diff
+
+tests/test_t3_mcp.py:244: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_the_mint_registers_pairs_decides_and_exchanges_with_a_pkce_s256_challenge" time="0.504"><failure message="ValueError: not enough values to unpack (expected 3, got 0)">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_mint_registers_pairs_0')
+
+    def test_the_mint_registers_pairs_decides_and_exchanges_with_a_pkce_s256_challenge(
+        tmp_path: Path,
+    ) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       register, decision, token = server.requests[:3]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       ValueError: not enough values to unpack (expected 3, got 0)
+
+tests/test_t3_mcp.py:256: ValueError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_each_mint_registers_a_unique_client_name" time="0.505"><failure message="assert 0 == 2&#10; +  where 0 = len([])">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_each_mint_registers_a_uni0')
+
+    def test_each_mint_registers_a_unique_client_name(tmp_path: Path) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK, *MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            client = T3Client(
+                (str(rig.cli.script),),
+                env=stub_env(),
+                timeout_seconds=5,
+                server_url=server.base_url,
+                token_file=rig.token_file,
+                clock=rig.clock,
+            )
+    
+            client.rename_thread(THREAD, TITLE)
+            rig.clock.now = NOW + timedelta(days=31)
+            client.rename_thread(THREAD, TITLE)
+    
+        names = [
+            json.loads(request.body)["client_name"]
+            for request in server.requests
+            if request.path == REGISTER_PATH
+        ]
+&gt;       assert len(names) == 2
+E       assert 0 == 2
+E        +  where 0 = len([])
+
+tests/test_t3_mcp.py:292: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_401_drops_the_token_mints_once_and_retries_the_call_once" time="0.505"><failure message="AssertionError: assert [] == ['/mcp', '/mc..., '/mcp', ...]&#10;  &#10;  Right contains 7 more items, first extra item: '/mcp'&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_401_drops_the_token_min0')
+
+    def test_a_401_drops_the_token_mints_once_and_retries_the_call_once(tmp_path: Path) -&gt; None:
+        with serve([INIT, UNAUTHORIZED, *MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert paths(server.requests) == ["/mcp", "/mcp", *MINT_PATHS, "/mcp", "/mcp"]
+E       AssertionError: assert [] == ['/mcp', '/mc..., '/mcp', ...]
+E         
+E         Right contains 7 more items, first extra item: '/mcp'
+E         Use -v to get more diff
+
+tests/test_t3_mcp.py:305: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_second_401_is_an_error_naming_the_refused_token" time="0.503"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_second_401_is_an_error_0')
+
+    def test_a_second_401_is_an_error_naming_the_refused_token(tmp_path: Path) -&gt; None:
+        with serve([INIT, UNAUTHORIZED, *MINT, INIT, UNAUTHORIZED]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:315: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_json_rpc_error_is_an_agent_ide_error_with_clipped_text" time="0.503"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_json_rpc_error_is_an_ag0')
+
+    def test_a_json_rpc_error_is_an_agent_ide_error_with_clipped_text(tmp_path: Path) -&gt; None:
+        with serve([INIT, Reply(body=mcp_text("invalid_action_error.json"))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:327: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_an_is_error_result_is_an_agent_ide_error" time="0.520"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_an_is_error_result_is_an_0')
+
+    def test_an_is_error_result_is_an_agent_ide_error(tmp_path: Path) -&gt; None:
+        failure = json.loads(mcp_text("archive_unknown_thread_error.json"))
+        failure["result"]["content"][0]["text"] = '{"code":"internal","message":"disk on fire"}'
+        with serve([INIT, Reply(body=json.dumps(failure))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:342: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_thread_not_found_failure_is_thread_not_found" time="0.515"><failure message="Failed: DID NOT RAISE ThreadNotFound">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_thread_not_found_failur0')
+
+    def test_a_thread_not_found_failure_is_thread_not_found(tmp_path: Path) -&gt; None:
+        with serve([INIT, Reply(body=mcp_text("archive_unknown_thread_error.json"))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(ThreadNotFound) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadNotFound
+
+tests/test_t3_mcp.py:354: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_reply_that_is_not_json_is_an_unexpected_output_shape" time="0.503"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_reply_that_is_not_json_0')
+
+    def test_a_reply_that_is_not_json_is_an_unexpected_output_shape(tmp_path: Path) -&gt; None:
+        with serve([INIT, Reply(body="&lt;html&gt;")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:365: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_an_http_error_status_on_the_call_is_an_agent_ide_error" time="0.506"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_an_http_error_status_on_t0')
+
+    def test_an_http_error_status_on_the_call_is_an_agent_ide_error(tmp_path: Path) -&gt; None:
+        with serve([INIT, Reply(status=500, body="")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:376: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_refused_connection_is_unavailable" time="0.004"><failure message="Failed: DID NOT RAISE AgentIDEUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_refused_connection_is_u0')
+
+    def test_a_refused_connection_is_unavailable(tmp_path: Path) -&gt; None:
+        rig = make_rig(tmp_path, unused_url())
+        rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;       with pytest.raises(AgentIDEUnavailable):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE AgentIDEUnavailable
+
+tests/test_t3_mcp.py:386: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_failed_mint_saves_the_failure_and_raises_metadata_unavailable" time="0.507"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_failed_mint_saves_the_f0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce81d010&gt;
+
+    def test_a_failed_mint_saves_the_failure_and_raises_metadata_unavailable(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.WARNING)
+        with serve([Reply(status=500, body="boom")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+    
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:397: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_second_call_within_an_hour_makes_no_request" time="0.503"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_second_call_within_an_h0')
+
+    def test_a_second_call_within_an_hour_makes_no_request(tmp_path: Path) -&gt; None:
+        with serve([Reply(status=500, body="boom")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:411: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_call_after_an_hour_retries_the_mint_and_keeps_the_first_failure_time" time="0.504"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_call_after_an_hour_retr0')
+
+    def test_a_call_after_an_hour_retries_the_mint_and_keeps_the_first_failure_time(
+        tmp_path: Path,
+    ) -&gt; None:
+        with serve([Reply(status=500, body="boom")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:426: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_successful_mint_clears_the_failure_fields" time="0.502"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_successful_mint_clears_0')
+
+    def test_a_successful_mint_clears_the_failure_fields(tmp_path: Path) -&gt; None:
+        with serve([Reply(status=500, body="boom"), *MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:443: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_the_token_file_mode_is_owner_read_write_only" time="0.512"><failure message="FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-factory/pytest-84/test_the_token_file_mode_is_ow0/tasks/t3_mcp_token.json'">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_token_file_mode_is_ow0')
+
+    def test_the_token_file_mode_is_owner_read_write_only(tmp_path: Path) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert stat.S_IMODE(rig.token_file.stat().st_mode) == 0o600
+                            ^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_t3_mcp.py:462: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_token_file_mode_is_ow0/tasks/t3_mcp_token.json')
+follow_symlinks = True
+
+    def stat(self, *, follow_symlinks=True):
+        """
+        Return the result of the stat() system call on this path, like
+        os.stat() does.
+        """
+&gt;       return os.stat(self, follow_symlinks=follow_symlinks)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-factory/pytest-84/test_the_token_file_mode_is_ow0/tasks/t3_mcp_token.json'
+
+../../../../.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/pathlib/__init__.py:654: FileNotFoundError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_failure_record_file_is_also_owner_only" time="0.503"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_failure_record_file_is_0')
+
+    def test_a_failure_record_file_is_also_owner_only(tmp_path: Path) -&gt; None:
+        with serve([Reply(status=500, body="boom")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:468: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_the_token_never_appears_in_an_error_or_a_log_record" time="0.919"><failure message="Failed: DID NOT RAISE AgentIDEError">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_token_never_appears_i0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce822d50&gt;
+
+    def test_the_token_never_appears_in_an_error_or_a_log_record(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.INFO)
+        echo = {"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": f"bad {OLD_TOKEN}"}}
+        with serve([INIT, Reply(body=json.dumps(echo))]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=20))
+    
+&gt;           with pytest.raises(AgentIDEError) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE AgentIDEError
+
+tests/test_t3_mcp.py:483: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_mint_secret_never_appears_in_the_saved_failure_or_the_logs" time="0.503"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_mint_secret_never_appea0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce821bd0&gt;
+
+    def test_a_mint_secret_never_appears_in_the_saved_failure_or_the_logs(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.INFO)
+        rejected = Reply(status=400, body="invalid code auth-code-placeholder")
+        with serve([*MINT[:2], rejected]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+    
+&gt;           with pytest.raises(ThreadMetadataUnavailable) as caught:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:497: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_the_new_session_is_found_by_its_unique_label" time="0.503"><failure message="AssertionError: assert ['auth', 'session', 'list', '--json'] in []&#10; +  where [] = calls()&#10; +    where calls = DispatchStub(script=PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_new_session_is_found_0/bin/t3')).calls&#10;[+1 more line; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_new_session_is_found_0')
+
+    def test_the_new_session_is_found_by_its_unique_label(tmp_path: Path) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert ["auth", "session", "list", "--json"] in rig.cli.calls()
+E       AssertionError: assert ['auth', 'session', 'list', '--json'] in []
+E        +  where [] = calls()
+E        +    where calls = DispatchStub(script=PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_new_session_is_found_0/bin/t3')).calls
+E        +      where DispatchStub(script=PosixPath('/tmp/pytest-of-factory/pytest-84/test_the_new_session_is_found_0/bin/t3')) = Rig(client=&lt;code_factory.clients.t3.T3Client object at 0x7fc3ce887f70&gt;, token_file=PosixPath('/tmp/pytest-of-factory/p...est-of-factory/pytest-84/test_the_new_session_is_found_0/bin/t3')), clock=&lt;test_t3_mcp.Clock object at 0x7fc3ce8cfe90&gt;).cli
+
+tests/test_t3_mcp.py:514: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_session_that_is_not_found_by_label_is_stored_as_unknown" time="0.548"><failure message="FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-factory/pytest-84/test_a_session_that_is_not_fou0/tasks/t3_mcp_token.json'">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_session_that_is_not_fou0')
+
+    def test_a_session_that_is_not_found_by_label_is_stored_as_unknown(tmp_path: Path) -&gt; None:
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url, session_label="someone-else")
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert rig.stored()["session_id"] is None
+               ^^^^^^^^^^^^
+
+tests/test_t3_mcp.py:524: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_t3_mcp.py:73: in stored
+    loaded: dict[str, object] = json.loads(self.token_file.read_text(encoding="utf-8"))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../../.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_session_that_is_not_fou0/tasks/t3_mcp_token.json')
+mode = 'r', buffering = -1, encoding = 'utf-8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+&gt;       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-factory/pytest-84/test_a_session_that_is_not_fou0/tasks/t3_mcp_token.json'
+
+../../../../.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_an_old_token_without_a_session_id_is_not_revoked_and_warns" time="0.502"><failure message="assert False&#10; +  where False = any(&lt;generator object test_an_old_token_without_a_session_id_is_not_revoked_and_warns.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3cdff9220&gt;)">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_an_old_token_without_a_se0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce8275c0&gt;
+
+    def test_an_old_token_without_a_session_id_is_not_revoked_and_warns(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.WARNING)
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+            rig.store_token(expires_in=timedelta(days=1), session_id=None)
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+        assert not any("revoke" in call for call in rig.cli.calls())
+&gt;       assert any(
+            record.getMessage() == "t3 token old session not revoked" for record in caplog.records
+        )
+E       assert False
+E        +  where False = any(&lt;generator object test_an_old_token_without_a_session_id_is_not_revoked_and_warns.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3cdff9220&gt;)
+
+tests/test_t3_mcp.py:538: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_failed_revoke_only_logs_a_warning" time="0.503"><failure message="assert False&#10; +  where False = any(&lt;generator object test_a_failed_revoke_only_logs_a_warning.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3cdffb440&gt;)">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_failed_revoke_only_logs0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce827950&gt;
+
+    def test_a_failed_revoke_only_logs_a_warning(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.WARNING)
+        with serve([*MINT, INIT, RENAME_OK]) as server:
+            rig = make_rig(tmp_path, server.base_url, revoke_exit=1)
+            rig.store_token(expires_in=timedelta(days=1))
+    
+            rig.client.rename_thread(THREAD, TITLE)
+    
+&gt;       assert any(
+            record.getMessage() == "t3 token old session revoke failed" for record in caplog.records
+        )
+E       assert False
+E        +  where False = any(&lt;generator object test_a_failed_revoke_only_logs_a_warning.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3cdffb440&gt;)
+
+tests/test_t3_mcp.py:553: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_metadata_failure_is_none_without_a_token_file" time="0.003" /><testcase classname="tests.test_t3_mcp" name="test_metadata_failure_reports_the_stored_episode" time="0.504"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_metadata_failure_reports_0')
+
+    def test_metadata_failure_reports_the_stored_episode(tmp_path: Path) -&gt; None:
+        with serve([Reply(status=500, body="boom")]) as server:
+            rig = make_rig(tmp_path, server.base_url)
+&gt;           with pytest.raises(ThreadMetadataUnavailable):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:568: Failed</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_an_unreadable_token_file_has_no_metadata_failure_and_warns" time="0.038"><failure message="assert False&#10; +  where False = any(&lt;generator object test_an_unreadable_token_file_has_no_metadata_failure_and_warns.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3ce83f9f0&gt;)">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_an_unreadable_token_file_0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7fc3ce844cb0&gt;
+
+    def test_an_unreadable_token_file_has_no_metadata_failure_and_warns(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        caplog.set_level(logging.WARNING)
+        rig = make_rig(tmp_path, unused_url())
+        rig.token_file.write_text("not json", encoding="utf-8")
+    
+        assert rig.client.metadata_failure() is None
+&gt;       assert any(record.levelno == logging.WARNING for record in caplog.records)
+E       assert False
+E        +  where False = any(&lt;generator object test_an_unreadable_token_file_has_no_metadata_failure_and_warns.&lt;locals&gt;.&lt;genexpr&gt; at 0x7fc3ce83f9f0&gt;)
+
+tests/test_t3_mcp.py:586: AssertionError</failure></testcase><testcase classname="tests.test_t3_mcp" name="test_a_client_without_a_token_file_raises_metadata_unavailable" time="0.003"><failure message="Failed: DID NOT RAISE ThreadMetadataUnavailable">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-84/test_a_client_without_a_token_0')
+
+    def test_a_client_without_a_token_file_raises_metadata_unavailable(tmp_path: Path) -&gt; None:
+        cli = make_dispatch_stub(tmp_path / "bin", "t3", [])
+        client = T3Client((str(cli.script),), env=stub_env(), timeout_seconds=5)
+    
+&gt;       with pytest.raises(ThreadMetadataUnavailable):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ThreadMetadataUnavailable
+
+tests/test_t3_mcp.py:593: Failed</failure></testcase><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[register_response.json-_RegisterReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[pairing_create.json-_PairingOutput]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[decision_response.json-_DecisionReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[token_response.json-_TokenReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[initialize_response.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[rename_response.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[settle_response.json-_RpcReply]" time="0.002" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[mark_unread_response.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[archive_response.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[archive_unknown_thread_error.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[invalid_action_error.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_a_recorded_payload_parses_with_the_client_model[missing_session_error.json-_RpcReply]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_recorded_session_list_parses_with_the_client_model" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_recorded_results_carry_the_flags_the_client_branches_on" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_pairing_output_exposes_the_code" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_decision_reply_carries_the_authorization_code_in_the_redirect" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_register_body_has_the_recorded_keys" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_decision_body_has_the_recorded_keys" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_token_form_has_the_recorded_keys" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_initialize_body_has_the_recorded_keys" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_rename_body_has_the_recorded_keys_and_arguments" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_organize_body_has_the_recorded_keys_and_arguments[settle-settle_request.json]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_organize_body_has_the_recorded_keys_and_arguments[mark_unread-mark_unread_request.json]" time="0.001" /><testcase classname="tests.test_t3_mcp_contract" name="test_the_organize_body_has_the_recorded_keys_and_arguments[archive-archive_request.json]" time="0.001" /></testsuite></testsuites>
