@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
@@ -429,6 +429,13 @@ class Organize(StrEnum):
 class ThreadUpdate:
     title: str
     organize: Organize | None
+
+
+@dataclass(frozen=True)
+class MetadataFailure:
+    failed_at: datetime
+    last_error: str
+    attempts: int
 
 
 TITLE_LIMIT = 99

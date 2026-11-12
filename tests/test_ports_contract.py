@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from code_factory.clients.telegram import TelegramClient
 from code_factory.models import (
     Clean,
     Conflict,
+    Organize,
     PrRef,
     PrState,
     ThreadSpec,
@@ -228,6 +229,98 @@ def test_ensure_project_is_safe_to_repeat(build_ide: IdeBuilder) -> None:
 
     ide.ensure_project(CHECKOUT)
     ide.ensure_project(CHECKOUT)
+
+
+MCP_FIXTURES = T3_FIXTURES / "mcp"
+
+
+@dataclass(frozen=True)
+class MetadataWorld:
+    is_thread_gone: bool = False
+
+
+MetadataBuilder = Callable[[MetadataWorld], AgentIDE]
+
+
+def fake_metadata_ide(world: MetadataWorld) -> FakeAgentIDE:
+    ide = FakeAgentIDE()
+    if world.is_thread_gone:
+        ide.metadata_error = ThreadNotFound("thread rename", KNOWN_THREAD_ID)
+    return ide
+
+
+@pytest.fixture(params=["fake", "t3-http"])
+def build_metadata_ide(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[MetadataBuilder]:
+    if request.param == "fake":
+        yield fake_metadata_ide
+        return
+    with ExitStack() as stack:
+
+        def build(world: MetadataWorld) -> AgentIDE:
+            reply_file = (
+                "archive_unknown_thread_error.json"
+                if world.is_thread_gone
+                else "rename_response.json"
+            )
+            initialized = Reply(
+                body=(MCP_FIXTURES / "initialize_response.json").read_text(encoding="utf-8"),
+                headers={"mcp-session-id": "mcp-session-1"},
+            )
+            answer = Reply(body=(MCP_FIXTURES / reply_file).read_text(encoding="utf-8"))
+            server = stack.enter_context(serve([initialized, answer]))
+            token_file = tmp_path / "t3_mcp_token.json"
+            token_file.write_text(
+                json.dumps(
+                    {
+                        "access_token": "stored-token",
+                        "expires_at": (datetime.now(UTC) + timedelta(days=20)).isoformat(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return T3Client(
+                ("t3-unused",),
+                env=stub_env(),
+                timeout_seconds=5,
+                server_url=server.base_url,
+                token_file=token_file,
+            )
+
+        yield build
+
+
+def test_rename_and_every_organize_action_succeed_on_a_known_thread(
+    build_metadata_ide: MetadataBuilder,
+) -> None:
+    ide = build_metadata_ide(MetadataWorld())
+
+    ide.rename_thread(KNOWN_THREAD_ID, "0001 implement · Sample task")
+    for action in Organize:
+        ide.organize_thread(KNOWN_THREAD_ID, action)
+
+    assert ide.metadata_failure() is None
+
+
+def test_renaming_or_archiving_a_gone_thread_is_thread_not_found(
+    build_metadata_ide: MetadataBuilder,
+) -> None:
+    ide = build_metadata_ide(MetadataWorld(is_thread_gone=True))
+
+    with pytest.raises(ThreadNotFound):
+        ide.organize_thread(KNOWN_THREAD_ID, Organize.ARCHIVE)
+
+
+def test_the_fake_records_renames_and_organize_calls_and_scripted_archive_failures() -> None:
+    ide = FakeAgentIDE()
+    ide.archive_error = ThreadNotFound("thread archive", "t1")
+
+    ide.rename_thread("t1", "0001 done · x")
+    ide.organize_thread("t1", Organize.SETTLE)
+    with pytest.raises(ThreadNotFound):
+        ide.organize_thread("t1", Organize.ARCHIVE)
+
+    assert ide.renamed == [("t1", "0001 done · x")]
+    assert ide.organized == [("t1", Organize.SETTLE), ("t1", Organize.ARCHIVE)]
 
 
 def test_fakes_implement_the_ports_and_record_what_they_were_asked() -> None:

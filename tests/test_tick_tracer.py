@@ -377,8 +377,10 @@ def test_log_formatter_writes_the_traceback_only_when_the_record_has_exc_info() 
     assert "traceback" not in without_traceback
 
 
-def test_default_collaborators_construct_every_client_without_running_a_process() -> None:
-    collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"})
+def test_default_collaborators_construct_every_client_without_running_a_process(
+    tmp_path: Path,
+) -> None:
+    collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"}, tmp_path)
 
     assert isinstance(collaborators.code_host_for(Path("/r")), GitHubClient)
     assert isinstance(collaborators.source_control, GitClient)
