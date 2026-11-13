@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(tick): archive verifier and acceptance session threads" (T-0024)
 Date: 2026-11-12
 Source: T-0009 (task threads carry live status in T3, L29)
 Related files:

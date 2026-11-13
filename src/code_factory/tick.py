@@ -82,7 +82,7 @@ from code_factory.task_store import (
     TaskLoadError,
     TaskStore,
 )
-from code_factory.thread_status import thread_outbox_entry
+from code_factory.thread_status import session_archive_entry, thread_outbox_entry
 from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
 
 logger = logging.getLogger(__name__)
@@ -1095,10 +1095,26 @@ class Tick:
         self, task: Task, new: Task, event: lifecycle.Event, stage: StageSpec | None
     ) -> None:
         entry = thread_outbox_entry(task, new, event, stage)
+        if entry is not None:
+            try:
+                self._send_replaced_organize(entry)
+                self.store.queue_thread_update(entry)
+            except OSError as error:
+                logger.warning(
+                    "thread update not queued",
+                    extra={
+                        "task_id": entry.task_id,
+                        "thread_id": entry.thread_id,
+                        "reason": str(error),
+                    },
+                )
+        self._queue_session_archive(task, new)
+
+    def _queue_session_archive(self, task: Task, new: Task) -> None:
+        entry = session_archive_entry(task, new)
         if entry is None:
             return
         try:
-            self._send_replaced_organize(entry)
             self.store.queue_thread_update(entry)
         except OSError as error:
             logger.warning(
@@ -1109,6 +1125,17 @@ class Tick:
                     "reason": str(error),
                 },
             )
+            return
+        logger.info(
+            "session thread archive queued",
+            extra={
+                "task_id": entry.task_id,
+                "thread_id": entry.thread_id,
+                "stage": task.stage,
+                "attempt": task.attempt,
+                "run_id": task.run.id if task.run else None,
+            },
+        )
 
     def _flush_thread_updates(self) -> None:
         try:
@@ -1148,15 +1175,15 @@ class Tick:
         )
         organize = entry.organize
         if organize is None:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             return
         failure = self._thread_call(
             entry, organize.value, partial(self.ide.organize_thread, entry.thread_id, organize)
         )
         if organize is not Organize.ARCHIVE:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
         elif failure is None:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             logger.info("thread archived", extra=thread_log_extra(entry))
         else:
             self._keep_or_abandon_archive(entry, failure)
@@ -1181,7 +1208,7 @@ class Tick:
     def _keep_or_abandon_archive(self, entry: ThreadOutboxEntry, reason: str) -> None:
         attempts = entry.attempts + 1
         if attempts >= THREAD_ARCHIVE_MAX_ATTEMPTS:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             logger.warning("thread archive abandoned", extra=thread_log_extra(entry, reason=reason))
             return
         self.store.save_thread_update(

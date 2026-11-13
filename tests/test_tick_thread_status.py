@@ -6,7 +6,18 @@ from pathlib import Path
 
 import pytest
 from fakes import FAKE_NOW, FakeAgentIDE
-from tick_harness import BRANCH, IMPLEMENTATION, PLAN, SPEC, TASK_ID, THREAD, Rig, rig_for
+from tick_harness import (
+    BRANCH,
+    IMPLEMENTATION,
+    PLAN,
+    REVIEW_ARTIFACTS,
+    SPEC,
+    TASK_ID,
+    THREAD,
+    VERDICT,
+    Rig,
+    rig_for,
+)
 
 from code_factory.models import (
     BudgetConfig,
@@ -17,6 +28,7 @@ from code_factory.models import (
     PrState,
     T3Config,
     ThreadOutboxEntry,
+    ThreadStatus,
     TokenUsage,
     VerifierConfig,
 )
@@ -33,6 +45,8 @@ from code_factory.tick import TickReport
 
 PR_URL = "https://code.example/o/r/pull/1"
 TITLE = "Sample task"
+SESSION_THREAD = "thread-2"
+SESSION_TITLE = f"0001 ai_review session · {TITLE}"
 Scenario = Callable[[Rig], TickReport]
 
 
@@ -434,3 +448,193 @@ def test_archiving_a_thread_that_is_already_gone_drops_the_entry(tmp_path: Path)
 
     assert rig.store.thread_updates() == []
     assert len(rig.ide.organized) == 1
+
+
+def session_started(rig: Rig) -> None:
+    rig.configure(
+        t3=T3Config(provider="claudeAgent", model="claude-opus-5-5"),
+        verifier=VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5"),
+    )
+    artifacts = {k: v for k, v in REVIEW_ARTIFACTS.items() if k != "verdict"}
+    rig.seed("ai_review", artifacts={**artifacts, "plan": PLAN})
+    rig.tick()
+    run = rig.task().run
+    assert run is not None
+    assert run.session is not None
+    assert run.session.thread_id == SESSION_THREAD
+
+
+def session_finished(rig: Rig) -> TickReport:
+    session_started(rig)
+    rig.write_report(VERDICT)
+    rig.ide.finish(SESSION_THREAD)
+    stop_dispatching(rig)
+    return rig.tick()
+
+
+def session_failed(rig: Rig) -> TickReport:
+    session_started(rig)
+    rig.ide.finish(SESSION_THREAD, ThreadStatus.FAILED)
+    stop_dispatching(rig)
+    return rig.tick()
+
+
+def session_entry(attempts: int = 0) -> ThreadOutboxEntry:
+    return ThreadOutboxEntry(
+        task_id=TASK_ID,
+        thread_id=SESSION_THREAD,
+        title=SESSION_TITLE,
+        organize=Organize.ARCHIVE,
+        attempts=attempts,
+        is_session=True,
+    )
+
+
+def healthy_after_flush(tmp_path: Path, scenario: Scenario) -> Rig:
+    healthy = rig_for(tmp_path / "healthy")
+    assert scenario(healthy).errors == []
+    failing = rig_for(tmp_path / "failing")
+    failing.ide = FakeAgentIDE(metadata_error=AgentIDEUnavailable("thread rename", "timed out"))
+    assert scenario(failing).errors == []
+    assert task_files(failing) == task_files(healthy)
+    return healthy
+
+
+def session_queue_records(caplog: pytest.LogCaptureFixture) -> None:
+    queued = records_named(caplog, "session thread archive queued")
+    assert queued
+    for record in queued:
+        assert record.levelno == logging.INFO
+        assert getattr(record, "task_id", "") == TASK_ID
+        assert getattr(record, "thread_id", "") == SESSION_THREAD
+
+
+def test_a_finished_session_run_queues_an_archive_of_its_session_thread(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        rig = healthy_after_flush(tmp_path, session_finished)
+
+    assert (rig.task().status, rig.task().stage) == (Status.QUEUED, "acceptance_run")
+    assert (SESSION_THREAD, SESSION_TITLE) in rig.ide.renamed
+    started_titles = [started.spec.title for started in rig.ide.started]
+    assert SESSION_TITLE in started_titles
+    assert (SESSION_THREAD, Organize.ARCHIVE) in rig.ide.organized
+    assert (THREAD, Organize.ARCHIVE) not in rig.ide.organized
+    assert rig.store.thread_updates() == []
+    session_queue_records(caplog)
+
+
+def test_a_failed_session_run_queues_an_archive_of_its_session_thread(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        rig = healthy_after_flush(tmp_path, session_failed)
+
+    assert (rig.task().status, rig.task().stage) == (Status.QUEUED, "ai_review")
+    assert (THREAD, f"0001 ai_review ✗ · {TITLE}") in rig.ide.renamed
+    assert (THREAD, Organize.ARCHIVE) not in rig.ide.organized
+    assert (SESSION_THREAD, SESSION_TITLE) in rig.ide.renamed
+    assert (SESSION_THREAD, Organize.ARCHIVE) in rig.ide.organized
+    assert rig.store.thread_updates() == []
+    session_queue_records(caplog)
+
+
+def test_an_operator_cancel_of_a_running_session_stage_archives_the_session_and_the_task_thread(
+    tmp_path: Path,
+) -> None:
+    rig = rig_for(tmp_path)
+    session_started(rig)
+
+    Operations(rig.store, rig.clock, rig.ide).cancel(TASK_ID)
+
+    assert rig.ide.organized == []
+    assert rig.store.thread_updates() == [
+        entry().model_copy(update={"title": f"0001 cancelled · {TITLE}"}),
+        session_entry(),
+    ]
+
+    before = task_files(rig)
+    rig.tick()
+
+    assert rig.ide.organized == [(THREAD, Organize.ARCHIVE), (SESSION_THREAD, Organize.ARCHIVE)]
+    assert rig.store.thread_updates() == []
+    assert task_files(rig) == before
+
+
+def test_a_session_archive_does_not_replace_the_main_thread_update(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.store.queue_thread_update(session_entry())
+    rig.store.queue_thread_update(entry(Organize.SETTLE))
+
+    assert rig.store.thread_updates() == [entry(Organize.SETTLE), session_entry()]
+
+    before = task_files(rig)
+    rig.tick()
+
+    assert rig.ide.organized == [(THREAD, Organize.SETTLE), (SESSION_THREAD, Organize.ARCHIVE)]
+    assert (THREAD, f"0001 done · {TITLE}") in rig.ide.renamed
+    assert (SESSION_THREAD, SESSION_TITLE) in rig.ide.renamed
+    assert rig.store.thread_updates() == []
+    assert task_files(rig) == before
+
+
+def test_a_failed_session_archive_is_retried_and_abandoned_after_ten_attempts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.ide.archive_error = AgentIDEUnavailable("thread archive", "timed out")
+    rig.store.queue_thread_update(session_entry())
+    before = task_files(rig)
+
+    with caplog.at_level(logging.WARNING):
+        for attempt in range(1, 10):
+            rig.tick()
+            (kept,) = rig.store.thread_updates()
+            assert (kept.is_session, kept.attempts) == (True, attempt)
+            assert "timed out" in (kept.last_error or "")
+            assert not records_named(caplog, "thread archive abandoned")
+        rig.tick()
+
+    assert rig.store.thread_updates() == []
+    (abandoned,) = records_named(caplog, "thread archive abandoned")
+    assert getattr(abandoned, "thread_id", "") == SESSION_THREAD
+    assert getattr(abandoned, "attempt", 0) == 10
+    assert rig.ide.organized == [(SESSION_THREAD, Organize.ARCHIVE)] * 10
+    assert task_files(rig) == before
+
+
+def test_a_stage_without_a_session_queues_no_session_archive(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        rig = healthy_after_flush(tmp_path, gate_reached)
+
+    assert rig.ide.renamed
+    assert {thread_id for thread_id, _ in rig.ide.renamed} == {THREAD}
+    assert {thread_id for thread_id, _ in rig.ide.organized} == {THREAD}
+    assert not records_named(caplog, "session thread archive queued")
+
+
+def test_a_failure_to_queue_the_session_archive_does_not_undo_the_transition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    session_started(rig)
+
+    def broken(_entry: ThreadOutboxEntry) -> None:
+        error = OSError("disk full")
+        raise error
+
+    monkeypatch.setattr(rig.store, "queue_thread_update", broken)
+    rig.write_report(VERDICT)
+    rig.ide.finish(SESSION_THREAD)
+    stop_dispatching(rig)
+
+    with caplog.at_level(logging.WARNING):
+        report = rig.tick()
+
+    assert report.errors == []
+    assert (rig.task().status, rig.task().stage) == (Status.QUEUED, "acceptance_run")
+    failures = records_named(caplog, "thread update not queued")
+    assert SESSION_THREAD in {getattr(record, "thread_id", "") for record in failures}
