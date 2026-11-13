@@ -32,6 +32,11 @@ start_conveyor() {
   stopped_by_us=0
 }
 
+is_quiet() {
+  current=$(cf status --json) || return 1
+  ! printf '%s\n' "$current" | grep -q '"status": "running"'
+}
+
 on_exit() {
   if [ "$stopped_by_us" = 1 ]; then
     start_conveyor
@@ -107,7 +112,7 @@ trap 'exit 1' INT TERM
 log stop "conveyor stopped"
 
 deadline=$(($(date +%s) + QUIET_TIMEOUT))
-while cf status --json | grep -q '"status": "running"'; do
+while ! is_quiet; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     log quiet "skip: conveyor not quiet after $QUIET_TIMEOUT s"
     start_conveyor

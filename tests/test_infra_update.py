@@ -51,6 +51,7 @@ case "$1" in
     else echo "stopped: tick does nothing until code-factory start"; fi ;;
   start) echo "started" ;;
   status)
+    [ -e "$FAKE_DIR/status_fails" ] && exit 1
     tick='"2026-11-13T01:00:00+00:00"'
     if [ -e "$FAKE_DIR/healthy" ]; then
       echo x >> "$FAKE_DIR/ticks"
@@ -229,6 +230,17 @@ def test_update_rolls_back_when_the_new_image_reports_another_sha(host: Host) ->
 
     assert result.returncode != 0
     assert "rollback: no healthy tick" in result.stdout
+
+
+def test_update_treats_an_unreadable_status_as_not_quiet(host: Host) -> None:
+    host.flag("status_fails")
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "skip: conveyor not quiet" in result.stdout
+    assert not any(c.startswith(("make ", "docker tag")) for c in host.calls())
+    assert host.calls()[-1] == "code-factory start"
 
 
 def test_update_exits_at_once_while_lock_is_held(host: Host) -> None:
