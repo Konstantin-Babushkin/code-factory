@@ -2,8 +2,9 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-11
+Resolved in: T-0023 commit "fix(render): cap PR body length per artifact block and overall"
 Source: plan 05-02 (acceptance_run stage, L28)
 Related files:
 - src/code_factory/render.py (`render_pr_body`)

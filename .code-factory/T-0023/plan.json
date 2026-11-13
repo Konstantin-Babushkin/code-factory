@@ -1,0 +1,12 @@
+{
+  "outcome": "ok",
+  "summary": "Pure clipping in render.py: each artifact block (Details sections and old-style $<artifact> placeholders) is capped at ARTIFACT_LIMIT=10000 chars on a line boundary with a `code-factory show <id>` + artifacts/<name>.json pointer, then the whole body is capped at BODY_LIMIT=65000 with a trailing pointer; tests added, debt item moved to resolved, one commit.",
+  "steps": [
+    "1. render.py: add ARTIFACT_LIMIT, BODY_LIMIT, CLIP_MARK and the pure helpers _clip_block / _clip_body.",
+    "2. render.py: clip each Details section and each inputs.artifacts value with _clip_block, and the final body with _clip_body; run spec checks 1-4.",
+    "3. tests/test_render.py: five tests (over limit, at limit, old-style placeholder, many large artifacts, no-newline block); run pytest tests/test_render.py.",
+    "4. docs/tech_debt: set Status resolved and Resolved in, git mv to resolved/, move the INDEX row; run spec check 6.",
+    "5. make verify (EXIT=0), then one Conventional Commit."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0023-2026-11-11-pr-a669a31fb6e35fdb/.code-factory/T-0023/plan.md"
+}
