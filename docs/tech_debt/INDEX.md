@@ -71,6 +71,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Verifier and acceptance session threads are never archived](active/2026-11-12-session-threads-not-archived.md)
 - [must] [An old T3 MCP token session can stay valid after a re-mint](active/2026-11-12-t3-old-token-session-not-revoked.md)
 - [nice] [test_kill_group_stops_the_child_and_its_forked_helper can raise ProcessLookupError](active/2026-11-12-kill-group-test-races-on-proc-read.md)
+- [must] [Host update retries a failing origin sha on every timer run](active/2026-11-13-update-retries-a-failing-sha-every-run.md)
 
 ## Resolved
 - [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
