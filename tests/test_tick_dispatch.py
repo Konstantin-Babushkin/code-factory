@@ -77,6 +77,25 @@ def test_missing_consumed_artifact_counts_a_failed_start_and_names_the_artifact(
     assert "spec" in record.__dict__["reason"]
 
 
+def test_command_stage_without_a_worktree_fails_setup_before_dispatch(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("run_checks", artifacts={"spec": SPEC}, changes={"worktree": None})
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage, task.run) == (Status.QUEUED, "run_checks", None)
+    assert task.attempt == 0
+    assert task.stage_attempts == {"run_checks": 1}
+    assert task.last_error is not None
+    assert "no worktree yet" in task.last_error
+    journal = rig.store.read_journal(TASK_ID)
+    assert journal[-1].reason == "stage cannot start"
+    assert all(entry.reason != "dispatch" for entry in journal)
+    assert rig.processes.spawned == []
+    assert not list(rig.task_dir().glob("runs/*"))
+
+
 def test_a_task_that_cannot_start_fails_when_its_attempts_run_out(tmp_path: Path) -> None:
     rig = rig_for(tmp_path)
     rig.seed("plan")
