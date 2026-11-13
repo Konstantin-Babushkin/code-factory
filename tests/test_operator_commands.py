@@ -618,6 +618,37 @@ def test_stop_start_stop_ends_stopped(tmp_path: Path, capsys: pytest.CaptureFixt
     assert store.is_stopped()
 
 
+def test_drain_creates_its_sentinel_and_undrain_removes_it_without_stopping(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.QUEUED))
+    before = task_dirs_snapshot(store)
+
+    code, out, _ = run_cli(capsys, *base_args(store), "drain")
+    assert code == 0
+    assert out.strip() == (
+        "draining: started tasks continue, nothing new starts until code-factory undrain"
+    )
+    assert store.is_draining()
+    assert not store.is_stopped()
+
+    code, out, _ = run_cli(capsys, *base_args(store), "undrain")
+    assert code == 0
+    assert out.strip() == "undrained"
+    assert not store.is_draining()
+    assert task_dirs_snapshot(store) == before
+
+
+def test_second_drain_and_undrain_without_drain_report_no_change(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path)
+
+    assert run_cli(capsys, *base_args(store), "undrain")[1].strip() == "not draining"
+    run_cli(capsys, *base_args(store), "drain")
+    assert run_cli(capsys, *base_args(store), "drain")[1].strip() == "already draining"
+
+
 def test_stop_works_with_a_corrupt_factory_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

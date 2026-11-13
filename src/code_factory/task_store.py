@@ -3,7 +3,6 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -13,6 +12,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from code_factory.fsutil import fsync_directory, write_bytes_atomic
+from code_factory.fsutil import write_text_atomic as write_text_atomic
 from code_factory.lifecycle import unknown_stages
 from code_factory.models import (
     DaySpend,
@@ -43,10 +44,12 @@ QUESTIONS_FILE = "questions.md"
 ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
+DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
+DASHBOARD_FILE = "dashboard.html"
 
 logger = logging.getLogger(__name__)
 
@@ -129,33 +132,6 @@ class LoadedTasks:
 
 def dump_yaml(model: BaseModel) -> str:
     return yaml.safe_dump(model.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
-
-
-def fsync_directory(directory: Path) -> None:
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def write_bytes_atomic(target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        tmp.replace(target)
-        fsync_directory(target.parent)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def write_text_atomic(target: Path, text: str) -> None:
-    write_bytes_atomic(target, text.encode("utf-8"))
 
 
 def append_block(target: Path, heading: str, text: str) -> None:
@@ -454,16 +430,31 @@ class TaskStore:
         return (self.tasks_dir / STOP_FILE).exists()
 
     def request_stop(self) -> bool:
+        return self._create_sentinel(STOP_FILE)
+
+    def clear_stop(self) -> bool:
+        return self._remove_sentinel(STOP_FILE)
+
+    def is_draining(self) -> bool:
+        return (self.tasks_dir / DRAIN_FILE).exists()
+
+    def request_drain(self) -> bool:
+        return self._create_sentinel(DRAIN_FILE)
+
+    def clear_drain(self) -> bool:
+        return self._remove_sentinel(DRAIN_FILE)
+
+    def _create_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).open("x").close()
+            (self.tasks_dir / name).open("x").close()
         except FileExistsError:
             return False
         fsync_directory(self.tasks_dir)
         return True
 
-    def clear_stop(self) -> bool:
+    def _remove_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).unlink()
+            (self.tasks_dir / name).unlink()
         except FileNotFoundError:
             return False
         fsync_directory(self.tasks_dir)
@@ -471,6 +462,9 @@ class TaskStore:
 
     def write_last_tick_at(self, at: datetime) -> None:
         write_text_atomic(self.tasks_dir / LAST_TICK_FILE, at.astimezone(UTC).isoformat())
+
+    def write_dashboard(self, text: str) -> None:
+        write_text_atomic(self.tasks_dir / DASHBOARD_FILE, text)
 
     def read_last_tick_at(self) -> datetime | None:
         path = self.tasks_dir / LAST_TICK_FILE

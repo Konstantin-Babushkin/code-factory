@@ -12,6 +12,7 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:7331:7331"
+      - "127.0.0.1:7332:7332"
     environment:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost

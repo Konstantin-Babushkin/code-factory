@@ -49,6 +49,7 @@ class CheckName(StrEnum):
     T3_UNREACHABLE = "t3_unreachable"
     T3_TOKEN = "t3_token"
     DISK_LOW = "disk_low"
+    RUNNER_STALE = "runner_stale"
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,14 @@ class T3Probe:
 
 
 @dataclass(frozen=True)
+class RunnerLag:
+    running_sha: str
+    oldest_sha: str
+    oldest_landed_at: datetime
+    missing: int
+
+
+@dataclass(frozen=True)
 class WatchdogSnapshot:
     now: datetime
     config: FactoryConfig
@@ -89,6 +98,7 @@ class WatchdogSnapshot:
     missing_threads: Mapping[str, str] = field(default_factory=dict)
     free_mb: Mapping[str, int] = field(default_factory=dict)
     metadata_failure: MetadataFailure | None = None
+    runner_lag: RunnerLag | None = None
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -309,6 +319,24 @@ def disk_low(snapshot: WatchdogSnapshot) -> list[Finding]:
     ]
 
 
+def runner_stale(snapshot: WatchdogSnapshot) -> list[Finding]:
+    lag = snapshot.runner_lag
+    limit = timedelta(minutes=snapshot.config.watchdog.checks.runner_stale.threshold_minutes)
+    if lag is None or snapshot.now - lag.oldest_landed_at <= limit:
+        return []
+    return [
+        Finding(
+            CheckName.RUNNER_STALE,
+            None,
+            f"running {lag.running_sha[:7]} lacks {lag.missing} runner commits on origin, "
+            f"oldest landed {whole_minutes(snapshot.now - lag.oldest_landed_at)} min ago",
+            f"{whole_minutes(limit)} min",
+            f"git log origin/{snapshot.config.target.base_ref}",
+            f"{CheckName.RUNNER_STALE}:{lag.running_sha}:{lag.oldest_sha}",
+        )
+    ]
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
     tick = tick_silent(snapshot)
     return (
@@ -322,6 +350,7 @@ def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
         + t3_token(snapshot)
         + thread_missing(snapshot)
         + disk_low(snapshot)
+        + runner_stale(snapshot)
     )
 
 
@@ -342,6 +371,7 @@ def action_of(finding: Finding, config: FactoryConfig) -> WatchdogAction:
         CheckName.T3_UNREACHABLE: checks.t3_unreachable.action,
         CheckName.T3_TOKEN: checks.t3_token.action,
         CheckName.DISK_LOW: checks.disk_low.action,
+        CheckName.RUNNER_STALE: checks.runner_stale.action,
     }
     return actions[finding.check]
 

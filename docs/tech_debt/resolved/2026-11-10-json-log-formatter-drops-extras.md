@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0017 commit "fix(logs): emit worktree and git context keys in JSON logs"
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-01, partly fixed by plan 03-16 (`traceback` key)
 Related files:

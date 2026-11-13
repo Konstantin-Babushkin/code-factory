@@ -15,6 +15,7 @@ from code_factory.process import (
     ProcessTimeoutError,
     failure_detail,
     kill_group,
+    process_start_ticks,
     redact,
     run,
     run_attached,
@@ -325,6 +326,23 @@ def test_kill_group_of_a_gone_group_returns_false() -> None:
     os.waitpid(pid, 0)
 
     assert kill_group(pid) is False
+
+
+def test_process_start_ticks_matches_proc_for_a_live_child() -> None:
+    pid = spawn_detached(("sleep", "5"), env=stub_env())
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+
+        assert process_start_ticks(pid) == int(stat.split()[21])
+    finally:
+        kill_group(pid)
+
+
+def test_process_start_ticks_is_none_for_a_missing_pid() -> None:
+    pid = spawn_detached(("true",), env=stub_env())
+    os.waitpid(pid, 0)
+
+    assert process_start_ticks(pid) is None
 
 
 def test_spawn_and_kill_log_the_program_and_never_the_script(

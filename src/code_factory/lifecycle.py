@@ -271,6 +271,10 @@ def is_conveyor_work(task: Task) -> bool:
     return task.status in (Status.QUEUED, Status.RUNNING)
 
 
+def is_unstarted(task: Task) -> bool:
+    return task.status is Status.QUEUED and task.thread_id is None
+
+
 def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 
@@ -560,6 +564,10 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             assert_never(event)
 
 
+def is_failed(task: Task) -> bool:
+    return task.status is Status.FAILED
+
+
 def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
     if task.stage is None or task.status is not Status.WAITING:
         return None
@@ -659,6 +667,7 @@ class DecisionReason(StrEnum):
     BACKOFF = "backoff"
     TASK_BUDGET = "task_budget"
     DAILY_BUDGET = "daily_budget"
+    DRAINING = "draining"
 
 
 @dataclass(frozen=True, slots=True)
@@ -687,6 +696,12 @@ def _wip_capped_stage(pipeline: Pipeline) -> str | None:
     return stages[last_gate + 1].name
 
 
+def _drain_reason(task: Task, is_draining: bool) -> DecisionReason | None:
+    if is_draining and is_unstarted(task):
+        return DecisionReason.DRAINING
+    return None
+
+
 def _pause_reason(
     task: Task, config: FactoryConfig, now: datetime, is_day_over_budget: bool
 ) -> DecisionReason | None:
@@ -706,6 +721,7 @@ def decide_dispatches(
     config: FactoryConfig,
     now: datetime,
     is_day_over_budget: bool = False,
+    is_draining: bool = False,
 ) -> list[DispatchDecision]:
     running_by_stage: dict[str, int] = {}
     for running in tasks:
@@ -722,12 +738,16 @@ def decide_dispatches(
     for candidate in candidates:
         assert candidate.stage is not None, "a queued task always has a stage (L22)"
         stage = candidate.stage
-        reason = _pause_reason(candidate, config, now, is_day_over_budget) or _slot_reason(
-            config,
-            _wip_capped_stage(pipelines[candidate.id]),
-            stage,
-            running_by_stage,
-            review_count,
+        reason = (
+            _drain_reason(candidate, is_draining)
+            or _pause_reason(candidate, config, now, is_day_over_budget)
+            or _slot_reason(
+                config,
+                _wip_capped_stage(pipelines[candidate.id]),
+                stage,
+                running_by_stage,
+                review_count,
+            )
         )
         if reason is DecisionReason.SLOT_FREE:
             running_by_stage[stage] = running_by_stage.get(stage, 0) + 1

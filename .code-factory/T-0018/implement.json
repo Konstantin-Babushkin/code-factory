@@ -1,0 +1,25 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "Three fix commits plus a planning-docs commit. (1) Task.verified_base_sha removed; a before-validator drops a null legacy key so existing task.yaml files still load, a non-null value is still rejected; v0.md example and L24 D-10 updated. (2) CommandExecutor.prepare raises StageSetupError('no worktree yet') when the task has no worktree, so the tick records a setup failure without Dispatch. (3) plan_tick returns early on STOP (CLI prints 'tick stopped: STOP present') and applies the daily-budget skip from today's day_spend.json, logging 'daily budget reached' / 'day spend unreadable'; L24 dry-run bullet and v0.md amended; debt item moved to resolved/ with the INDEX row. make verify: 2319 passed, 6 deselected, exit 0. All 17 acceptance checks matched expected output.",
+  "files_touched": [
+    "src/code_factory/models.py",
+    "src/code_factory/stages/command.py",
+    "src/code_factory/operations.py",
+    "src/code_factory/cli.py",
+    "tests/test_models.py",
+    "tests/test_stage_command.py",
+    "tests/test_tick_dispatch.py",
+    "tests/test_show_and_tick.py",
+    "docs/design/v0.md",
+    "docs/architecture/decision_log.md",
+    "docs/tech_debt/INDEX.md",
+    "docs/tech_debt/resolved/2026-11-10-phase-3-review-dead-bits.md",
+    ".planning/quick/261113-24u-t-0018-phase-3-review-dead-bits/261113-24u-PLAN.md",
+    ".planning/quick/261113-24u-t-0018-phase-3-review-dead-bits/261113-24u-SUMMARY.md",
+    ".planning/STATE.md"
+  ],
+  "review_notes": [
+    "One existing process-cancel test failed once during a full check run and passed on every rerun; it looks flaky and is unrelated to this change."
+  ]
+}

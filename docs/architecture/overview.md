@@ -34,7 +34,7 @@ Built so far, all under `src/code_factory/`:
 - `__init__`: console entry point.
 - `cli`: argparse, dependency building, output, JSON log setup.
 - `operations`: typed operator commands (init, add, status, show, approve,
-  reject, answer, retry, hold, resume, cancel, stop, start, report, tick
+  reject, answer, retry, hold, resume, cancel, stop, start, drain, undrain, report, tick
   --dry-run); the layer a future Telegram bot shares.
 - `status`: the fixed status vocabulary and its two status sets; a leaf that
   imports only `enum` (L22).
@@ -45,7 +45,7 @@ Built so far, all under `src/code_factory/`:
   pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22,
   enforced by import-linter and an AST test).
 - `task_store`: task dirs, atomic writes, journal, tick lock, run dirs, artifacts,
-  feedback, STOP and `last_tick_at`; written only through runner commands (L03).
+  feedback, STOP, DRAIN and `last_tick_at`; written only through runner commands (L03).
 - `tick`: the orchestrator. Guards (STOP, config, gsd pin), reconcile every run
   in flight, follow PRs at the final gate, decide and dispatch; the only module
   that applies lifecycle events to the store (L24).
@@ -69,6 +69,10 @@ Built so far, all under `src/code_factory/`:
   the fetched base and creates one `debt` task per backlog path, forever.
 - `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
   subprocesses on the intervals in `factory.yaml`; imports `process` only.
+- `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
+  task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
+  task state); `code-factory dashboard` serves only that file read-only on 7332,
+  started by the entrypoint beside the daemon with no token (L30).
 - `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
   provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks

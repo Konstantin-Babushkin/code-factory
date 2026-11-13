@@ -719,6 +719,21 @@ def test_stop_flag_requests_and_clears_idempotently_without_the_tick_lock(tmp_pa
     assert (cleared, cleared_again, store.is_stopped()) == (True, False, False)
 
 
+def test_drain_flag_requests_and_clears_idempotently_apart_from_stop(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    with store.tick_lock():
+        first = store.request_drain()
+        second = store.request_drain()
+        is_draining = store.is_draining()
+        is_stopped = store.is_stopped()
+        cleared = store.clear_drain()
+        cleared_again = store.clear_drain()
+
+    assert (first, second, is_draining, is_stopped) == (True, False, True, False)
+    assert (cleared, cleared_again, store.is_draining()) == (True, False, False)
+
+
 def test_stop_and_last_tick_files_do_not_disturb_task_discovery(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)

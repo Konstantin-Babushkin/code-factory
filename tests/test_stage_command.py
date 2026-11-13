@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from code_factory.stages.command import (
     RETRY_MARKER,
     STARTED_FILE,
     CommandExecutor,
+    spawn_with_env,
 )
 from code_factory.stages.registry import (
     Finished,
@@ -45,6 +47,12 @@ LOGGER_NAME = "code_factory.stages.command"
 WAIT_SECONDS = 5.0
 HOME = "/home/factory"
 BASE_ENVIRON = {"PATH": os.environ["PATH"], "HOME": HOME, "LANG": "C.UTF-8"}
+RECORDED_PID = 4242
+RECORDED_TICKS = 777
+
+
+class SimulatedCrashError(Exception):
+    pass
 
 
 def command_stage(run: str | None) -> StageSpec:
@@ -141,7 +149,7 @@ def test_a_passing_command_finishes_with_ok_evidence(tmp_path: Path) -> None:
 
     assert (log.outcome, log.exit_code, log.output_tail) == (Outcome.OK, 0, "ok\n")
     assert (run_dir / STARTED_FILE).is_file()
-    assert (run_dir / PID_FILE).read_text(encoding="utf-8").strip().isdigit()
+    assert re.fullmatch(r"\d+ \d+\n", (run_dir / PID_FILE).read_text(encoding="utf-8")) is not None
 
 
 def test_a_stage_without_run_uses_the_target_verify_command(tmp_path: Path) -> None:
@@ -296,7 +304,7 @@ def test_cancel_kills_the_whole_process_group(tmp_path: Path) -> None:
     helper_file = worktree / "helper.pid"
     assert wait_until(lambda: helper_file.is_file() and helper_file.stat().st_size > 0)
     helper = int(helper_file.read_text(encoding="utf-8"))
-    wrapper = int((run_dir / PID_FILE).read_text(encoding="utf-8"))
+    wrapper = int((run_dir / PID_FILE).read_text(encoding="utf-8").split()[0])
 
     executor.cancel(ctx)
 
@@ -324,11 +332,147 @@ def test_cancel_without_a_pid_file_logs_and_does_nothing(
     assert killed == []
 
 
+@pytest.mark.parametrize(
+    ("pid_text", "has_exit_file", "live_ticks", "level", "message", "logged_pid"),
+    [
+        pytest.param(
+            f"{RECORDED_PID} {RECORDED_TICKS}\n",
+            True,
+            RECORDED_TICKS,
+            logging.INFO,
+            "command already finished",
+            None,
+            id="finished",
+        ),
+        pytest.param(
+            f"{RECORDED_PID}\n",
+            False,
+            RECORDED_TICKS,
+            logging.WARNING,
+            "no pid to signal",
+            None,
+            id="legacy",
+        ),
+        pytest.param(
+            "abc def\n",
+            False,
+            RECORDED_TICKS,
+            logging.WARNING,
+            "no pid to signal",
+            None,
+            id="garbled",
+        ),
+        pytest.param(
+            f"{RECORDED_PID} {RECORDED_TICKS}\n",
+            False,
+            RECORDED_TICKS + 1,
+            logging.WARNING,
+            "pid is no longer the command",
+            RECORDED_PID,
+            id="reused",
+        ),
+        pytest.param(
+            f"{RECORDED_PID} {RECORDED_TICKS}\n",
+            False,
+            None,
+            logging.WARNING,
+            "pid is no longer the command",
+            RECORDED_PID,
+            id="gone",
+        ),
+    ],
+)
+def test_cancel_leaves_an_untrusted_pid_alone(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    pid_text: str,
+    has_exit_file: bool,
+    live_ticks: int | None,
+    level: int,
+    message: str,
+    logged_pid: int | None,
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (run_dir / PID_FILE).write_text(pid_text, encoding="utf-8")
+    if has_exit_file:
+        (run_dir / EXIT_FILE).write_text("0\n", encoding="utf-8")
+    killed: list[int] = []
+
+    def recording_kill(pid: int) -> bool:
+        killed.append(pid)
+        return True
+
+    def fake_start_ticks(_pid: int) -> int | None:
+        return live_ticks
+
+    executor = CommandExecutor(
+        environ=BASE_ENVIRON, kill=recording_kill, start_ticks=fake_start_ticks
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        executor.cancel(ctx_of(run_dir, worktree))
+
+    records = [r for r in caplog.records if r.name == LOGGER_NAME]
+    assert [(r.levelno, r.getMessage()) for r in records] == [(level, message)]
+    assert records[0].__dict__.get("pid") == logged_pid
+    assert killed == []
+
+
+def test_cancel_signals_a_pid_whose_start_ticks_match(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (run_dir / PID_FILE).write_text(f"{RECORDED_PID} {RECORDED_TICKS}\n", encoding="utf-8")
+    killed: list[int] = []
+
+    def recording_kill(pid: int) -> bool:
+        killed.append(pid)
+        return True
+
+    def fake_start_ticks(_pid: int) -> int | None:
+        return RECORDED_TICKS
+
+    executor = CommandExecutor(
+        environ=BASE_ENVIRON, kill=recording_kill, start_ticks=fake_start_ticks
+    )
+
+    executor.cancel(ctx_of(run_dir, worktree))
+
+    assert killed == [RECORDED_PID]
+
+
+def test_a_crash_right_after_spawn_still_leaves_a_cancellable_pid_file(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = ctx_of(run_dir, worktree, run="sleep 30")
+    pid_file = run_dir / PID_FILE
+
+    def crashing_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        spawn_with_env(argv, env)
+        raise SimulatedCrashError
+
+    with pytest.raises(SimulatedCrashError):
+        CommandExecutor(environ=BASE_ENVIRON, spawn=crashing_spawn).start(ctx)
+
+    assert wait_until(
+        lambda: pid_file.is_file() and len(pid_file.read_text(encoding="utf-8").split()) == 2
+    )
+    wrapper = int(pid_file.read_text(encoding="utf-8").split()[0])
+
+    CommandExecutor(environ=BASE_ENVIRON).cancel(ctx)
+
+    assert wait_until(lambda: not is_alive(wrapper))
+
+
 def test_start_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
     run_dir, _ = setup_dirs(tmp_path)
 
     with pytest.raises(StageSetupError, match="no worktree yet"):
         CommandExecutor(environ=BASE_ENVIRON).start(ctx_of(run_dir, None))
+
+
+def test_prepare_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, _ = setup_dirs(tmp_path)
+
+    with pytest.raises(StageSetupError, match="no worktree yet"):
+        CommandExecutor(environ=BASE_ENVIRON).prepare(ctx_of(run_dir, None))
 
 
 def test_workdir_is_the_task_worktree(tmp_path: Path) -> None:

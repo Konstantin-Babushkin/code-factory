@@ -1,14 +1,23 @@
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
-from factories import init_store, make_task, run_cli, seed_task, snapshot_store, without_last_tick
+from factories import (
+    init_store,
+    make_task,
+    run_cli,
+    seed_task,
+    set_config_block,
+    snapshot_store,
+    without_last_tick,
+)
 
-from code_factory.models import Task, TaskKind
+from code_factory.models import DaySpend, Task, TaskKind
 from code_factory.status import Status
-from code_factory.task_store import TaskStore
+from code_factory.task_store import DAY_SPEND_FILE, TaskStore
 
 S = Status
 
@@ -163,6 +172,68 @@ def test_tick_dry_run_leaves_store_byte_identical(
 
     assert code == 0
     assert snapshot_store(store.tasks_dir) == before
+
+
+def test_tick_dry_run_reports_stop(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = mixed_store(tmp_path)
+    store.request_stop()
+    before = snapshot_store(store.tasks_dir)
+
+    code, out, _ = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert out == "tick stopped: STOP present\n"
+    assert snapshot_store(store.tasks_dir) == before
+
+
+def budgeted_store(tmp_path: Path) -> TaskStore:
+    store = store_with(tmp_path, make_task(S.QUEUED, task_id="T-0001"))
+    set_config_block(store, budget_usd={"per_day": 5})
+    return store
+
+
+def logged_events(err: str) -> list[dict[str, object]]:
+    return [json.loads(line) for line in err.splitlines() if line.startswith("{")]
+
+
+def test_tick_dry_run_skips_on_daily_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = budgeted_store(tmp_path)
+    store.write_day_spend(DaySpend(day=datetime.now(UTC).date(), usd=6.0))
+
+    code, out, err = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert "T-0001  skip  -  daily_budget" in out.splitlines()
+    [reached] = [e for e in logged_events(err) if e["event"] == "daily budget reached"]
+    assert reached["cost_usd"] == 6.0
+
+
+def test_tick_dry_run_ignores_day_spend_of_another_day(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = budgeted_store(tmp_path)
+    yesterday = datetime.now(UTC).date() - timedelta(days=1)
+    store.write_day_spend(DaySpend(day=yesterday, usd=6.0))
+
+    code, out, _ = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert "T-0001  dispatch  discuss  slot_free" in out.splitlines()
+
+
+def test_tick_dry_run_with_unreadable_day_spend_still_prints_decisions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = budgeted_store(tmp_path)
+    (store.tasks_dir / DAY_SPEND_FILE).write_text("garbage", encoding="utf-8")
+
+    code, out, err = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert code == 0
+    assert "T-0001  dispatch  discuss  slot_free" in out.splitlines()
+    assert [e for e in logged_events(err) if e["event"] == "day spend unreadable"]
 
 
 def test_tick_without_dry_run_on_a_store_without_tasks_exits_zero(
