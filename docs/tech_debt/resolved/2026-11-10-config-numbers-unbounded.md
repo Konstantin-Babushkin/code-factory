@@ -2,8 +2,9 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-10
+Resolved in: T-0016 commit "fix(config): bound attempt, stall, backoff and budget numbers in factory.yaml"
 Source: Phase 3 code review 03-REVIEW.md WR-12, left unfixed by the operator in the gap closure
 Related files:
 - src/code_factory/models.py:228-240 (`max_attempts_per_stage`, `stall_timeout_minutes`, `BackoffConfig`, `BudgetConfig`)

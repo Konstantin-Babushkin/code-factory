@@ -1,0 +1,15 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "Add a /proc start-time reader in process.py; the shell wrapper writes '<pid> <start_ticks>' itself; cancel skips when exit_code exists, the pid file is missing/legacy, or start ticks differ; update unit tests, the tick harness fake (writes the pid file, fakes start ticks) and two tick tests whose old assumptions the fix intentionally changes; close the debt item in the same commit.",
+  "steps": [
+    "1. process.py: add process_start_ticks(pid) -> int | None (field 22 parsed after the last ')'); tests for live and missing pid.",
+    "2. command.py: wrapper first writes '$$ <starttime>' to $5.tmp and mv's it to $5; _wrapper_argv appends the pid path; start() stops writing PID_FILE.",
+    "3. command.py: injectable start_ticks; _read_pid returns (pid, ticks) or None; cancel skips on exit_code / no pid / tick mismatch with log lines, else kill.",
+    "4. tests/test_stage_command.py: two-int pid format in existing tests; new tests for each skip branch, the matching kill, and the crash-after-spawn window.",
+    "5. tests/tick_harness.py fake spawn writes the pid file and fakes start_ticks; fix test_tick_dispatch argv index and flip test_tick_crash pid-file assertion.",
+    "6. Resolve the debt item: Status resolved, Resolved in, git mv to resolved/, move INDEX row.",
+    "7. make verify, one commit fix(command): verify the pid before cancel signals it."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0015-2026-11-10-co-c609cd421900e7f3/.code-factory/T-0015/plan.md"
+}

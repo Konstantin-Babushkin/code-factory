@@ -1,0 +1,22 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "Commit 1e92600 fix(command): the wrapper writes '<pid> <start_ticks>' itself as its first action; new process_start_ticks reads /proc start time; cancel skips a finished run, a missing/legacy/garbled pid file, or a pid whose start time changed, else kills the group. Unit tests for every branch plus the crash-after-spawn window; tick harness fake writes the pid file and fakes start ticks; debt item moved to resolved. make verify: 2281 passed, exit=0; scenario.py prints all six expected lines.",
+  "files_touched": [
+    "src/code_factory/process.py",
+    "src/code_factory/stages/command.py",
+    "tests/test_process.py",
+    "tests/test_stage_command.py",
+    "tests/tick_harness.py",
+    "tests/test_tick_dispatch.py",
+    "tests/test_tick_crash.py",
+    "docs/tech_debt/INDEX.md",
+    "docs/tech_debt/resolved/2026-11-10-command-cancel-signals-reused-pid.md",
+    ".code-factory/T-0015/plan.md",
+    ".planning/STATE.md",
+    ".planning/quick/261112-i66-t-0015-verify-the-pid-before-command-can/"
+  ],
+  "review_notes": [
+    "A run started by the old version before an upgrade cannot be cancelled by the new version; it is skipped with a warning, by design."
+  ]
+}

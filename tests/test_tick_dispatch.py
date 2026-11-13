@@ -13,6 +13,7 @@ from tick_harness import (
     SPEC,
     TASK_ID,
     THREAD,
+    TICKS,
     VERDICT,
     VERIFY_LOG,
     rig_for,
@@ -222,11 +223,12 @@ def test_command_stage_is_started_in_the_task_worktree_and_the_lease_is_saved(
     task = rig.task()
     (argv,) = rig.processes.spawned
     assert argv[4] == "make verify"
-    assert argv[-1] == str(task.worktree)
+    assert argv[-2] == str(task.worktree)
+    assert argv[-1].endswith("runs/01-run_checks/pid")
     assert task.status is Status.RUNNING
     assert task.run is not None
     assert task.run.sent_at == rig.clock.current
-    assert rig.read("runs/01-run_checks/pid") == f"{PID}\n"
+    assert rig.read("runs/01-run_checks/pid") == f"{PID} {TICKS}\n"
     assert rig.read("runs/01-run_checks/prompt.md") == ""
 
 

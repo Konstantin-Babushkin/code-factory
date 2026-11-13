@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: high
-Status: active
+Status: wontfix
+Closed: 2026-11-12, no effect inside the factory container (no controlling terminal); the interpreter limit is outside our control
 Date: 2026-11-09
 Source: plan 03-04 (command stage executor)
 Related files:

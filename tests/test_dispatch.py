@@ -35,10 +35,11 @@ def decide(
     pipeline: Pipeline = PIPELINE,
     *,
     is_day_over_budget: bool = False,
+    is_draining: bool = False,
 ) -> list[DispatchDecision]:
     pipelines = {t.id: pipeline for t in tasks}
     return decide_dispatches(
-        tasks, pipelines, config or make_config(), FIXED_NOW, is_day_over_budget
+        tasks, pipelines, config or make_config(), FIXED_NOW, is_day_over_budget, is_draining
     )
 
 
@@ -367,3 +368,35 @@ def test_backoff_is_checked_before_the_slot_rules() -> None:
     tasks = [*reviews(5), waiting_out]
 
     assert decision_for(decide(tasks), 6).reason is R.BACKOFF
+
+
+def test_drain_holds_back_a_task_that_never_started_and_lets_a_started_one_continue() -> None:
+    fresh = task(1, S.QUEUED)
+    started = task(2, S.QUEUED, stage="plan", thread_id="thread-1")
+
+    decisions = decide([fresh, started], is_draining=True)
+
+    assert decision_for(decisions, 1) == DispatchDecision("T-0001", None, R.DRAINING)
+    assert decision_for(decisions, 2) == DispatchDecision("T-0002", "plan", R.SLOT_FREE)
+
+
+def test_drain_does_not_use_a_slot_for_a_task_it_holds_back() -> None:
+    config = make_config().model_copy(update={"max_running": 1})
+    fresh = task(1, S.QUEUED, priority=1)
+    started = task(2, S.QUEUED, stage="plan", thread_id="thread-1", priority=2)
+
+    decisions = decide([fresh, started], config, is_draining=True)
+
+    assert decision_for(decisions, 2).reason is R.SLOT_FREE
+
+
+def test_without_drain_a_task_that_never_started_dispatches() -> None:
+    assert decide([task(1, S.QUEUED)])[0].reason is R.SLOT_FREE
+
+
+def test_drain_is_checked_before_the_budgets() -> None:
+    fresh = task(1, S.QUEUED, cost_usd=15.0)
+
+    assert decide([fresh], TASK_CAPPED, is_day_over_budget=True, is_draining=True)[0].reason is (
+        R.DRAINING
+    )

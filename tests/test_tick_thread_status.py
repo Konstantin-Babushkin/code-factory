@@ -5,17 +5,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from fakes import FakeAgentIDE
+from fakes import FAKE_NOW, FakeAgentIDE
 from tick_harness import BRANCH, IMPLEMENTATION, PLAN, SPEC, TASK_ID, THREAD, Rig, rig_for
 
 from code_factory.models import (
     BudgetConfig,
     GateMode,
+    ModelPrice,
     Organize,
     Pipeline,
     PrState,
     T3Config,
     ThreadOutboxEntry,
+    TokenUsage,
     VerifierConfig,
 )
 from code_factory.operations import Operations
@@ -67,7 +69,21 @@ def finish_command(rig: Rig, exit_code: int, output: str) -> None:
 
 
 def stop_dispatching(rig: Rig) -> None:
-    rig.configure(budget_usd=BudgetConfig(per_day=0.0))
+    rig.configure(
+        prices={"m": ModelPrice(input=1.0, output=0.0, cache_write=0.0, cache_read=0.0)},
+        budget_usd=BudgetConfig(per_day=0.01),
+    )
+    rig.usage.extra = [
+        TokenUsage(
+            message_id="spent",
+            model="m",
+            at=FAKE_NOW,
+            input_tokens=100_000,
+            output_tokens=0,
+            cache_write_tokens=0,
+            cache_read_tokens=0,
+        )
+    ]
 
 
 def command_stage_finished(rig: Rig, exit_code: int) -> TickReport:

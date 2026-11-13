@@ -866,7 +866,11 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
   review CR-01): the JSON formatter adds a `traceback` key when a record has
   `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
-  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
+  still dropped. Amended 2026-11-13 (T-0017): `worktree`, `base_ref`,
+  `base_sha`, `operation`, `error`, `matches` and `session_id` (the T3 auth
+  session id, not the token) joined `LOG_FIELDS`;
+  `tests/test_architecture.py` fails when a literal `extra=` key is missing
+  from it.
 
 **Operator commands**
 
@@ -1677,3 +1681,45 @@ one-commit image of L28 D-01).
 
 Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
 does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
+
+## L32 — A debt item can be closed as won't fix
+
+A tech-debt item that is not worth fixing, or that was merged into another item,
+leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
+to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
+tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+`make verify` checks that every item under `resolved/` has `Status: resolved` or
+`Status: wontfix`, and that a wontfix item has a `Closed:` line.
+
+- **Not chosen.** Deleting the file (loses the history and the reason); a third
+  `wontfix/` directory (one more place to look, and the debt feeder already reads
+  only `active/`); leaving low-value items active (the debt feeder hands them to
+  paid agent runs).
+- **When.** Latent-only items whose trigger is far off, items with no effect in the
+  factory container, and duplicates. A blocker is never closed this way.
+
+Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
+agent runs. Operator decision (2026-11-12).
+
+## L33 — `drain` takes no new work and lets started tasks finish
+
+`stop` ends the tick before reconcile (Tick order, L24), so a run in flight is
+never settled while STOP is set. There was no way to quiet intake and keep working.
+
+- **Command.** `code-factory drain` creates a `DRAIN` file in the task store;
+  `undrain` removes it. Both are idempotent, need no config and no tick lock, like
+  `stop` and `start`. `DRAIN` and `STOP` are independent; STOP still wins.
+- **Tick.** With DRAIN present tick reconciles, settles gates and dispatches as
+  usual, with two exceptions: the debt feed is skipped (log `feed skipped: DRAIN
+  present`), and a task that never started is not dispatched (decision reason
+  `draining`, checked before the budgets). It takes no stage slot.
+- **"Never started".** A `queued` task with no `thread_id` (`lifecycle.is_unstarted`).
+  A task that has a thread keeps advancing, including to its next stage.
+- **Quiet for L31.** The host update uses `drain` instead of `stop`, then waits for no
+  task `running`; `undrain` after the swap. Amends the L31 Quiet bullet.
+
+Not chosen: block all dispatch (started tasks would freeze between stages); block
+only the feed (queued tasks would still start).
+
+Reason: the operator needs the conveyor to wind down without freezing started work.
+Operator decision (2026-11-13).

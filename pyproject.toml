@@ -110,6 +110,7 @@ source_modules = [
     "code_factory.lifecycle",
     "code_factory.alerts",
     "code_factory.debt_feeder",
+    "code_factory.fsutil",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
@@ -298,4 +299,35 @@ forbidden_modules = [
     "code_factory.stages",
     "code_factory.operations",
     "code_factory.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "fsutil is a leaf: imports no code_factory module (T-0014)"
+type = "forbidden"
+source_modules = ["code_factory.fsutil"]
+forbidden_modules = [
+    "code_factory.alerts",
+    "code_factory.build_info",
+    "code_factory.cli",
+    "code_factory.clients",
+    "code_factory.daemon",
+    "code_factory.debt_feeder",
+    "code_factory.health",
+    "code_factory.lifecycle",
+    "code_factory.models",
+    "code_factory.operations",
+    "code_factory.pipeline",
+    "code_factory.ports",
+    "code_factory.process",
+    "code_factory.render",
+    "code_factory.reports",
+    "code_factory.scoring",
+    "code_factory.stages",
+    "code_factory.stats",
+    "code_factory.status",
+    "code_factory.task_store",
+    "code_factory.tick",
+    "code_factory.usage",
+    "code_factory.watchdog",
+    "code_factory.watchdog_checks",
 ]

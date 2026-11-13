@@ -360,6 +360,16 @@ class Operations:
         logger.info("estop cleared" if was_stopped else "estop unchanged")
         return was_stopped
 
+    def drain(self) -> bool:
+        is_new = self.store.request_drain()
+        logger.info("drain set" if is_new else "drain unchanged")
+        return is_new
+
+    def undrain(self) -> bool:
+        was_draining = self.store.clear_drain()
+        logger.info("drain cleared" if was_draining else "drain unchanged")
+        return was_draining
+
     def hold(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Hold(), "operator hold")
 

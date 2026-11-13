@@ -341,7 +341,10 @@ class Tick:
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
-        if self._feed(loaded, config) is not None:
+        is_draining = self.store.is_draining()
+        if is_draining:
+            logger.info("feed skipped: DRAIN present")
+        elif self._feed(loaded, config) is not None:
             loaded = self.store.load_tasks()
         is_day_over_budget = is_over_day_budget(spend.day_usd, config)
         if is_day_over_budget:
@@ -352,6 +355,7 @@ class Tick:
             config,
             now=self.now(),
             is_day_over_budget=is_day_over_budget,
+            is_draining=is_draining,
         )
         by_id = {task.id: task for task in loaded.tasks}
         for decision in decisions:
