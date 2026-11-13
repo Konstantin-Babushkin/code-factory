@@ -1061,3 +1061,14 @@ def test_load_tasks_ignores_the_thread_outbox_dir(tmp_path: Path) -> None:
 
     assert loaded.tasks == [task]
     assert loaded.errors == []
+
+
+def test_debt_skips_are_empty_without_a_file_and_recorded_once(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    assert store.debt_skips() == frozenset()
+
+    store.record_debt_skip("a.md")
+    store.record_debt_skip("a.md")
+
+    assert store.debt_skips() == frozenset({"a.md"})
+    assert (store.tasks_dir / "debt_skipped.txt").read_text(encoding="utf-8") == "a.md\n"

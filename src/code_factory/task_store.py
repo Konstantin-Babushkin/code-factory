@@ -47,6 +47,7 @@ STOP_FILE = "STOP"
 DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
+DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
 DASHBOARD_FILE = "dashboard.html"
@@ -527,6 +528,19 @@ class TaskStore:
             return DaySpend.model_validate_json(text)
         except ValidationError as error:
             raise TaskUnreadableError(path, "not a day spend record") from error
+
+    def debt_skips(self) -> frozenset[str]:
+        text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
+        if text is None:
+            return frozenset()
+        return frozenset(line for line in text.splitlines() if line)
+
+    def record_debt_skip(self, source: str) -> None:
+        known = self.debt_skips()
+        if source in known:
+            return
+        lines = "".join(f"{path}\n" for path in sorted({*known, source}))
+        write_text_atomic(self.tasks_dir / DEBT_SKIPPED_FILE, lines)
 
     def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
         file_name = f"{checked_file_name(name)}{suffix}"
