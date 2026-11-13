@@ -7,6 +7,8 @@ from code_factory.models import (
     Clean,
     Conflict,
     DiffStat,
+    MetadataFailure,
+    Organize,
     PrRef,
     PrState,
     SendReceipt,
@@ -36,6 +38,10 @@ class ThreadNotFound(AgentIDEError):
     def __init__(self, operation: str, thread_id: str) -> None:
         super().__init__(operation, f"thread {thread_id} not found")
         self.thread_id = thread_id
+
+
+class ThreadMetadataUnavailable(AgentIDEError):
+    pass
 
 
 class ThreadBranchTaken(AgentIDEError):
@@ -111,7 +117,7 @@ class ProjectRegistry(Protocol):
 class AgentIDE(ProjectRegistry, Protocol):
     def ping(self, checkout: Path) -> None: ...
 
-    def find_thread(self, checkout: Path, branch: str) -> str | None: ...
+    def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None: ...
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart: ...
 
@@ -120,6 +126,12 @@ class AgentIDE(ProjectRegistry, Protocol):
     def show(self, thread_id: str) -> ThreadState: ...
 
     def answered_questions(self, thread_id: str) -> list[AnsweredQuestion]: ...
+
+    def rename_thread(self, thread_id: str, title: str) -> None: ...
+
+    def organize_thread(self, thread_id: str, action: Organize) -> None: ...
+
+    def metadata_failure(self) -> MetadataFailure | None: ...
 
 
 class CodeHost(Protocol):

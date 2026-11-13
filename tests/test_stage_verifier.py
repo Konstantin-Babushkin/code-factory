@@ -133,7 +133,7 @@ def test_start_runs_the_verifier_in_a_fresh_thread_on_the_verifier_model(tmp_pat
     assert thread.spec.branch == VERIFIER_BRANCH
     assert thread.spec.worktree_base == BRANCH
     assert thread.spec.agent == AgentChoice("claudeAgent", "claude-sonnet-5-5")
-    assert thread.spec.title.startswith(f"{VERIFIER_BRANCH} ")
+    assert thread.spec.title == "0001 ai_review session · Sample task"
     assert started.run.session == RunSession(
         thread_id="thread-1", branch=VERIFIER_BRANCH, worktree=session_worktree()
     )
@@ -161,8 +161,8 @@ def test_start_adopts_the_verifier_thread_that_already_exists(tmp_path: Path) ->
 def test_start_adopts_a_thread_created_between_find_and_start(tmp_path: Path) -> None:
     @dataclass
     class BlindIDE(FakeAgentIDE):
-        def find_thread(self, checkout: Path, branch: str) -> str | None:
-            del checkout, branch
+        def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None:
+            del checkout, branch, task_id
             return None
 
     ide = BlindIDE()

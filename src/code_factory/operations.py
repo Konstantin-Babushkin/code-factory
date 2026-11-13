@@ -38,6 +38,7 @@ from code_factory.task_store import (
     TaskStore,
     TaskUnreadableError,
 )
+from code_factory.thread_status import thread_outbox_entry
 
 logger = logging.getLogger(__name__)
 
@@ -357,6 +358,16 @@ class Operations:
         logger.info("estop cleared" if was_stopped else "estop unchanged")
         return was_stopped
 
+    def drain(self) -> bool:
+        is_new = self.store.request_drain()
+        logger.info("drain set" if is_new else "drain unchanged")
+        return is_new
+
+    def undrain(self) -> bool:
+        was_draining = self.store.clear_drain()
+        logger.info("drain cleared" if was_draining else "drain unchanged")
+        return was_draining
+
     def hold(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Hold(), "operator hold")
 
@@ -406,6 +417,7 @@ class Operations:
             if writes is not None:
                 writes(old, new, at)
             self.store.save_transition(new, entry)
+            self._queue_thread_update(old, new, event, stage)
         logger.info(
             "task transition",
             extra={
@@ -420,6 +432,24 @@ class Operations:
             },
         )
         return StateChange(task=new, from_stage=old.stage, from_status=old.status)
+
+    def _queue_thread_update(
+        self, old: Task, new: Task, event: lifecycle.Event, stage: StageSpec | None
+    ) -> None:
+        entry = thread_outbox_entry(old, new, event, stage)
+        if entry is None:
+            return
+        try:
+            self.store.queue_thread_update(entry)
+        except OSError as error:
+            logger.warning(
+                "thread update not queued",
+                extra={
+                    "task_id": entry.task_id,
+                    "thread_id": entry.thread_id,
+                    "reason": str(error),
+                },
+            )
 
     def show(self, task_id: str) -> TaskDetails:
         self.store.load_config()

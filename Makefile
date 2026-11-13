@@ -47,7 +47,8 @@ factory.build: ## make factory.build REF=<commit> : bake the runner at that comm
 factory.up:
 	@set -a; . ./.env 2>/dev/null; set +a; \
 	  test -n "$$FACTORY_GH_TOKEN" || { echo "FACTORY_GH_TOKEN is not set in .env"; exit 1; }; \
-	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in .env (claude setup-token)"; exit 1; }
+	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in .env (claude setup-token)"; exit 1; }; \
+	  test -n "$$CODE_FACTORY_TASKS_DIR" || { echo "CODE_FACTORY_TASKS_DIR is not set in .env; without it the daemon does not start"; exit 1; }
 	@mkdir -p customizations/templates
 	$(FACTORY_COMPOSE) up -d
 

@@ -8,6 +8,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    MetadataFailure,
     Pipeline,
     RunLease,
     TargetConfig,
@@ -22,14 +23,17 @@ from code_factory.watchdog_checks import (
     T3Probe,
     UnreadableTask,
     WatchdogSnapshot,
+    action_of,
     alerts_to_send,
     budget_breach,
     disk_low,
     entered_at,
     needs_tick,
     retry_loop,
+    run_checks,
     run_stalled,
     stuck_in_state,
+    t3_token,
     t3_unreachable,
     task_event_alerts,
     thread_missing,
@@ -528,6 +532,7 @@ def snapshot_probed(
     t3: T3Probe | None = None,
     missing_threads: dict[str, str] | None = None,
     free_mb: dict[str, int] | None = None,
+    metadata_failure: MetadataFailure | None = None,
 ) -> WatchdogSnapshot:
     return WatchdogSnapshot(
         now=FIXED_NOW,
@@ -536,6 +541,7 @@ def snapshot_probed(
         t3=t3,
         missing_threads=missing_threads or {},
         free_mb=free_mb or {},
+        metadata_failure=metadata_failure,
     )
 
 
@@ -563,6 +569,55 @@ def test_t3_unreachable_clips_the_detail_to_200_characters() -> None:
 @pytest.mark.parametrize("probe", [None, T3Probe(is_reachable=True, detail="")])
 def test_t3_unreachable_is_silent_when_not_probed_or_reachable(probe: T3Probe | None) -> None:
     assert t3_unreachable(snapshot_probed(t3=probe)) == []
+
+
+def mint_failure(
+    last_error: str = "register failed", failed_at: datetime = FIXED_NOW
+) -> MetadataFailure:
+    return MetadataFailure(failed_at=failed_at, last_error=last_error, attempts=2)
+
+
+def test_t3_token_reports_a_failed_mint_once_per_episode() -> None:
+    failure = mint_failure(failed_at=FIXED_NOW - timedelta(hours=3))
+
+    [finding] = t3_token(snapshot_probed(metadata_failure=failure))
+
+    assert finding.check is CheckName.T3_TOKEN
+    assert finding.task_id is None
+    assert finding.observed == "register failed"
+    assert finding.threshold == "token mint ok"
+    assert finding.source == "t3_mcp_token.json"
+    assert finding.key == f"t3_token:{failure.failed_at.isoformat()}"
+
+
+def test_t3_token_keys_a_new_episode_differently() -> None:
+    first = mint_failure(failed_at=FIXED_NOW - timedelta(days=1))
+    second = mint_failure(failed_at=FIXED_NOW)
+
+    [old] = t3_token(snapshot_probed(metadata_failure=first))
+    [new] = t3_token(snapshot_probed(metadata_failure=second))
+
+    assert old.key != new.key
+
+
+def test_t3_token_clips_the_error_to_200_characters() -> None:
+    [finding] = t3_token(snapshot_probed(metadata_failure=mint_failure("x" * 500)))
+
+    assert finding.observed == "x" * 200
+
+
+def test_t3_token_is_silent_without_a_stored_failure() -> None:
+    assert t3_token(snapshot_probed()) == []
+
+
+def test_t3_token_is_an_alert_only_check_and_runs_with_the_others() -> None:
+    [finding] = [
+        found
+        for found in run_checks(snapshot_probed(metadata_failure=mint_failure()))
+        if found.check is CheckName.T3_TOKEN
+    ]
+
+    assert action_of(finding, CONFIG) is WatchdogAction.ALERT
 
 
 def test_thread_missing_reports_one_finding_per_task() -> None:
