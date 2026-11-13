@@ -6,7 +6,14 @@ from pathlib import Path
 
 import fakes
 import pytest
-from factories import fake_collaborators, init_store, run_cli, snapshot_store, without_last_tick
+from factories import (
+    SHAPED_GATE_NOTE,
+    fake_collaborators,
+    init_store,
+    run_cli,
+    snapshot_store,
+    without_last_tick,
+)
 from fakes import FakeAgentIDE, thread_state
 
 from code_factory import cli
@@ -29,6 +36,7 @@ VALID_REPORT = {
     "goal": "retry cap lives in factory.yaml",
     "acceptance_checks": ["cap read from config"],
     "ambiguity": 0.1,
+    "gate_note": SHAPED_GATE_NOTE,
 }
 
 

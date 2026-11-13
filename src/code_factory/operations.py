@@ -18,6 +18,7 @@ from code_factory.models import (
     FieldType,
     GateMode,
     JournalEntry,
+    Outcome,
     Pipeline,
     StageKind,
     StageSpec,
@@ -27,7 +28,13 @@ from code_factory.models import (
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import AgentIDE
-from code_factory.reports import REPORT_FILE, StageReport, report_model_for
+from code_factory.reports import (
+    REPORT_FILE,
+    StageReport,
+    gate_note_of,
+    gate_note_problem,
+    report_model_for,
+)
 from code_factory.scoring import TaskHistory, replay_fixture
 from code_factory.stats import StatsReport
 from code_factory.status import Status
@@ -40,7 +47,7 @@ from code_factory.task_store import (
     TaskStore,
     TaskUnreadableError,
 )
-from code_factory.thread_status import thread_outbox_entry
+from code_factory.thread_status import session_archive_entry, thread_outbox_entry
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +448,22 @@ class Operations:
         self, old: Task, new: Task, event: lifecycle.Event, stage: StageSpec | None
     ) -> None:
         entry = thread_outbox_entry(old, new, event, stage)
+        if entry is not None:
+            try:
+                self.store.queue_thread_update(entry)
+            except OSError as error:
+                logger.warning(
+                    "thread update not queued",
+                    extra={
+                        "task_id": entry.task_id,
+                        "thread_id": entry.thread_id,
+                        "reason": str(error),
+                    },
+                )
+        self._queue_session_archive(old, new)
+
+    def _queue_session_archive(self, old: Task, new: Task) -> None:
+        entry = session_archive_entry(old, new)
         if entry is None:
             return
         try:
@@ -454,6 +477,11 @@ class Operations:
                     "reason": str(error),
                 },
             )
+            return
+        logger.info(
+            "session thread archive queued",
+            extra={"task_id": entry.task_id, "thread_id": entry.thread_id},
+        )
 
     def show(self, task_id: str) -> TaskDetails:
         self.store.load_config()
@@ -563,6 +591,10 @@ class Operations:
             raise ReportRejected(stage, "only agent stages take a report")
         assert task.run is not None, "has_run_in_flight guarantees a lease"
         report = parse_report(spec, stage, file)
+        if spec.gate is GateMode.HUMAN and report.outcome is Outcome.OK:
+            problem = gate_note_problem(pipeline.gate_note, gate_note_of(report))
+            if problem is not None:
+                raise ReportRejected(stage, problem)
         copied = {
             field: self.store.copy_into_run(
                 task.id,

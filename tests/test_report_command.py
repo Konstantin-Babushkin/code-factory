@@ -12,6 +12,13 @@ from code_factory.task_store import TaskStore
 
 TASK_ID = "T-0001"
 RUN_DIR = "01-discuss"
+GATE_NOTE = (
+    "Result: the retry cap moves to factory.yaml\n"
+    "Approach: read it at load\n"
+    "Check: make verify\n"
+    "Open: none\n"
+    "File: docs/spec.md"
+)
 
 
 def report_body(spec_file: str) -> dict[str, object]:
@@ -21,6 +28,7 @@ def report_body(spec_file: str) -> dict[str, object]:
         "acceptance_checks": ["cap read from config"],
         "ambiguity": 0.1,
         "spec_file": spec_file,
+        "gate_note": GATE_NOTE,
     }
 
 
@@ -368,3 +376,48 @@ def test_ok_verdict_with_goal_met_false_is_rejected_and_nothing_is_written(
     assert code == 1
     assert "outcome ok needs goal_met true" in err
     assert not (store.run_dir_path(TASK_ID, run_dir) / "report.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("note", "reason"),
+    [
+        pytest.param(None, "gate_note is empty", id="missing note"),
+        pytest.param("  \n", "gate_note is empty", id="blank note"),
+        pytest.param(
+            GATE_NOTE.replace("Check: make verify\n", ""),
+            "gate_note lacks the lines Check",
+            id="note without a Check line",
+        ),
+        pytest.param(
+            GATE_NOTE + "\n- a\n- b\n- c\n- d",
+            "gate_note has 9 lines, at most 8",
+            id="note over eight lines",
+        ),
+    ],
+)
+def test_ok_report_at_a_human_gate_without_a_shaped_note_is_rejected(
+    scene: Scene, capsys: pytest.CaptureFixture[str], note: str | None, reason: str
+) -> None:
+    scene.agent_file("spec.md")
+    body = report_body("spec.md") | {"gate_note": note}
+
+    code, _, err = scene.submit_raw(capsys, json.dumps(body))
+
+    assert code != 0
+    assert reason in err
+    assert "report.json" not in scene.run_dir_names()
+
+
+def test_questions_report_at_a_human_gate_needs_no_note(
+    scene: Scene, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scene.agent_file("spec.md")
+    body = report_body("spec.md") | {
+        "outcome": "questions",
+        "questions": "Which config file?",
+        "gate_note": None,
+    }
+
+    code, _, _ = scene.submit_raw(capsys, json.dumps(body))
+
+    assert code == 0

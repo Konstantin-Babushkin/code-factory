@@ -17,6 +17,7 @@ from code_factory.status import FINISHED_STATUSES
 __all__ = [
     "FAILED_MARK",
     "TITLE_LIMIT",
+    "session_archive_entry",
     "session_title",
     "task_number",
     "thread_outbox_entry",
@@ -43,6 +44,20 @@ def thread_outbox_entry(
     update = thread_update(before, after, event, from_stage)
     return ThreadOutboxEntry(
         task_id=after.id, thread_id=thread_id, title=update.title, organize=update.organize
+    )
+
+
+def session_archive_entry(before: Task, after: Task) -> ThreadOutboxEntry | None:
+    if before.run is None or before.run.session is None:
+        return None
+    if after.run is not None and after.run.id == before.run.id:
+        return None
+    return ThreadOutboxEntry(
+        task_id=before.id,
+        thread_id=before.run.session.thread_id,
+        title=session_title(before.id, before.stage or "", before.title),
+        organize=Organize.ARCHIVE,
+        is_session=True,
     )
 
 
