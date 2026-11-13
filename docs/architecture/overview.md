@@ -38,8 +38,11 @@ Built so far, all under `src/code_factory/`:
   --dry-run); the layer a future Telegram bot shares.
 - `status`: the fixed status vocabulary and its two status sets; a leaf that
   imports only `enum` (L22).
-- `pipeline`: load and validate the stage pipeline (shipped default or the
-  `factory.yaml` override); the task's pinned copy is parsed here too.
+- `pipeline`: load the stage pipeline (shipped default or the `factory.yaml`
+  override) and parse the task's pinned copy; validation is delegated to
+  `pipeline_rules`.
+- `pipeline_rules`: the pure L18 rule checks behind `check_pipeline`; imports
+  only `models` and `reports` (enforced by import-linter and an AST test).
 - `reports`: typed report models built from each stage's `produces` schema.
 - `lifecycle`: pure transition and dispatch policy that interprets each task's
   pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22,
