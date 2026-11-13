@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update
+.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update debt.list ideas.list
 
 install:
 	uv sync
@@ -30,6 +30,18 @@ fmt:
 
 smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
 	uv run $(if $(wildcard .env),--env-file .env) pytest -m smoke -rP
+
+debt.list: ## list tech-debt items by severity; the directories are the index (L34)
+	@for dir in active resolved; do \
+	  echo "## $$dir"; \
+	  find docs/tech_debt/$$dir -name '*.md' | while read -r f; do \
+	    awk -v f="$$f" 'NR==1 {t=substr($$0,3)} !s && /^Severity:/ {s=$$2} !e && /^Effort:/ {e=$$2} !st && /^Status:/ {st=$$2} \
+	      END {printf "[%s] [%s]%s %s  %s\n", (s=="" ? "-" : s), (e=="" ? "-" : e), (st=="wontfix" ? " [wontfix]" : ""), t, f}' "$$f"; \
+	  done | sort; \
+	done
+
+ideas.list: ## list ideas; the directory is the index (L34)
+	@find docs/ideas -name '20*.md' | sort | while read -r f; do echo "$$(head -1 "$$f" | cut -c3-)  $$f"; done
 
 # --- Factory container (L10) ---
 

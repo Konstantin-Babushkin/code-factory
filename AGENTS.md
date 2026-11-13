@@ -95,8 +95,8 @@ branches as if they were finished.
 ## Capturing ideas and debt (don't lose them)
 
 Non-blocking work survives in files, not just in a reply. One file per item,
-`YYYY-MM-DD-short-slug.md`, from `docs/<dir>/TEMPLATE.md`; add a row to that
-dir's `INDEX.md` in the same commit.
+`YYYY-MM-DD-short-slug.md`, from `docs/<dir>/TEMPLATE.md`. No INDEX file: the
+directories are the index (L34); list with `make debt.list` / `make ideas.list`.
 
 - Good idea that isn't for now → `docs/ideas/`.
 - Known-bad code, missing test, risky shortcut, deferred fix → `docs/tech_debt/active/`.
@@ -107,9 +107,9 @@ dir's `INDEX.md` in the same commit.
   labels. `make verify` fails on a missing or invalid label.
 - Blocker → fix it now or stop and ask; never just file it and move on.
 - On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
-  `docs/tech_debt/resolved/`, move the INDEX row — in the same commit as the fix.
-- Not worth fixing or a duplicate: `Status: wontfix` + `Closed:` reason, same move,
-  row tagged `[wontfix]` (L32). Never for a blocker.
+  `docs/tech_debt/resolved/` — in the same commit as the fix.
+- Not worth fixing or a duplicate: `Status: wontfix` + `Closed:` reason, same move
+  (L32). Never for a blocker.
 - Before your final reply, state whether you filed any item and its path.
 
 ## Tools and skills
