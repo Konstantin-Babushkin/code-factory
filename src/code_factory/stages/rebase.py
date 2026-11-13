@@ -9,6 +9,7 @@ from code_factory.stages.agent_run import (
     ERROR_RUN_FAILED,
     ERROR_THREAD_GONE,
     TurnState,
+    log_context_of,
     read_baseline,
     send_turn,
     turn_state,
@@ -71,7 +72,7 @@ class RebaseExecutor:
             case Conflict(files=files):
                 logger.info("rebase conflict sent", extra=_log_extra(ctx, thread_id, len(files)))
                 message = conflict_message(ctx.task.base_ref, files)
-                run = send_turn(self.ide, thread_id, ctx.run, message)
+                run = send_turn(self.ide, thread_id, ctx.run, message, log_context_of(ctx))
                 return Started(run.model_copy(update={"heartbeat_at": ctx.now}), facts)
 
     def poll(self, ctx: StageContext) -> PollResult:
