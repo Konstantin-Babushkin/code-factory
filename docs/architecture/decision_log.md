@@ -1719,8 +1719,8 @@ Implementation notes (T-0019, planner choices):
 
 A tech-debt item that is not worth fixing, or that was merged into another item,
 leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
-to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
-tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+to `docs/tech_debt/resolved/` with `git mv` (it once also moved an INDEX row; L35
+dropped the INDEX). A merged item names the item it went into. Nothing is deleted.
 `make verify` checks that every item under `resolved/` has `Status: resolved` or
 `Status: wontfix`, and that a wontfix item has a `Closed:` line.
 
@@ -1782,3 +1782,25 @@ still skip it); a stricter prompt alone (tried in `1f78af4`, did not hold).
 
 Reason: the human decides the gate from this note; a missing note must fail loudly
 at report time, not show up as bare buttons. Operator decision (2026-11-13).
+
+## L35 — The ideas and tech-debt directories are their own index
+
+`docs/tech_debt/INDEX.md` and `docs/ideas/INDEX.md` are gone. Every debt PR
+appended a row to the end of Active or the top of Resolved, so parallel PRs
+edited the same lines and always conflicted. Nothing in the code read the index:
+the debt feeder globs `docs/tech_debt/active/**/*.md` and the label checks read
+each item file.
+
+- **Index.** `active/` vs `resolved/` is the state; each file's `Severity:`,
+  `Effort:` and `Status:` lines are the labels. `make debt.list` and
+  `make ideas.list` print the list. A static `README.md` per directory holds the
+  rubric and is not edited per item.
+- **Filing and resolving.** Add or `git mv` the item file only. Amends the INDEX
+  row steps in AGENTS.md and L32.
+
+Not chosen: a generated INDEX checked by `make verify` (still conflicts, only the
+fix is mechanical); `merge=union` in `.gitattributes` (can duplicate or misplace a
+moved row; unverified whether GitHub's merge honors it).
+
+Reason: parallel debt PRs must not conflict on bookkeeping. Operator decision
+(2026-11-13).
