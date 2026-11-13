@@ -460,6 +460,7 @@ class ThreadOutboxEntry(FrozenModel):
     organize: Organize | None
     attempts: int = Field(default=0, ge=0)
     last_error: str | None = None
+    is_session: bool = False
 
 
 @dataclass(frozen=True)

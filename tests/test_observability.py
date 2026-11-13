@@ -19,6 +19,14 @@ VERIFY_MARKER = "VERIFY-MARKER-5"
 BRIEF = f"# Retry cap\n\n{BRIEF_MARKER} use the token {SECRET} to log in\n"
 AGENT_STAGES = frozenset({"discuss", "plan", "implement", "ai_review", "acceptance_run"})
 OBSERVED_LOGGERS = ("code_factory.tick", "code_factory.stages")
+OUTBOX_FLUSH_EVENTS = frozenset(
+    {
+        "thread archived",
+        "thread already gone",
+        "thread archive abandoned",
+        "thread status update failed",
+    }
+)
 Line = dict[str, object]
 
 
@@ -96,6 +104,8 @@ def test_every_line_inside_a_run_carries_the_lease_key(observed: ObservedRun) ->
     open_leases: dict[str, object] = {}
     wrong: set[tuple[str, object]] = set()
     for line in lines_with_task(observed):
+        if line["event"] in OUTBOX_FLUSH_EVENTS:
+            continue
         task_id = str(line["task_id"])
         is_dispatch = line["event"] == "task transition" and line["reason"] == "dispatch"
         if is_dispatch:

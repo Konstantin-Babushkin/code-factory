@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="10" time="0.883" timestamp="2026-11-13T06:30:33.900763+00:00" hostname="1d6bcf4e2bfa"><testcase classname="tests.test_thread_status" name="test_a_task_without_a_thread_has_no_outbox_entry" time="0.001" /><testcase classname="tests.test_thread_status" name="test_the_outbox_entry_names_the_thread_the_task_had_before_the_transition" time="0.001" /><testcase classname="tests.test_thread_status" name="test_session_archive_entry_follows_the_lease[lease dropped]" time="0.002"><failure message="AssertionError: assert None == ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)&#10;[+1 more line; full report in element text]">before = Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None)
+after = Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...one, thread_id=None, pr_url=None, source=None, run=None, last_error=None, cost_usd=0.0, not_before=None, pr_state=None)
+expected = ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)
+
+    @pytest.mark.parametrize(
+        ("before", "after", "expected"), SESSION_ROWS.values(), ids=SESSION_ROWS.keys()
+    )
+    def test_session_archive_entry_follows_the_lease(
+        before: Task, after: Task, expected: ThreadOutboxEntry | None
+    ) -&gt; None:
+&gt;       assert session_archive_entry(before, after) == expected
+E       AssertionError: assert None == ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)
+E        +  where None = session_archive_entry(Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None), Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...one, thread_id=None, pr_url=None, source=None, run=None, last_error=None, cost_usd=0.0, not_before=None, pr_state=None))
+
+tests/test_thread_status.py:258: AssertionError</failure></testcase><testcase classname="tests.test_thread_status" name="test_session_archive_entry_follows_the_lease[lease replaced by another id]" time="0.001"><failure message="AssertionError: assert None == ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)&#10;[+1 more line; full report in element text]">before = Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None)
+after = Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None)
+expected = ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)
+
+    @pytest.mark.parametrize(
+        ("before", "after", "expected"), SESSION_ROWS.values(), ids=SESSION_ROWS.keys()
+    )
+    def test_session_archive_entry_follows_the_lease(
+        before: Task, after: Task, expected: ThreadOutboxEntry | None
+    ) -&gt; None:
+&gt;       assert session_archive_entry(before, after) == expected
+E       AssertionError: assert None == ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 ai_review session · client error branch tests', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)
+E        +  where None = session_archive_entry(Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None), Task(id='T-0001', slug='sample-task', title='client error branch tests', kind=&lt;TaskKind.FEATURE: 'feature'&gt;, priority=...h='cf/T-0001-sample-task-01-ai_review', worktree=None)), last_error=None, cost_usd=0.0, not_before=None, pr_state=None))
+
+tests/test_thread_status.py:258: AssertionError</failure></testcase><testcase classname="tests.test_thread_status" name="test_session_archive_entry_follows_the_lease[same lease with progress]" time="0.000" /><testcase classname="tests.test_thread_status" name="test_session_archive_entry_follows_the_lease[lease without a session dropped]" time="0.000" /><testcase classname="tests.test_thread_status" name="test_session_archive_entry_follows_the_lease[session lease started]" time="0.000" /><testcase classname="tests.test_task_store" name="test_a_session_entry_and_the_main_entry_of_a_task_are_kept_side_by_side" time="0.129"><failure message="AssertionError: assert [ThreadOutbox...ession=False)] == [ThreadOutbox...session=True)]&#10;  &#10;  At index 0 diff: ThreadOutboxEntry(task_id='T-0001', thread_id='t1', title='0001 implement · x', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=False) != ThreadOutboxEntry(task_id='T-0001', thread_id='t1', title='0001 implement · x', organize=&lt;Organize.SETTLE: 'settle'&gt;, attempts=0, last_error=None, is_session=False)&#10;[+2 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-19/test_a_session_entry_and_the_m0')
+
+    def test_a_session_entry_and_the_main_entry_of_a_task_are_kept_side_by_side(
+        tmp_path: Path,
+    ) -&gt; None:
+        store = make_store(tmp_path)
+        main = outbox_entry(title="0001 implement · x", organize=Organize.SETTLE)
+        session = session_outbox_entry()
+    
+        store.queue_thread_update(session)
+        store.queue_thread_update(main)
+    
+&gt;       assert store.thread_updates() == [main, session]
+E       AssertionError: assert [ThreadOutbox...ession=False)] == [ThreadOutbox...session=True)]
+E         
+E         At index 0 diff: ThreadOutboxEntry(task_id='T-0001', thread_id='t1', title='0001 implement · x', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=False) != ThreadOutboxEntry(task_id='T-0001', thread_id='t1', title='0001 implement · x', organize=&lt;Organize.SETTLE: 'settle'&gt;, attempts=0, last_error=None, is_session=False)
+E         Right contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='mcp:9d54e1', title='0001 implement · x', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None, is_session=True)
+E         Use -v to get more diff
+
+tests/test_task_store.py:1023: AssertionError</failure></testcase><testcase classname="tests.test_task_store" name="test_an_outbox_file_written_before_session_entries_reads_as_the_main_entry" time="0.032" /><testcase classname="tests.test_task_store" name="test_load_tasks_ignores_the_thread_outbox_dir" time="0.185" /></testsuite></testsuites>

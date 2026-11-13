@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
@@ -985,14 +986,14 @@ def test_a_queued_thread_update_is_read_back_and_dropped(tmp_path: Path) -> None
 
     assert store.thread_updates() == [entry]
     assert (store.tasks_dir / THREAD_OUTBOX_DIR / "T-0001.json").is_file()
-    store.drop_thread_update("T-0001")
+    store.drop_thread_update(entry)
     assert store.thread_updates() == []
 
 
 def test_dropping_a_missing_thread_update_is_a_no_op(tmp_path: Path) -> None:
     store = make_store(tmp_path)
 
-    store.drop_thread_update("T-0001")
+    store.drop_thread_update(outbox_entry())
 
     assert store.thread_updates() == []
 
@@ -1016,6 +1017,63 @@ def test_a_queued_archive_stays_an_archive_when_a_later_update_is_queued(tmp_pat
     [kept] = store.thread_updates()
     assert kept.organize is Organize.ARCHIVE
     assert kept.title == "0001 implement · x"
+
+
+def session_outbox_entry() -> ThreadOutboxEntry:
+    return outbox_entry(organize=Organize.ARCHIVE).model_copy(
+        update={"thread_id": "mcp:9d54e1", "is_session": True}
+    )
+
+
+def test_a_session_entry_and_the_main_entry_of_a_task_are_kept_side_by_side(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+    main = outbox_entry(title="0001 implement · x", organize=Organize.SETTLE)
+    session = session_outbox_entry()
+
+    store.queue_thread_update(session)
+    store.queue_thread_update(main)
+
+    assert store.thread_updates() == [main, session]
+    names = sorted(p.name for p in (store.tasks_dir / THREAD_OUTBOX_DIR).iterdir())
+    assert names[0] == "T-0001.json"
+    assert re.fullmatch(r"T-0001\.session-[0-9a-f]{16}\.json", names[1])
+    assert len(names) == 2
+
+    store.queue_thread_update(session)
+    assert len(list((store.tasks_dir / THREAD_OUTBOX_DIR).iterdir())) == 2
+
+    newer = main.model_copy(update={"title": "0001 rebase · x"})
+    store.queue_thread_update(newer)
+    assert store.thread_updates() == [newer, session]
+
+    store.drop_thread_update(session)
+    assert store.thread_updates() == [newer]
+    store.drop_thread_update(newer)
+    assert store.thread_updates() == []
+
+
+def test_an_outbox_file_written_before_session_entries_reads_as_the_main_entry(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+    outbox = store.tasks_dir / THREAD_OUTBOX_DIR
+    outbox.mkdir()
+    legacy = {
+        "task_id": "T-0001",
+        "thread_id": "t1",
+        "title": "0001 implement · x",
+        "organize": "archive",
+        "attempts": 2,
+        "last_error": "T3 down",
+    }
+    (outbox / "T-0001.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    [entry] = store.thread_updates()
+
+    assert entry.is_session is False
+    assert store.thread_update("T-0001") == entry
 
 
 def test_saving_a_thread_update_keeps_its_attempts_and_last_error(tmp_path: Path) -> None:

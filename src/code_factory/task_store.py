@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import logging
 import os
 import re
@@ -478,15 +479,16 @@ class TaskStore:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
 
     def queue_thread_update(self, entry: ThreadOutboxEntry) -> None:
-        existing = self.thread_update(entry.task_id)
-        if existing is not None and existing.organize is Organize.ARCHIVE:
-            entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
+        if not entry.is_session:
+            existing = self.thread_update(entry.task_id)
+            if existing is not None and existing.organize is Organize.ARCHIVE:
+                entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
         self.save_thread_update(entry)
 
     def save_thread_update(self, entry: ThreadOutboxEntry) -> None:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
         outbox.mkdir(exist_ok=True)
-        write_text_atomic(self._thread_update_path(entry.task_id), entry.model_dump_json())
+        write_text_atomic(self._thread_update_path(entry), entry.model_dump_json())
 
     def thread_updates(self) -> list[ThreadOutboxEntry]:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
@@ -496,12 +498,18 @@ class TaskStore:
         return [entry for entry in entries if entry is not None]
 
     def thread_update(self, task_id: str) -> ThreadOutboxEntry | None:
-        return self._read_thread_update(self._thread_update_path(task_id))
+        return self._read_thread_update(self._main_thread_update_path(task_id))
 
-    def drop_thread_update(self, task_id: str) -> None:
-        self._thread_update_path(task_id).unlink(missing_ok=True)
+    def drop_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        self._thread_update_path(entry).unlink(missing_ok=True)
 
-    def _thread_update_path(self, task_id: str) -> Path:
+    def _thread_update_path(self, entry: ThreadOutboxEntry) -> Path:
+        if not entry.is_session:
+            return self._main_thread_update_path(entry.task_id)
+        digest = hashlib.sha256(entry.thread_id.encode()).hexdigest()[:16]
+        return self.tasks_dir / THREAD_OUTBOX_DIR / f"{entry.task_id}.session-{digest}.json"
+
+    def _main_thread_update_path(self, task_id: str) -> Path:
         return self.tasks_dir / THREAD_OUTBOX_DIR / f"{task_id}.json"
 
     def _read_thread_update(self, path: Path) -> ThreadOutboxEntry | None:
