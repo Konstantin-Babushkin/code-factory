@@ -254,7 +254,7 @@ def test_a_queued_or_running_task_stops_feeding(tmp_path: Path, status: Status) 
     assert rig.source_control.fetched == []
 
 
-@pytest.mark.parametrize("status", [Status.DONE, Status.FAILED, Status.CANCELLED])
+@pytest.mark.parametrize("status", [Status.DONE, Status.CANCELLED])
 def test_a_path_any_finished_task_carries_is_never_fed_again(
     tmp_path: Path, status: Status
 ) -> None:
@@ -267,6 +267,49 @@ def test_a_path_any_finished_task_carries_is_never_fed_again(
 
     assert task is not None
     assert task.source == f"{BACKLOG}/b.md"
+
+
+@pytest.mark.parametrize(
+    "failed_ids", [["T-0001"], ["T-0002", "T-0001"]], ids=["one-failed", "lowest-id-named"]
+)
+def test_a_failed_debt_task_stops_feeding_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, failed_ids: list[str]
+) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/b.md": item_text()})
+    for task_id, name in zip(failed_ids, ["a", "c"], strict=False):
+        seed(rig, task_id, Status.FAILED, source=f"{BACKLOG}/{name}.md")
+
+    assert feed(rig) is None
+    assert rig.source_control.fetched == []
+    skipped = records(caplog, "debt feed skipped")[0]
+    assert skipped.__dict__["reason"] == "debt task T-0001 is failed"
+
+
+def test_a_cancelled_debt_task_releases_the_brake(tmp_path: Path) -> None:
+    rig = rig_with(
+        tmp_path, {f"{BACKLOG}/a.md": item_text(severity="blocker"), f"{BACKLOG}/b.md": item_text()}
+    )
+    seed(rig, "T-0001", Status.CANCELLED, source=f"{BACKLOG}/a.md")
+
+    task = feed(rig)
+
+    assert task is not None
+    assert task.source == f"{BACKLOG}/b.md"
+
+
+@pytest.mark.parametrize("status", [Status.WAITING, Status.HELD])
+def test_a_waiting_or_held_debt_task_does_not_stop_feeding(tmp_path: Path, status: Status) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/b.md": item_text()})
+    seed(rig, "T-0001", status, source=f"{BACKLOG}/a.md")
+
+    assert feed(rig) is not None
+
+
+def test_a_blocked_debt_task_keeps_feeding(tmp_path: Path) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/b.md": item_text()})
+    seed(rig, "T-0001", Status.BLOCKED, source=f"{BACKLOG}/a.md")
+
+    assert feed(rig) is not None
 
 
 def test_with_every_item_taken_nothing_is_fed_and_the_empty_backlog_is_logged(
@@ -379,6 +422,22 @@ def test_an_item_over_the_size_cap_is_skipped_with_a_warning(
     assert task is not None
     assert task.source == f"{BACKLOG}/b.md"
     assert len(records(caplog, "debt item skipped")) == 1
+
+
+def test_an_oversized_item_is_warned_about_once_across_ticks(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/a.md": item_text() + "x" * MAX_ITEM_CHARS})
+    caplog.set_level(logging.WARNING)
+
+    assert feed(rig) is None
+    assert feed(rig) is None
+
+    skipped = records(caplog, "debt item skipped")
+    assert len(skipped) == 1
+    assert skipped[0].levelno == logging.WARNING
+    recorded = (rig.store.tasks_dir / "debt_skipped.txt").read_text(encoding="utf-8")
+    assert recorded == f"{BACKLOG}/a.md\n"
 
 
 def test_an_item_exactly_at_the_size_cap_is_fed(tmp_path: Path) -> None:

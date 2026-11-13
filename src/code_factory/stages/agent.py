@@ -31,6 +31,7 @@ from code_factory.stages.agent_run import (
     TurnState,
     adopt_latest_run,
     is_settled,
+    log_context_of,
     nudge_message,
     question_report,
     read_baseline,
@@ -128,7 +129,7 @@ class AgentExecutor:
         if ctx.task.thread_id is None:
             return self._start_first_turn(ctx)
         thread_id = ctx.task.thread_id
-        run = send_turn(self.ide, thread_id, ctx.run, ctx.message)
+        run = send_turn(self.ide, thread_id, ctx.run, ctx.message, log_context_of(ctx))
         return self._started(ctx, thread_id, run, self.ide.show(thread_id))
 
     def _start_first_turn(self, ctx: StageContext) -> Started:
@@ -269,7 +270,7 @@ class AgentExecutor:
             logger.warning(ERROR_THREAD_GONE, extra=self._log_extra(ctx, thread_id, None))
             return RunError(ERROR_THREAD_GONE)
         facts = thread_facts(state)
-        run = adopt_latest_run(ctx.run, state)
+        run = adopt_latest_run(ctx.run, state, log_context_of(ctx))
         running = Running(run.model_copy(update={"heartbeat_at": state.last_activity}), facts)
         if run.agent_run_id is None:
             return running

@@ -198,3 +198,12 @@ def run_cli(
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+SHAPED_GATE_NOTE = (
+    "Result: the retry cap moves to factory.yaml\n"
+    "Approach: read it at load\n"
+    "Check: make verify\n"
+    "Open: none\n"
+    "File: spec.md"
+)

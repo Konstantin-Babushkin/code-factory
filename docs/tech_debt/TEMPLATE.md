@@ -19,6 +19,6 @@ Impact if left unresolved.
 Smallest useful follow-up action, or "revisit when <trigger>".
 
 <!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
-     git mv into resolved/, move the INDEX row to Resolved — same commit as the fix.
+     git mv into resolved/ — same commit as the fix.
      Won't fix or merged (L32): set Status: wontfix, add `Closed: <date>, <reason>`,
-     git mv into resolved/, tag the INDEX row [wontfix]. -->
+     git mv into resolved/. -->

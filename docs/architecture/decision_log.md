@@ -1719,8 +1719,8 @@ Implementation notes (T-0019, planner choices):
 
 A tech-debt item that is not worth fixing, or that was merged into another item,
 leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
-to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
-tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+to `docs/tech_debt/resolved/` with `git mv` (it once also moved an INDEX row; L35
+dropped the INDEX). A merged item names the item it went into. Nothing is deleted.
 `make verify` checks that every item under `resolved/` has `Status: resolved` or
 `Status: wontfix`, and that a wontfix item has a `Closed:` line.
 
@@ -1756,3 +1756,51 @@ only the feed (queued tasks would still start).
 
 Reason: the operator needs the conveyor to wind down without freezing started work.
 Operator decision (2026-11-13).
+
+## L34 — A human-gate report carries its gate note, and the report command checks it
+
+Agents at a human gate wrote the pitch only in their thinking and then showed the
+bare "Approve discuss?" buttons (T-0020, T-0022). A prompt line saying "not in
+your thinking" did not stop it.
+
+- **Field.** An agent stage with `gate: human` gets an optional `gate_note` string
+  in its report schema. It is reserved: a pipeline may not declare it, and it stays
+  out of artifact blocks and the PR body.
+- **Check.** `code-factory report` refuses an `ok` report at a human gate when
+  `gate_note` is empty, has more than 8 non-blank lines, or misses a label. The
+  labels are the `Label: <...>` lines of the task's pinned `gate.md`, so an operator
+  override (for example Russian labels) sets its own. Other outcomes need no note.
+  Tick's own re-read of `report.json` does not check it, so a report saved before
+  this change still replays.
+- **Showing it.** The prompt says to post the note as a chat message and to use the
+  same note as the AskUserQuestion question text, followed by "Approve <stage>?".
+  The click is matched on option labels only (`clicked_gate_label`), so the
+  question text is free.
+
+Not chosen: only putting the note in the question text, with no check (an agent can
+still skip it); a stricter prompt alone (tried in `1f78af4`, did not hold).
+
+Reason: the human decides the gate from this note; a missing note must fail loudly
+at report time, not show up as bare buttons. Operator decision (2026-11-13).
+
+## L35 — The ideas and tech-debt directories are their own index
+
+`docs/tech_debt/INDEX.md` and `docs/ideas/INDEX.md` are gone. Every debt PR
+appended a row to the end of Active or the top of Resolved, so parallel PRs
+edited the same lines and always conflicted. Nothing in the code read the index:
+the debt feeder globs `docs/tech_debt/active/**/*.md` and the label checks read
+each item file.
+
+- **Index.** `active/` vs `resolved/` is the state; each file's `Severity:`,
+  `Effort:` and `Status:` lines are the labels. `make debt.list` and
+  `make ideas.list` print the list. A static `README.md` per directory holds the
+  rubric and is not edited per item.
+- **Filing and resolving.** Add or `git mv` the item file only. Amends the INDEX
+  row steps in AGENTS.md and L32.
+
+Not chosen: a generated INDEX checked by `make verify` (still conflicts, only the
+fix is mechanical); `merge=union` in `.gitattributes` (can duplicate or misplace a
+moved row; unverified whether GitHub's merge honors it).
+
+Reason: parallel debt PRs must not conflict on bookkeeping. Operator decision
+(2026-11-13).
