@@ -1223,7 +1223,7 @@ Pinned runner (D-01..D-03):
   Reversible: a Dockerfile and Makefile change.
 - **Update and rollback (D-02).** The sequence lives in the operator guide
   (`docs/guides/factory-container.md`, "Update the pinned runner"). A guarded
-  `factory.update` target is deferred.
+  `factory.update` target is deferred. Superseded by L31.
 - **Sha in the journal (D-03).** Planner choice: the sha is embedded by
   `export-subst` in `src/code_factory/runner_sha.txt` (`.gitattributes`); rejected:
   `ENV` from the build arg, which a working-tree run could not reproduce. Tick
@@ -1645,7 +1645,7 @@ hand (L28 D-02 deferred a guarded `factory.update`). That trigger has fired: the
 runner ran `703ad33` while L29 and the gate fix sat merged on `main`.
 
 - **Where.** A host script `infra/factory/update.sh` behind `make factory.update`,
-  run by a host timer every 30 minutes (systemd user timer or cron; the guide shows
+  run by a host timer every 5 minutes (systemd user timer or cron; the guide shows
   both, the operator installs it once). The container has no docker, so the update
   cannot run from inside it.
 - **When.** Fetch `origin/main`. Update only if the image label
@@ -1674,3 +1674,30 @@ one-commit image of L28 D-01).
 
 Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
 does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
+
+Amended 2026-11-13: interval 30 -> 5 min, operator decision (a check is only a
+git fetch and an image inspect, so the conveyor picks up fixes with no long gap).
+A run that waits for quiet overlaps later timer runs; they hit the lock and exit
+with `skip: another update is running`.
+
+Implementation notes (T-0019, planner choices):
+
+- **Health signal.** `status --json` carries top-level `runner_sha` (the installed
+  pin) and `last_tick_at`. Healthy = the new sha and a `last_tick_at` that differs
+  from the one read right after `factory.up`. The host parses it with `grep`/`sed`,
+  no `jq` or Python on the host.
+- **Decide before stop.** Every skip happens before `code-factory stop`, so a
+  skipped run never touches the conveyor. If `stop` says `already stopped`, the
+  operator holds the conveyor: the run skips and never calls `start`. An EXIT
+  trap starts a conveyor the script itself stopped, so a crash between stop and
+  start does not leave it halted.
+- **Watchdog probe.** A narrow `RunnerHistory` port, implemented by `GitClient`,
+  fetches the base into the private ref `refs/code-factory/runner-stale` (no ref
+  lock fight with tick's fetch of `origin/<base_ref>`) and lists
+  `git log --first-parent` commits over `src/`, `pyproject.toml` and `uv.lock`
+  since the running sha. Age is measured from the committer time of the oldest
+  such commit, which is when it landed on main. The probe is skipped when the
+  running sha is not a commit in `target.checkout` (that target is not the
+  runner's repo) or the runner runs from a working tree. Episode key:
+  `runner_stale:<running sha>:<oldest missing sha>`; config
+  `watchdog.checks.runner_stale` (`threshold_minutes: 120`, `action: alert`).
