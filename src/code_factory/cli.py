@@ -121,6 +121,11 @@ LOG_FIELDS = (
     "path",
     "job",
     "interval_seconds",
+    "worktree",
+    "base_ref",
+    "base_sha",
+    "operation",
+    "error",
 )
 
 

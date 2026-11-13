@@ -51,7 +51,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Publish commits unverified leftovers and steers spec and plan files into the PR](active/2026-11-10-publish-commits-unverified-leftovers.md)
 - [must] [Command cancel can signal a reused pid](active/2026-11-10-command-cancel-signals-reused-pid.md)
 - [must] [factory.yaml numbers have no bounds](active/2026-11-10-config-numbers-unbounded.md)
-- [must] [JSON log formatter drops extras outside LOG_FIELDS](active/2026-11-10-json-log-formatter-drops-extras.md)
 - [must] [Command executor's atomic write duplicates the store helper without fsync](active/2026-11-10-command-atomic-write-duplicates-store-helper.md)
 - [must] [Operator cancel and PR-gate approve leave processes and worktrees](active/2026-11-10-operator-cancel-and-gate-approve-leave-work-behind.md)
 - [must] [Phase 3 review dead and inconsistent bits](active/2026-11-10-phase-3-review-dead-bits.md)
@@ -92,3 +91,4 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [StageDone and RunFailed carry no run id](resolved/2026-11-09-stage-events-carry-no-run-id.md)
 - [nice] [A stage that cannot start leaves an empty run dir per tick](resolved/2026-11-09-run-dir-created-before-stage-setup-check.md)
 - [must] [AgentIDEOutcomeUnknown has no consumer and covers the idempotent project add](resolved/2026-11-09-t3-outcome-unknown-has-no-consumer.md)
+- [must] [JSON log formatter drops extras outside LOG_FIELDS](resolved/2026-11-10-json-log-formatter-drops-extras.md)

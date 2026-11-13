@@ -865,7 +865,10 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
   review CR-01): the JSON formatter adds a `traceback` key when a record has
   `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
-  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
+  still dropped. Amended 2026-11-13 (T-0017): `worktree`, `base_ref`,
+  `base_sha`, `operation` and `error` joined `LOG_FIELDS`;
+  `tests/test_architecture.py` fails when a literal `extra=` key is missing
+  from it.
 
 **Operator commands**
 
