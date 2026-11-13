@@ -44,21 +44,114 @@ A new bind mount needs a container recreate: `make factory.up` after `make facto
 ## Update the pinned runner
 
 The runner in the image is the `git archive` of one commit (L28), never the
-working tree. Move the pin:
+working tree. `make factory.update` (`infra/factory/update.sh`, L31) moves the pin
+by itself; a host timer runs it every 5 minutes. Each run:
 
-1. `docker compose -f infra/factory/compose.yaml exec factory code-factory stop`
+1. Takes a lock in the repo's `.git` dir. A run that finds it held exits at once
+   (`skip: another update is running`). This is normal while an earlier run waits
+   for quiet.
+2. Fetches `origin/main` and reads the image label. It skips when the label is
+   already `origin/main`, when the diff has no runner path (`src/`,
+   `pyproject.toml`, `uv.lock`), or when the diff touches `infra/factory/` or
+   `Makefile`. Compose and the Makefile come from this host checkout, which the
+   script never changes: pull the checkout and run the update by hand (below).
+3. `code-factory drain` (L33: started tasks finish, nothing new starts). If the
+   conveyor was already draining, the run skips and leaves it draining.
+4. Waits up to 60 minutes until no task is `running`. On timeout it runs
+   `code-factory undrain` and tries again on a later run.
+5. Tags the current image `code-factory/factory:previous`, then runs `make
+   factory.build REF=<origin/main sha>`, `make factory.up` and `code-factory undrain`.
+6. Waits up to 10 minutes for a tick from the new image (`status --json` shows the
+   new `runner_sha` and a new `last_tick_at`).
+
+A failed build, a failed `up` or no healthy tick rolls back: retag `:previous` as
+`:dev`, `make factory.up`, `code-factory undrain`, exit non-zero. The script never
+touches the working tree or the task store and sends no Telegram (L27). If the pin
+stays behind `origin/main` runner changes for over 2 hours, the container watchdog
+check `runner_stale` sends one alert.
+
+### Install the timer (once)
+
+systemd user timer, `~/.config/systemd/user/factory-update.service`:
+
+```
+[Unit]
+Description=code-factory pinned runner update (L31)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/make -C /path/to/code-factory factory.update
+```
+
+`~/.config/systemd/user/factory-update.timer`:
+
+```
+[Unit]
+Description=Run factory-update every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+```
+
+```
+systemctl --user daemon-reload
+systemctl --user enable --now factory-update.timer
+loginctl enable-linger "$USER"   # keep user timers running while logged out
+```
+
+Or cron (`crontab -e`):
+
+```
+*/5 * * * * cd /path/to/code-factory && make factory.update >> ~/.local/state/factory-update.log 2>&1
+```
+
+### Read its log
+
+`journalctl --user -u factory-update` (systemd) or
+`~/.local/state/factory-update.log` (cron). Each step prints one line,
+`<UTC time> factory-update <step>: <detail>`:
+
+- `skip: ...`: nothing changed. Covers the image being current, no runner change,
+  an infra or Makefile diff, a conveyor drained by hand, a conveyor not quiet
+  within 60 minutes, or another run holding the lock.
+- `done: runner at <sha>`: the new image is up and ticking.
+- `rollback: ...`: the update failed and the old image runs again; the line says
+  why. The run exits non-zero, and the next run retries the same sha.
+- `error: ...`: fetch failed or the image label is unreadable; nothing was changed.
+
+### Roll back or update by hand
+
+Back to the image before the last update:
+
+```
+docker tag code-factory/factory:previous code-factory/factory:dev
+make factory.up
+docker compose -f infra/factory/compose.yaml exec factory code-factory undrain
+```
+
+To pin any commit (also after an `infra/factory/` or `Makefile` change: pull the
+host checkout first):
+
+1. `docker compose -f infra/factory/compose.yaml exec factory code-factory drain`
 2. Wait until `code-factory status` shows no running task.
 3. `make factory.build REF=<sha>`
 4. `make factory.up`
-5. `code-factory start`
+5. `code-factory undrain`
+
+Disable the timer (`systemctl --user disable --now factory-update.timer`, or
+comment the cron line) while you hold a pin by hand, or the next run moves it
+back to `origin/main`.
 
 After an upgrade that renames stages (L28), rename the stage keys in
 factory.yaml `stage_caps` and `stage_timeout_minutes`; `code-factory lifecycle
 check` names any key it does not know. Tasks created before the upgrade keep
 their pinned stage names (L21).
 
-Roll back with the same steps and the old sha. Skipping the drain is safe
-(reconcile, L24) but costs a retry attempt.
+Skipping the drain is safe (reconcile, L24) but costs a retry attempt.
 
 Read the pin from the image label:
 

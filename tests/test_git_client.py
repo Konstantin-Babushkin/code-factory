@@ -21,9 +21,11 @@ from code_factory.clients.git import (
 from code_factory.models import Clean, Conflict, DiffStat
 from code_factory.ports import (
     PushRejected,
+    RunnerHistory,
     SourceControl,
     SourceControlError,
     StaleLockError,
+    UnknownCommit,
 )
 
 
@@ -1285,3 +1287,63 @@ def test_a_stale_lock_on_push_raises_stale_lock_error(repos: Repos, tmp_path: Pa
 
     assert raised.value.lock_path == lock_path
     assert raised.value.operation == "git push"
+
+
+def merge_feature(repos: Repos, name: str, path: str) -> str:
+    git(repos.checkout, repos.env, "checkout", "-q", "-b", name)
+    (repos.checkout / path).parent.mkdir(parents=True, exist_ok=True)
+    commit_file(repos.checkout, repos.env, path, f"{name}\n", f"feat: {name}")
+    git(repos.checkout, repos.env, "checkout", "-q", "main")
+    git(repos.checkout, repos.env, "merge", "-q", "--no-ff", name, "--message", f"merge {name}")
+    git(repos.checkout, repos.env, "push", "-q", "origin", "main")
+    return git(repos.checkout, repos.env, "rev-parse", "HEAD")
+
+
+def test_commits_missing_from_lists_only_merges_that_touch_runner_paths(
+    repos: Repos, client: GitClient
+) -> None:
+    running = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    merge_feature(repos, "docs", "docs/note.md")
+    runner_merge = merge_feature(repos, "fix", "src/code_factory/fix.py")
+    history: RunnerHistory = client
+
+    commits = history.commits_missing_from(repos.checkout, running, "main")
+
+    assert [commit.sha for commit in commits] == [runner_merge]
+    assert commits[0].landed_at.tzinfo is not None
+
+
+def test_commits_missing_from_is_empty_when_the_runner_is_current(
+    repos: Repos, client: GitClient
+) -> None:
+    merge_feature(repos, "fix", "uv.lock")
+    running = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+
+    assert client.commits_missing_from(repos.checkout, running, "main") == []
+
+
+def test_commits_missing_from_raises_unknown_commit_for_a_foreign_sha(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(UnknownCommit):
+        client.commits_missing_from(repos.checkout, "f" * 40, "main")
+
+
+def test_commits_missing_from_raises_when_the_remote_is_unreachable(
+    repos: Repos, client: GitClient
+) -> None:
+    running = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    git(repos.checkout, repos.env, "remote", "set-url", "origin", str(repos.origin) + "-gone")
+
+    with pytest.raises(SourceControlError) as raised:
+        client.commits_missing_from(repos.checkout, running, "main")
+
+    assert not isinstance(raised.value, UnknownCommit)
+    assert raised.value.operation == "git fetch"
+
+
+def test_commits_missing_from_refuses_a_sha_that_is_not_a_full_hex_sha(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError):
+        client.commits_missing_from(repos.checkout, "--all", "main")
