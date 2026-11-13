@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: wontfix
+Closed: 2026-11-12, backlog is about 50 items against a 200-item trigger; reopen if the backlog reaches it
 Date: 2026-11-10
 Source: Phase 4 plan 04-03 (debt feeder)
 Related files:

@@ -1607,3 +1607,22 @@ render is logged and the tick goes on (L03).
 
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
+
+## L31 — A debt item can be closed as won't fix
+
+A tech-debt item that is not worth fixing, or that was merged into another item,
+leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
+to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
+tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+`make verify` checks that every item under `resolved/` has `Status: resolved` or
+`Status: wontfix`, and that a wontfix item has a `Closed:` line.
+
+- **Not chosen.** Deleting the file (loses the history and the reason); a third
+  `wontfix/` directory (one more place to look, and the debt feeder already reads
+  only `active/`); leaving low-value items active (the debt feeder hands them to
+  paid agent runs).
+- **When.** Latent-only items whose trigger is far off, items with no effect in the
+  factory container, and duplicates. A blocker is never closed this way.
+
+Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
+agent runs. Operator decision (2026-11-12).
