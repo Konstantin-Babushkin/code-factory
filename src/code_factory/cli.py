@@ -219,6 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("stop", help="halt the conveyor: tick does nothing until start")
     commands.add_parser("start", help="lift the stop set by code-factory stop")
+    commands.add_parser(
+        "drain", help="take no new work: tick finishes started tasks, skips the feed and new tasks"
+    )
+    commands.add_parser("undrain", help="lift the drain set by code-factory drain")
 
     gate = commands.add_parser(
         "gate", help="decide a gate the human answered with the Approve/Reject buttons in T3"
@@ -594,6 +598,21 @@ def handle_stop(operations: Operations, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def handle_drain(operations: Operations, _args: argparse.Namespace) -> int:
+    is_new = operations.drain()
+    print(
+        "draining: started tasks continue, nothing new starts until code-factory undrain"
+        if is_new
+        else "already draining"
+    )
+    return EXIT_OK
+
+
+def handle_undrain(operations: Operations, _args: argparse.Namespace) -> int:
+    print("undrained" if operations.undrain() else "not draining")
+    return EXIT_OK
+
+
 def handle_start(operations: Operations, _args: argparse.Namespace) -> int:
     print("started" if operations.start() else "not stopped")
     return EXIT_OK
@@ -629,6 +648,8 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "retry": handle_retry,
     "stop": handle_stop,
     "start": handle_start,
+    "drain": handle_drain,
+    "undrain": handle_undrain,
     "show": handle_show,
     "tick": handle_tick,
     "report": handle_report,

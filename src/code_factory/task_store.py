@@ -43,6 +43,7 @@ QUESTIONS_FILE = "questions.md"
 ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
+DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
@@ -454,16 +455,31 @@ class TaskStore:
         return (self.tasks_dir / STOP_FILE).exists()
 
     def request_stop(self) -> bool:
+        return self._create_sentinel(STOP_FILE)
+
+    def clear_stop(self) -> bool:
+        return self._remove_sentinel(STOP_FILE)
+
+    def is_draining(self) -> bool:
+        return (self.tasks_dir / DRAIN_FILE).exists()
+
+    def request_drain(self) -> bool:
+        return self._create_sentinel(DRAIN_FILE)
+
+    def clear_drain(self) -> bool:
+        return self._remove_sentinel(DRAIN_FILE)
+
+    def _create_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).open("x").close()
+            (self.tasks_dir / name).open("x").close()
         except FileExistsError:
             return False
         fsync_directory(self.tasks_dir)
         return True
 
-    def clear_stop(self) -> bool:
+    def _remove_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).unlink()
+            (self.tasks_dir / name).unlink()
         except FileNotFoundError:
             return False
         fsync_directory(self.tasks_dir)

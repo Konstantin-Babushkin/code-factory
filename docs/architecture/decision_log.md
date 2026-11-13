@@ -1693,3 +1693,26 @@ tagged `[wontfix]`. A merged item names the item it went into. Nothing is delete
 
 Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
 agent runs. Operator decision (2026-11-12).
+
+## L33 — `drain` takes no new work and lets started tasks finish
+
+`stop` ends the tick before reconcile (Tick order, L24), so a run in flight is
+never settled while STOP is set. There was no way to quiet intake and keep working.
+
+- **Command.** `code-factory drain` creates a `DRAIN` file in the task store;
+  `undrain` removes it. Both are idempotent, need no config and no tick lock, like
+  `stop` and `start`. `DRAIN` and `STOP` are independent; STOP still wins.
+- **Tick.** With DRAIN present tick reconciles, settles gates and dispatches as
+  usual, with two exceptions: the debt feed is skipped (log `feed skipped: DRAIN
+  present`), and a task that never started is not dispatched (decision reason
+  `draining`, checked before the budgets). It takes no stage slot.
+- **"Never started".** A `queued` task with no `thread_id` (`lifecycle.is_unstarted`).
+  A task that has a thread keeps advancing, including to its next stage.
+- **Quiet for L31.** The host update uses `drain` instead of `stop`, then waits for no
+  task `running`; `undrain` after the swap. Amends the L31 Quiet bullet.
+
+Not chosen: block all dispatch (started tasks would freeze between stages); block
+only the feed (queued tasks would still start).
+
+Reason: the operator needs the conveyor to wind down without freezing started work.
+Operator decision (2026-11-13).
