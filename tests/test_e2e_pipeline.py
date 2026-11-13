@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from factories import init_store, run_cli, snapshot_store, without_last_tick
+from factories import SHAPED_GATE_NOTE, init_store, run_cli, snapshot_store, without_last_tick
 from fakes import (
     FakeAgentIDE,
     FakeCodeHost,
@@ -57,12 +57,14 @@ SPEC_REPORT: dict[str, object] = {
     "open_questions": [],
     "ambiguity": 0.1,
     "spec_file": "spec.md",
+    "gate_note": SHAPED_GATE_NOTE,
 }
 PLAN_REPORT: dict[str, object] = {
     "outcome": "ok",
     "summary": "read the cap from config",
     "steps": ["edit config loader"],
     "plan_file": "plan.md",
+    "gate_note": SHAPED_GATE_NOTE,
 }
 IMPLEMENT_REPORT: dict[str, object] = {
     "outcome": "ok",

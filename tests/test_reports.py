@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from code_factory.models import (
     FieldSpec,
     FieldType,
+    GateMode,
     Outcome,
     ProducesSpec,
     StageKind,
@@ -19,6 +20,9 @@ from code_factory.reports import (
     StageReport,
     VerifyLog,
     build_report_model,
+    gate_note_labels,
+    gate_note_of,
+    gate_note_problem,
     numeric_field_names,
     report_command,
     report_model_for,
@@ -368,3 +372,68 @@ def test_the_verifier_report_keeps_the_produces_schema_text_unchanged() -> None:
         report_model_for(stage).model_json_schema()["properties"]
         == report_model_for(plain).model_json_schema()["properties"]
     )
+
+
+SHIPPED_NOTE = default_pipeline().gate_note
+RUSSIAN_NOTE = "\n".join(
+    ["Итог: <что станет иначе>", "Как: <пункты>", "Файл: <путь>", "", "Кратко."]
+)
+RUSSIAN_LABELS = ["Итог", "Как", "Файл"]
+
+
+def test_gate_note_labels_come_from_the_template_lines() -> None:
+    assert gate_note_labels(SHIPPED_NOTE) == ["Result", "Approach", "Check", "Open", "File"]
+    assert gate_note_labels(RUSSIAN_NOTE) == RUSSIAN_LABELS
+
+
+SHAPED = "\n".join(["Итог: иначе", "Как: так", "Файл: путь"])
+BULLETED = "\n".join(["Итог: иначе", "Как:", "- раз", "- два", "Файл: путь"])
+NO_HOW = "\n".join(["Итог: иначе", "Файл: путь"])
+
+GATE_NOTE_ROWS = [
+    pytest.param(RUSSIAN_NOTE, SHAPED, None, id="every label is accepted"),
+    pytest.param(RUSSIAN_NOTE, BULLETED, None, id="bullet lines under a label are accepted"),
+    pytest.param(RUSSIAN_NOTE, None, "gate_note is empty", id="missing note"),
+    pytest.param(RUSSIAN_NOTE, " \n", "gate_note is empty", id="blank note"),
+    pytest.param(RUSSIAN_NOTE, NO_HOW, "lacks the lines " + RUSSIAN_LABELS[1], id="missing label"),
+    pytest.param(
+        RUSSIAN_NOTE, "\n".join([SHAPED, *["- раз"] * 6]), "has 9 lines, at most 8", id="nine lines"
+    ),
+    pytest.param("", "anything at all", None, id="no template means no labels"),
+]
+
+
+@pytest.mark.parametrize(("template", "note", "problem"), GATE_NOTE_ROWS)
+def test_gate_note_problem(template: str, note: str | None, problem: str | None) -> None:
+    found = gate_note_problem(template, note)
+
+    assert found == problem if problem is None else problem in (found or "")
+
+
+def discuss_stage() -> StageSpec:
+    return next(stage for stage in default_pipeline().stages if stage.name == "discuss")
+
+
+def test_a_human_gate_stage_report_carries_an_optional_gate_note() -> None:
+    model = report_model_for(discuss_stage())
+
+    with_note = parse(model, **SPEC_FIELDS, ambiguity=0.1, gate_note="Result: x")
+    without = parse(model, **SPEC_FIELDS, ambiguity=0.1)
+
+    assert gate_note_of(with_note) == "Result: x"
+    assert gate_note_of(without) is None
+
+
+def test_a_stage_without_a_human_gate_has_no_gate_note_field() -> None:
+    plain = discuss_stage().model_copy(update={"gate": GateMode.NONE})
+
+    with pytest.raises(ValidationError, match="gate_note"):
+        parse(report_model_for(plain), **SPEC_FIELDS, ambiguity=0.1, gate_note="Result: x")
+
+
+def test_a_gated_stage_without_produces_still_takes_a_gate_note() -> None:
+    stage = agent_stage(None).model_copy(update={"gate": GateMode.HUMAN})
+
+    report = parse(report_model_for(stage), gate_note="Result: x")
+
+    assert gate_note_of(report) == "Result: x"

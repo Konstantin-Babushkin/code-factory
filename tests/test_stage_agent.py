@@ -58,6 +58,11 @@ STAGE = StageSpec(
     produces=ProducesSpec(name="idea", fields={"score": FieldSpec(type=FieldType.FLOAT)}),
 )
 MESSAGE = "do the work"
+RUN_LOGGER = "code_factory.stages.agent_run"
+
+
+def records(caplog: pytest.LogCaptureFixture, message: str) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.getMessage() == message]
 
 
 @dataclass
@@ -265,6 +270,46 @@ def test_start_adopts_a_run_that_appeared_after_the_baseline(tmp_path: Path) -> 
     assert started.run.agent_run_id == "run-4"
 
 
+def test_start_turn_sent_logs_task_and_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-3")
+    ctx = ctx_of(tmp_path, thread_id="thread-1", run=lease_of(baseline_run_id="run-3"))
+    caplog.set_level(logging.INFO, logger=RUN_LOGGER)
+
+    AgentExecutor(fake, FakeSourceControl()).start(ctx)
+
+    sent = records(caplog, "turn sent")
+    assert len(sent) == 1
+    fields = vars(sent[0])
+    assert fields["task_id"] == TASK_ID
+    assert fields["stage"] == STAGE.name
+    assert fields["attempt"] == ctx.task.attempt
+    assert fields["run_id"] == "think:1"
+    assert fields["thread_id"] == "thread-1"
+    assert fields["agent_run_id"] == "run-1"
+
+
+def test_start_run_adopted_logs_task_and_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeAgentIDE()
+    idle_thread(fake, "thread-1", "run-4")
+    ctx = ctx_of(tmp_path, thread_id="thread-1", run=lease_of(baseline_run_id="run-3"))
+    caplog.set_level(logging.INFO, logger=RUN_LOGGER)
+
+    AgentExecutor(fake, FakeSourceControl()).start(ctx)
+
+    adopted = records(caplog, "run adopted")
+    assert len(adopted) == 1
+    fields = vars(adopted[0])
+    assert fields["task_id"] == TASK_ID
+    assert fields["stage"] == STAGE.name
+    assert fields["attempt"] == ctx.task.attempt
+    assert fields["agent_run_id"] == "run-4"
+
+
 def test_start_writes_nothing_when_the_lease_already_has_its_run(tmp_path: Path) -> None:
     fake = FakeAgentIDE()
     idle_thread(fake, "thread-1", "run-4")
@@ -367,6 +412,24 @@ def test_poll_adopts_the_latest_run_when_start_returned_no_run_id(tmp_path: Path
 
     assert isinstance(result, Running)
     assert result.run.agent_run_id == "run-5"
+
+
+def test_poll_run_adopted_logs_task_and_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = polling_ide(ThreadStatus.BUSY, "run-5")
+    ctx = poll_ctx(tmp_path, agent_run_id=None)
+    caplog.set_level(logging.INFO, logger=RUN_LOGGER)
+
+    AgentExecutor(fake, FakeSourceControl()).poll(ctx)
+
+    adopted = records(caplog, "run adopted")
+    assert len(adopted) == 1
+    fields = vars(adopted[0])
+    assert fields["task_id"] == TASK_ID
+    assert fields["stage"] == STAGE.name
+    assert fields["attempt"] == ctx.task.attempt
+    assert fields["agent_run_id"] == "run-5"
 
 
 def test_poll_does_not_adopt_the_baseline_run_as_ours(tmp_path: Path) -> None:

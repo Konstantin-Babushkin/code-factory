@@ -1,0 +1,17 @@
+{
+  "outcome": "ok",
+  "summary": "render_pr_body now clips each artifact block (Details sections and old-style $<artifact> values) at 10000 chars on a line boundary with a pointer to `code-factory show <id>` and artifacts/<name>.json, and clips the whole body at 65000 chars. 5 new tests; debt item moved to resolved. make verify: EXIT=0, 2443 passed, 6 deselected. Spec checks 1-4 and 6 pass. Commits 17554ef (fix) and ed1861e (GSD docs).",
+  "files_touched": [
+    "src/code_factory/render.py",
+    "tests/test_render.py",
+    "docs/tech_debt/INDEX.md",
+    "docs/tech_debt/resolved/2026-11-11-pr-body-has-no-length-cap.md",
+    ".planning/STATE.md",
+    ".planning/quick/261113-8q6-t-0023-pr-body-length-cap/261113-8q6-PLAN.md",
+    ".planning/quick/261113-8q6-t-0023-pr-body-length-cap/261113-8q6-SUMMARY.md",
+    ".planning/quick/261113-8q6-t-0023-pr-body-length-cap/261113-8q6-VERIFICATION.md"
+  ],
+  "review_notes": [
+    "When a single field is one line over 10,000 characters, that field disappears from the PR and only its name and a pointer to the full text remain. This matches the spec."
+  ]
+}
