@@ -50,8 +50,13 @@ worktree и ветку. Откажет, если что-то не закомми
   `make factory.up` откажется запускать контейнер. Без блока `alerts:` находки
   попадают только в лог. После правки `.env` пересоздай контейнер:
   `docker compose --env-file .env -f infra/factory/compose.yaml up -d --force-recreate`.
-- **Запустить планировщик.** Образ пока не содержит code-factory (Фаза 5):
-  поставь сборку в контейнер и выполни `make factory.daemon`. Демон запускает
+- **Цены моделей.** `code-factory init` пишет `prices: {}` и предупреждает об
+  этом; пока цен нет, каждый `tick` отказывается. Добавь в `factory.yaml` блок
+  `prices:` с записью на каждую модель агентов, поля `input`, `output`,
+  `cache_write`, `cache_read` (USD за 1M токенов), пример:
+  `prices: {claude-opus-5-5: {input: ..., output: ..., cache_write: ..., cache_read: ...}}`.
+- **Запустить планировщик.** Если демон не запущен, выполни `make factory.daemon`;
+  его вывод идёт в `docker logs factory`, как у демона из entrypoint. Демон запускает
   `tick` и `watchdog` с интервалами из `factory.yaml` (`tick.every_minutes`,
   `watchdog.check_every_minutes`); после правки конфига перезапусти демон.
   Токен Telegram видят только демон и его запуски watchdog.
