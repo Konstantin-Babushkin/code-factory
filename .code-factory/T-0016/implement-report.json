@@ -1,0 +1,6 @@
+{
+  "outcome": "ok",
+  "summary": "Added Field bounds to six factory.yaml numbers in models.py (attempts and stall >=1, backoff seconds >=0, budgets >0 or null), with reject and edge-accept load tests, and moved the debt item to resolved. Spec checks 1-9 pass; make verify passes with 2321 tests.",
+  "files_touched": ["src/code_factory/models.py", "tests/test_models.py", "docs/tech_debt/INDEX.md", "docs/tech_debt/resolved/2026-11-10-config-numbers-unbounded.md", ".planning/quick/261112-i7s-bound-six-factory-yaml-numbers-t-0016/", ".planning/STATE.md"],
+  "review_notes": []
+}

@@ -79,6 +79,23 @@ def test_valid_task_data_is_accepted() -> None:
     assert task.status is Status.QUEUED
 
 
+def test_a_legacy_null_verified_base_sha_is_dropped_on_load() -> None:
+    data = make_task().model_dump(mode="json")
+    data["verified_base_sha"] = None
+
+    task = Task.model_validate(data)
+
+    assert "verified_base_sha" not in task.model_dump()
+
+
+def test_a_non_null_verified_base_sha_is_rejected() -> None:
+    data = make_task().model_dump(mode="json")
+    data["verified_base_sha"] = "abc123"
+
+    with pytest.raises(ValidationError, match="verified_base_sha"):
+        Task.model_validate(data)
+
+
 def test_task_survives_yaml_round_trip() -> None:
     task = make_task(
         Status.RUNNING,
@@ -239,11 +256,42 @@ def test_wip_review_cap_inside_5_to_10_accepted(cap: int) -> None:
         pytest.param(config_data_with(auto_gate_max_ambiguity=-0.1), id="ambiguity -0.1 rejected"),
         pytest.param(config_data_with(auto_gate_max_ambiguity=1.1), id="ambiguity 1.1 rejected"),
         pytest.param(config_data_with(bogus=1), id="unknown top-level key rejected"),
+        pytest.param(config_data_with(max_attempts_per_stage=0), id="max_attempts 0 rejected"),
+        pytest.param(config_data_with(stall_timeout_minutes=0), id="stall_timeout 0 rejected"),
+        pytest.param(config_data_with(backoff={"base_seconds": -1}), id="backoff base -1 rejected"),
+        pytest.param(config_data_with(backoff={"max_seconds": -1}), id="backoff max -1 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_task": 0}), id="per_task 0 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_task": -1}), id="per_task -1 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_day": 0}), id="per_day 0 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_day": -5}), id="per_day -5 rejected"),
     ],
 )
 def test_config_rejects_malformed_input(data: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         FactoryConfig.model_validate(data)
+
+
+def test_config_accepts_number_bounds_at_the_edge() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(
+            max_attempts_per_stage=1,
+            stall_timeout_minutes=1,
+            backoff={"base_seconds": 0, "max_seconds": 0},
+            budget_usd={"per_task": 0.01, "per_day": 0.01},
+        )
+    )
+
+    assert (config.max_attempts_per_stage, config.stall_timeout_minutes) == (1, 1)
+    assert (config.backoff.base_seconds, config.backoff.max_seconds) == (0, 0)
+    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (0.01, 0.01)
+
+
+def test_config_accepts_explicit_null_budgets() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(budget_usd={"per_task": None, "per_day": None})
+    )
+
+    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (None, None)
 
 
 def test_config_accepts_stage_cap_keyed_by_plain_name() -> None:

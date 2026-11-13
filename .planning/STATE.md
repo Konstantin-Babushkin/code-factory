@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-12 - Completed quick task 261112-79y: task threads carry live status in T3 (T-0009, L29)
+Last activity: 2026-11-13 - Completed quick task 261113-1wp: JSON logs keep worktree and git context keys (T-0017)
 
 Progress: [██████████] 98%
 
@@ -119,6 +119,10 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261112-79y | task threads carry live status in T3 (T-0009, L29) | 2026-11-12 | d56b1c4 | Needs Review | [261112-79y-t-0009-task-threads-carry-live-status-in](./quick/261112-79y-t-0009-task-threads-carry-live-status-in/) |
 | 261112-7bl | T-0010 continue_rebase ignores intended conflict-marker lines | 2026-11-12 | 8a994d9 | Verified | [261112-7bl-t-0010-continue-rebase-ignores-intended-](./quick/261112-7bl-t-0010-continue-rebase-ignores-intended-/) |
 | 261112-8un | pipeline target checks (T-0012) | 2026-11-12 | f4ddce5 | Verified | [261112-8un-pipeline-target-checks](./quick/261112-8un-pipeline-target-checks/) |
+| 261112-i66 | T-0015 verify the pid before command cancel signals it | 2026-11-12 | 0ffbd04 | Verified | [261112-i66-t-0015-verify-the-pid-before-command-can](./quick/261112-i66-t-0015-verify-the-pid-before-command-can/) |
+| 261112-i7s | bound six factory.yaml numbers (T-0016) | 2026-11-12 | 91e7d4d | Verified | [261112-i7s-bound-six-factory-yaml-numbers-t-0016](./quick/261112-i7s-bound-six-factory-yaml-numbers-t-0016/) |
+| 261113-1wp | JSON logs keep worktree and git context keys (T-0017) | 2026-11-13 | 1cc929c | Verified | [261113-1wp-t-0017-add-dropped-extras-to-log-fields](./quick/261113-1wp-t-0017-add-dropped-extras-to-log-fields/) |
+| 261113-24u | T-0018 phase 3 review dead bits | 2026-11-13 | 3f4b6e6 | Verified | [261113-24u-t-0018-phase-3-review-dead-bits](./quick/261113-24u-t-0018-phase-3-review-dead-bits/) |
 | 261113-37s | T-0011 static HTML dashboard of task lifecycle (L30) | 2026-11-13 | 58d7fc6 | passed | [261113-37s-t-0011-static-html-dashboard-of-task-lif](./quick/261113-37s-t-0011-static-html-dashboard-of-task-lif/) |
 
 ## Deferred Items

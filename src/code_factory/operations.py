@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from code_factory import lifecycle, stats
+from code_factory.health import day_start, is_over_day_budget
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
     GATE_APPROVE_LABEL,
@@ -148,6 +149,7 @@ class PipelineCheck:
 class TickPlan:
     decisions: list[DispatchDecision]
     errors: list[TaskLoadError]
+    is_stopped: bool = False
 
 
 def slug_from_title(title: str) -> str:
@@ -358,6 +360,16 @@ class Operations:
         logger.info("estop cleared" if was_stopped else "estop unchanged")
         return was_stopped
 
+    def drain(self) -> bool:
+        is_new = self.store.request_drain()
+        logger.info("drain set" if is_new else "drain unchanged")
+        return is_new
+
+    def undrain(self) -> bool:
+        was_draining = self.store.clear_drain()
+        logger.info("drain cleared" if was_draining else "drain unchanged")
+        return was_draining
+
     def hold(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Hold(), "operator hold")
 
@@ -566,12 +578,33 @@ class Operations:
         logger.info("pipeline checked", extra={"reason": "override" if is_override else "default"})
         return PipelineCheck(pipeline=pipeline, is_override=is_override)
 
+    def _is_day_over_budget(self, config: FactoryConfig) -> bool:
+        try:
+            spend = self.store.read_day_spend()
+        except TaskUnreadableError as error:
+            logger.warning("day spend unreadable", extra={"reason": str(error)})
+            return False
+        if spend is None or spend.day != day_start(self.now()).date():
+            return False
+        if not is_over_day_budget(spend.usd, config):
+            return False
+        logger.warning("daily budget reached", extra={"cost_usd": spend.usd})
+        return True
+
     def plan_tick(self) -> TickPlan:
+        if self.store.is_stopped():
+            logger.info("tick stopped", extra={"reason": "STOP present"})
+            return TickPlan(decisions=[], errors=[], is_stopped=True)
         config = self.store.load_config()
         with self.store.tick_lock():
             loaded = self.store.load_tasks()
+            is_day_over_budget = self._is_day_over_budget(config)
             decisions = lifecycle.decide_dispatches(
-                loaded.tasks, loaded.pipelines, config, now=self.now()
+                loaded.tasks,
+                loaded.pipelines,
+                config,
+                now=self.now(),
+                is_day_over_budget=is_day_over_budget,
             )
         if loaded.pipelines:
             pinned_names = frozenset(

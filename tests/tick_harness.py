@@ -29,6 +29,7 @@ BRANCH = "cf/T-0001-sample-task"
 THREAD = "thread-1"
 BRIEF_TEXT = "Make the retry cap configurable"
 PID = 4242
+TICKS = 777
 
 SPEC: dict[str, object] = {
     "outcome": "ok",
@@ -94,7 +95,11 @@ class ProcessLog:
 
     def spawn(self, argv: Sequence[str], _env: Mapping[str, str]) -> int:
         self.spawned.append(tuple(argv))
+        Path(argv[-1]).write_text(f"{PID} {TICKS}\n", encoding="utf-8")
         return PID
+
+    def start_ticks(self, _pid: int) -> int | None:
+        return TICKS
 
     def kill(self, pid: int) -> bool:
         self.killed.append(pid)
@@ -130,7 +135,10 @@ class Rig:
         )
         tick = Tick(self.store, collaborators, self.clock)
         tick.executors[StageKind.COMMAND] = CommandExecutor(
-            environ=self.environ, spawn=self.processes.spawn, kill=self.processes.kill
+            environ=self.environ,
+            spawn=self.processes.spawn,
+            kill=self.processes.kill,
+            start_ticks=self.processes.start_ticks,
         )
         return tick
 
