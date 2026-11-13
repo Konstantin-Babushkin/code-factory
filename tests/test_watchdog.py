@@ -356,6 +356,29 @@ def test_a_blocked_task_alerts_with_the_questions_text(tmp_path: Path) -> None:
     assert fake.sent[0].splitlines()[1] == "discuss blocked: Which database? Postgres or SQLite?"
 
 
+def test_a_secret_in_questions_md_never_reaches_the_sent_text(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seed_task(store, make_task(Status.BLOCKED, stage="discuss", resume_status=Status.RUNNING))
+    token = "tok-" + "z" * 24
+    store.write_questions("T-0001", f"Is {token} the right key?")
+    fake = FakeNotifier()
+    collaborators = watchdog_collaborators(fake, secrets=(token,))
+
+    Watchdog(
+        store, collaborators, AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE), lambda: FIXED_NOW
+    ).run()
+
+    assert fake.sent
+    assert all(token not in text for text in fake.sent)
+    assert "Is *** the right key?" in fake.sent[0]
+
+
+def test_default_collaborators_carry_env_secret_values(tmp_path: Path) -> None:
+    environ = {"X_TOKEN": "tok-123456789", "PATH": "/bin"}
+
+    assert default_watchdog_collaborators(environ, tmp_path).secrets == ("tok-123456789",)
+
+
 def test_a_task_waiting_at_the_publish_gate_alerts_with_the_pr_link(tmp_path: Path) -> None:
     store = fresh_store(tmp_path)
     waiting = make_task(Status.WAITING, stage="human_review").model_copy(
