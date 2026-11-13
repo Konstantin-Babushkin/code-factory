@@ -23,8 +23,14 @@ def handler_for(page: Path) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
 
+        def log_request(self, code: int | str = "-", _size: int | str = "-") -> None:
+            logger.info(
+                "dashboard request",
+                extra={"command": self.command, "path": self.path, "http_status": code},
+            )
+
         def log_message(self, format: str, *args: object) -> None:
-            logger.info("dashboard request", extra={"detail": format % args})
+            logger.warning("dashboard request failed", extra={"reason": format % args})
 
         def _respond(self, *, include_body: bool) -> None:
             if urlsplit(self.path).path != ROOT_PATH:

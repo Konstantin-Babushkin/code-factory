@@ -128,6 +128,8 @@ LOG_FIELDS = (
     "path",
     "job",
     "interval_seconds",
+    "host",
+    "port",
 )
 
 

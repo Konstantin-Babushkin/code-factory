@@ -1,3 +1,4 @@
+import logging
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -6,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from code_factory.cli import LOG_FIELDS
 from code_factory.dashboard_server import make_server
 
 PAGE = b"<!doctype html><p>tasks</p>"
@@ -91,3 +93,19 @@ def test_post_is_rejected_and_writes_nothing(served: Served) -> None:
 
     assert response.status == 405
     assert served.page.read_bytes() == PAGE
+
+
+def test_requests_are_logged_with_method_path_and_status(
+    served: Served, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="code_factory.dashboard_server")
+
+    served.request("GET", "/x")
+
+    record = next(r for r in caplog.records if r.message == "dashboard request")
+    fields = record.__dict__
+    assert (fields["command"], fields["path"], fields["http_status"]) == ("GET", "/x", 404)
+
+
+def test_start_line_fields_survive_the_json_log_formatter() -> None:
+    assert {"host", "port", "path"} <= set(LOG_FIELDS)
