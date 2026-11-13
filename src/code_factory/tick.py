@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
+from code_factory.dashboard import DashboardRow, UnreadableRow, render_dashboard
 from code_factory.debt_feeder import DebtFeeder
 from code_factory.health import (
     HealthVerdict,
@@ -77,6 +78,7 @@ from code_factory.task_store import (
     PROMPT_FILE,
     TASK_DIR_PATTERN,
     LoadedTasks,
+    StoreError,
     TaskLoadError,
     TaskStore,
 )
@@ -314,7 +316,42 @@ class Tick:
     def _run_locked(self, config: FactoryConfig) -> TickReport:
         report = self._reconcile_and_dispatch(config)
         self._flush_thread_updates()
+        self._write_dashboard()
         return report
+
+    def _write_dashboard(self) -> None:
+        # The page is a view, not task state (L30, L03): no failure here may stop the tick.
+        try:
+            self.store.write_dashboard(self._dashboard_html())
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "dashboard write failed", extra={"reason": f"{type(error).__name__}: {error}"}
+            )
+
+    def _dashboard_html(self) -> str:
+        loaded = self.store.load_tasks()
+        rows = [
+            DashboardRow(
+                task=task,
+                gate_kind=lifecycle.waiting_gate_kind(task, loaded.pipelines[task.id]),
+                entered_at=self._entered_at(task),
+            )
+            for task in loaded.tasks
+        ]
+        unreadable = [UnreadableRow(error.path.name, error.message) for error in loaded.errors]
+        return render_dashboard(rows, unreadable, self.now())
+
+    def _entered_at(self, task: Task) -> datetime:
+        try:
+            journal = self.store.read_journal(task.id)
+        except StoreError as error:
+            logger.warning(
+                "dashboard journal unreadable", extra={"task_id": task.id, "reason": str(error)}
+            )
+            return task.created_at
+        return journal[-1].at if journal else task.created_at
 
     def _reconcile_and_dispatch(self, config: FactoryConfig) -> TickReport:
         applied: list[AppliedEvent] = []
