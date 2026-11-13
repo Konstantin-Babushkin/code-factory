@@ -1,0 +1,28 @@
+{
+ "outcome": "ok",
+ "reviewer_summary": "Makes three flaky or meaningless tests honest and deterministic, and logs the error type when a Telegram send fails unexpectedly.",
+ "goal": "Fix the tautological fake case in the AgentIDE contract suite, replace the sleep in the raw-socket reset helper with an Event handshake, make serve_raw exit promptly, skip the Linux-only connect-timeout test elsewhere, and add error_type to the generic Telegram failure warning; resolve the debt item.",
+ "non_goals": [
+  "No change to T3Client, the AgentIDE port, or FakeAgentIDE's generic error knob",
+  "No new log fields on other Telegram failure branches",
+  "No non-Linux CI or alternative connect-timeout helper",
+  "No refactor of the serve() HTTP helper"
+ ],
+ "acceptance_checks": [
+  "`grep -c \"AgentIDEOutcomeUnknown(\" tests/test_ports_contract.py` -> expected: `0`",
+  "`grep -c 'AgentIDEOutcomeUnknown(\"thread send\"' tests/fakes.py` -> expected: `1`",
+  "`uv run pytest -q tests/test_ports_contract.py -k unknown_outcome` -> expected: last line starts with `2 passed`",
+  "`grep -c \"time\\.sleep\" tests/http_stub.py` -> expected: `1`; and `grep -n \"time\\.sleep\" tests/http_stub.py | grep -c delay_seconds` -> expected: `1`",
+  "`grep -c \"threading.Event\" tests/http_stub.py tests/test_telegram_client.py | awk -F: '{s+=$2} END {print (s>=1)}'` -> expected: `1`",
+  "`for i in $(seq 20); do uv run pytest -q -p no:cacheprovider tests/test_telegram_client.py -k reset_mid_body | tail -1; done | grep -c \"^1 passed\"` -> expected: `20`",
+  "`cd tests && uv run python -c \"import time,http_stub\nt=time.monotonic()\nwith http_stub.serve_raw(b''): pass\nprint(time.monotonic()-t < 1)\"` -> expected: `True`",
+  "`grep -B3 \"def test_send_reports_a_connect_timeout\" tests/test_telegram_client.py | grep -cE 'skipif\\(\\s*sys\\.platform'` -> expected: `1`",
+  "From `tests/`, run with proxy vars unset (`env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY uv run python -`) this script:\n   ```\n   import logging\n   from http_stub import serve_raw\n   from code_factory.clients.telegram import TelegramClient\n   from code_factory.ports import NotifierError\n   records = []\n   class H(logging.Handler):\n       def emit(self, r): records.append(r)\n   logging.getLogger(\"code_factory.clients.telegram\").addHandler(H())\n   with serve_raw(b'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\n{\"ok\"') as url:\n       try:\n           TelegramClient(token=\"1:X\", destination=\"1\", timeout_seconds=2, base_url=url).send(\"x\")\n       except NotifierError:\n           pass\n   print([getattr(r, \"error_type\", None) for r in records if r.getMessage() == \"telegram send failed\"])\n   ```\n   -> expected: `['IncompleteRead']`",
+  "`grep -c '\"error_type\"' tests/test_telegram_client.py` -> expected: a number `>= 2`",
+  "`test -f docs/tech_debt/resolved/2026-11-09-gap-closure-test-hygiene.md && ! test -e docs/tech_debt/active/2026-11-09-gap-closure-test-hygiene.md && grep -c \"^Status: resolved\" docs/tech_debt/resolved/2026-11-09-gap-closure-test-hygiene.md` -> expected: `1`",
+  "`make verify` -> expected: exits 0, pytest summary line shows `passed` and no `failed`/`error`."
+ ],
+ "open_questions": [],
+ "ambiguity": 0.15,
+ "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0028-2026-11-09-ga-ddbf11b6ed1d3808/.code-factory/T-0028/spec.md"
+}
