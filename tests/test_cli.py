@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -343,7 +344,8 @@ def test_tasks_dir_env_alone_works(
     code, out, _ = run_cli(capsys, "status", "--json")
 
     assert code == 0
-    assert json.loads(out) == {"tasks": [], "errors": []}
+    report = json.loads(out)
+    assert (report["tasks"], report["errors"]) == ([], [])
 
 
 def test_tasks_dir_flag_wins_over_env(
@@ -382,7 +384,7 @@ def test_status_json_schema_is_stable(tmp_path: Path, capsys: pytest.CaptureFixt
     _, out, _ = run_cli(capsys, *base, "status", "--json")
 
     report = json.loads(out)
-    assert set(report) == {"tasks", "errors"}
+    assert set(report) == {"runner_sha", "last_tick_at", "tasks", "errors"}
     assert set(report["tasks"][0]) == {
         "id",
         "title",
@@ -399,6 +401,26 @@ def test_status_json_schema_is_stable(tmp_path: Path, capsys: pytest.CaptureFixt
         "last_error",
         "cost_usd",
     }
+
+
+def test_status_json_carries_runner_sha_and_last_tick_at(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    sha = "ab" * 20
+    monkeypatch.setattr("code_factory.cli.installed_runner_sha", lambda: sha)
+
+    _, never_ticked, _ = run_cli(capsys, *base, "status", "--json")
+    ticked_at = datetime(2026, 11, 13, 2, 0, tzinfo=UTC)
+    TaskStore(store).write_last_tick_at(ticked_at)
+    _, out, _ = run_cli(capsys, *base, "status", "--json")
+
+    assert json.loads(never_ticked)["last_tick_at"] is None
+    report = json.loads(out)
+    assert report["runner_sha"] == sha
+    assert report["last_tick_at"] == ticked_at.isoformat()
+    assert f'  "runner_sha": "{sha}",' in out.splitlines()
 
 
 def test_add_is_refused_while_lock_held(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
