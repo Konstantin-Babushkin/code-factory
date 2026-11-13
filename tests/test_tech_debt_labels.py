@@ -1,6 +1,9 @@
 from pathlib import Path
 
-ACTIVE_DIR = Path(__file__).resolve().parents[1] / "docs" / "tech_debt" / "active"
+DEBT_DIR = Path(__file__).resolve().parents[1] / "docs" / "tech_debt"
+ACTIVE_DIR = DEBT_DIR / "active"
+RESOLVED_DIR = DEBT_DIR / "resolved"
+CLOSED_STATUSES = frozenset({"resolved", "wontfix"})
 SEVERITIES = frozenset({"blocker", "must", "nice"})
 EFFORTS = frozenset({"low", "high"})
 
@@ -22,6 +25,15 @@ def label_findings(text: str) -> list[str]:
         elif value not in allowed:
             findings.append(f"{name}: invalid")
     return findings
+
+
+def closed_findings(text: str) -> list[str]:
+    status = label_value(text, "Status:")
+    if status not in CLOSED_STATUSES:
+        return ["Status: not resolved or wontfix"]
+    if status == "wontfix" and label_value(text, "Closed:") is None:
+        return ["Closed: missing"]
+    return []
 
 
 def test_valid_labels_have_no_findings() -> None:
@@ -61,6 +73,32 @@ def test_every_active_debt_item_has_valid_labels() -> None:
         f"{path.name}: {finding}"
         for path in sorted(ACTIVE_DIR.rglob("*.md"))
         for finding in label_findings(path.read_text())
+    ]
+
+    assert findings == []
+
+
+def test_resolved_item_has_no_closed_findings() -> None:
+    assert closed_findings("Status: resolved\nResolved in: abc123\n") == []
+
+
+def test_wontfix_item_with_a_reason_has_no_closed_findings() -> None:
+    assert closed_findings("Status: wontfix\nClosed: 2026-11-12, duplicate\n") == []
+
+
+def test_wontfix_item_without_a_reason_is_reported() -> None:
+    assert closed_findings("Status: wontfix\n") == ["Closed: missing"]
+
+
+def test_active_status_under_resolved_is_reported() -> None:
+    assert closed_findings("Status: active\n") == ["Status: not resolved or wontfix"]
+
+
+def test_every_closed_debt_item_has_a_closed_status() -> None:
+    findings = [
+        f"{path.name}: {finding}"
+        for path in sorted(RESOLVED_DIR.rglob("*.md"))
+        for finding in closed_findings(path.read_text())
     ]
 
     assert findings == []

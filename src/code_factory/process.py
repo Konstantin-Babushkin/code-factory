@@ -161,6 +161,18 @@ def kill_group(pid: int) -> bool:
     return True
 
 
+# field 22 of /proc/<pid>/stat, counted after "pid (comm)"
+START_TICKS_FIELD = 19
+
+
+def process_start_ticks(pid: int) -> int | None:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return int(stat.rsplit(")", 1)[1].split()[START_TICKS_FIELD])
+
+
 def redact(text: str, secrets: Iterable[str]) -> str:
     for secret in sorted((s for s in secrets if s), key=len, reverse=True):
         text = text.replace(secret, REDACTED)

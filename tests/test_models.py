@@ -9,6 +9,7 @@ from factories import FIXED_NOW, make_task
 from pydantic import ValidationError
 
 from code_factory.models import (
+    TITLE_LIMIT,
     AgentChoice,
     AlertsConfig,
     Clean,
@@ -40,7 +41,8 @@ from code_factory.models import (
     ThreadTitleError,
     TokenUsage,
     WatchdogAction,
-    title_branch,
+    session_title,
+    title_first_word,
 )
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
@@ -237,11 +239,42 @@ def test_wip_review_cap_inside_5_to_10_accepted(cap: int) -> None:
         pytest.param(config_data_with(auto_gate_max_ambiguity=-0.1), id="ambiguity -0.1 rejected"),
         pytest.param(config_data_with(auto_gate_max_ambiguity=1.1), id="ambiguity 1.1 rejected"),
         pytest.param(config_data_with(bogus=1), id="unknown top-level key rejected"),
+        pytest.param(config_data_with(max_attempts_per_stage=0), id="max_attempts 0 rejected"),
+        pytest.param(config_data_with(stall_timeout_minutes=0), id="stall_timeout 0 rejected"),
+        pytest.param(config_data_with(backoff={"base_seconds": -1}), id="backoff base -1 rejected"),
+        pytest.param(config_data_with(backoff={"max_seconds": -1}), id="backoff max -1 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_task": 0}), id="per_task 0 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_task": -1}), id="per_task -1 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_day": 0}), id="per_day 0 rejected"),
+        pytest.param(config_data_with(budget_usd={"per_day": -5}), id="per_day -5 rejected"),
     ],
 )
 def test_config_rejects_malformed_input(data: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         FactoryConfig.model_validate(data)
+
+
+def test_config_accepts_number_bounds_at_the_edge() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(
+            max_attempts_per_stage=1,
+            stall_timeout_minutes=1,
+            backoff={"base_seconds": 0, "max_seconds": 0},
+            budget_usd={"per_task": 0.01, "per_day": 0.01},
+        )
+    )
+
+    assert (config.max_attempts_per_stage, config.stall_timeout_minutes) == (1, 1)
+    assert (config.backoff.base_seconds, config.backoff.max_seconds) == (0, 0)
+    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (0.01, 0.01)
+
+
+def test_config_accepts_explicit_null_budgets() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(budget_usd={"per_task": None, "per_day": None})
+    )
+
+    assert (config.budget_usd.per_task, config.budget_usd.per_day) == (None, None)
 
 
 def test_config_accepts_stage_cap_keyed_by_plain_name() -> None:
@@ -422,16 +455,26 @@ def test_thread_state_is_frozen() -> None:
         state.thread_id = "other"  # type: ignore[misc]
 
 
-def test_thread_spec_title_must_start_with_the_branch() -> None:
-    assert ThreadSpec("cf/T-0001 discuss", "main", "cf/T-0001").agent is None
-    ThreadSpec("cf/T-0001", "main", "cf/T-0001")
-    for title in ("cf/T-00011 x", "discuss cf/T-0001"):
-        with pytest.raises(ThreadTitleError):
-            ThreadSpec(title, "main", "cf/T-0001")
+def test_thread_spec_title_must_start_with_the_task_number() -> None:
+    assert ThreadSpec("0001 discuss", "main", "cf/T-0001", "T-0001").agent is None
+    ThreadSpec("0001", "main", "cf/T-0001", "T-0001")
+    for title in ("00011 x", "discuss 0001", "cf/T-0001 discuss"):
+        with pytest.raises(ThreadTitleError, match="task number"):
+            ThreadSpec(title, "main", "cf/T-0001", "T-0001")
 
 
-def test_title_branch_is_the_first_word() -> None:
-    assert title_branch("cf/x rest of title") == "cf/x"
+def test_title_first_word_is_the_first_word() -> None:
+    assert title_first_word("cf/x rest of title") == "cf/x"
+
+
+def test_session_title_names_the_stage_and_the_work() -> None:
+    title = session_title("T-0009", "ai_review", "two  words")
+
+    assert title == "0009 ai_review session · two words"
+
+
+def test_session_title_is_clipped_to_the_title_limit() -> None:
+    assert len(session_title("T-0009", "ai_review", "word " * 50)) == TITLE_LIMIT
 
 
 def test_agent_choice_is_frozen() -> None:

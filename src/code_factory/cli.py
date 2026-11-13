@@ -58,6 +58,7 @@ from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
 TASKS_DIR_ENV = "CODE_FACTORY_TASKS_DIR"
 CUSTOMIZATIONS_DIR_ENV = "CODE_FACTORY_CUSTOMIZATIONS_DIR"
 CLI_PROGRAM = "code-factory"
+T3_TOKEN_FILE = "t3_mcp_token.json"
 WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
@@ -120,6 +121,13 @@ LOG_FIELDS = (
     "path",
     "job",
     "interval_seconds",
+    "worktree",
+    "base_ref",
+    "base_sha",
+    "operation",
+    "error",
+    "matches",
+    "session_id",
 )
 
 
@@ -218,6 +226,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("stop", help="halt the conveyor: tick does nothing until start")
     commands.add_parser("start", help="lift the stop set by code-factory stop")
+    commands.add_parser(
+        "drain", help="take no new work: tick finishes started tasks, skips the feed and new tasks"
+    )
+    commands.add_parser("undrain", help="lift the drain set by code-factory drain")
 
     gate = commands.add_parser(
         "gate", help="decide a gate the human answered with the Approve/Reject buttons in T3"
@@ -593,6 +605,21 @@ def handle_stop(operations: Operations, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def handle_drain(operations: Operations, _args: argparse.Namespace) -> int:
+    is_new = operations.drain()
+    print(
+        "draining: started tasks continue, nothing new starts until code-factory undrain"
+        if is_new
+        else "already draining"
+    )
+    return EXIT_OK
+
+
+def handle_undrain(operations: Operations, _args: argparse.Namespace) -> int:
+    print("undrained" if operations.undrain() else "not draining")
+    return EXIT_OK
+
+
 def handle_start(operations: Operations, _args: argparse.Namespace) -> int:
     print("started" if operations.start() else "not stopped")
     return EXIT_OK
@@ -628,6 +655,8 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "retry": handle_retry,
     "stop": handle_stop,
     "start": handle_start,
+    "drain": handle_drain,
+    "undrain": handle_undrain,
     "show": handle_show,
     "tick": handle_tick,
     "report": handle_report,
@@ -635,9 +664,9 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
 }
 
 
-def default_collaborators(environ: Mapping[str, str]) -> Collaborators:
+def default_collaborators(environ: Mapping[str, str], tasks_dir: Path) -> Collaborators:
     return Collaborators(
-        ide=T3Client.from_environ(environ),
+        ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         code_host_for=lambda checkout: GitHubClient.from_environ(environ, checkout=checkout),
         source_control=GitClient.from_environ(environ),
         environ=environ,
@@ -679,7 +708,7 @@ def default_watchdog_collaborators(
     return WatchdogCollaborators(
         notifier_for=notifier_for,
         run_tick=run_tick,
-        ide=T3Client.from_environ(environ),
+        ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
     )
 
@@ -710,7 +739,7 @@ def main(
     )
     try:
         if args.command == "tick" and not args.dry_run:
-            collaborators = collaborators or default_collaborators(os.environ)
+            collaborators = collaborators or default_collaborators(os.environ, tasks_dir)
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
         if args.command == "daemon":
             return handle_daemon(operations.store, os.environ)

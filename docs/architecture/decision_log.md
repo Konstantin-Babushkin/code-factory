@@ -480,7 +480,8 @@ planner choices of Phase 2 (CONTEXT, RESEARCH and plans 02-02..02-07):
   `thread send`, where t3 may already have acted) are the classified errors; on
   `AgentIDEOutcomeUnknown` the caller checks `find_thread` or
   `show().latest_run_id` before repeating the call (amended 2026-11-09, plan
-  02-08, review WR-05).
+  02-08, review WR-05). (Amended by L29: the first word is the task number;
+  `find_thread` matches it and confirms the branch.)
 - **GitHub client (P2-D07 amended, P2-D15).** cwd = checkout; the PR body goes
   through `--body-file=-` on stdin. `PrAlreadyExists` is decided by gh's message
   text (gh checks open PRs only); `find_pr` uses `--state=all`. `state` is checked
@@ -864,7 +865,11 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
   review CR-01): the JSON formatter adds a `traceback` key when a record has
   `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
-  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
+  still dropped. Amended 2026-11-13 (T-0017): `worktree`, `base_ref`,
+  `base_sha`, `operation`, `error`, `matches` and `session_id` (the T3 auth
+  session id, not the token) joined `LOG_FIELDS`;
+  `tests/test_architecture.py` fails when a literal `extra=` key is missing
+  from it.
 
 **Operator commands**
 
@@ -924,6 +929,8 @@ verify run"), amends L08**
   attempt; the old turn may still run while the stage is re-dispatched.
 - **TICK-04, "thread archived".** Not possible in t3 0.1.7 (no archive command).
   A merged task is finished after cleanup and an info line notes that.
+  (Superseded by L29: t3 0.1.9 archives through its MCP endpoint and the runner
+  archives the thread of a task that ends.)
 - **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
 - **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
   day-budget skip, and writes nothing, `last_tick_at` included.
@@ -1585,6 +1592,33 @@ Reason: T3 is the operator's main window; silent stages and a growing list of
 finished threads both send the operator back to the shell. Operator decision
 (2026-11-12).
 
+**Implementation (T-0009).**
+
+- **Outbox.** Every transition, from `tick` and from operator commands (`Operations`),
+  queues one entry per task in `{tasks_dir}/thread_outbox/{task_id}.json` (title,
+  organize action, attempts, last error). A newer entry replaces an older one, but a
+  queued archive stays an archive. This replaces the `t3_archive_pending.json` file
+  of the spec. The tick drains the outbox at the end of `_run_locked` on every return
+  path, so a crash between the transition and the call replays on the next tick. An
+  operator `cancel` or `approve` reaches T3 on the next tick, not at once. When a
+  rename-only entry would replace a queued settle or mark_unread (a stage passes and
+  the next one dispatches in the same tick), the tick sends the queued entry first,
+  so the settle reaches T3 before the next stage's message.
+- **Calls.** Rename first, then settle, mark_unread or archive. A failed rename,
+  settle or mark_unread is logged (`thread status update failed`) and dropped. A
+  failed archive stays queued with its attempt count and is retried every tick; after
+  10 attempts it is dropped with `thread archive abandoned`. `ThreadNotFound` on
+  archive counts as success. Nothing here writes `task.yaml` or the journal.
+- **Token.** `{tasks_dir}/t3_mcp_token.json`, mode 0600, holds the access token, its
+  expiry, the session id and, after a failed mint, the failure fields. A failed mint
+  is retried at most once per hour. The watchdog check `t3_token` (alert only, on by
+  default) sends one Telegram alert per failure episode.
+- **Titles.** The pure helpers (`task_number`, `thread_title`, `session_title`) live
+  in `models.py`, not in `thread_status.py`, because the stages import contract forbids
+  `lifecycle`, which `thread_status` imports; `thread_status` re-exports them.
+- **Rollback.** Revert the commits. At runtime, delete `t3_mcp_token.json` to force a
+  fresh mint or `thread_outbox/` to drop pending updates; neither is task state.
+
 ## L30 — A static HTML dashboard, rendered by tick, served on host localhost
 
 The operator wants one page that shows every task's lifecycle without a shell.
@@ -1607,3 +1641,82 @@ render is logged and the tick goes on (L03).
 
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
+
+## L31 — The host updates the pinned runner by itself when the conveyor is quiet
+
+Merged runner fixes stayed off for hours because the image is rebuilt only by
+hand (L28 D-02 deferred a guarded `factory.update`). That trigger has fired: the
+runner ran `703ad33` while L29 and the gate fix sat merged on `main`.
+
+- **Where.** A host script `infra/factory/update.sh` behind `make factory.update`,
+  run by a host timer every 30 minutes (systemd user timer or cron; the guide shows
+  both, the operator installs it once). The container has no docker, so the update
+  cannot run from inside it.
+- **When.** Fetch `origin/main`. Update only if the image label
+  `org.opencontainers.image.revision` differs from it and the diff touches the runner
+  (`src/`, `pyproject.toml`, `uv.lock`). If the diff touches `infra/factory/` or
+  `Makefile`, do not update: compose and the Makefile come from the host checkout,
+  which the script never changes. The watchdog alert below then tells the operator.
+- **Quiet.** `code-factory stop` first, so tick dispatches nothing new. Wait until
+  `status --json` shows no task `running`, at most 60 minutes; on timeout,
+  `code-factory start` and try again on the next timer run. The restart then
+  kills no agent turn and no command stage.
+- **Swap.** Tag the current image `:previous`, `make factory.build REF=<origin/main sha>`,
+  then `make factory.up`, then `code-factory start`. Healthy = a tick
+  whose journal `runner_sha` or `last_tick_at` shows the new image within 10 minutes.
+  Unhealthy or a failed build: retag `:previous`, `factory.up`, `code-factory start`,
+  exit non-zero. Nothing touches the host working tree or the task store.
+- **Alert.** A watchdog check `runner_stale` (in the container) sends one Telegram
+  alert when `origin/main` has runner changes the running sha lacks for more than
+  2 hours. It covers a failed, rolled-back or skipped update. The host script sends
+  no Telegram itself (L27: the token stays in the container).
+- **One at a time.** A `flock` on a file in the repo's `.git` dir; a second run exits.
+
+Amends L28 D-02. Not chosen: an alert only, with a manual rebuild (fixes still land
+late); a runner that reinstalls itself from git inside the container (breaks the
+one-commit image of L28 D-01).
+
+Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
+does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
+
+## L32 — A debt item can be closed as won't fix
+
+A tech-debt item that is not worth fixing, or that was merged into another item,
+leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
+to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
+tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+`make verify` checks that every item under `resolved/` has `Status: resolved` or
+`Status: wontfix`, and that a wontfix item has a `Closed:` line.
+
+- **Not chosen.** Deleting the file (loses the history and the reason); a third
+  `wontfix/` directory (one more place to look, and the debt feeder already reads
+  only `active/`); leaving low-value items active (the debt feeder hands them to
+  paid agent runs).
+- **When.** Latent-only items whose trigger is far off, items with no effect in the
+  factory container, and duplicates. A blocker is never closed this way.
+
+Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
+agent runs. Operator decision (2026-11-12).
+
+## L33 — `drain` takes no new work and lets started tasks finish
+
+`stop` ends the tick before reconcile (Tick order, L24), so a run in flight is
+never settled while STOP is set. There was no way to quiet intake and keep working.
+
+- **Command.** `code-factory drain` creates a `DRAIN` file in the task store;
+  `undrain` removes it. Both are idempotent, need no config and no tick lock, like
+  `stop` and `start`. `DRAIN` and `STOP` are independent; STOP still wins.
+- **Tick.** With DRAIN present tick reconciles, settles gates and dispatches as
+  usual, with two exceptions: the debt feed is skipped (log `feed skipped: DRAIN
+  present`), and a task that never started is not dispatched (decision reason
+  `draining`, checked before the budgets). It takes no stage slot.
+- **"Never started".** A `queued` task with no `thread_id` (`lifecycle.is_unstarted`).
+  A task that has a thread keeps advancing, including to its next stage.
+- **Quiet for L31.** The host update uses `drain` instead of `stop`, then waits for no
+  task `running`; `undrain` after the swap. Amends the L31 Quiet bullet.
+
+Not chosen: block all dispatch (started tasks would freeze between stages); block
+only the feed (queued tasks would still start).
+
+Reason: the operator needs the conveyor to wind down without freezing started work.
+Operator decision (2026-11-13).

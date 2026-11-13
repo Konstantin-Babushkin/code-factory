@@ -50,3 +50,15 @@ Facts the clients assume but nobody has executed (02-RESEARCH, Unverified):
 
 Run probes 1-6 before Phase 3 wires publish, then replace the derived gh
 fixtures with recorded ones.
+
+## Update 2026-11-12
+The SC7 smoke runs (2026-11-10, 03-UAT.md) opened a real draft PR from the
+container, so probes 1, 3, 5 and 6 have run live through the client. Still open:
+probe 2 (`err_pr_exists.txt` is still `derived` in tests/fixtures/gh/README.md,
+exit code unverified) and probe 4 (newest-first order of `gh pr list --head`).
+
+Merged in from `2026-11-09-gh-contract-cases-test-the-stub`: the gh-stub
+contract cases for open vs closed PR pick the `pr create` route with the same
+`is_head_open` predicate the test asserts (tests/test_ports_contract.py), so the
+closed-PR-does-not-block case is unproven for real gh. Treat those cases as parse
+and classification checks and prove the closed-PR behavior in this live probe.

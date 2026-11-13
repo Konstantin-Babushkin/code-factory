@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: no code change; checked 2026-11-12: ~/.claude/gsd-core/VERSION is 1.20.10, ~/.agents/skills holds no gsd-* copies, and infra/factory/Dockerfile pins GSD_VERSION
 Date: 2026-11-06
 Source: headless gsd spike (claude -p / codex exec), see docs/design/v0.md §Spike findings
 Related files:

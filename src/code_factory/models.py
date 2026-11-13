@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
@@ -207,8 +207,8 @@ class VerifierConfig(FrozenModel):
 
 
 class BackoffConfig(FrozenModel):
-    base_seconds: int = 60
-    max_seconds: int = 1800
+    base_seconds: int = Field(default=60, ge=0)
+    max_seconds: int = Field(default=1800, ge=0)
 
 
 class StatsConfig(FrozenModel):
@@ -216,8 +216,8 @@ class StatsConfig(FrozenModel):
 
 
 class BudgetConfig(FrozenModel):
-    per_task: float | None = None
-    per_day: float | None = None
+    per_task: float | None = Field(default=None, gt=0)
+    per_day: float | None = Field(default=None, gt=0)
 
 
 class ModelPrice(FrozenModel):
@@ -286,6 +286,7 @@ class WatchdogChecks(FrozenModel):
     wip_over_cap: AlertCheck = Field(default_factory=AlertCheck)
     budget_breach: AlertCheck = Field(default_factory=AlertCheck)
     t3_unreachable: AlertCheck = Field(default_factory=AlertCheck)
+    t3_token: AlertCheck = Field(default_factory=AlertCheck)
     disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
 
 
@@ -313,9 +314,9 @@ class FactoryConfig(FrozenModel):
     wip_review_cap: int = Field(default=5, ge=5, le=10)
     max_running: int = Field(default=3, ge=1)
     stage_caps: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    stall_timeout_minutes: int = 15
+    stall_timeout_minutes: int = Field(default=15, ge=1)
     stage_timeout_minutes: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    max_attempts_per_stage: int = 3
+    max_attempts_per_stage: int = Field(default=3, ge=1)
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
@@ -419,18 +420,70 @@ class AgentChoice:
     model: str
 
 
-def title_branch(title: str) -> str:
+class Organize(StrEnum):
+    SETTLE = "settle"
+    MARK_UNREAD = "mark_unread"
+    ARCHIVE = "archive"
+
+
+@dataclass(frozen=True)
+class ThreadUpdate:
+    title: str
+    organize: Organize | None
+
+
+class ThreadOutboxEntry(FrozenModel):
+    task_id: str
+    thread_id: str
+    title: str
+    organize: Organize | None
+    attempts: int = Field(default=0, ge=0)
+    last_error: str | None = None
+
+
+@dataclass(frozen=True)
+class MetadataFailure:
+    failed_at: datetime
+    last_error: str
+    attempts: int
+
+
+TITLE_LIMIT = 99
+FAILED_MARK = "✗"
+CLIPPED_MARK = "…"
+
+
+def task_number(task_id: str) -> str:
+    return task_id.removeprefix("T-")
+
+
+def clip_title(text: str) -> str:
+    if len(text) <= TITLE_LIMIT:
+        return text
+    return text[: TITLE_LIMIT - len(CLIPPED_MARK)] + CLIPPED_MARK
+
+
+def thread_title(task_id: str, label: str, work: str, *, is_failed: bool) -> str:
+    mark = f" {FAILED_MARK}" if is_failed else ""
+    return clip_title(f"{task_number(task_id)} {label}{mark} · {' '.join(work.split())}")
+
+
+def session_title(task_id: str, stage: str, work: str) -> str:
+    return clip_title(f"{task_number(task_id)} {stage} session · {' '.join(work.split())}")
+
+
+def title_first_word(title: str) -> str:
     return title.split(" ", 1)[0]
 
 
 class ThreadTitleError(ValueError):
-    def __init__(self, title: str, branch: str) -> None:
+    def __init__(self, title: str, task_id: str) -> None:
         super().__init__(
-            f"thread title {title!r} must start with branch {branch!r} "
-            "followed by a space or nothing"
+            f"thread title {title!r} must start with the task number "
+            f"{task_number(task_id)!r} followed by a space or nothing"
         )
         self.title = title
-        self.branch = branch
+        self.task_id = task_id
 
 
 @dataclass(frozen=True)
@@ -438,11 +491,12 @@ class ThreadSpec:
     title: str
     worktree_base: str
     branch: str
+    task_id: str
     agent: AgentChoice | None = None
 
     def __post_init__(self) -> None:
-        if title_branch(self.title) != self.branch:
-            raise ThreadTitleError(self.title, self.branch)
+        if title_first_word(self.title) != task_number(self.task_id):
+            raise ThreadTitleError(self.title, self.task_id)
 
 
 @dataclass(frozen=True)
