@@ -5,10 +5,10 @@ current_phase: 5
 current_phase_name: Dogfood
 status: executing
 stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-11-12T12:27:48.154Z"
+last_updated: "2026-11-13T01:38:46.133Z"
 last_activity: 2026-11-12
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: d56b1c4331c0a7537bec65de8bd0ed50c0f90fda
+state_head: 1cc929c85d782b80a657406992682622711cfc8e
 progress:
   total_phases: 5
   completed_phases: 4
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-12 - Completed quick task 261112-79y: task threads carry live status in T3 (T-0009, L29)
+Last activity: 2026-11-13 - Completed quick task 261113-1wp: JSON logs keep worktree and git context keys (T-0017)
 
 Progress: [██████████] 98%
 
@@ -119,6 +119,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261112-79y | task threads carry live status in T3 (T-0009, L29) | 2026-11-12 | d56b1c4 | Needs Review | [261112-79y-t-0009-task-threads-carry-live-status-in](./quick/261112-79y-t-0009-task-threads-carry-live-status-in/) |
 | 261112-7bl | T-0010 continue_rebase ignores intended conflict-marker lines | 2026-11-12 | 8a994d9 | Verified | [261112-7bl-t-0010-continue-rebase-ignores-intended-](./quick/261112-7bl-t-0010-continue-rebase-ignores-intended-/) |
 | 261112-8un | pipeline target checks (T-0012) | 2026-11-12 | f4ddce5 | Verified | [261112-8un-pipeline-target-checks](./quick/261112-8un-pipeline-target-checks/) |
+| 261113-1wp | JSON logs keep worktree and git context keys (T-0017) | 2026-11-13 | 1cc929c | Verified | [261113-1wp-t-0017-add-dropped-extras-to-log-fields](./quick/261113-1wp-t-0017-add-dropped-extras-to-log-fields/) |
 
 ## Deferred Items
 
