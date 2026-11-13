@@ -63,6 +63,7 @@ WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
+STOPPED_LINE = "tick stopped: STOP present"
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
 MINUTES_PER_HOUR = 60
@@ -468,6 +469,9 @@ def handle_tick(operations: Operations, _args: argparse.Namespace) -> int:
     except LockHeldError:
         print("tick skipped: lock held")
         return EXIT_OK
+    if plan.is_stopped:
+        print(STOPPED_LINE)
+        return EXIT_OK
     print("\n".join(tick_as_lines(plan.decisions, plan.errors)))
     return EXIT_OK
 
@@ -479,7 +483,7 @@ def handle_tick_run(tick: Tick) -> int:
         print("tick skipped: lock held")
         return EXIT_OK
     if report.is_stopped:
-        print("tick stopped: STOP present")
+        print(STOPPED_LINE)
         return EXIT_OK
     lines = [f"{a.task_id}  {a.event}  {a.position}" for a in report.applied]
     lines.extend(tick_as_lines(report.decisions, report.errors))

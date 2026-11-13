@@ -54,7 +54,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [JSON log formatter drops extras outside LOG_FIELDS](active/2026-11-10-json-log-formatter-drops-extras.md)
 - [must] [Command executor's atomic write duplicates the store helper without fsync](active/2026-11-10-command-atomic-write-duplicates-store-helper.md)
 - [must] [Operator cancel and PR-gate approve leave processes and worktrees](active/2026-11-10-operator-cancel-and-gate-approve-leave-work-behind.md)
-- [must] [Phase 3 review dead and inconsistent bits](active/2026-11-10-phase-3-review-dead-bits.md)
 - [must] [implement.md runs /gsd-quick, which only Claude can run](active/2026-11-10-implement-prompt-claude-only.md)
 - [must] [A malformed foreign transcript line refuses every tick](active/2026-11-10-foreign-transcript-line-refuses-tick.md)
 - [must] [An unclassified exception in a tick step is logged but never counted](active/2026-11-10-unclassified-tick-error-not-counted.md)
@@ -74,6 +73,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 
 ## Resolved
 - [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
+- [must] [Phase 3 review dead and inconsistent bits](resolved/2026-11-10-phase-3-review-dead-bits.md)
 - [must] [Process timeout kills only the direct child](resolved/2026-11-09-process-timeout-kills-only-child.md)
 - [must] [Pipeline loader accepts forward on_fail and meaningless on_reject](resolved/2026-11-09-pipeline-checks-accept-forward-targets.md)
 - [must] [Invalid-UTF-8 task.yaml or factory.yaml crashes the store](resolved/2026-11-09-invalid-utf8-crashes-task-store.md)

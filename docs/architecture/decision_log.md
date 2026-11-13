@@ -929,8 +929,10 @@ verify run"), amends L08**
   (Superseded by L29: t3 0.1.9 archives through its MCP endpoint and the runner
   archives the thread of a task that ends.)
 - **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
-- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
-  day-budget skip, and writes nothing, `last_tick_at` included.
+- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read and
+  writes nothing, `last_tick_at` included. It honours STOP (prints `tick stopped:
+  STOP present`) and applies the day-budget skip from the last tick's
+  `day_spend.json` (amended by T-0018).
 - **D-16.** The three gsd unknowns (does `discuss` / `plan` need a phase in the
   target `ROADMAP.md`; do parallel tasks collide on `ROADMAP.md` / `STATE.md`;
   what does `/gsd-quick` commit) are probed by the SC7 real run (plan 03-15),
