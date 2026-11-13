@@ -96,7 +96,7 @@ branches as if they were finished.
 
 Non-blocking work survives in files, not just in a reply. One file per item,
 `YYYY-MM-DD-short-slug.md`, from `docs/<dir>/TEMPLATE.md`. No INDEX file: the
-directories are the index (L34); list with `make debt.list` / `make ideas.list`.
+directories are the index (L35); list with `make debt.list` / `make ideas.list`.
 
 - Good idea that isn't for now → `docs/ideas/`.
 - Known-bad code, missing test, risky shortcut, deferred fix → `docs/tech_debt/active/`.

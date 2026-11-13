@@ -31,7 +31,7 @@ fmt:
 smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
 	uv run $(if $(wildcard .env),--env-file .env) pytest -m smoke -rP
 
-debt.list: ## list tech-debt items by severity; the directories are the index (L34)
+debt.list: ## list tech-debt items by severity; the directories are the index (L35)
 	@for dir in active resolved; do \
 	  echo "## $$dir"; \
 	  find docs/tech_debt/$$dir -name '*.md' | while read -r f; do \
@@ -40,7 +40,7 @@ debt.list: ## list tech-debt items by severity; the directories are the index (L
 	  done | sort; \
 	done
 
-ideas.list: ## list ideas; the directory is the index (L34)
+ideas.list: ## list ideas; the directory is the index (L35)
 	@find docs/ideas -name '20*.md' | sort | while read -r f; do echo "$$(head -1 "$$f" | cut -c3-)  $$f"; done
 
 # --- Factory container (L10) ---

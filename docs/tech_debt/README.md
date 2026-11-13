@@ -6,7 +6,7 @@ when fixed, in the same commit as the fix. An item not worth fixing, or merged
 into another, moves to `resolved/` too with `Status: wontfix` and a `Closed:`
 reason (L32).
 
-The directories are the index; there is no INDEX file to keep in sync (L34).
+The directories are the index; there is no INDEX file to keep in sync (L35).
 List them with `make debt.list`.
 
 Severity (grep-able `Severity:` field):

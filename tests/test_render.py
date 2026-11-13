@@ -80,8 +80,11 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
     message = render_stage_message(gated, "Do it.", inputs(brief="b"))
 
     assert "Do not wait for the human to write first" in message
-    assert "as a chat message. Not in your thinking" in message
-    assert 'AskUserQuestion tool: one question, "Approve write?"' in message
+    assert "Put the note in the report's `gate_note` field" in message
+    assert "Post the `gate_note` text, word for word, as a chat message" in message
+    assert 'one question whose text is the same note, then a blank line, then "Approve write?"' in (
+        message
+    )
     assert '"Approve" and "Reject"' in message
     assert "code-factory gate T-0001 approve" not in message
     assert "code-factory gate T-0001 reject --notes" in message
@@ -93,7 +96,8 @@ def test_the_gate_note_shape_is_shown_when_the_pipeline_has_one() -> None:
 
     message = render_stage_message(gated, "Do it.", inputs(brief="b"), "Done: <one line>\n")
 
-    assert "Write the note in this shape:\n\nDone: <one line>" in message
+    assert "Write it in this shape:\n\nDone: <one line>\n\n## After you report" in message
+    assert message.count("Done: <one line>") == 1
 
 
 def test_no_gate_note_shape_without_a_note() -> None:
