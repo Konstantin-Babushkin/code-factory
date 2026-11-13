@@ -126,6 +126,8 @@ LOG_FIELDS = (
     "base_sha",
     "operation",
     "error",
+    "matches",
+    "session_id",
 )
 
 
