@@ -109,7 +109,7 @@ dir's `INDEX.md` in the same commit.
 - On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
   `docs/tech_debt/resolved/`, move the INDEX row — in the same commit as the fix.
 - Not worth fixing or a duplicate: `Status: wontfix` + `Closed:` reason, same move,
-  row tagged `[wontfix]` (L31). Never for a blocker.
+  row tagged `[wontfix]` (L32). Never for a blocker.
 - Before your final reply, state whether you filed any item and its path.
 
 ## Tools and skills

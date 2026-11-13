@@ -3,7 +3,7 @@
 Known-bad code, missing tests, brittle paths, risky shortcuts. One file per item
 in `active/`; move to `resolved/` (don't delete) when fixed, in the same commit
 as the fix. An item not worth fixing, or merged into another, moves to `resolved/`
-too with `Status: wontfix` and a `Closed:` reason (L31); its row is tagged `[wontfix]`.
+too with `Status: wontfix` and a `Closed:` reason (L32); its row is tagged `[wontfix]`.
 
 Severity (grep-able `Severity:` field):
 - blocker = data corruption, silent partial success, source-of-truth violation,
@@ -62,9 +62,13 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [Comments and a test name claim token isolation that only holds for environment variables](active/2026-11-11-token-isolation-claims-overstate-scoping.md)
 - [must] [`make smoke` replaces the pinned runner in a running container](active/2026-11-11-smoke-replaces-pinned-runner.md)
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
+- [must] [Verifier and acceptance session threads are never archived](active/2026-11-12-session-threads-not-archived.md)
+- [must] [An old T3 MCP token session can stay valid after a re-mint](active/2026-11-12-t3-old-token-session-not-revoked.md)
+- [nice] [test_kill_group_stops_the_child_and_its_forked_helper can raise ProcessLookupError](active/2026-11-12-kill-group-test-races-on-proc-read.md)
 
 ## Resolved
 - [must] [Stale gsd-core installs on the operator machine](resolved/2026-11-06-stale-gsd-installs.md)
+- [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
 - [wontfix] [nice] [Debt feeder reads every untaken backlog item on each idle tick](resolved/2026-11-10-feeder-reads-every-item-each-idle-tick.md)
 - [wontfix] [nice] [Detached command run is a process-group leader, not a session leader](resolved/2026-11-09-detached-spawn-has-no-new-session.md)
 - [wontfix] [nice] [T3 positional arguments are not guarded against a leading dash](resolved/2026-11-09-t3-positional-args-unguarded.md)

@@ -30,6 +30,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    MetadataFailure,
     RunLease,
     RunSession,
     Task,
@@ -746,6 +747,63 @@ def test_a_t3_outage_is_alerted_once_per_utc_day(tmp_path: Path) -> None:
     assert [report.delivery.sent for report in reports] == [1, 0, 1]
     assert reports[1].delivery.already_sent == 1
     assert len(fake.sent) == 2
+
+
+def test_a_failed_token_mint_is_alerted_once_per_episode(tmp_path: Path) -> None:
+    store = alerting_store(tmp_path)
+    fake = FakeNotifier()
+    ide = FakeAgentIDE(failure=MetadataFailure(FIXED_NOW, "register failed: 500", 1))
+    reports = []
+    for hours in (0, 2):
+        now = FIXED_NOW + timedelta(hours=hours)
+        set_last_tick(store, now)
+        reports.append(run_at(store, fake, now, ide=ide))
+
+    assert [check_names(report) for report in reports] == [["t3_token"], ["t3_token"]]
+    assert [report.delivery.sent for report in reports] == [1, 0]
+    assert reports[1].delivery.already_sent == 1
+    assert "register failed: 500" in fake.sent[0]
+
+
+def test_a_new_failed_mint_episode_is_alerted_again(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    fake = FakeNotifier()
+    first = FakeAgentIDE(failure=MetadataFailure(FIXED_NOW, "register failed", 1))
+    later = FakeAgentIDE(
+        failure=MetadataFailure(FIXED_NOW + timedelta(days=2), "pairing failed", 1)
+    )
+
+    run_at(store, fake, ide=first)
+    run_at(store, fake, ide=later)
+
+    assert len(fake.sent) == 2
+
+
+def test_no_stored_mint_failure_gives_no_token_finding(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+
+    report = run_at(store, FakeNotifier(), ide=FakeAgentIDE())
+
+    assert report.findings == []
+
+
+class UnreadableTokenFile(FakeAgentIDE):
+    def metadata_failure(self) -> MetadataFailure | None:
+        error = AgentIDEError("token file", "permission denied")
+        raise error
+
+
+def test_an_unreadable_token_file_is_logged_and_gives_no_finding(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = fresh_store(tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        report = run_at(store, FakeNotifier(), ide=UnreadableTokenFile())
+
+    assert report.findings == []
+    [record] = [r for r in caplog.records if r.getMessage() == "t3 token state unreadable"]
+    assert "permission denied" in vars(record)["reason"]
 
 
 def test_a_reachable_t3_pings_the_target_checkout_and_finds_a_known_thread(

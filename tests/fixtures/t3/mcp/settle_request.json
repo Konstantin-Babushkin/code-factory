@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "tools/call",
+  "params": {
+    "name": "t3_thread_organize",
+    "arguments": {
+      "action": "settle",
+      "threadId": "mcp:00000000-0000-4000-8000-000000000001"
+    }
+  }
+}

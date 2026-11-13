@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": -32600,
+    "message": "MCP-Session-Id header is required; send initialize to start a session",
+    "_tag": "InvalidRequest"
+  }
+}

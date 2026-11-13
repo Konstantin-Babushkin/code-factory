@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="17" skipped="0" tests="18" time="13.641" timestamp="2026-11-12T06:22:17.335683+00:00" hostname="cccefc0532db"><testcase classname="tests.test_tick_thread_status" name="test_a_passed_stage_renames_the_thread_and_settles_it" time="0.969"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_passed_stage_renames_th0')
+
+    def test_a_passed_stage_renames_the_thread_and_settles_it(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        stage_passed(rig)
+    
+&gt;       assert rig.ide.renamed[-1] == (THREAD, f"0001 ai_review · {TITLE}")
+               ^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_tick_thread_status.py:139: IndexError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_gate_marks_the_thread_unread_instead_of_settling_it" time="0.743"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_gate_marks_the_thread_u0')
+
+    def test_a_gate_marks_the_thread_unread_instead_of_settling_it(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        gate_reached(rig)
+    
+&gt;       assert rig.ide.renamed[-1] == (THREAD, f"0001 discuss · {TITLE}")
+               ^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_tick_thread_status.py:149: IndexError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_failed_stage_renames_the_thread_with_the_failure_mark_and_organizes_nothing" time="0.699"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_failed_stage_renames_th0')
+
+    def test_a_failed_stage_renames_the_thread_with_the_failure_mark_and_organizes_nothing(
+        tmp_path: Path,
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        stage_failed(rig)
+    
+&gt;       assert rig.ide.renamed[-1] == (THREAD, f"0001 run_checks ✗ · {TITLE}")
+               ^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_tick_thread_status.py:160: IndexError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_merged_pr_renames_the_thread_done_and_archives_it" time="0.320"><failure message="IndexError: list index out of range">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_merged_pr_renames_the_t0')
+
+    def test_a_merged_pr_renames_the_thread_done_and_archives_it(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        pr_merged(rig)
+    
+&gt;       assert rig.ide.renamed[-1] == (THREAD, f"0001 done · {TITLE}")
+               ^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+tests/test_tick_thread_status.py:169: IndexError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_an_operator_cancel_queues_an_archive_and_the_next_tick_sends_it" time="0.309"><failure message="AssertionError: assert [] == [ThreadOutbox...t_error=None)]&#10;  &#10;  Right contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 cancelled · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_an_operator_cancel_queues0')
+
+    def test_an_operator_cancel_queues_an_archive_and_the_next_tick_sends_it(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.seed("discuss")
+    
+        Operations(rig.store, rig.clock, rig.ide).cancel(TASK_ID)
+    
+        assert rig.ide.organized == []
+&gt;       assert rig.store.thread_updates() == [
+            entry().model_copy(update={"title": f"0001 cancelled · {TITLE}"})
+        ]
+E       AssertionError: assert [] == [ThreadOutbox...t_error=None)]
+E         
+E         Right contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 cancelled · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)
+E         Use -v to get more diff
+
+tests/test_tick_thread_status.py:181: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_task_without_a_thread_queues_nothing" time="0.249" /><testcase classname="tests.test_tick_thread_status" name="test_an_update_left_in_the_outbox_by_a_crash_is_sent_on_the_next_tick" time="0.171"><failure message="AssertionError: assert [] == [('thread-1',...Sample task')]&#10;  &#10;  Right contains one more item: ('thread-1', '0001 done · Sample task')&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_an_update_left_in_the_out0')
+
+    def test_an_update_left_in_the_outbox_by_a_crash_is_sent_on_the_next_tick(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.store.queue_thread_update(entry(Organize.SETTLE))
+    
+        rig.tick()
+    
+&gt;       assert rig.ide.renamed == [(THREAD, f"0001 done · {TITLE}")]
+E       AssertionError: assert [] == [('thread-1',...Sample task')]
+E         
+E         Right contains one more item: ('thread-1', '0001 done · Sample task')
+E         Use -v to get more diff
+
+tests/test_tick_thread_status.py:207: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_the_outbox_is_flushed_when_stop_appears_during_the_tick" time="0.126"><failure message="AssertionError: assert [] == [('thread-1',...E: 'settle'&gt;)]&#10;  &#10;  Right contains one more item: ('thread-1', &lt;Organize.SETTLE: 'settle'&gt;)&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_the_outbox_is_flushed_whe0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x77f00ade5310&gt;
+
+    def test_the_outbox_is_flushed_when_stop_appears_during_the_tick(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.store.queue_thread_update(entry(Organize.SETTLE))
+        calls = iter([False])
+        monkeypatch.setattr(rig.store, "is_stopped", lambda: next(calls, True))
+    
+        rig.tick()
+    
+&gt;       assert rig.ide.organized == [(THREAD, Organize.SETTLE)]
+E       AssertionError: assert [] == [('thread-1',...E: 'settle'&gt;)]
+E         
+E         Right contains one more item: ('thread-1', &lt;Organize.SETTLE: 'settle'&gt;)
+E         Use -v to get more diff
+
+tests/test_tick_thread_status.py:222: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_failure_to_queue_the_update_does_not_undo_the_transition" time="0.942"><failure message="AssertionError: assert []&#10; +  where [] = records_named(&lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad08ec0&gt;, 'thread update not queued')">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_failure_to_queue_the_up0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x77f00ade63f0&gt;
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad08ec0&gt;
+
+    def test_a_failure_to_queue_the_update_does_not_undo_the_transition(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        def broken(_entry: ThreadOutboxEntry) -&gt; None:
+            raise OSError("disk full")
+    
+        monkeypatch.setattr(rig.store, "queue_thread_update", broken)
+    
+        with caplog.at_level(logging.WARNING):
+            report = stage_passed(rig)
+    
+        assert report.errors == []
+        assert rig.task().stage == "ai_review"
+&gt;       assert records_named(caplog, "thread update not queued")
+E       AssertionError: assert []
+E        +  where [] = records_named(&lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad08ec0&gt;, 'thread update not queued')
+
+tests/test_tick_thread_status.py:240: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_an_unreadable_outbox_listing_does_not_fail_the_tick" time="0.148"><failure message="AssertionError: assert []&#10; +  where [] = records_named(&lt;_pytest.logging.LogCaptureFixture object at 0x77f00c113390&gt;, 'thread status update failed')">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_an_unreadable_outbox_list0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x77f00aee7150&gt;
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00c113390&gt;
+
+    def test_an_unreadable_outbox_listing_does_not_fail_the_tick(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+    
+        def broken() -&gt; list[ThreadOutboxEntry]:
+            raise OSError("input/output error")
+    
+        monkeypatch.setattr(rig.store, "thread_updates", broken)
+    
+        with caplog.at_level(logging.WARNING):
+            report = rig.tick()
+    
+        assert report.errors == []
+&gt;       assert records_named(caplog, "thread status update failed")
+E       AssertionError: assert []
+E        +  where [] = records_named(&lt;_pytest.logging.LogCaptureFixture object at 0x77f00c113390&gt;, 'thread status update failed')
+
+tests/test_tick_thread_status.py:258: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_mcp_failure_on_rename_does_not_fail_the_tick_or_touch_the_task_files" time="1.795"><failure message="assert []">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_mcp_failure_on_rename_doe0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad2f610&gt;
+
+    def test_mcp_failure_on_rename_does_not_fail_the_tick_or_touch_the_task_files(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        ide = FakeAgentIDE(metadata_error=AgentIDEUnavailable("thread rename", "connection refused"))
+    
+        failing = failing_flush(tmp_path, caplog, stage_passed, ide)
+    
+&gt;       assert "connection refused" in getattr(failure_record(caplog, "rename"), "reason", "")
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_tick_thread_status.py:268: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad2f610&gt;
+action = 'rename'
+
+    def failure_record(caplog: pytest.LogCaptureFixture, action: str) -&gt; logging.LogRecord:
+        failures = [
+            record
+            for record in records_named(caplog, "thread status update failed")
+            if getattr(record, "action", "") == action
+        ]
+&gt;       assert failures
+E       assert []
+
+tests/test_tick_thread_status.py:125: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_mcp_failure_on_settle_is_not_retried_and_leaves_the_task_files_alone" time="1.492"><failure message="assert []">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_mcp_failure_on_settle_is_0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad12190&gt;
+
+    def test_mcp_failure_on_settle_is_not_retried_and_leaves_the_task_files_alone(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        ide = OrganizeFails(organize_error=AgentIDEError("thread settle", "T3 said no"))
+    
+        failing = failing_flush(tmp_path, caplog, stage_passed, ide)
+    
+&gt;       failure_record(caplog, "settle")
+
+tests/test_tick_thread_status.py:279: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad12190&gt;
+action = 'settle'
+
+    def failure_record(caplog: pytest.LogCaptureFixture, action: str) -&gt; logging.LogRecord:
+        failures = [
+            record
+            for record in records_named(caplog, "thread status update failed")
+            if getattr(record, "action", "") == action
+        ]
+&gt;       assert failures
+E       assert []
+
+tests/test_tick_thread_status.py:125: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_mcp_failure_on_mark_unread_is_not_retried_and_leaves_the_task_files_alone" time="1.262"><failure message="assert []">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_mcp_failure_on_mark_unrea0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad13ce0&gt;
+
+    def test_mcp_failure_on_mark_unread_is_not_retried_and_leaves_the_task_files_alone(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        ide = OrganizeFails(organize_error=AgentIDEError("thread mark_unread", "T3 said no"))
+    
+        failing = failing_flush(tmp_path, caplog, gate_reached, ide)
+    
+&gt;       failure_record(caplog, "mark_unread")
+
+tests/test_tick_thread_status.py:292: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad13ce0&gt;
+action = 'mark_unread'
+
+    def failure_record(caplog: pytest.LogCaptureFixture, action: str) -&gt; logging.LogRecord:
+        failures = [
+            record
+            for record in records_named(caplog, "thread status update failed")
+            if getattr(record, "action", "") == action
+        ]
+&gt;       assert failures
+E       assert []
+
+tests/test_tick_thread_status.py:125: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_mcp_failure_on_archive_keeps_the_entry_and_leaves_the_task_files_alone" time="0.839"><failure message="assert []">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_mcp_failure_on_archive_ke0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad655b0&gt;
+
+    def test_mcp_failure_on_archive_keeps_the_entry_and_leaves_the_task_files_alone(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        ide = FakeAgentIDE(archive_error=AgentIDEUnavailable("thread archive", "timed out"))
+    
+        failing = failing_flush(tmp_path, caplog, pr_merged, ide)
+    
+&gt;       failure_record(caplog, "archive")
+
+tests/test_tick_thread_status.py:303: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00ad655b0&gt;
+action = 'archive'
+
+    def failure_record(caplog: pytest.LogCaptureFixture, action: str) -&gt; logging.LogRecord:
+        failures = [
+            record
+            for record in records_named(caplog, "thread status update failed")
+            if getattr(record, "action", "") == action
+        ]
+&gt;       assert failures
+E       assert []
+
+tests/test_tick_thread_status.py:125: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_mcp_failure_on_token_mint_does_not_fail_the_tick_or_touch_the_task_files" time="1.880"><failure message="assert []">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_mcp_failure_on_token_mint0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00aebb790&gt;
+
+    def test_mcp_failure_on_token_mint_does_not_fail_the_tick_or_touch_the_task_files(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        ide = FakeAgentIDE(
+            metadata_error=ThreadMetadataUnavailable("thread rename", "T3 token mint failed")
+        )
+    
+        failing = failing_flush(tmp_path, caplog, stage_passed, ide)
+    
+&gt;       failure_record(caplog, "rename")
+
+tests/test_tick_thread_status.py:318: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00aebb790&gt;
+action = 'rename'
+
+    def failure_record(caplog: pytest.LogCaptureFixture, action: str) -&gt; logging.LogRecord:
+        failures = [
+            record
+            for record in records_named(caplog, "thread status update failed")
+            if getattr(record, "action", "") == action
+        ]
+&gt;       assert failures
+E       assert []
+
+tests/test_tick_thread_status.py:125: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_a_failed_archive_is_retried_on_the_next_tick_and_dropped_once_it_works" time="0.157"><failure message="AssertionError: assert 0 == 1&#10; +  where 0 = ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None).attempts">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_a_failed_archive_is_retri0')
+
+    def test_a_failed_archive_is_retried_on_the_next_tick_and_dropped_once_it_works(
+        tmp_path: Path,
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.ide.archive_error = AgentIDEUnavailable("thread archive", "timed out")
+        rig.store.queue_thread_update(entry())
+        rig.tick()
+        (kept,) = rig.store.thread_updates()
+&gt;       assert kept.attempts == 1
+E       AssertionError: assert 0 == 1
+E        +  where 0 = ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None).attempts
+
+tests/test_tick_thread_status.py:331: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_an_archive_that_keeps_failing_is_dropped_after_ten_attempts" time="0.947"><failure message="AssertionError: assert [ThreadOutbox...t_error=None)] == []&#10;  &#10;  Left contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_an_archive_that_keeps_fai0')
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x77f00add6250&gt;
+
+    def test_an_archive_that_keeps_failing_is_dropped_after_ten_attempts(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.ide.archive_error = AgentIDEUnavailable("thread archive", "timed out")
+        rig.store.queue_thread_update(entry())
+    
+        with caplog.at_level(logging.WARNING):
+            for _ in range(9):
+                rig.tick()
+            assert len(rig.store.thread_updates()) == 1
+            assert not records_named(caplog, "thread archive abandoned")
+            rig.tick()
+    
+&gt;       assert rig.store.thread_updates() == []
+E       AssertionError: assert [ThreadOutbox...t_error=None)] == []
+E         
+E         Left contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)
+E         Use -v to get more diff
+
+tests/test_tick_thread_status.py:354: AssertionError</failure></testcase><testcase classname="tests.test_tick_thread_status" name="test_archiving_a_thread_that_is_already_gone_drops_the_entry" time="0.185"><failure message="AssertionError: assert [ThreadOutbox...t_error=None)] == []&#10;  &#10;  Left contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-96/test_archiving_a_thread_that_i0')
+
+    def test_archiving_a_thread_that_is_already_gone_drops_the_entry(tmp_path: Path) -&gt; None:
+        rig = rig_for(tmp_path)
+        rig.ide.archive_error = ThreadNotFound("thread archive", THREAD)
+        rig.store.queue_thread_update(entry())
+    
+        rig.tick()
+    
+&gt;       assert rig.store.thread_updates() == []
+E       AssertionError: assert [ThreadOutbox...t_error=None)] == []
+E         
+E         Left contains one more item: ThreadOutboxEntry(task_id='T-0001', thread_id='thread-1', title='0001 done · Sample task', organize=&lt;Organize.ARCHIVE: 'archive'&gt;, attempts=0, last_error=None)
+E         Use -v to get more diff
+
+tests/test_tick_thread_status.py:368: AssertionError</failure></testcase></testsuite></testsuites>

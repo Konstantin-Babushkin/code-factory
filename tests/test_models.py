@@ -9,6 +9,7 @@ from factories import FIXED_NOW, make_task
 from pydantic import ValidationError
 
 from code_factory.models import (
+    TITLE_LIMIT,
     AgentChoice,
     AlertsConfig,
     Clean,
@@ -40,7 +41,8 @@ from code_factory.models import (
     ThreadTitleError,
     TokenUsage,
     WatchdogAction,
-    title_branch,
+    session_title,
+    title_first_word,
 )
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
@@ -422,16 +424,26 @@ def test_thread_state_is_frozen() -> None:
         state.thread_id = "other"  # type: ignore[misc]
 
 
-def test_thread_spec_title_must_start_with_the_branch() -> None:
-    assert ThreadSpec("cf/T-0001 discuss", "main", "cf/T-0001").agent is None
-    ThreadSpec("cf/T-0001", "main", "cf/T-0001")
-    for title in ("cf/T-00011 x", "discuss cf/T-0001"):
-        with pytest.raises(ThreadTitleError):
-            ThreadSpec(title, "main", "cf/T-0001")
+def test_thread_spec_title_must_start_with_the_task_number() -> None:
+    assert ThreadSpec("0001 discuss", "main", "cf/T-0001", "T-0001").agent is None
+    ThreadSpec("0001", "main", "cf/T-0001", "T-0001")
+    for title in ("00011 x", "discuss 0001", "cf/T-0001 discuss"):
+        with pytest.raises(ThreadTitleError, match="task number"):
+            ThreadSpec(title, "main", "cf/T-0001", "T-0001")
 
 
-def test_title_branch_is_the_first_word() -> None:
-    assert title_branch("cf/x rest of title") == "cf/x"
+def test_title_first_word_is_the_first_word() -> None:
+    assert title_first_word("cf/x rest of title") == "cf/x"
+
+
+def test_session_title_names_the_stage_and_the_work() -> None:
+    title = session_title("T-0009", "ai_review", "two  words")
+
+    assert title == "0009 ai_review session · two words"
+
+
+def test_session_title_is_clipped_to_the_title_limit() -> None:
+    assert len(session_title("T-0009", "ai_review", "word " * 50)) == TITLE_LIMIT
 
 
 def test_agent_choice_is_frozen() -> None:

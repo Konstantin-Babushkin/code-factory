@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
@@ -12,10 +13,12 @@ from code_factory.models import (
     DaySpend,
     GateMode,
     JournalEntry,
+    Organize,
     Pipeline,
     StageKind,
     StageSpec,
     Task,
+    ThreadOutboxEntry,
 )
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
@@ -23,6 +26,7 @@ from code_factory.task_store import (
     DAY_SPEND_FILE,
     FIXTURES_DIR,
     PIPELINE_FILE,
+    THREAD_OUTBOX_DIR,
     ConfigError,
     InvalidFileNameError,
     LockHeldError,
@@ -950,3 +954,95 @@ def test_the_fixtures_dir_is_not_a_task_to_the_store_scans(tmp_path: Path) -> No
     assert [t.id for t in loaded.tasks] == [task.id]
     assert loaded.errors == []
     assert store.next_task_id() == "T-0002"
+
+
+def outbox_entry(
+    task_id: str = "T-0001", title: str = "0001 implement · x", organize: Organize | None = None
+) -> ThreadOutboxEntry:
+    return ThreadOutboxEntry(task_id=task_id, thread_id="t1", title=title, organize=organize)
+
+
+def test_a_queued_thread_update_is_read_back_and_dropped(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    entry = outbox_entry(organize=Organize.SETTLE)
+
+    store.queue_thread_update(entry)
+
+    assert store.thread_updates() == [entry]
+    assert (store.tasks_dir / THREAD_OUTBOX_DIR / "T-0001.json").is_file()
+    store.drop_thread_update("T-0001")
+    assert store.thread_updates() == []
+
+
+def test_dropping_a_missing_thread_update_is_a_no_op(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    store.drop_thread_update("T-0001")
+
+    assert store.thread_updates() == []
+
+
+def test_a_newer_update_replaces_an_older_one_for_the_same_task(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.queue_thread_update(outbox_entry(title="0001 discuss · x", organize=Organize.SETTLE))
+
+    newer = outbox_entry(title="0001 implement · x", organize=Organize.MARK_UNREAD)
+    store.queue_thread_update(newer)
+
+    assert store.thread_updates() == [newer]
+
+
+def test_a_queued_archive_stays_an_archive_when_a_later_update_is_queued(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.queue_thread_update(outbox_entry(title="0001 done · x", organize=Organize.ARCHIVE))
+
+    store.queue_thread_update(outbox_entry(title="0001 implement · x", organize=Organize.SETTLE))
+
+    [kept] = store.thread_updates()
+    assert kept.organize is Organize.ARCHIVE
+    assert kept.title == "0001 implement · x"
+
+
+def test_saving_a_thread_update_keeps_its_attempts_and_last_error(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    entry = outbox_entry(organize=Organize.ARCHIVE)
+    store.queue_thread_update(entry)
+
+    retried = entry.model_copy(update={"attempts": 3, "last_error": "T3 down"})
+    store.save_thread_update(retried)
+
+    assert store.thread_updates() == [retried]
+
+
+def test_an_unreadable_thread_update_is_skipped_with_a_warning_and_left_in_place(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    store = make_store(tmp_path)
+    store.queue_thread_update(outbox_entry("T-0002"))
+    broken = store.tasks_dir / THREAD_OUTBOX_DIR / "T-0001.json"
+    broken.write_text("{not json", encoding="utf-8")
+
+    assert [entry.task_id for entry in store.thread_updates()] == ["T-0002"]
+
+    assert broken.read_text(encoding="utf-8") == "{not json"
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_thread_updates_are_listed_in_task_order(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.queue_thread_update(outbox_entry("T-0010"))
+    store.queue_thread_update(outbox_entry("T-0002"))
+
+    assert [entry.task_id for entry in store.thread_updates()] == ["T-0002", "T-0010"]
+
+
+def test_load_tasks_ignores_the_thread_outbox_dir(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+    store.queue_thread_update(outbox_entry(task.id))
+
+    loaded = store.load_tasks()
+
+    assert loaded.tasks == [task]
+    assert loaded.errors == []
