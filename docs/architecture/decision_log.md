@@ -745,8 +745,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   executor and an L08 exception.
 - **Default order (D-10).** `discuss -> plan -> implement -> rebase -> verify_cmd
   -> verify_review -> review`. Verification always runs on rebased code, so no
-  `verified_base_sha` comparison exists and the field is unused (kept in
-  `task.yaml`). The base can still move during `verify_review`; the human merge
+  `verified_base_sha` comparison exists and the field was removed (T-0018); a
+  legacy `verified_base_sha: null` is accepted and dropped on load, a non-null
+  value is rejected. The base can still move during `verify_review`; the human merge
   catches that. The L18 default-pipeline sentence is amended to this order.
 - **PR at the final gate (D-11).** A task waiting at a publish stage with a
   `pr_url` is polled each tick through the pure `pr_event`: merged -> `approve`,
@@ -865,7 +866,11 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
   review CR-01): the JSON formatter adds a `traceback` key when a record has
   `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
-  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
+  still dropped. Amended 2026-11-13 (T-0017): `worktree`, `base_ref`,
+  `base_sha`, `operation`, `error`, `matches` and `session_id` (the T3 auth
+  session id, not the token) joined `LOG_FIELDS`;
+  `tests/test_architecture.py` fails when a literal `extra=` key is missing
+  from it.
 
 **Operator commands**
 
@@ -928,8 +933,10 @@ verify run"), amends L08**
   (Superseded by L29: t3 0.1.9 archives through its MCP endpoint and the runner
   archives the thread of a task that ends.)
 - **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
-- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
-  day-budget skip, and writes nothing, `last_tick_at` included.
+- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read and
+  writes nothing, `last_tick_at` included. It honours STOP (prints `tick stopped:
+  STOP present`) and applies the day-budget skip from the last tick's
+  `day_spend.json` (amended by T-0018).
 - **D-16.** The three gsd unknowns (does `discuss` / `plan` need a phase in the
   target `ROADMAP.md`; do parallel tasks collide on `ROADMAP.md` / `STATE.md`;
   what does `/gsd-quick` commit) are probed by the SC7 real run (plan 03-15),
@@ -1638,6 +1645,12 @@ render is logged and the tick goes on (L03).
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
 
+**Implementation (T-0011).** Time in stage is the age of the task's last journal
+entry (or `created_at`). The thread title is recomputed with `thread_title()` from
+the current position, so a render makes no T3 call. The page refreshes every 30 s.
+The server answers `503` until the first render and `404` for any path but `/`.
+`start-dashboard.sh` unsets the Claude, Telegram and GitHub tokens before `exec`.
+
 ## L31 — The host updates the pinned runner by itself when the conveyor is quiet
 
 Merged runner fixes stayed off for hours because the image is rebuilt only by
@@ -1686,11 +1699,11 @@ Implementation notes (T-0019, planner choices):
   pin) and `last_tick_at`. Healthy = the new sha and a `last_tick_at` that differs
   from the one read right after `factory.up`. The host parses it with `grep`/`sed`,
   no `jq` or Python on the host.
-- **Decide before stop.** Every skip happens before `code-factory stop`, so a
-  skipped run never touches the conveyor. If `stop` says `already stopped`, the
-  operator holds the conveyor: the run skips and never calls `start`. An EXIT
-  trap starts a conveyor the script itself stopped, so a crash between stop and
-  start does not leave it halted.
+- **Decide before drain.** Every skip happens before `code-factory drain` (L33), so
+  a skipped run never touches the conveyor. If `drain` says `already draining`, the
+  operator holds the conveyor: the run skips and never calls `undrain`. An EXIT
+  trap undrains a conveyor the script itself drained, so a crash between drain and
+  undrain does not leave it held.
 - **Watchdog probe.** A narrow `RunnerHistory` port, implemented by `GitClient`,
   fetches the base into the private ref `refs/code-factory/runner-stale` (no ref
   lock fight with tick's fetch of `origin/<base_ref>`) and lists
@@ -1701,3 +1714,45 @@ Implementation notes (T-0019, planner choices):
   runner's repo) or the runner runs from a working tree. Episode key:
   `runner_stale:<running sha>:<oldest missing sha>`; config
   `watchdog.checks.runner_stale` (`threshold_minutes: 120`, `action: alert`).
+
+## L32 — A debt item can be closed as won't fix
+
+A tech-debt item that is not worth fixing, or that was merged into another item,
+leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
+to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
+tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+`make verify` checks that every item under `resolved/` has `Status: resolved` or
+`Status: wontfix`, and that a wontfix item has a `Closed:` line.
+
+- **Not chosen.** Deleting the file (loses the history and the reason); a third
+  `wontfix/` directory (one more place to look, and the debt feeder already reads
+  only `active/`); leaving low-value items active (the debt feeder hands them to
+  paid agent runs).
+- **When.** Latent-only items whose trigger is far off, items with no effect in the
+  factory container, and duplicates. A blocker is never closed this way.
+
+Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
+agent runs. Operator decision (2026-11-12).
+
+## L33 — `drain` takes no new work and lets started tasks finish
+
+`stop` ends the tick before reconcile (Tick order, L24), so a run in flight is
+never settled while STOP is set. There was no way to quiet intake and keep working.
+
+- **Command.** `code-factory drain` creates a `DRAIN` file in the task store;
+  `undrain` removes it. Both are idempotent, need no config and no tick lock, like
+  `stop` and `start`. `DRAIN` and `STOP` are independent; STOP still wins.
+- **Tick.** With DRAIN present tick reconciles, settles gates and dispatches as
+  usual, with two exceptions: the debt feed is skipped (log `feed skipped: DRAIN
+  present`), and a task that never started is not dispatched (decision reason
+  `draining`, checked before the budgets). It takes no stage slot.
+- **"Never started".** A `queued` task with no `thread_id` (`lifecycle.is_unstarted`).
+  A task that has a thread keeps advancing, including to its next stage.
+- **Quiet for L31.** The host update uses `drain` instead of `stop`, then waits for no
+  task `running`; `undrain` after the swap. Amends the L31 Quiet bullet.
+
+Not chosen: block all dispatch (started tasks would freeze between stages); block
+only the feed (queued tasks would still start).
+
+Reason: the operator needs the conveyor to wind down without freezing started work.
+Operator decision (2026-11-13).

@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0014 commit "refactor(fsutil): share the durable atomic write between store and command stage"
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-03, left unfixed by the operator in the gap closure
 Related files:

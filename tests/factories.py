@@ -32,7 +32,7 @@ from code_factory.operations import Operations
 from code_factory.pipeline import default_pipeline
 from code_factory.ports import AgentIDE
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
-from code_factory.task_store import DAY_SPEND_FILE, LAST_TICK_FILE, TaskStore
+from code_factory.task_store import DASHBOARD_FILE, DAY_SPEND_FILE, LAST_TICK_FILE, TaskStore
 from code_factory.tick import Collaborators
 from code_factory.watchdog import WatchdogCollaborators
 
@@ -129,10 +129,12 @@ def snapshot_store(root: Path) -> dict[str, bytes]:
     }
 
 
+# Rewritten by every tick from the clock; a view, so replay checks ignore it (L30).
+TICK_VIEW_FILES = (LAST_TICK_FILE, DAY_SPEND_FILE, DASHBOARD_FILE)
+
+
 def without_last_tick(files: dict[str, bytes]) -> dict[str, bytes]:
-    return {
-        name: body for name, body in files.items() if name not in (LAST_TICK_FILE, DAY_SPEND_FILE)
-    }
+    return {name: body for name, body in files.items() if name not in TICK_VIEW_FILES}
 
 
 def fake_collaborators(

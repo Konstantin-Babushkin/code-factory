@@ -20,6 +20,7 @@ from code_factory.clients.t3 import T3Client
 from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
 from code_factory.daemon import Daemon, Job
+from code_factory.dashboard_server import DEFAULT_HOST, DEFAULT_PORT, serve
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -50,7 +51,13 @@ from code_factory.ports import (
 from code_factory.process import ProcessError, run_attached
 from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
-from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
+from code_factory.task_store import (
+    DASHBOARD_FILE,
+    LockHeldError,
+    StoreError,
+    TaskLoadError,
+    TaskStore,
+)
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
 from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
@@ -63,6 +70,7 @@ WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
+STOPPED_LINE = "tick stopped: STOP present"
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
 MINUTES_PER_HOUR = 60
@@ -121,6 +129,15 @@ LOG_FIELDS = (
     "path",
     "job",
     "interval_seconds",
+    "worktree",
+    "base_ref",
+    "base_sha",
+    "operation",
+    "error",
+    "matches",
+    "session_id",
+    "host",
+    "port",
 )
 
 
@@ -198,6 +215,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("watchdog", help="run the watchdog checks and send alerts")
     commands.add_parser("daemon", help="schedule tick and watchdog from factory.yaml until stopped")
+    dashboard = commands.add_parser(
+        "dashboard", help="serve dashboard.html read-only until stopped"
+    )
+    dashboard.add_argument("--host", default=DEFAULT_HOST)
+    dashboard.add_argument("--port", type=positive_int, default=DEFAULT_PORT)
 
     report = commands.add_parser("report", help="submit the artifact of the running stage")
     report.add_argument("task_id")
@@ -219,6 +241,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("stop", help="halt the conveyor: tick does nothing until start")
     commands.add_parser("start", help="lift the stop set by code-factory stop")
+    commands.add_parser(
+        "drain", help="take no new work: tick finishes started tasks, skips the feed and new tasks"
+    )
+    commands.add_parser("undrain", help="lift the drain set by code-factory drain")
 
     gate = commands.add_parser(
         "gate", help="decide a gate the human answered with the Approve/Reject buttons in T3"
@@ -472,6 +498,9 @@ def handle_tick(operations: Operations, _args: argparse.Namespace) -> int:
     except LockHeldError:
         print("tick skipped: lock held")
         return EXIT_OK
+    if plan.is_stopped:
+        print(STOPPED_LINE)
+        return EXIT_OK
     print("\n".join(tick_as_lines(plan.decisions, plan.errors)))
     return EXIT_OK
 
@@ -483,7 +512,7 @@ def handle_tick_run(tick: Tick) -> int:
         print("tick skipped: lock held")
         return EXIT_OK
     if report.is_stopped:
-        print("tick stopped: STOP present")
+        print(STOPPED_LINE)
         return EXIT_OK
     lines = [f"{a.task_id}  {a.event}  {a.position}" for a in report.applied]
     lines.extend(tick_as_lines(report.decisions, report.errors))
@@ -524,6 +553,15 @@ def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, st
             first_delay=watchdog_every,
         ),
     ]
+
+
+def handle_dashboard(tasks_dir: Path, args: argparse.Namespace) -> int:
+    try:
+        serve(tasks_dir / DASHBOARD_FILE, args.host, args.port)
+    except OSError as error:
+        print(f"code-factory: cannot serve the dashboard: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    return EXIT_OK
 
 
 def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
@@ -598,6 +636,21 @@ def handle_stop(operations: Operations, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def handle_drain(operations: Operations, _args: argparse.Namespace) -> int:
+    is_new = operations.drain()
+    print(
+        "draining: started tasks continue, nothing new starts until code-factory undrain"
+        if is_new
+        else "already draining"
+    )
+    return EXIT_OK
+
+
+def handle_undrain(operations: Operations, _args: argparse.Namespace) -> int:
+    print("undrained" if operations.undrain() else "not draining")
+    return EXIT_OK
+
+
 def handle_start(operations: Operations, _args: argparse.Namespace) -> int:
     print("started" if operations.start() else "not stopped")
     return EXIT_OK
@@ -633,6 +686,8 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "retry": handle_retry,
     "stop": handle_stop,
     "start": handle_start,
+    "drain": handle_drain,
+    "undrain": handle_undrain,
     "show": handle_show,
     "tick": handle_tick,
     "report": handle_report,
@@ -710,6 +765,8 @@ def main(
             file=sys.stderr,
         )
         return EXIT_USAGE_ERROR
+    if args.command == "dashboard":
+        return handle_dashboard(tasks_dir, args)
     operations = Operations(
         TaskStore(tasks_dir, customizations_dir(os.environ)),
         now=lambda: datetime.now(UTC),

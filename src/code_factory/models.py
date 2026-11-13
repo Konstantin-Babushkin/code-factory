@@ -146,6 +146,9 @@ class StagePresenceError(ValueError):
         super().__init__(f"stage {stage} is invalid for status {status} (L22)")
 
 
+LEGACY_NULL_TASK_KEYS = ("verified_base_sha",)
+
+
 class Task(FrozenModel):
     id: str = Field(pattern=r"^T-\d{4,}$")
     slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=40)
@@ -162,7 +165,6 @@ class Task(FrozenModel):
     branch: str | None = None
     worktree: Path | None = None
     base_sha: str | None = None
-    verified_base_sha: str | None = None
     thread_id: str | None = None
     pr_url: str | None = None
     source: str | None = None
@@ -171,6 +173,14 @@ class Task(FrozenModel):
     cost_usd: float = Field(default=0.0, ge=0)
     not_before: AwareDatetime | None = None
     pr_state: PrState | None = None
+
+    # removed by L24 D-10; old task.yaml files carry it as null
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_null_keys(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        return {k: v for k, v in data.items() if not (k in LEGACY_NULL_TASK_KEYS and v is None)}
 
     @model_validator(mode="after")
     def check_resume_status(self) -> Self:
@@ -207,8 +217,8 @@ class VerifierConfig(FrozenModel):
 
 
 class BackoffConfig(FrozenModel):
-    base_seconds: int = 60
-    max_seconds: int = 1800
+    base_seconds: int = Field(default=60, ge=0)
+    max_seconds: int = Field(default=1800, ge=0)
 
 
 class StatsConfig(FrozenModel):
@@ -216,8 +226,8 @@ class StatsConfig(FrozenModel):
 
 
 class BudgetConfig(FrozenModel):
-    per_task: float | None = None
-    per_day: float | None = None
+    per_task: float | None = Field(default=None, gt=0)
+    per_day: float | None = Field(default=None, gt=0)
 
 
 class ModelPrice(FrozenModel):
@@ -320,9 +330,9 @@ class FactoryConfig(FrozenModel):
     wip_review_cap: int = Field(default=5, ge=5, le=10)
     max_running: int = Field(default=3, ge=1)
     stage_caps: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    stall_timeout_minutes: int = 15
+    stall_timeout_minutes: int = Field(default=15, ge=1)
     stage_timeout_minutes: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    max_attempts_per_stage: int = 3
+    max_attempts_per_stage: int = Field(default=3, ge=1)
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)

@@ -12,12 +12,12 @@ Related files:
 ## Context
 When the build or health check at an `origin/main` sha fails, `update.sh` rolls back
 and exits non-zero. The next timer run, 5 minutes later (L31 as amended), sees the
-same sha and starts again: `code-factory stop`, a drain wait of up to 60 minutes,
+same sha and starts again: `code-factory drain`, a wait of up to 60 minutes,
 a build, a rollback. The spec chose no backoff when the interval was 30 minutes.
 
 ## Why it matters
 While main holds a commit that fails to build or tick, the conveyor spends most of
-its time stopped and draining. It dispatches new work only in the short windows
+its time draining. It dispatches new work only in the short windows
 between runs, until someone fixes main. `runner_stale` alerts after 2 hours, but
 nothing slows the cycle.
 

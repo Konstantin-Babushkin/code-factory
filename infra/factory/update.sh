@@ -9,7 +9,7 @@ IMAGE=code-factory/factory
 POLL=${UPDATE_POLL_SECONDS:-30}
 QUIET_TIMEOUT=${UPDATE_QUIET_TIMEOUT_SECONDS:-3600}
 HEALTH_TIMEOUT=${UPDATE_HEALTH_TIMEOUT_SECONDS:-600}
-stopped_by_us=0
+drained_by_us=0
 
 log() {
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) factory-update $1: $2"
@@ -23,13 +23,13 @@ json_value() {
   sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p"
 }
 
-start_conveyor() {
-  if cf start >/dev/null; then
-    log start "conveyor started"
+undrain_conveyor() {
+  if cf undrain >/dev/null; then
+    log undrain "conveyor undrained"
   else
-    log start "error: code-factory start failed"
+    log undrain "error: code-factory undrain failed"
   fi
-  stopped_by_us=0
+  drained_by_us=0
 }
 
 is_quiet() {
@@ -38,8 +38,8 @@ is_quiet() {
 }
 
 on_exit() {
-  if [ "$stopped_by_us" = 1 ]; then
-    start_conveyor
+  if [ "$drained_by_us" = 1 ]; then
+    undrain_conveyor
   fi
 }
 
@@ -55,7 +55,7 @@ rollback() {
   else
     log rollback "rollback: up failed"
   fi
-  start_conveyor
+  undrain_conveyor
   log rollback "rollback: done, runner stays at $pin"
   exit 1
 }
@@ -99,23 +99,23 @@ if ! printf '%s\n' "$changed" | grep -qE '^(src/|pyproject\.toml$|uv\.lock$)'; t
 fi
 log decide "runner changed, updating $pin -> $new"
 
-stop_output=$(cf stop)
-case $stop_output in
-  *"already stopped"*)
-    log stop "skip: conveyor stopped by hand"
+drain_output=$(cf drain)
+case $drain_output in
+  *"already draining"*)
+    log drain "skip: conveyor drained by hand"
     exit 0
     ;;
 esac
-stopped_by_us=1
+drained_by_us=1
 trap on_exit EXIT
 trap 'exit 1' INT TERM
-log stop "conveyor stopped"
+log drain "conveyor draining"
 
 deadline=$(($(date +%s) + QUIET_TIMEOUT))
 while ! is_quiet; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     log quiet "skip: conveyor not quiet after $QUIET_TIMEOUT s"
-    start_conveyor
+    undrain_conveyor
     exit 0
   fi
   sleep "$POLL"
@@ -138,7 +138,7 @@ fi
 
 baseline=$(cf status --json | json_value last_tick_at)
 log baseline "last_tick_at ${baseline:-null}"
-start_conveyor
+undrain_conveyor
 
 deadline=$(($(date +%s) + HEALTH_TIMEOUT))
 while :; do

@@ -55,17 +55,17 @@ by itself; a host timer runs it every 5 minutes. Each run:
    `pyproject.toml`, `uv.lock`), or when the diff touches `infra/factory/` or
    `Makefile`. Compose and the Makefile come from this host checkout, which the
    script never changes: pull the checkout and run the update by hand (below).
-3. `code-factory stop`. If the conveyor was already stopped by hand, the run skips
-   and leaves it stopped.
+3. `code-factory drain` (L33: started tasks finish, nothing new starts). If the
+   conveyor was already draining, the run skips and leaves it draining.
 4. Waits up to 60 minutes until no task is `running`. On timeout it runs
-   `code-factory start` and tries again on a later run.
+   `code-factory undrain` and tries again on a later run.
 5. Tags the current image `code-factory/factory:previous`, then runs `make
-   factory.build REF=<origin/main sha>`, `make factory.up` and `code-factory start`.
+   factory.build REF=<origin/main sha>`, `make factory.up` and `code-factory undrain`.
 6. Waits up to 10 minutes for a tick from the new image (`status --json` shows the
    new `runner_sha` and a new `last_tick_at`).
 
 A failed build, a failed `up` or no healthy tick rolls back: retag `:previous` as
-`:dev`, `make factory.up`, `code-factory start`, exit non-zero. The script never
+`:dev`, `make factory.up`, `code-factory undrain`, exit non-zero. The script never
 touches the working tree or the task store and sends no Telegram (L27). If the pin
 stays behind `origin/main` runner changes for over 2 hours, the container watchdog
 check `runner_stale` sends one alert.
@@ -116,7 +116,7 @@ Or cron (`crontab -e`):
 `<UTC time> factory-update <step>: <detail>`:
 
 - `skip: ...`: nothing changed. Covers the image being current, no runner change,
-  an infra or Makefile diff, a conveyor stopped by hand, a conveyor not quiet
+  an infra or Makefile diff, a conveyor drained by hand, a conveyor not quiet
   within 60 minutes, or another run holding the lock.
 - `done: runner at <sha>`: the new image is up and ticking.
 - `rollback: ...`: the update failed and the old image runs again; the line says
@@ -130,17 +130,17 @@ Back to the image before the last update:
 ```
 docker tag code-factory/factory:previous code-factory/factory:dev
 make factory.up
-docker compose -f infra/factory/compose.yaml exec factory code-factory start
+docker compose -f infra/factory/compose.yaml exec factory code-factory undrain
 ```
 
 To pin any commit (also after an `infra/factory/` or `Makefile` change: pull the
 host checkout first):
 
-1. `docker compose -f infra/factory/compose.yaml exec factory code-factory stop`
+1. `docker compose -f infra/factory/compose.yaml exec factory code-factory drain`
 2. Wait until `code-factory status` shows no running task.
 3. `make factory.build REF=<sha>`
 4. `make factory.up`
-5. `code-factory start`
+5. `code-factory undrain`
 
 Disable the timer (`systemctl --user disable --now factory-update.timer`, or
 comment the cron line) while you hold a pin by hand, or the next run moves it
@@ -188,6 +188,16 @@ Settings → Environments → **Add environment**, paste the pairing URL from
 IP replaced by `127.0.0.1:7331`. Container projects and task threads then show
 in the sidebar (environment badge). This is separate from "Linked
 environments" below, which only grants host agents access.
+
+## Task dashboard
+
+Open `http://127.0.0.1:7332/` in a host browser or a T3 preview tab (L30). One row
+per task: id, stage, status, time in stage, attempt, last error, thread title, PR.
+Each tick rewrites `<tasks_dir>/dashboard.html`; the page reloads itself every 30 s.
+A `503` means no tick has rendered it yet. The port is published on host localhost
+only, the server answers `/` and nothing else, and its process gets no token.
+Check it runs with `docker exec factory pgrep -af "code-factory dashboard"`; a
+dead server comes back with the container (`make factory.up`).
 
 ## Link into the host T3 desktop (agent access)
 

@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: aa035e5, 38e1b48 and T-0018 commit "fix(tick): make the dry run report STOP and the daily budget skip"
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md IN-05, left unfixed by the operator in the gap closure
 Related files:

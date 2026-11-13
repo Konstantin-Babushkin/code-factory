@@ -46,10 +46,10 @@ esac
 FAKE_CODE_FACTORY = """\
 echo "code-factory $*" >> "$FAKE_DIR/calls.log"
 case "$1" in
-  stop)
-    if [ -e "$FAKE_DIR/stopped_by_hand" ]; then echo "already stopped"
-    else echo "stopped: tick does nothing until code-factory start"; fi ;;
-  start) echo "started" ;;
+  drain)
+    if [ -e "$FAKE_DIR/drained_by_hand" ]; then echo "already draining"
+    else echo "draining: started tasks continue"; fi ;;
+  undrain) echo "undrained" ;;
   status)
     [ -e "$FAKE_DIR/status_fails" ] && exit 1
     tick='"2026-11-13T01:00:00+00:00"'
@@ -125,7 +125,7 @@ def assert_log_format(result: ProcessResult) -> None:
 
 def assert_untouched(host: Host) -> None:
     calls = host.calls()
-    assert not any(c.startswith(("make ", "docker tag", "code-factory stop")) for c in calls)
+    assert not any(c.startswith(("make ", "docker tag", "code-factory drain")) for c in calls)
 
 
 def test_update_skips_build_when_image_is_current(host: Host) -> None:
@@ -158,7 +158,7 @@ def test_update_skips_and_logs_on_infra_diff(host: Host, infra_path: str) -> Non
     assert_untouched(host)
 
 
-def test_update_starts_again_when_conveyor_never_quiet(host: Host) -> None:
+def test_update_undrains_again_when_conveyor_never_quiet(host: Host) -> None:
     host.flag("running")
 
     result = host.update()
@@ -166,7 +166,7 @@ def test_update_starts_again_when_conveyor_never_quiet(host: Host) -> None:
     assert result.returncode == 0
     assert "skip: conveyor not quiet" in result.stdout
     calls = host.calls()
-    assert in_order(calls, "code-factory stop", "code-factory status", "code-factory start")
+    assert in_order(calls, "code-factory drain", "code-factory status", "code-factory undrain")
     assert not any(c.startswith(("make ", "docker tag")) for c in calls)
 
 
@@ -178,13 +178,13 @@ def test_update_happy_path_runs_steps_in_order(host: Host) -> None:
     assert in_order(
         host.calls(),
         "git fetch -q origin main",
-        "code-factory stop",
+        "code-factory drain",
         "docker tag code-factory/factory:dev code-factory/factory:previous",
         f"make factory.build REF={NEW_SHA}",
         "make factory.up",
-        "code-factory start",
+        "code-factory undrain",
     )
-    assert host.calls().count("code-factory start") == 1
+    assert host.calls().count("code-factory undrain") == 1
     assert_log_format(result)
 
 
@@ -195,9 +195,9 @@ def assert_rolled_back(host: Host, after: str) -> None:
         tail,
         "docker tag code-factory/factory:previous code-factory/factory:dev",
         "make factory.up",
-        "code-factory start",
+        "code-factory undrain",
     )
-    assert calls.count("code-factory start") == 1
+    assert calls.count("code-factory undrain") == 1
 
 
 def test_update_rolls_back_on_failed_build(host: Host) -> None:
@@ -222,7 +222,7 @@ def test_update_rolls_back_without_healthy_tick(host: Host) -> None:
     assert calls[second_up - 1] == (
         "docker tag code-factory/factory:previous code-factory/factory:dev"
     )
-    assert calls[-1] == "code-factory start"
+    assert calls[-1] == "code-factory undrain"
 
 
 def test_update_rolls_back_when_the_new_image_reports_another_sha(host: Host) -> None:
@@ -240,7 +240,7 @@ def test_update_treats_an_unreadable_status_as_not_quiet(host: Host) -> None:
     assert result.returncode == 0
     assert "skip: conveyor not quiet" in result.stdout
     assert not any(c.startswith(("make ", "docker tag")) for c in host.calls())
-    assert host.calls()[-1] == "code-factory start"
+    assert host.calls()[-1] == "code-factory undrain"
 
 
 def test_update_exits_at_once_while_lock_is_held(host: Host) -> None:
@@ -254,15 +254,15 @@ def test_update_exits_at_once_while_lock_is_held(host: Host) -> None:
     assert not any(c.startswith(("docker", "make", "code-factory", "git fetch")) for c in calls)
 
 
-def test_update_does_not_start_when_stopped_by_hand(host: Host) -> None:
-    host.flag("stopped_by_hand")
+def test_update_does_not_start_when_drained_by_hand(host: Host) -> None:
+    host.flag("drained_by_hand")
 
     result = host.update()
 
     assert result.returncode == 0
-    assert "skip: conveyor stopped by hand" in result.stdout
+    assert "skip: conveyor drained by hand" in result.stdout
     calls = host.calls()
-    assert "code-factory start" not in calls
+    assert "code-factory undrain" not in calls
     assert not any(c.startswith(("make ", "docker tag")) for c in calls)
 
 

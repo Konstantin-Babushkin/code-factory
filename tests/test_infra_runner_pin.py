@@ -16,6 +16,7 @@ MAKEFILE = REPO_ROOT / "Makefile"
 ALLOWED_COPY_SOURCES = {
     "infra/factory/entrypoint.sh",
     "infra/factory/start-daemon.sh",
+    "infra/factory/start-dashboard.sh",
     "infra/factory/runner/code-factory.tar",
 }
 COPY_LINE = re.compile(r"^COPY\s+(?:--\S+\s+)*(?P<sources>.+)\s+\S+$", re.MULTILINE)
