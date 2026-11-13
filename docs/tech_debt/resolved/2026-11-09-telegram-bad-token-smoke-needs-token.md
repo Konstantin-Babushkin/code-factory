@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: wontfix
+Closed: 2026-11-12, operator-run smoke only; the operator always sets both variables
 Date: 2026-11-09
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md IN-07), filed by plan 02-08
 Related files:
