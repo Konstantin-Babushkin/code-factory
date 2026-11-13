@@ -14,7 +14,12 @@ from code_factory.models import (
     StageKind,
     StageSpec,
 )
-from code_factory.reports import REPORT_RESERVED_FIELDS, report_command, report_model_for
+from code_factory.reports import (
+    GATE_NOTE_FIELD,
+    REPORT_RESERVED_FIELDS,
+    report_command,
+    report_model_for,
+)
 
 
 @dataclass(frozen=True)
@@ -52,24 +57,28 @@ def report_contract(task_id: str, stage: str) -> str:
 
 
 def gate_contract(task_id: str, stage: str, note: str) -> str:
-    shape = f"\n\nWrite the note in this shape:\n\n{note.strip()}" if note.strip() else ""
+    shape = f" Write it in this shape:\n\n{note.strip()}\n\n" if note.strip() else "\n\n"
     return (
+        "## Gate note\n\n"
+        "A human decides this stage from a short note alone; they have not read your file. "
+        f"Put the note in the report's `{GATE_NOTE_FIELD}` field: what will change and how "
+        f"it is checked. The report command refuses an ok report without it.{shape}"
         "## After you report\n\n"
         "The task then waits for a human decision. Do not wait for the human to write first. "
         "Right after the report command succeeds:\n\n"
-        "1. Write the human a note on what you produced, as a chat message. Not in your "
-        "thinking: the human sees only messages. They have not read your file and decide "
-        "from this note alone, so say what will change and how it is checked.\n"
-        "2. Ask with the AskUserQuestion tool: one question, "
-        f'"Approve {stage}?", with exactly two options, "{GATE_APPROVE_LABEL}" and '
-        f'"{GATE_REJECT_LABEL}". Wait for the click; never decide for them.\n'
+        f"1. Post the `{GATE_NOTE_FIELD}` text, word for word, as a chat message.\n"
+        "2. Ask with the AskUserQuestion tool: one question whose text is the same note, "
+        f'then a blank line, then "Approve {stage}?". The human does not see your thinking, '
+        "so the note must be in the question itself. Give exactly two options, "
+        f'"{GATE_APPROVE_LABEL}" and "{GATE_REJECT_LABEL}". Wait for the click; never '
+        "decide for them.\n"
         f"3. {GATE_APPROVE_LABEL}: end your turn. The runner reads the click and moves the "
         "task on.\n"
         f"4. {GATE_REJECT_LABEL}: ask what to change, wait for the answer, then run "
         f'`code-factory gate {task_id} reject --notes "<what to change, in plain words>"`. '
         "The command checks the click and refuses without one.\n\n"
         "If the human writes instead of clicking, answer them, then ask with the buttons "
-        f"again.{shape}\n"
+        "again.\n"
     )
 
 

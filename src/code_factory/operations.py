@@ -17,6 +17,7 @@ from code_factory.models import (
     FieldType,
     GateMode,
     JournalEntry,
+    Outcome,
     Pipeline,
     StageKind,
     StageSpec,
@@ -26,7 +27,13 @@ from code_factory.models import (
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import AgentIDE
-from code_factory.reports import REPORT_FILE, StageReport, report_model_for
+from code_factory.reports import (
+    REPORT_FILE,
+    StageReport,
+    gate_note_of,
+    gate_note_problem,
+    report_model_for,
+)
 from code_factory.scoring import TaskHistory, replay_fixture
 from code_factory.stats import StatsReport
 from code_factory.status import Status
@@ -534,6 +541,10 @@ class Operations:
             raise ReportRejected(stage, "only agent stages take a report")
         assert task.run is not None, "has_run_in_flight guarantees a lease"
         report = parse_report(spec, stage, file)
+        if spec.gate is GateMode.HUMAN and report.outcome is Outcome.OK:
+            problem = gate_note_problem(pipeline.gate_note, gate_note_of(report))
+            if problem is not None:
+                raise ReportRejected(stage, problem)
         copied = {
             field: self.store.copy_into_run(
                 task.id,
