@@ -253,6 +253,12 @@ class BudgetConfig(FrozenModel):
     per_task: float | None = Field(default=None, gt=0)
     per_day: float | None = Field(default=None, gt=0)
 
+    def is_task_over(self, cost_usd: float) -> bool:
+        return self.per_task is not None and cost_usd >= self.per_task
+
+    def is_day_over(self, spend_usd: float) -> bool:
+        return self.per_day is not None and spend_usd >= self.per_day
+
 
 class ModelPrice(FrozenModel):
     input: float = Field(ge=0)

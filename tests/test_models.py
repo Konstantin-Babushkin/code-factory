@@ -12,6 +12,7 @@ from code_factory.models import (
     TITLE_LIMIT,
     AgentChoice,
     AlertsConfig,
+    BudgetConfig,
     Clean,
     Conflict,
     DebtPreference,
@@ -886,3 +887,21 @@ def test_base_owned_paths_accept_a_repo_relative_path() -> None:
 def test_base_owned_paths_reject_a_path_outside_the_repo(path: str) -> None:
     with pytest.raises(ValidationError, match="repo-relative"):
         target_with([path])
+
+
+@pytest.mark.parametrize(("cost", "expected"), [(15.0, True), (15.5, True), (14.999999, False)])
+def test_budget_config_task_is_over_at_the_limit_not_below_it(cost: float, expected: bool) -> None:
+    assert BudgetConfig(per_task=15.0).is_task_over(cost) is expected
+
+
+def test_budget_config_task_is_never_over_without_a_cap() -> None:
+    assert BudgetConfig().is_task_over(1e9) is False
+
+
+@pytest.mark.parametrize(("spend", "expected"), [(100.0, True), (100.5, True), (99.99, False)])
+def test_budget_config_day_is_over_at_the_limit_not_below_it(spend: float, expected: bool) -> None:
+    assert BudgetConfig(per_day=100.0).is_day_over(spend) is expected
+
+
+def test_budget_config_day_is_never_over_without_a_cap() -> None:
+    assert BudgetConfig().is_day_over(1e9) is False

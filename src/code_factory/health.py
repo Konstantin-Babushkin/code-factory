@@ -90,10 +90,8 @@ def run_cost_usd(usages: Sequence[TokenUsage], prices: Mapping[str, ModelPrice])
 
 
 def is_over_task_budget(cost_usd: float, config: FactoryConfig) -> bool:
-    limit = config.budget_usd.per_task
-    return limit is not None and cost_usd >= limit
+    return config.budget_usd.is_task_over(cost_usd)
 
 
 def is_over_day_budget(spend_usd: float, config: FactoryConfig) -> bool:
-    limit = config.budget_usd.per_day
-    return limit is not None and spend_usd >= limit
+    return config.budget_usd.is_day_over(spend_usd)
