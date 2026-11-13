@@ -61,6 +61,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [An old T3 MCP token session can stay valid after a re-mint](active/2026-11-12-t3-old-token-session-not-revoked.md)
 - [nice] [test_kill_group_stops_the_child_and_its_forked_helper can raise ProcessLookupError](active/2026-11-12-kill-group-test-races-on-proc-read.md)
 - [must] [Host update retries a failing origin sha on every timer run](active/2026-11-13-update-retries-a-failing-sha-every-run.md)
+- [must] [discuss and plan prompts point the spec file at the wrong directory](active/2026-11-13-spec-and-plan-file-location-unstated.md)
 
 ## Resolved
 - [must] [Phase 3 review dead and inconsistent bits](resolved/2026-11-10-phase-3-review-dead-bits.md)
