@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-13 - Completed quick task 261113-1wp: JSON logs keep worktree and git context keys (T-0017)
+Last activity: 2026-11-13 - Completed quick task 261113-8q6: T-0023 PR body length cap
 
 Progress: [██████████] 98%
 
@@ -124,6 +124,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-1wp | JSON logs keep worktree and git context keys (T-0017) | 2026-11-13 | 1cc929c | Verified | [261113-1wp-t-0017-add-dropped-extras-to-log-fields](./quick/261113-1wp-t-0017-add-dropped-extras-to-log-fields/) |
 | 261113-24u | T-0018 phase 3 review dead bits | 2026-11-13 | 3f4b6e6 | Verified | [261113-24u-t-0018-phase-3-review-dead-bits](./quick/261113-24u-t-0018-phase-3-review-dead-bits/) |
 | 261113-37s | T-0011 static HTML dashboard of task lifecycle (L30) | 2026-11-13 | 58d7fc6 | passed | [261113-37s-t-0011-static-html-dashboard-of-task-lif](./quick/261113-37s-t-0011-static-html-dashboard-of-task-lif/) |
+| 261113-8q6 | T-0023 PR body length cap | 2026-11-13 | 17554ef | passed | [261113-8q6-t-0023-pr-body-length-cap](./quick/261113-8q6-t-0023-pr-body-length-cap/) |
 
 ## Deferred Items
 
