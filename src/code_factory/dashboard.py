@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from code_factory.lifecycle import UNREADABLE_TASK_STATUS, is_failed
+from code_factory.dashboard_script import SCRIPT
+from code_factory.lifecycle import UNREADABLE_TASK_STATUS, is_failed, is_finished
 from code_factory.models import StageKind, Task, thread_title
 
-REFRESH_SECONDS = 30
 COLUMNS = ("id", "stage", "status", "time in stage", "attempt", "last error", "thread", "PR")
 NO_STAGE = "-"
 PR_NUMBER = re.compile(r"/pull/(\d+)/?$")
@@ -16,7 +16,7 @@ STYLE = (
     "body{font-family:system-ui,sans-serif;margin:16px;color:#222;background:#fff}"
     "table{border-collapse:collapse;width:100%}"
     "th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}"
-    "th{background:#f3f3f3}"
+    "th{background:#f3f3f3;cursor:pointer}"
     ".failed td{background:#fdecea}"
 )
 
@@ -45,10 +45,12 @@ def render_dashboard(
         body.append(_unreadable_table(unreadable))
     return (
         '<!doctype html>\n<html><head><meta charset="utf-8">'
-        f'<meta http-equiv="refresh" content="{REFRESH_SECONDS}">'
         "<title>code-factory tasks</title>"
         f"<style>{STYLE}</style></head><body>"
-        "<h1>code-factory tasks</h1>" + "".join(body) + "</body></html>\n"
+        "<h1>code-factory tasks</h1>"
+        '<p><label><input type="checkbox" id="hide-finished"> hide finished</label></p>'
+        f'<div id="view">{"".join(body)}</div>'
+        f"<script>{SCRIPT}</script></body></html>\n"
     )
 
 
@@ -93,7 +95,7 @@ def _task_table(rows: Sequence[DashboardRow], now: datetime) -> str:
     lines = [_task_row(row, now) for row in rows] or [
         f'<tr><td colspan="{len(COLUMNS)}">no tasks</td></tr>'
     ]
-    return f"<table><tr>{header}</tr>{''.join(lines)}</table>"
+    return f'<table id="tasks"><tr>{header}</tr>{"".join(lines)}</table>'
 
 
 def _task_row(row: DashboardRow, now: datetime) -> str:
@@ -102,14 +104,15 @@ def _task_row(row: DashboardRow, now: datetime) -> str:
         _cell(task.id),
         _cell(task.stage or NO_STAGE),
         _cell(status_text(row)),
-        _cell(duration_text(now - row.entered_at)),
+        _sorted_cell(duration_text(now - row.entered_at), now - row.entered_at),
         _cell(str(task.attempt)),
         _cell(task.last_error or ""),
         _cell(thread_text(task)),
         pr_cell(task.pr_url),
     )
-    css = ' class="failed"' if is_failed(task) else ""
-    return f"<tr{css}>{''.join(cells)}</tr>"
+    classes = "task failed" if is_failed(task) else "task"
+    done = " data-finished" if is_finished(task) else ""
+    return f'<tr class="{classes}"{done}>{"".join(cells)}</tr>'
 
 
 def _unreadable_table(unreadable: Sequence[UnreadableRow]) -> str:
@@ -121,6 +124,10 @@ def _unreadable_table(unreadable: Sequence[UnreadableRow]) -> str:
         "<h2>unreadable</h2><table><tr><th>task dir</th><th>error</th><th>status</th></tr>"
         f"{lines}</table>"
     )
+
+
+def _sorted_cell(text: str, delta: timedelta) -> str:
+    return f'<td data-sort="{max(0, int(delta.total_seconds()))}">{_escape(text)}</td>'
 
 
 def _cell(text: str) -> str:

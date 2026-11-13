@@ -1804,3 +1804,25 @@ moved row; unverified whether GitHub's merge honors it).
 
 Reason: parallel debt PRs must not conflict on bookkeeping. Operator decision
 (2026-11-13).
+
+## L36 — The dashboard refreshes in place and remembers the operator's view
+
+The meta refresh of L30 reloaded the whole page every 30 s, which reset the
+operator's scroll position and selection. The page now carries one inline,
+constant script (no external source, no interpolated data) that every 30 s
+fetches its own URL and replaces only the table block, so the rest of the page is
+never reloaded. Amends L30.
+
+- **View settings.** A "hide finished" checkbox and click-to-sort column headers,
+  saved in the browser's `localStorage`. A blocked or empty `localStorage` leaves
+  the page working with defaults.
+- **Serving.** The refresh needs the page served over HTTP (`code-factory
+  dashboard`, L30). A file opened by hand shows one render and does not update.
+- **Failure.** A failed fetch leaves the page as it was and tries again later.
+
+Not chosen: a `/tasks.json` endpoint with client-side rendering (a second
+endpoint and a second renderer for one table, against L15); a longer meta refresh
+(still resets the view).
+
+Reason: the operator keeps the dashboard open to watch tasks and loses the view on
+every reload. Operator decision (2026-11-13).
