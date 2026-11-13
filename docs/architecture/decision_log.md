@@ -1637,3 +1637,40 @@ render is logged and the tick goes on (L03).
 
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
+
+## L31 — The host updates the pinned runner by itself when the conveyor is quiet
+
+Merged runner fixes stayed off for hours because the image is rebuilt only by
+hand (L28 D-02 deferred a guarded `factory.update`). That trigger has fired: the
+runner ran `703ad33` while L29 and the gate fix sat merged on `main`.
+
+- **Where.** A host script `infra/factory/update.sh` behind `make factory.update`,
+  run by a host timer every 30 minutes (systemd user timer or cron; the guide shows
+  both, the operator installs it once). The container has no docker, so the update
+  cannot run from inside it.
+- **When.** Fetch `origin/main`. Update only if the image label
+  `org.opencontainers.image.revision` differs from it and the diff touches the runner
+  (`src/`, `pyproject.toml`, `uv.lock`). If the diff touches `infra/factory/` or
+  `Makefile`, do not update: compose and the Makefile come from the host checkout,
+  which the script never changes. The watchdog alert below then tells the operator.
+- **Quiet.** `code-factory stop` first, so tick dispatches nothing new. Wait until
+  `status --json` shows no task `running`, at most 60 minutes; on timeout,
+  `code-factory start` and try again on the next timer run. The restart then
+  kills no agent turn and no command stage.
+- **Swap.** Tag the current image `:previous`, `make factory.build REF=<origin/main sha>`,
+  then `make factory.up`, then `code-factory start`. Healthy = a tick
+  whose journal `runner_sha` or `last_tick_at` shows the new image within 10 minutes.
+  Unhealthy or a failed build: retag `:previous`, `factory.up`, `code-factory start`,
+  exit non-zero. Nothing touches the host working tree or the task store.
+- **Alert.** A watchdog check `runner_stale` (in the container) sends one Telegram
+  alert when `origin/main` has runner changes the running sha lacks for more than
+  2 hours. It covers a failed, rolled-back or skipped update. The host script sends
+  no Telegram itself (L27: the token stays in the container).
+- **One at a time.** A `flock` on a file in the repo's `.git` dir; a second run exits.
+
+Amends L28 D-02. Not chosen: an alert only, with a manual rebuild (fixes still land
+late); a runner that reinstalls itself from git inside the container (breaks the
+one-commit image of L28 D-01).
+
+Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
+does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
