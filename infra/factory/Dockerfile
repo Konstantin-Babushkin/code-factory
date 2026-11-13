@@ -69,7 +69,8 @@ LABEL org.opencontainers.image.revision=$CODE_FACTORY_REF
 
 COPY --chown=factory:factory infra/factory/entrypoint.sh /usr/local/bin/factory-entrypoint
 COPY --chown=factory:factory infra/factory/start-daemon.sh /usr/local/bin/factory-daemon
+COPY --chown=factory:factory infra/factory/start-dashboard.sh /usr/local/bin/factory-dashboard
 
-EXPOSE 7331
+EXPOSE 7331 7332
 ENTRYPOINT ["tini", "--", "factory-entrypoint"]
 CMD ["t3", "serve", "--host", "0.0.0.0", "--port", "7331", "--no-browser", "/factory/repos"]
