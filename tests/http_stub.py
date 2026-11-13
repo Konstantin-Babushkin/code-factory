@@ -1,3 +1,4 @@
+import contextlib
 import socket
 import struct
 import threading
@@ -105,27 +106,35 @@ def _read_request(connection: socket.socket) -> None:
         body += chunk
 
 
-def _answer_once(listener: socket.socket, reply: bytes, is_reset: bool) -> None:
-    connection, _ = listener.accept()
+def _answer_once(
+    listener: socket.socket, reply: bytes, reset_after: threading.Event | None
+) -> None:
+    try:
+        connection, _ = listener.accept()
+    except OSError:
+        return
     with connection:
         _read_request(connection)
         connection.sendall(reply)
-        if is_reset:
-            time.sleep(0.05)
+        if reset_after is not None:
+            reset_after.wait(timeout=5)
             # linger 0 makes close() send a TCP reset instead of a clean FIN
             connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
 
 @contextmanager
-def serve_raw(reply: bytes, *, is_reset: bool = False) -> Iterator[str]:
+def serve_raw(reply: bytes, *, reset_after: threading.Event | None = None) -> Iterator[str]:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         thread = threading.Thread(
-            target=_answer_once, args=(listener, reply, is_reset), daemon=True
+            target=_answer_once, args=(listener, reply, reset_after), daemon=True
         )
         thread.start()
         try:
             yield f"http://127.0.0.1:{listener.getsockname()[1]}"
         finally:
+            # close() alone does not wake a blocked accept(); shutdown() does
+            with contextlib.suppress(OSError):
+                listener.shutdown(socket.SHUT_RDWR)
             thread.join(timeout=5)

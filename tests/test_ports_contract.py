@@ -100,7 +100,7 @@ def fake_ide(world: IdeWorld) -> FakeAgentIDE:
     if world.shown is not None:
         ide.states[world.shown.thread_id] = deque([world.shown])
     if world.is_send_timing_out:
-        ide.error = AgentIDEOutcomeUnknown("thread send", "timed out")
+        ide.is_send_timing_out = True
     if world.is_server_down:
         ide.error = AgentIDEUnavailable("thread list", "server down")
     return ide
