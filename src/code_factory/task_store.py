@@ -49,6 +49,7 @@ LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
+DASHBOARD_FILE = "dashboard.html"
 
 logger = logging.getLogger(__name__)
 
@@ -461,6 +462,9 @@ class TaskStore:
 
     def write_last_tick_at(self, at: datetime) -> None:
         write_text_atomic(self.tasks_dir / LAST_TICK_FILE, at.astimezone(UTC).isoformat())
+
+    def write_dashboard(self, text: str) -> None:
+        write_text_atomic(self.tasks_dir / DASHBOARD_FILE, text)
 
     def read_last_tick_at(self) -> datetime | None:
         path = self.tasks_dir / LAST_TICK_FILE

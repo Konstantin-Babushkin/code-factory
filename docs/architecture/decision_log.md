@@ -1645,6 +1645,12 @@ render is logged and the tick goes on (L03).
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
 
+**Implementation (T-0011).** Time in stage is the age of the task's last journal
+entry (or `created_at`). The thread title is recomputed with `thread_title()` from
+the current position, so a render makes no T3 call. The page refreshes every 30 s.
+The server answers `503` until the first render and `404` for any path but `/`.
+`start-dashboard.sh` unsets the Claude, Telegram and GitHub tokens before `exec`.
+
 ## L31 — The host updates the pinned runner by itself when the conveyor is quiet
 
 Merged runner fixes stayed off for hours because the image is rebuilt only by

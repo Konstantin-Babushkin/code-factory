@@ -20,6 +20,7 @@ from code_factory.clients.t3 import T3Client
 from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
 from code_factory.daemon import Daemon, Job
+from code_factory.dashboard_server import DEFAULT_HOST, DEFAULT_PORT, serve
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -50,7 +51,13 @@ from code_factory.ports import (
 from code_factory.process import ProcessError, run_attached
 from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
-from code_factory.task_store import LockHeldError, StoreError, TaskLoadError, TaskStore
+from code_factory.task_store import (
+    DASHBOARD_FILE,
+    LockHeldError,
+    StoreError,
+    TaskLoadError,
+    TaskStore,
+)
 from code_factory.tick import Collaborators, Tick, TickRefusedError
 from code_factory.usage import CompositeUsage
 from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators
@@ -129,6 +136,8 @@ LOG_FIELDS = (
     "error",
     "matches",
     "session_id",
+    "host",
+    "port",
 )
 
 
@@ -206,6 +215,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("watchdog", help="run the watchdog checks and send alerts")
     commands.add_parser("daemon", help="schedule tick and watchdog from factory.yaml until stopped")
+    dashboard = commands.add_parser(
+        "dashboard", help="serve dashboard.html read-only until stopped"
+    )
+    dashboard.add_argument("--host", default=DEFAULT_HOST)
+    dashboard.add_argument("--port", type=positive_int, default=DEFAULT_PORT)
 
     report = commands.add_parser("report", help="submit the artifact of the running stage")
     report.add_argument("task_id")
@@ -537,6 +551,15 @@ def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, st
     ]
 
 
+def handle_dashboard(tasks_dir: Path, args: argparse.Namespace) -> int:
+    try:
+        serve(tasks_dir / DASHBOARD_FILE, args.host, args.port)
+    except OSError as error:
+        print(f"code-factory: cannot serve the dashboard: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    return EXIT_OK
+
+
 def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
     jobs = daemon_jobs(store.load_config(), store.tasks_dir, environ)
     stop = threading.Event()
@@ -736,6 +759,8 @@ def main(
             file=sys.stderr,
         )
         return EXIT_USAGE_ERROR
+    if args.command == "dashboard":
+        return handle_dashboard(tasks_dir, args)
     operations = Operations(
         TaskStore(tasks_dir, customizations_dir(os.environ)),
         now=lambda: datetime.now(UTC),
