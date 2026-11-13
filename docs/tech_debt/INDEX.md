@@ -53,7 +53,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [workflow.md diagrams show tick sending alerts and an external scheduler](active/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md)
 - [must] [`make factory.daemon` discards daemon logs, and `init` writes empty prices](active/2026-11-11-factory-image-lacks-code-factory-and-daemon-logs.md)
 - [must] [Alert text carries agent-written text to Telegram unredacted](active/2026-11-11-alert-text-is-unredacted-agent-output.md)
-- [must] [The debt feeder keeps feeding after debt tasks fail](active/2026-11-11-debt-feeder-has-no-failure-brake.md)
 - [nice] [Comments and a test name claim token isolation that only holds for environment variables](active/2026-11-11-token-isolation-claims-overstate-scoping.md)
 - [must] [`make smoke` replaces the pinned runner in a running container](active/2026-11-11-smoke-replaces-pinned-runner.md)
 - [must] [PR body has no length cap](active/2026-11-11-pr-body-has-no-length-cap.md)
@@ -63,6 +62,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Host update retries a failing origin sha on every timer run](active/2026-11-13-update-retries-a-failing-sha-every-run.md)
 
 ## Resolved
+- [must] [The debt feeder keeps feeding after debt tasks fail](resolved/2026-11-11-debt-feeder-has-no-failure-brake.md)
 - [must] [Phase 3 review dead and inconsistent bits](resolved/2026-11-10-phase-3-review-dead-bits.md)
 - [must] [Stale gsd-core installs on the operator machine](resolved/2026-11-06-stale-gsd-installs.md)
 - [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
