@@ -20,6 +20,7 @@ from code_factory.status import Status
 from code_factory.watchdog_checks import (
     CheckName,
     Finding,
+    RunnerLag,
     T3Probe,
     UnreadableTask,
     WatchdogSnapshot,
@@ -32,6 +33,7 @@ from code_factory.watchdog_checks import (
     retry_loop,
     run_checks,
     run_stalled,
+    runner_stale,
     stuck_in_state,
     t3_token,
     t3_unreachable,
@@ -662,3 +664,50 @@ def test_disk_low_uses_the_configured_minimum() -> None:
     )
 
     assert [finding.key for finding in disk_low(snapshot)] == ["disk_low:/a:2026-11-06"]
+
+
+RUNNING_SHA = "a" * 40
+OLDEST_SHA = "b" * 40
+
+
+def lag_snapshot(
+    landed_minutes_ago: int, *, running: str = RUNNING_SHA, missing: int = 1
+) -> WatchdogSnapshot:
+    lag = RunnerLag(running, OLDEST_SHA, FIXED_NOW - timedelta(minutes=landed_minutes_ago), missing)
+    return WatchdogSnapshot(now=FIXED_NOW, config=CONFIG, last_tick_at=FIXED_NOW, runner_lag=lag)
+
+
+def test_runner_stale_fresh_has_no_finding() -> None:
+    snapshot = WatchdogSnapshot(now=FIXED_NOW, config=CONFIG, last_tick_at=FIXED_NOW)
+
+    assert runner_stale(snapshot) == []
+
+
+@pytest.mark.parametrize("landed_minutes_ago", [0, 119, 120])
+def test_runner_stale_under_threshold_has_no_finding(landed_minutes_ago: int) -> None:
+    assert runner_stale(lag_snapshot(landed_minutes_ago)) == []
+
+
+def test_runner_stale_over_threshold_has_one_finding_per_episode() -> None:
+    first = runner_stale(lag_snapshot(121))
+    later = runner_stale(lag_snapshot(300, missing=2))
+    after_update = runner_stale(lag_snapshot(121, running="c" * 40))
+
+    assert len(first) == 1
+    assert first[0].check is CheckName.RUNNER_STALE
+    assert first[0].key == f"runner_stale:{RUNNING_SHA}:{OLDEST_SHA}"
+    assert first[0].observed == (
+        "running aaaaaaa lacks 1 runner commits on origin, oldest landed 121 min ago"
+    )
+    assert first[0].threshold == "120 min"
+    assert [finding.key for finding in later] == [first[0].key]
+    assert after_update[0].key != first[0].key
+
+
+def test_runner_stale_is_an_alert_and_part_of_run_checks() -> None:
+    snapshot = lag_snapshot(121)
+
+    findings = [f for f in run_checks(snapshot) if f.check is CheckName.RUNNER_STALE]
+
+    assert len(findings) == 1
+    assert action_of(findings[0], CONFIG) is WatchdogAction.ALERT

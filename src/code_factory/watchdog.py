@@ -21,12 +21,16 @@ from code_factory.ports import (
     AgentIDEError,
     AgentIDEUnavailable,
     Notifier,
+    RunnerHistory,
+    SourceControlError,
     ThreadNotFound,
+    UnknownCommit,
 )
 from code_factory.task_store import DAY_SPEND_FILE, LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
+    RunnerLag,
     T3Probe,
     UnreadableTask,
     WatchdogSnapshot,
@@ -73,6 +77,8 @@ class WatchdogCollaborators:
     run_tick: Callable[[FactoryConfig], TickRun]
     ide: AgentIDE
     free_disk_mb: Callable[[Path], int]
+    runner_history: RunnerHistory
+    runner_sha: Callable[[], str | None]
 
 
 @dataclass(frozen=True)
@@ -183,6 +189,7 @@ class Watchdog:
             day_spend=self._day_spend(),
             free_mb=self._free_mb(config),
             metadata_failure=self._metadata_failure(),
+            runner_lag=self._runner_lag(config),
         )
         base = self._with_t3_probes(base, config)
         try:
@@ -193,6 +200,27 @@ class Watchdog:
                 extra={"source": LAST_TICK_SOURCE, "reason": str(error)},
             )
             return replace(base, is_tick_time_readable=False)
+
+    def _runner_lag(self, config: FactoryConfig) -> RunnerLag | None:
+        checkout = config.target.checkout
+        sha = self._collaborators.runner_sha()
+        if checkout is None or sha is None:
+            reason = "target.checkout is not set" if checkout is None else "no pinned runner sha"
+            logger.info("runner freshness probe skipped", extra={"reason": reason})
+            return None
+        try:
+            commits = self._collaborators.runner_history.commits_missing_from(
+                checkout, sha, config.target.base_ref
+            )
+        except UnknownCommit as error:
+            logger.info("runner freshness probe skipped", extra={"reason": str(error)})
+            return None
+        except (SourceControlError, OSError) as error:
+            logger.warning("runner freshness probe failed", extra={"reason": str(error)})
+            return None
+        if not commits:
+            return None
+        return RunnerLag(sha, commits[0].sha, commits[0].landed_at, len(commits))
 
     def _metadata_failure(self) -> MetadataFailure | None:
         try:

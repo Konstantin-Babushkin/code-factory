@@ -686,6 +686,8 @@ def default_watchdog_collaborators(
         run_tick=run_tick,
         ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
+        runner_history=GitClient.from_environ(environ),
+        runner_sha=installed_runner_sha,
     )
 
 

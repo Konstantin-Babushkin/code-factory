@@ -277,6 +277,11 @@ class DiskLowCheck(FrozenModel):
     action: WatchdogAction = WatchdogAction.ALERT
 
 
+class RunnerStaleCheck(FrozenModel):
+    threshold_minutes: PositiveInt = 120
+    action: WatchdogAction = WatchdogAction.ALERT
+
+
 class WatchdogChecks(FrozenModel):
     tick_silent: TickSilentCheck = Field(default_factory=TickSilentCheck)
     run_stalled: RunStalledCheck = Field(default_factory=RunStalledCheck)
@@ -288,6 +293,7 @@ class WatchdogChecks(FrozenModel):
     t3_unreachable: AlertCheck = Field(default_factory=AlertCheck)
     t3_token: AlertCheck = Field(default_factory=AlertCheck)
     disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
+    runner_stale: RunnerStaleCheck = Field(default_factory=RunnerStaleCheck)
 
 
 class WatchdogConfig(FrozenModel):
@@ -339,6 +345,11 @@ class FailureKind(StrEnum):
     CONFLICT = "conflict"
     SETUP_FAILED = "setup_failed"
     BUDGET_EXCEEDED = "budget_exceeded"
+
+
+class LandedCommit(FrozenModel):
+    sha: str = Field(min_length=1)
+    landed_at: AwareDatetime
 
 
 class DiffStat(FrozenModel):

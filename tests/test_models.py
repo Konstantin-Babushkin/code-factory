@@ -686,6 +686,10 @@ def test_config_without_a_watchdog_block_gets_the_l19_defaults() -> None:
     ):
         assert alert_only.action is WatchdogAction.ALERT
     assert (checks.disk_low.min_free_mb, checks.disk_low.action) == (1024, WatchdogAction.ALERT)
+    assert (checks.runner_stale.threshold_minutes, checks.runner_stale.action) == (
+        120,
+        WatchdogAction.ALERT,
+    )
 
 
 def test_a_partial_check_override_keeps_the_other_defaults() -> None:
