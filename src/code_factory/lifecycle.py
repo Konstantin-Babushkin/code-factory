@@ -560,6 +560,10 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             assert_never(event)
 
 
+def is_failed(task: Task) -> bool:
+    return task.status is Status.FAILED
+
+
 def waiting_gate_kind(task: Task, pipeline: Pipeline) -> StageKind | None:
     if task.stage is None or task.status is not Status.WAITING:
         return None

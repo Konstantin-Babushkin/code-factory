@@ -4,9 +4,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from code_factory.lifecycle import UNREADABLE_TASK_STATUS
+from code_factory.lifecycle import UNREADABLE_TASK_STATUS, is_failed
 from code_factory.models import StageKind, Task, thread_title
-from code_factory.status import Status
 
 REFRESH_SECONDS = 30
 COLUMNS = ("id", "stage", "status", "time in stage", "attempt", "last error", "thread", "PR")
@@ -76,7 +75,7 @@ def thread_text(task: Task) -> str:
     if task.thread_id is None:
         return ""
     label = task.stage or task.status.value
-    return thread_title(task.id, label, task.title, is_failed=task.status is Status.FAILED)
+    return thread_title(task.id, label, task.title, is_failed=is_failed(task))
 
 
 def pr_cell(url: str | None) -> str:
@@ -109,7 +108,7 @@ def _task_row(row: DashboardRow, now: datetime) -> str:
         _cell(thread_text(task)),
         pr_cell(task.pr_url),
     )
-    css = ' class="failed"' if task.status is Status.FAILED else ""
+    css = ' class="failed"' if is_failed(task) else ""
     return f"<tr{css}>{''.join(cells)}</tr>"
 
 
