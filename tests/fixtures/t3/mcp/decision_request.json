@@ -1,0 +1,16 @@
+{
+  "authorization": {
+    "response_type": "code",
+    "client_id": "client-id-placeholder",
+    "redirect_uri": "http://127.0.0.1:9/callback",
+    "code_challenge": "code-challenge-placeholder",
+    "code_challenge_method": "S256",
+    "state": "state-placeholder",
+    "resource": "http://127.0.0.1:7331/mcp"
+  },
+  "decision": {
+    "_tag": "pairing-code",
+    "access": "full-access",
+    "code": "PAIRINGCODE1"
+  }
+}

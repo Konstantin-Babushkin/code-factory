@@ -1,0 +1,7 @@
+{
+  "client_name": "cf-record-t0009",
+  "redirect_uris": [
+    "http://127.0.0.1:9/callback"
+  ],
+  "token_endpoint_auth_method": "none"
+}

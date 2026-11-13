@@ -123,7 +123,7 @@ def test_start_runs_in_a_fresh_thread_on_the_implementer_model(tmp_path: Path) -
     assert thread.spec.branch == ACCEPTANCE_BRANCH
     assert thread.spec.worktree_base == BRANCH
     assert thread.spec.agent == AgentChoice("claudeAgent", "claude-opus-5-5")
-    assert thread.spec.title.startswith(f"{ACCEPTANCE_BRANCH} ")
+    assert thread.spec.title == "0001 acceptance_run session · Sample task"
     assert started.run.session == RunSession(
         thread_id="thread-1", branch=ACCEPTANCE_BRANCH, worktree=session_worktree()
     )

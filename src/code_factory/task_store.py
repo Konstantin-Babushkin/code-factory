@@ -1,4 +1,5 @@
 import fcntl
+import logging
 import os
 import re
 import shutil
@@ -13,7 +14,15 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from code_factory.lifecycle import unknown_stages
-from code_factory.models import DaySpend, FactoryConfig, JournalEntry, Pipeline, Task
+from code_factory.models import (
+    DaySpend,
+    FactoryConfig,
+    JournalEntry,
+    Organize,
+    Pipeline,
+    Task,
+    ThreadOutboxEntry,
+)
 from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
 CONFIG_FILE = "factory.yaml"
@@ -34,9 +43,13 @@ QUESTIONS_FILE = "questions.md"
 ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
+DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 PROMPT_FILE = "prompt.md"
+THREAD_OUTBOX_DIR = "thread_outbox"
+
+logger = logging.getLogger(__name__)
 
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
 TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
@@ -442,16 +455,31 @@ class TaskStore:
         return (self.tasks_dir / STOP_FILE).exists()
 
     def request_stop(self) -> bool:
+        return self._create_sentinel(STOP_FILE)
+
+    def clear_stop(self) -> bool:
+        return self._remove_sentinel(STOP_FILE)
+
+    def is_draining(self) -> bool:
+        return (self.tasks_dir / DRAIN_FILE).exists()
+
+    def request_drain(self) -> bool:
+        return self._create_sentinel(DRAIN_FILE)
+
+    def clear_drain(self) -> bool:
+        return self._remove_sentinel(DRAIN_FILE)
+
+    def _create_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).open("x").close()
+            (self.tasks_dir / name).open("x").close()
         except FileExistsError:
             return False
         fsync_directory(self.tasks_dir)
         return True
 
-    def clear_stop(self) -> bool:
+    def _remove_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).unlink()
+            (self.tasks_dir / name).unlink()
         except FileNotFoundError:
             return False
         fsync_directory(self.tasks_dir)
@@ -469,6 +497,45 @@ class TaskStore:
             return datetime.fromisoformat(text.strip())
         except ValueError as error:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
+
+    def queue_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        existing = self.thread_update(entry.task_id)
+        if existing is not None and existing.organize is Organize.ARCHIVE:
+            entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
+        self.save_thread_update(entry)
+
+    def save_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        outbox = self.tasks_dir / THREAD_OUTBOX_DIR
+        outbox.mkdir(exist_ok=True)
+        write_text_atomic(self._thread_update_path(entry.task_id), entry.model_dump_json())
+
+    def thread_updates(self) -> list[ThreadOutboxEntry]:
+        outbox = self.tasks_dir / THREAD_OUTBOX_DIR
+        if not outbox.is_dir():
+            return []
+        entries = (self._read_thread_update(path) for path in sorted(outbox.glob("*.json")))
+        return [entry for entry in entries if entry is not None]
+
+    def thread_update(self, task_id: str) -> ThreadOutboxEntry | None:
+        return self._read_thread_update(self._thread_update_path(task_id))
+
+    def drop_thread_update(self, task_id: str) -> None:
+        self._thread_update_path(task_id).unlink(missing_ok=True)
+
+    def _thread_update_path(self, task_id: str) -> Path:
+        return self.tasks_dir / THREAD_OUTBOX_DIR / f"{task_id}.json"
+
+    def _read_thread_update(self, path: Path) -> ThreadOutboxEntry | None:
+        try:
+            return ThreadOutboxEntry.model_validate_json(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "thread outbox entry unreadable",
+                extra={"path": str(path), "reason": type(error).__name__},
+            )
+            return None
 
     def write_day_spend(self, spend: DaySpend) -> None:
         write_text_atomic(self.tasks_dir / DAY_SPEND_FILE, spend.model_dump_json())

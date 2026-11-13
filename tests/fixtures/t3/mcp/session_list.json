@@ -1,0 +1,58 @@
+[
+  {
+    "sessionId": "session-id-placeholder-1",
+    "method": "bearer-access-token",
+    "scopes": [
+      "orchestration:read",
+      "orchestration:operate",
+      "settings:write",
+      "providers:manage",
+      "environment:maintain",
+      "preview:operate",
+      "diagnostics:read",
+      "terminal:read",
+      "terminal:operate",
+      "source-control:write",
+      "filesystem:read",
+      "filesystem:write",
+      "relay:read",
+      "access:read",
+      "access:write",
+      "relay:write"
+    ],
+    "subject": "one-time-token",
+    "client": {
+      "label": "desktop-ui",
+      "ipAddress": "192.0.2.1",
+      "userAgent": "user-agent-placeholder",
+      "deviceType": "desktop",
+      "os": "Linux",
+      "browser": "Electron"
+    },
+    "connected": false,
+    "issuedAt": "2026-11-06T04:08:04.997Z",
+    "expiresAt": "2026-12-06T04:08:04.997Z",
+    "lastConnectedAt": "2026-11-12T03:45:52.739Z"
+  },
+  {
+    "sessionId": "session-id-placeholder",
+    "method": "bearer-access-token",
+    "scopes": [
+      "orchestration:read",
+      "orchestration:operate",
+      "settings:write",
+      "source-control:write"
+    ],
+    "subject": "mcp-client",
+    "client": {
+      "label": "cf-record-t0009",
+      "ipAddress": "192.0.2.2",
+      "userAgent": "user-agent-placeholder",
+      "deviceType": "bot"
+    },
+    "connected": false,
+    "issuedAt": "2026-11-12T05:51:20.802Z",
+    "expiresAt": "2026-12-12T05:51:20.802Z",
+    "lastConnectedAt": null
+  }
+]

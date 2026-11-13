@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="15" time="0.861" timestamp="2026-11-12T05:36:01.266637+00:00" hostname="cccefc0532db"><testcase classname="tests.test_t3_client" name="test_find_thread_with_no_threads_is_none_after_one_list_call" time="0.005" /><testcase classname="tests.test_t3_client" name="test_find_thread_still_finds_a_legacy_branch_first_title" time="0.004" /><testcase classname="tests.test_t3_client" name="test_find_thread_matches_task_number_title" time="0.011"><failure message="AssertionError: assert [['thread', '...-messages=1']] == [['thread', '...-messages=1']]&#10;  &#10;  At index 1 diff: ['thread', 'show', 'mcp:0', '--json', '--messages=1'] != ['thread', 'show', 'mcp:1', '--json', '--messages=1']&#10;  Left contains one more item: ['thread', 'show', 'mcp:1', '--json', '--messages=1']&#10;  Use -v to get more diff">tmp_path = PosixPath('/tmp/pytest-of-factory/pytest-66/test_find_thread_matches_task_0')
+
+    def test_find_thread_matches_task_number_title(tmp_path: Path) -&gt; None:
+        stub, client = dispatch(
+            tmp_path,
+            Route("thread list *", stdout=list_json("operator thread", "0009 implement · some work")),
+            Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
+        )
+    
+        assert client.find_thread(CHECKOUT, BRANCH, "T-0009") == "mcp:1"
+&gt;       assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:1", "--json", "--messages=1"]]
+E       AssertionError: assert [['thread', '...-messages=1']] == [['thread', '...-messages=1']]
+E         
+E         At index 1 diff: ['thread', 'show', 'mcp:0', '--json', '--messages=1'] != ['thread', 'show', 'mcp:1', '--json', '--messages=1']
+E         Left contains one more item: ['thread', 'show', 'mcp:1', '--json', '--messages=1']
+E         Use -v to get more diff
+
+tests/test_t3_client.py:328: AssertionError</failure></testcase><testcase classname="tests.test_t3_client" name="test_find_thread_skips_a_same_number_session_thread_on_another_branch" time="0.013" /><testcase classname="tests.test_t3_client" name="test_find_thread_never_shows_the_same_thread_twice" time="0.011" /><testcase classname="tests.test_t3_client" name="test_find_thread_matches_the_shown_branch_when_the_title_does_not" time="0.007" /><testcase classname="tests.test_t3_client" name="test_find_thread_does_not_match_a_branch_that_only_shares_a_prefix" time="0.008" /><testcase classname="tests.test_t3_client" name="test_find_thread_skips_a_thread_that_vanished_between_list_and_show" time="0.051" /><testcase classname="tests.test_t3_client" name="test_find_thread_skips_an_unreadable_thread_and_still_matches_a_later_one" time="0.071" /><testcase classname="tests.test_t3_client" name="test_find_thread_with_no_match_after_an_unreadable_thread_is_lookup_uncertain" time="0.064" /><testcase classname="tests.test_t3_client" name="test_find_thread_propagates_unavailable_from_show" time="0.008" /><testcase classname="tests.test_t3_client" name="test_find_thread_logs_a_warning_naming_each_unreadable_thread" time="0.062" /><testcase classname="tests.test_t3_client" name="test_find_thread_scans_at_most_fifty_threads_and_logs_the_count" time="0.233" /><testcase classname="tests.test_t3_client" name="test_find_thread_with_an_unknown_project_is_an_error_not_unavailable" time="0.004" /><testcase classname="tests.test_t3_client" name="test_find_thread_with_a_non_list_output_is_a_shape_error" time="0.010" /></testsuite></testsuites>

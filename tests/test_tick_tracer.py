@@ -358,6 +358,33 @@ def test_log_formatter_keeps_every_key_the_phase_logs_and_drops_the_rest() -> No
     assert "prompt" not in payload
 
 
+def test_log_formatter_keeps_worktree_and_git_context_keys() -> None:
+    record = logging.makeLogRecord(
+        {
+            "name": "code_factory.stages.worktree",
+            "msg": "m",
+            "worktree": "/w",
+            "base_ref": "origin/main",
+            "base_sha": "abc",
+            "operation": "git fetch",
+            "error": "boom",
+            "prompt": "p",
+        }
+    )
+
+    payload = json.loads(cli.JsonLogFormatter().format(record))
+
+    keys = ("worktree", "base_ref", "base_sha", "operation", "error")
+    assert {key: payload[key] for key in keys} == {
+        "worktree": "/w",
+        "base_ref": "origin/main",
+        "base_sha": "abc",
+        "operation": "git fetch",
+        "error": "boom",
+    }
+    assert "prompt" not in payload
+
+
 def test_log_formatter_writes_the_traceback_only_when_the_record_has_exc_info() -> None:
     failing = logging.LogRecord(
         "code_factory.tick",
@@ -377,8 +404,10 @@ def test_log_formatter_writes_the_traceback_only_when_the_record_has_exc_info() 
     assert "traceback" not in without_traceback
 
 
-def test_default_collaborators_construct_every_client_without_running_a_process() -> None:
-    collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"})
+def test_default_collaborators_construct_every_client_without_running_a_process(
+    tmp_path: Path,
+) -> None:
+    collaborators = cli.default_collaborators({"PATH": "/bin", "HOME": "/h"}, tmp_path)
 
     assert isinstance(collaborators.code_host_for(Path("/r")), GitHubClient)
     assert isinstance(collaborators.source_control, GitClient)

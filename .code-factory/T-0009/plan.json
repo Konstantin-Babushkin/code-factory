@@ -1,0 +1,16 @@
+{
+  "outcome": "ok",
+  "summary": "Nine ordered commits. Pure title + per-transition decision module (thread_status.py, table-tested); titles and find_thread switch to the task number with branch confirmation (amends L23); OAuth/MCP payloads recorded live as contract fixtures; MCP JSON-RPC client + 600-mode token store with 3-day re-mint, 401 retry, revoke and hourly-bounded mint retry, all inside clients/t3.py (ARCH-03 forbids a sibling client module); a per-task thread outbox in the store fed by every transition (tick _commit and operator _steer) and drained by the tick, so operator transitions are covered, a crash is replay-safe, and archive retries up to 10 times without touching task.yaml; a watchdog t3_token check sends one alert per failed-mint episode; docs/debt updates; then the spec's nine checks are run as written. Deviation from spec: the outbox replaces t3_archive_pending.json.",
+  "steps": [
+    "1. models.Organize/ThreadUpdate + new pure thread_status.py (task_number, thread_title, thread_update) added to the pure-module import contracts; tests/test_thread_status.py table test.",
+    "2. ThreadSpec carries task_id and requires the number as first title word; agent/session start titles; find_thread(checkout, branch, task_id) matches number then confirms branch, keeps legacy branch-first and show fallback; port/fake/callers/tests; test_find_thread_matches_task_number_title; L23 amendment note.",
+    "3. Record register, pairing, decision, token, MCP rename/settle/mark_unread/archive/error and 401 payloads on a throwaway thread into tests/fixtures/t3/mcp/ with README rows; settle the initialize and revoke-session-id assumptions; stop and ask if L29 evidence no longer holds.",
+    "4. clients/t3.py MCP client: rename_thread/organize_thread/metadata_failure on port and client, token file (0o600, atomic), mint with PKCE, re-mint 3 days early or on 401 (one retry), revoke old session, failure fields + hourly retry bound, error mapping and redaction; cli passes token_file; fake extended; tests/test_t3_mcp.py and tests/test_t3_mcp_contract.py.",
+    "5. ThreadOutboxEntry model and TaskStore queue/list/save/drop under thread_outbox/<task_id>.json with sticky archive; tests in tests/test_task_store.py.",
+    "6. Tick._commit and Operations._steer queue the update; Tick flushes the outbox on every return path, logs and swallows all failures, drops non-archive entries after one try, retries archive up to 10; remove the 'thread not archived' log and update test_tick_gates; tests/test_tick_thread_status.py incl. test_mcp_failure_* proving no tick failure and unchanged task.yaml/journal.",
+    "7. Watchdog t3_token check (config, CheckName, snapshot from ide.metadata_failure, episode key) with tests in test_watchdog_checks.py/test_watchdog.py.",
+    "8. Docs and debt: L29 implementation note, idea file next step, find-thread-scan-limit note, new debt for unarchived session threads (and for unrevoked sessions if needed) with INDEX rows.",
+    "9. Run the spec's nine acceptance checks as written and record their output; make verify ends exit=0."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0009-task-threads--7c47ce2ca2835a08/.code-factory/T-0009/plan.md"
+}

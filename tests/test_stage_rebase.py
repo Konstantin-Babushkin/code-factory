@@ -37,7 +37,13 @@ from code_factory.status import Status
 STAGE = StageSpec(name="sync", kind=StageKind.REBASE)
 WORKTREE = Path("/fake/worktree")
 TASK_BRANCH = "cf/T-0001-sample-task"
-SPEC = ThreadSpec(title=TASK_BRANCH, worktree_base="main", branch=TASK_BRANCH, agent=None)
+SPEC = ThreadSpec(
+    title="0001 sync · Sample task",
+    worktree_base="main",
+    branch=TASK_BRANCH,
+    task_id="T-0001",
+    agent=None,
+)
 FETCHED = "base-sha-1"
 LOGGER_NAME = "code_factory.stages.rebase"
 

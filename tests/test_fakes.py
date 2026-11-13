@@ -14,9 +14,9 @@ def test_a_scripted_ide_error_is_raised_once_by_the_next_call() -> None:
     ide = FakeAgentIDE(error=AgentIDEError("thread list", "boom"))
 
     with pytest.raises(AgentIDEError):
-        ide.find_thread(CHECKOUT, "cf/T-0001")
+        ide.find_thread(CHECKOUT, "cf/T-0001", "T-0001")
 
-    assert ide.find_thread(CHECKOUT, "cf/T-0001") is None
+    assert ide.find_thread(CHECKOUT, "cf/T-0001", "T-0001") is None
 
 
 def test_show_walks_the_scripted_states_and_stays_on_the_last() -> None:

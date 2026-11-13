@@ -1,0 +1,24 @@
+{
+  "id": "pairing-id-placeholder",
+  "credential": "PAIRINGCODE1",
+  "label": "cf-record-t0009",
+  "scopes": [
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "source-control:write",
+    "filesystem:read",
+    "filesystem:write",
+    "relay:read",
+    "access:read",
+    "access:write",
+    "relay:write"
+  ],
+  "expiresAt": "2026-11-12T05:56:20.753Z"
+}

@@ -44,7 +44,13 @@ from code_factory.status import Status
 TASK_ID = "T-0001"
 BRANCH = "cf/T-0001-sample-task"
 CHECKOUT = Path("/repo")
-SPEC = ThreadSpec(title=f"{BRANCH} Sample task", worktree_base="main", branch=BRANCH, agent=None)
+SPEC = ThreadSpec(
+    title="0001 think · Sample task",
+    worktree_base="main",
+    branch=BRANCH,
+    task_id=TASK_ID,
+    agent=None,
+)
 STAGE = StageSpec(
     name="think",
     kind=StageKind.AGENT,
@@ -60,10 +66,10 @@ class ScriptedIDE(FakeAgentIDE):
     is_blind_to_threads: bool = False
     is_run_id_dropped: bool = False
 
-    def find_thread(self, checkout: Path, branch: str) -> str | None:
+    def find_thread(self, checkout: Path, branch: str, task_id: str) -> str | None:
         if self.is_blind_to_threads:
             return None
-        return super().find_thread(checkout, branch)
+        return super().find_thread(checkout, branch, task_id)
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:
         if self.start_error is not None:
@@ -188,6 +194,17 @@ def test_start_without_a_thread_and_nothing_found_starts_one_thread(tmp_path: Pa
     assert (started.facts.thread_id, started.facts.branch) == ("thread-1", BRANCH)
     assert started.run.heartbeat_at == FAKE_NOW
     assert started.facts.worktree is not None
+
+
+def test_start_titles_the_new_thread_with_the_task_number_and_the_started_stage(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAgentIDE()
+
+    AgentExecutor(fake, FakeSourceControl()).start(ctx_of(tmp_path))
+
+    assert fake.started[0].spec.title == "0001 think · Sample task"
+    assert fake.started[0].spec.task_id == TASK_ID
 
 
 def test_start_adopts_a_thread_found_on_the_task_branch(tmp_path: Path) -> None:

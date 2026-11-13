@@ -22,6 +22,7 @@ CALL_TIMEOUT_SECONDS = 120.0
 POLL_SECONDS = 2.0
 LIFECYCLE_LIMIT_SECONDS = 300.0
 TAKEN_BRANCH_LIMIT_SECONDS = 120.0
+SMOKE_TASK_ID = "T-9999"
 AGENT_PROMPT = "Reply with the single word ok. Do not run any tools."
 GIT_IDENTITY = ("-c", "user.name=cf-smoke", "-c", "user.email=cf-smoke@invalid")
 
@@ -167,11 +168,11 @@ def test_thread_lifecycle_in_container() -> None:
         branch = f"cf/smoke-{layout.suffix}"
         t3.ensure_project(layout.checkout)
         t3.ensure_project(layout.checkout)
-        assert t3.find_thread(layout.checkout, branch) is None
+        assert t3.find_thread(layout.checkout, branch, SMOKE_TASK_ID) is None
 
-        spec = ThreadSpec(f"{branch} smoke", "main", branch, agent())
+        spec = ThreadSpec("9999 smoke", "main", branch, SMOKE_TASK_ID, agent())
         start = t3.start_thread(layout.checkout, AGENT_PROMPT, spec)
-        found_by_title = t3.find_thread(layout.checkout, branch) == start.thread_id
+        found_by_title = t3.find_thread(layout.checkout, branch, SMOKE_TASK_ID) == start.thread_id
 
         settled = settle(
             t3, start.thread_id, is_settled=run_has_ended, limit_seconds=LIFECYCLE_LIMIT_SECONDS
@@ -188,7 +189,7 @@ def test_thread_lifecycle_in_container() -> None:
         assert state.link
         if start.run_id is not None:
             assert state.latest_run_id == start.run_id
-        assert t3.find_thread(layout.checkout, branch) == start.thread_id
+        assert t3.find_thread(layout.checkout, branch, SMOKE_TASK_ID) == start.thread_id
 
         git_client().clean_up(layout.checkout, state.worktree_path, branch)
         after = t3.show(start.thread_id)
