@@ -1,0 +1,31 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "Every 5 minutes the host rebuilds and restarts the factory image when main has runner fixes and no task runs, with rollback and a stale alert.",
+  "goal": "Implement L31: infra/factory/update.sh behind `make factory.update`, run by a host timer every 5 min (operator amendment of L31, was 30), swaps the pinned runner image to origin/main only when the diff touches runner paths (src/, pyproject.toml, uv.lock) and not infra/factory/ or Makefile, after stopping the conveyor and waiting for no running task; tags :previous, builds, ups, starts, health-checks via `status --json` (new runner_sha + last_tick_at keys) and rolls back on failed build/up or no healthy tick in 10 min; flock against a second run; plus a container watchdog check runner_stale that alerts once per stale episode when origin/main has runner commits the running sha lacks for over 2 h; plus the rewritten guide section. Full detail: spec.md.",
+  "non_goals": [
+    "No Telegram from the host script (L27); no docker inside the container.",
+    "No auto update when infra/factory/ or Makefile change; the script never updates the host checkout or task store.",
+    "No backoff for an origin/main sha that already failed; the next timer run retries and runner_stale alerts.",
+    "No new dependency; no timer unit files committed (guide examples only).",
+    "No tests against a real docker daemon."
+  ],
+  "acceptance_checks": [
+    "uv run pytest tests/test_infra_update.py -v 2>&1 | grep -E '::test_update_(skips_build_when_image_is_current|skips_build_on_docs_only_diff|skips_and_logs_on_infra_diff|starts_again_when_conveyor_never_quiet|happy_path_runs_steps_in_order|rolls_back_on_failed_build|rolls_back_without_healthy_tick|exits_at_once_while_lock_is_held|does_not_start_when_stopped_by_hand)(\\[.*\\])? PASSED' | sed -E 's/.*::(test_[a-z_]+).*/\\1/' | sort -u | wc -l -> expected: 9",
+    "uv run pytest tests/test_infra_update.py tests/test_watchdog_checks.py tests/test_watchdog.py -q 2>&1 | grep -cE 'FAILED|ERROR' -> expected: 0",
+    "From the repo root: lock=\"$(git rev-parse --path-format=absolute --git-common-dir)/factory-update.lock\"; flock -n \"$lock\" -c 'infra/factory/update.sh; echo \"exit=$?\"' -> expected: one line containing 'factory-update' and 'skip: another update is running', then the line 'exit=0', and no docker/fetch error output (the lock is taken before any other command)",
+    "uv run pytest tests/test_watchdog_checks.py tests/test_watchdog.py -v 2>&1 | grep -E '::test_runner_stale_(fresh_has_no_finding|under_threshold_has_no_finding|over_threshold_has_one_finding_per_episode|probe_without_network_logs_and_finds_nothing)(\\[.*\\])? PASSED' | sed -E 's/.*::(test_[a-z_]+).*/\\1/' | sort -u | wc -l -> expected: 4",
+    "uv run pytest tests/test_cli.py -v -k test_status_json_carries_runner_sha_and_last_tick_at 2>&1 | grep -c ' PASSED' -> expected: 1 or more",
+    "uv run python -c \"from code_factory.models import WatchdogChecks; c = WatchdogChecks().runner_stale; print(c.threshold_minutes, c.action.value)\" -> expected: 120 alert",
+    "make -n factory.update; test -x infra/factory/update.sh && sh -n infra/factory/update.sh && echo syntax-ok -> expected: output contains 'infra/factory/update.sh' and ends with 'syntax-ok'",
+    "s=$(sed -n '/^## Update the pinned runner/,/^## /p' docs/guides/factory-container.md); for p in 'OnUnitActiveSec=5min' 'systemctl --user enable --now factory-update.timer' '\\*/5 \\* \\* \\* \\*' 'journalctl --user -u factory-update' 'docker tag code-factory/factory:previous code-factory/factory:dev' 'rollback:' 'skip:'; do printf '%s\\n' \"$s\" | grep -qE -- \"$p\" && echo ok; done | grep -c '^ok' -> expected: 7",
+    "grep -cE 'git +(checkout|reset|pull|merge|stash|clean)' infra/factory/update.sh -> expected: 0",
+    "git diff --quiet origin/main...HEAD -- pyproject.toml uv.lock && echo unchanged -> expected: unchanged",
+    "sed -n '/^## L31/,$p' docs/architecture/decision_log.md | grep -c 'Implementation notes' -> expected: 1 or more",
+    "sed -n '/^## L31/,/^## L32/p' docs/architecture/decision_log.md | grep -cE 'every 5 minutes|30 -> 5 min' -> expected: 2 or more (the interval line says every 5 minutes and an amendment line records 30 -> 5 min)",
+    "grep -cE 'OnUnitActiveSec=30min|\\*/30 \\* \\* \\* \\*' docs/guides/factory-container.md -> expected: 0",
+    "make verify; echo \"exit=$?\" -> expected: last line is exit=0 and the pytest summary line says passed with no failed"
+  ],
+  "open_questions": [],
+  "ambiguity": 0.2,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0019-host-auto-upd-63a01048f1887016/.code-factory/T-0019/spec.md"
+}

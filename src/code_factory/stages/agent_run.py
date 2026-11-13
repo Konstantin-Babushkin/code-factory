@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 from code_factory.models import Outcome, RunFacts, RunLease, StageSpec, ThreadState, ThreadStatus
 from code_factory.ports import AgentIDE
 from code_factory.reports import REPORT_FILE, StageReport, report_command, report_model_for
+from code_factory.stages.registry import StageContext
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +31,26 @@ class TurnState(StrEnum):
     FAILED = "run_failed"
 
 
+@dataclass(frozen=True)
+class RunLogContext:
+    task_id: str
+    stage: str
+    attempt: int
+
+
+def log_context_of(ctx: StageContext) -> RunLogContext:
+    return RunLogContext(task_id=ctx.task.id, stage=ctx.stage.name, attempt=ctx.task.attempt)
+
+
 def read_baseline(ide: AgentIDE, thread_id: str | None) -> str | None:
     if thread_id is None:
         return None
     return ide.show(thread_id).latest_run_id
 
 
-def send_turn(ide: AgentIDE, thread_id: str, run: RunLease, message: str) -> RunLease:
+def send_turn(
+    ide: AgentIDE, thread_id: str, run: RunLease, message: str, log: RunLogContext
+) -> RunLease:
     if run.agent_run_id is not None:
         return run
     if run.sent_at is None:
@@ -43,24 +58,45 @@ def send_turn(ide: AgentIDE, thread_id: str, run: RunLease, message: str) -> Run
         if latest is not None and latest != run.baseline_run_id:
             logger.info(
                 "run adopted",
-                extra={"run_id": run.id, "thread_id": thread_id, "agent_run_id": latest},
+                extra={
+                    "task_id": log.task_id,
+                    "stage": log.stage,
+                    "attempt": log.attempt,
+                    "run_id": run.id,
+                    "thread_id": thread_id,
+                    "agent_run_id": latest,
+                },
             )
             return run.model_copy(update={"agent_run_id": latest})
     receipt = ide.send(thread_id, message)
     logger.info(
         "turn sent",
-        extra={"run_id": run.id, "thread_id": thread_id, "agent_run_id": receipt.run_id},
+        extra={
+            "task_id": log.task_id,
+            "stage": log.stage,
+            "attempt": log.attempt,
+            "run_id": run.id,
+            "thread_id": thread_id,
+            "agent_run_id": receipt.run_id,
+        },
     )
     return run.model_copy(update={"agent_run_id": receipt.run_id})
 
 
-def adopt_latest_run(run: RunLease, state: ThreadState) -> RunLease:
+def adopt_latest_run(run: RunLease, state: ThreadState, log: RunLogContext) -> RunLease:
     latest = state.latest_run_id
     if run.agent_run_id is not None or latest is None or latest == run.baseline_run_id:
         return run
     logger.info(
         "run adopted",
-        extra={"run_id": run.id, "thread_id": state.thread_id, "agent_run_id": latest},
+        extra={
+            "task_id": log.task_id,
+            "stage": log.stage,
+            "attempt": log.attempt,
+            "run_id": run.id,
+            "thread_id": state.thread_id,
+            "agent_run_id": latest,
+        },
     )
     return run.model_copy(update={"agent_run_id": latest})
 

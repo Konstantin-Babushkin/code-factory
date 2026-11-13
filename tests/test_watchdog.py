@@ -21,7 +21,7 @@ from factories import (
     snapshot_store,
     watchdog_collaborators,
 )
-from fakes import FakeAgentIDE, FakeNotifier, FakeTickRunner, thread_state
+from fakes import FakeAgentIDE, FakeNotifier, FakeRunnerHistory, FakeTickRunner, thread_state
 from stubs import write_script
 
 from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
@@ -30,6 +30,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    LandedCommit,
     MetadataFailure,
     RunLease,
     RunSession,
@@ -37,7 +38,12 @@ from code_factory.models import (
     ThreadState,
     ThreadStatus,
 )
-from code_factory.ports import AgentIDEError, AgentIDEUnavailable
+from code_factory.ports import (
+    AgentIDEError,
+    AgentIDEUnavailable,
+    SourceControlError,
+    UnknownCommit,
+)
 from code_factory.status import Status
 from code_factory.task_store import (
     DAY_SPEND_FILE,
@@ -949,3 +955,68 @@ def test_a_disk_probe_that_fails_is_logged_and_the_path_is_skipped(
     [failed] = [r for r in caplog.records if r.getMessage() == "disk probe failed"]
     assert failed.levelno == logging.ERROR
     assert vars(failed)["path"] == str(CHECKOUT)
+
+
+RUNNING_SHA = "a" * 40
+
+
+def runner_watchdog(
+    store: TaskStore, notifier: FakeNotifier, history: FakeRunnerHistory
+) -> Watchdog:
+    collaborators = watchdog_collaborators(
+        notifier, runner_history=history, runner_sha=lambda: RUNNING_SHA
+    )
+    return Watchdog(
+        store, collaborators, AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE), lambda: FIXED_NOW
+    )
+
+
+def stale_findings(report: WatchdogReport) -> list[str]:
+    return [f.key for f in report.findings if f.check.value == "runner_stale"]
+
+
+def test_runner_stale_probe_without_network_logs_and_finds_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, FIXED_NOW)
+    history = FakeRunnerHistory(error=SourceControlError("fetch", "Could not resolve host"))
+
+    with caplog.at_level(logging.INFO):
+        report = runner_watchdog(store, FakeNotifier(), history).run()
+
+    assert stale_findings(report) == []
+    assert history.calls == [(Path(CHECKOUT), RUNNING_SHA, "main")]
+    [failed] = [r for r in caplog.records if r.getMessage() == "runner freshness probe failed"]
+    assert "Could not resolve host" in vars(failed)["reason"]
+    assert any(r.getMessage() == "watchdog finished" for r in caplog.records)
+
+
+def test_runner_stale_alerts_once_per_episode(tmp_path: Path) -> None:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, FIXED_NOW)
+    landed = FIXED_NOW - timedelta(minutes=180)
+    history = FakeRunnerHistory(commits=[LandedCommit(sha="b" * 40, landed_at=landed)])
+    notifier = FakeNotifier()
+
+    first = runner_watchdog(store, notifier, history).run()
+    second = runner_watchdog(store, notifier, history).run()
+
+    assert stale_findings(first) == [f"runner_stale:{RUNNING_SHA}:{'b' * 40}"]
+    assert stale_findings(second) == stale_findings(first)
+    assert len([text for text in notifier.sent if "runner_stale" in text]) == 1
+
+
+def test_runner_stale_probe_skips_a_sha_outside_the_target_repo(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, FIXED_NOW)
+    history = FakeRunnerHistory(error=UnknownCommit("cat-file", "not a commit"))
+
+    with caplog.at_level(logging.INFO):
+        report = runner_watchdog(store, FakeNotifier(), history).run()
+
+    assert stale_findings(report) == []
+    assert any(r.getMessage() == "runner freshness probe skipped" for r in caplog.records)
+    assert not any(r.getMessage() == "runner freshness probe failed" for r in caplog.records)

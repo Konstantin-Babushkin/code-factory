@@ -102,10 +102,11 @@ def test_compose_build_arg_defaults_to_empty_so_up_and_exec_need_no_ref() -> Non
     )
 
 
-def test_makefile_has_no_guarded_update_target() -> None:
+def test_makefile_update_target_runs_the_host_update_script() -> None:
     targets = MAKEFILE.read_text(encoding="utf-8")
 
-    assert "factory.update:" not in targets
+    assert "factory.update:" in targets
+    assert "\t@infra/factory/update.sh\n" in targets
 
 
 @pytest.mark.parametrize("path", ["infra/factory/runner/code-factory.tar"])

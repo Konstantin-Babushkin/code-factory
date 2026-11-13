@@ -1,0 +1,156 @@
+#!/bin/sh
+# Host-side auto-update of the pinned runner (L31). Run by a host timer every 5 minutes.
+# Never changes the host working tree or the task store; sends no Telegram (L27).
+set -eu
+
+cd "$(dirname "$0")/../.."
+
+IMAGE=code-factory/factory
+POLL=${UPDATE_POLL_SECONDS:-30}
+QUIET_TIMEOUT=${UPDATE_QUIET_TIMEOUT_SECONDS:-3600}
+HEALTH_TIMEOUT=${UPDATE_HEALTH_TIMEOUT_SECONDS:-600}
+drained_by_us=0
+
+log() {
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) factory-update $1: $2"
+}
+
+cf() {
+  docker exec factory code-factory "$@"
+}
+
+json_value() {
+  sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p"
+}
+
+undrain_conveyor() {
+  if cf undrain >/dev/null; then
+    log undrain "conveyor undrained"
+  else
+    log undrain "error: code-factory undrain failed"
+  fi
+  drained_by_us=0
+}
+
+is_quiet() {
+  current=$(cf status --json) || return 1
+  ! printf '%s\n' "$current" | grep -q '"status": "running"'
+}
+
+on_exit() {
+  if [ "$drained_by_us" = 1 ]; then
+    undrain_conveyor
+  fi
+}
+
+rollback() {
+  log rollback "rollback: $1"
+  if docker tag "$IMAGE:previous" "$IMAGE:dev"; then
+    log rollback "rollback: retag :previous as :dev"
+  else
+    log rollback "rollback: retag failed"
+  fi
+  if make factory.up; then
+    log rollback "rollback: up"
+  else
+    log rollback "rollback: up failed"
+  fi
+  undrain_conveyor
+  log rollback "rollback: done, runner stays at $pin"
+  exit 1
+}
+
+exec 9>"$(git rev-parse --path-format=absolute --git-common-dir)/factory-update.lock"
+if ! flock -n 9; then
+  log lock "skip: another update is running"
+  exit 0
+fi
+
+if ! git fetch -q origin main; then
+  log fetch "error: git fetch origin main failed"
+  exit 1
+fi
+new=$(git rev-parse origin/main)
+log fetch "origin/main at $new"
+
+pin=$(docker image inspect "$IMAGE:dev" \
+  --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)
+if [ -z "$pin" ]; then
+  log pin "error: image revision unknown"
+  exit 1
+fi
+log pin "image at $pin"
+
+if [ "$pin" = "$new" ]; then
+  log decide "skip: image is current"
+  exit 0
+fi
+if ! changed=$(git diff --name-only "$pin" "$new"); then
+  log decide "error: cannot diff $pin..$new"
+  exit 1
+fi
+if printf '%s\n' "$changed" | grep -qE '^(infra/factory/|Makefile$)'; then
+  log decide "skip: diff touches infra/factory/ or Makefile; update by hand"
+  exit 0
+fi
+if ! printf '%s\n' "$changed" | grep -qE '^(src/|pyproject\.toml$|uv\.lock$)'; then
+  log decide "skip: no runner change"
+  exit 0
+fi
+log decide "runner changed, updating $pin -> $new"
+
+drain_output=$(cf drain)
+case $drain_output in
+  *"already draining"*)
+    log drain "skip: conveyor drained by hand"
+    exit 0
+    ;;
+esac
+drained_by_us=1
+trap on_exit EXIT
+trap 'exit 1' INT TERM
+log drain "conveyor draining"
+
+deadline=$(($(date +%s) + QUIET_TIMEOUT))
+while ! is_quiet; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    log quiet "skip: conveyor not quiet after $QUIET_TIMEOUT s"
+    undrain_conveyor
+    exit 0
+  fi
+  sleep "$POLL"
+done
+log quiet "no task running"
+
+docker tag "$IMAGE:dev" "$IMAGE:previous"
+log tag "tagged :previous at $pin"
+
+if make factory.build REF="$new"; then
+  log build "built $new"
+else
+  rollback "build failed"
+fi
+if make factory.up; then
+  log up "container up"
+else
+  rollback "up failed"
+fi
+
+baseline=$(cf status --json | json_value last_tick_at)
+log baseline "last_tick_at ${baseline:-null}"
+undrain_conveyor
+
+deadline=$(($(date +%s) + HEALTH_TIMEOUT))
+while :; do
+  status=$(cf status --json || true)
+  sha=$(printf '%s\n' "$status" | json_value runner_sha)
+  tick=$(printf '%s\n' "$status" | json_value last_tick_at)
+  if [ "$sha" = "$new" ] && [ -n "$tick" ] && [ "$tick" != null ] && [ "$tick" != "$baseline" ]; then
+    log done "done: runner at $new, tick at $tick"
+    exit 0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    rollback "no healthy tick in $HEALTH_TIMEOUT s"
+  fi
+  sleep "$POLL"
+done

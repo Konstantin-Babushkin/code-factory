@@ -3,11 +3,18 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Self
 
-from code_factory.models import Clean, Conflict, DiffStat
-from code_factory.ports import PushRejected, SourceControlError, StaleLockError
+from code_factory.models import Clean, Conflict, DiffStat, LandedCommit
+from code_factory.ports import (
+    RUNNER_PATHS,
+    PushRejected,
+    SourceControlError,
+    StaleLockError,
+    UnknownCommit,
+)
 from code_factory.process import (
     ProcessError,
     ProcessResult,
@@ -24,6 +31,8 @@ PROGRAM = ("git",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
 REMOTE = "origin"
+RUNNER_STALE_REF = "refs/code-factory/runner-stale"
+SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 BRANCH_PATTERN = re.compile(r"cf(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
 MARKER_CHARS = ("<", ">")
 DEFAULT_MARKER_SIZE = 7
@@ -117,6 +126,14 @@ def _has_unexplained_markers(current: Counter[str], baselines: Sequence[Counter[
     )
 
 
+def _landed_commit(line: str) -> LandedCommit:
+    sha, _, landed_at = line.partition(" ")
+    try:
+        return LandedCommit(sha=sha, landed_at=datetime.fromisoformat(landed_at))
+    except ValueError as error:
+        raise _error("log", f"unparsable line {line!r}") from error
+
+
 def _parse_numstat(numstat: str) -> DiffStat:
     files = added = removed = 0
     for line in numstat.splitlines():
@@ -173,6 +190,37 @@ class GitClient:
         sha = parsed.stdout.strip()
         logger.info("base fetched", extra={"base_ref": base_ref, "base_sha": sha})
         return sha
+
+    # a private ref keeps this fetch off the refs tick's fetch_base locks
+    def commits_missing_from(self, checkout: Path, sha: str, base_ref: str) -> list[LandedCommit]:
+        self._ref(base_ref, "fetch")
+        if not SHA_PATTERN.fullmatch(sha):
+            raise _error("cat-file", "invalid sha")
+        refspec = f"+refs/heads/{base_ref}:{RUNNER_STALE_REF}"
+        fetched = self._run("fetch", checkout, ["fetch", "--no-write-fetch-head", REMOTE, refspec])
+        if fetched.returncode != 0:
+            raise self._failure("fetch", fetched)
+        known = self._run("cat-file", checkout, ["cat-file", "-e", f"{sha}^{{commit}}"])
+        if known.returncode != 0:
+            raise UnknownCommit("cat-file", f"{sha} is not a commit in {checkout}")
+        listed = self._run(
+            "log",
+            checkout,
+            [
+                "log",
+                "--first-parent",
+                "--reverse",
+                "--format=%H %cI",
+                f"{sha}..{RUNNER_STALE_REF}",
+                "--",
+                *RUNNER_PATHS,
+            ],
+        )
+        if listed.returncode != 0:
+            raise self._failure("log", listed)
+        commits = [_landed_commit(line) for line in listed.stdout.splitlines() if line.strip()]
+        logger.info("runner history read", extra={"count": len(commits)})
+        return commits
 
     def list_files_at_ref(self, checkout: Path, ref: str, glob: str) -> list[str]:
         self._ref(ref, "ls-tree")

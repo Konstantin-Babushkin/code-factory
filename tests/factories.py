@@ -9,6 +9,7 @@ from fakes import (
     FakeAgentIDE,
     FakeCodeHost,
     FakeNotifier,
+    FakeRunnerHistory,
     FakeSourceControl,
     FakeTickRunner,
     FakeUsageSource,
@@ -159,6 +160,8 @@ def watchdog_collaborators(
     run_tick: FakeTickRunner | None = None,
     ide: FakeAgentIDE | None = None,
     free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
+    runner_history: FakeRunnerHistory | None = None,
+    runner_sha: Callable[[], str | None] = lambda: None,
 ) -> WatchdogCollaborators:
     channel = NoNotifier("alerts not configured") if notifier is None else notifier
     return WatchdogCollaborators(
@@ -166,6 +169,8 @@ def watchdog_collaborators(
         run_tick=run_tick or FakeTickRunner(),
         ide=ide or FakeAgentIDE(),
         free_disk_mb=free_disk_mb,
+        runner_history=runner_history or FakeRunnerHistory(),
+        runner_sha=runner_sha,
     )
 
 
@@ -193,3 +198,12 @@ def run_cli(
         code = int(usage_exit.code or 0)
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+SHAPED_GATE_NOTE = (
+    "Result: the retry cap moves to factory.yaml\n"
+    "Approach: read it at load\n"
+    "Check: make verify\n"
+    "Open: none\n"
+    "File: spec.md"
+)

@@ -305,8 +305,10 @@ def gate_kind_value(task: Task, report: StatusReport) -> str | None:
     return kind.value if kind else None
 
 
-def status_as_json(report: StatusReport) -> str:
+def status_as_json(report: StatusReport, runner_sha: str | None) -> str:
     payload = {
+        "runner_sha": runner_sha,
+        "last_tick_at": report.last_tick_at.isoformat() if report.last_tick_at else None,
         "tasks": [
             {
                 "id": task.id,
@@ -353,7 +355,9 @@ def status_as_text(report: StatusReport) -> str:
 
 def handle_status(operations: Operations, args: argparse.Namespace) -> int:
     report = operations.status(args.task_id)
-    print(status_as_json(report) if args.as_json else status_as_text(report))
+    print(
+        status_as_json(report, installed_runner_sha()) if args.as_json else status_as_text(report)
+    )
     return EXIT_OK
 
 
@@ -737,6 +741,8 @@ def default_watchdog_collaborators(
         run_tick=run_tick,
         ide=T3Client.from_environ(environ, token_file=tasks_dir / T3_TOKEN_FILE),
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
+        runner_history=GitClient.from_environ(environ),
+        runner_sha=installed_runner_sha,
     )
 
 

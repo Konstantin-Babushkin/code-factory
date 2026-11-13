@@ -1,0 +1,41 @@
+{
+  "outcome": "ok",
+  "summary": "Implemented L31 with the 5-minute amendment. status --json now carries runner_sha and last_tick_at. A new watchdog check, runner_stale, sits behind a narrow RunnerHistory port; GitClient fetches into a private ref and reads the first-parent log over the runner paths, alerting after 120 minutes with one alert per episode key; a probe with no network logs and yields no finding. infra/factory/update.sh, behind make factory.update, takes a flock, fetches, decides before stopping (operator stop wins), waits for quiet (an unreadable status counts as not quiet), tags :previous, builds, ups, starts and health-checks; it rolls back on a failed build, a failed up or no healthy tick, and an EXIT trap restarts a conveyor it stopped. The script is tested with fake git, docker, make and code-factory (14 tests, including the 9 required names). The guide section, the L31 amendment and implementation notes, and L28 D-02 superseded are done; the dogfood guide says to disable the timer for a fixed-sha run. All 14 spec acceptance checks were run and pass; make verify exits 0 with 2467 passed. A gsd-verifier pass returned passed. Filed tech debt docs/tech_debt/active/2026-11-13-update-retries-a-failing-sha-every-run.md (must).",
+  "files_touched": [
+    ".code-factory/T-0019/discuss.json",
+    ".code-factory/T-0019/plan.json",
+    ".code-factory/T-0019/plan.md",
+    ".code-factory/T-0019/spec.md",
+    ".planning/STATE.md",
+    ".planning/quick/261113-3g7-host-auto-update-of-the-pinned-runner-t-/261113-3g7-PLAN.md",
+    ".planning/quick/261113-3g7-host-auto-update-of-the-pinned-runner-t-/261113-3g7-SUMMARY.md",
+    ".planning/quick/261113-3g7-host-auto-update-of-the-pinned-runner-t-/261113-3g7-VERIFICATION.md",
+    "Makefile",
+    "docs/architecture/decision_log.md",
+    "docs/design/v0.md",
+    "docs/guides/dogfood.md",
+    "docs/guides/factory-container.md",
+    "docs/tech_debt/INDEX.md",
+    "docs/tech_debt/active/2026-11-13-update-retries-a-failing-sha-every-run.md",
+    "infra/factory/update.sh",
+    "src/code_factory/cli.py",
+    "src/code_factory/clients/git.py",
+    "src/code_factory/models.py",
+    "src/code_factory/operations.py",
+    "src/code_factory/ports.py",
+    "src/code_factory/watchdog.py",
+    "src/code_factory/watchdog_checks.py",
+    "tests/factories.py",
+    "tests/fakes.py",
+    "tests/test_cli.py",
+    "tests/test_git_client.py",
+    "tests/test_infra_runner_pin.py",
+    "tests/test_infra_update.py",
+    "tests/test_models.py",
+    "tests/test_watchdog.py",
+    "tests/test_watchdog_checks.py"
+  ],
+  "review_notes": [
+    "If a commit on main fails to build, the updater retries it every 5 minutes, pausing new work each time; filed as tech debt, needs operator approval to add a backoff."
+  ]
+}

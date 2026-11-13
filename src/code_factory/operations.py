@@ -18,6 +18,7 @@ from code_factory.models import (
     FieldType,
     GateMode,
     JournalEntry,
+    Outcome,
     Pipeline,
     StageKind,
     StageSpec,
@@ -27,12 +28,19 @@ from code_factory.models import (
 )
 from code_factory.pipeline import PipelineError, resolve_pipeline, unknown_config_stage_keys
 from code_factory.ports import AgentIDE
-from code_factory.reports import REPORT_FILE, StageReport, report_model_for
+from code_factory.reports import (
+    REPORT_FILE,
+    StageReport,
+    gate_note_of,
+    gate_note_problem,
+    report_model_for,
+)
 from code_factory.scoring import TaskHistory, replay_fixture
 from code_factory.stats import StatsReport
 from code_factory.status import Status
 from code_factory.task_store import (
     ARTIFACTS_DIR,
+    StoreError,
     TaskArtifacts,
     TaskLoadError,
     TaskNotFoundError,
@@ -123,6 +131,7 @@ class StatusReport:
     tasks: list[Task]
     pipelines: dict[str, Pipeline]
     errors: list[TaskLoadError]
+    last_tick_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -464,16 +473,31 @@ class Operations:
     def status(self, task_id: str | None = None) -> StatusReport:
         self.store.load_config()
         loaded = self.store.load_tasks()
+        last_tick_at = self._last_tick_at()
         if task_id is None:
             return StatusReport(
-                tasks=loaded.tasks, pipelines=loaded.pipelines, errors=loaded.errors
+                tasks=loaded.tasks,
+                pipelines=loaded.pipelines,
+                errors=loaded.errors,
+                last_tick_at=last_tick_at,
             )
         tasks = [task for task in loaded.tasks if task.id == task_id]
         errors = [e for e in loaded.errors if e.path.name.startswith(f"{task_id}-")]
         if not tasks and not errors:
             raise TaskNotFoundError(task_id)
         pipelines = {task.id: loaded.pipelines[task.id] for task in tasks}
-        return StatusReport(tasks=tasks, pipelines=pipelines, errors=errors)
+        return StatusReport(
+            tasks=tasks, pipelines=pipelines, errors=errors, last_tick_at=last_tick_at
+        )
+
+    def _last_tick_at(self) -> datetime | None:
+        try:
+            return self.store.read_last_tick_at()
+        except StoreError as error:
+            logger.warning(
+                "status input unreadable", extra={"source": "last_tick_at", "reason": str(error)}
+            )
+            return None
 
     def stats(self) -> StatsReport:
         config = self.store.load_config()
@@ -546,6 +570,10 @@ class Operations:
             raise ReportRejected(stage, "only agent stages take a report")
         assert task.run is not None, "has_run_in_flight guarantees a lease"
         report = parse_report(spec, stage, file)
+        if spec.gate is GateMode.HUMAN and report.outcome is Outcome.OK:
+            problem = gate_note_problem(pipeline.gate_note, gate_note_of(report))
+            if problem is not None:
+                raise ReportRejected(stage, problem)
         copied = {
             field: self.store.copy_into_run(
                 task.id,

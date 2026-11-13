@@ -46,6 +46,7 @@ SPEC = ThreadSpec(
 )
 FETCHED = "base-sha-1"
 LOGGER_NAME = "code_factory.stages.rebase"
+RUN_LOGGER_NAME = "code_factory.stages.agent_run"
 
 
 def config_of(max_attempts: int = 3) -> FactoryConfig:
@@ -396,3 +397,20 @@ def test_real_git_clean_base_move_rebases_without_a_turn(tmp_path: Path) -> None
     assert started.run.agent_run_id is None
     assert world.ide.sent == []
     assert (world.repos.worktree / "new.txt").is_file()
+
+
+def test_conflict_turn_sent_logs_task_and_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    ctx = ctx_of(tmp_path)
+    caplog.set_level(logging.INFO, logger=RUN_LOGGER_NAME)
+
+    RebaseExecutor(idle_ide(), conflicting("a.py")).start(ctx)
+
+    sent = [r for r in caplog.records if r.getMessage() == "turn sent"]
+    assert len(sent) == 1
+    fields = vars(sent[0])
+    assert fields["task_id"] == "T-0001"
+    assert fields["stage"] == STAGE.name
+    assert fields["attempt"] == ctx.task.attempt
+    assert fields["thread_id"] == "thread-1"

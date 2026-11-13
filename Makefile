@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon
+.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update debt.list ideas.list
 
 install:
 	uv sync
@@ -30,6 +30,18 @@ fmt:
 
 smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
 	uv run $(if $(wildcard .env),--env-file .env) pytest -m smoke -rP
+
+debt.list: ## list tech-debt items by severity; the directories are the index (L35)
+	@for dir in active resolved; do \
+	  echo "## $$dir"; \
+	  find docs/tech_debt/$$dir -name '*.md' | while read -r f; do \
+	    awk -v f="$$f" 'NR==1 {t=substr($$0,3)} !s && /^Severity:/ {s=$$2} !e && /^Effort:/ {e=$$2} !st && /^Status:/ {st=$$2} \
+	      END {printf "[%s] [%s]%s %s  %s\n", (s=="" ? "-" : s), (e=="" ? "-" : e), (st=="wontfix" ? " [wontfix]" : ""), t, f}' "$$f"; \
+	  done | sort; \
+	done
+
+ideas.list: ## list ideas; the directory is the index (L35)
+	@find docs/ideas -name '20*.md' | sort | while read -r f; do echo "$$(head -1 "$$f" | cut -c3-)  $$f"; done
 
 # --- Factory container (L10) ---
 
@@ -66,6 +78,9 @@ factory.pair: ## one-time pairing code for linking the container into host T3
 
 factory.codex-login: ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
+
+factory.update: ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
+	@infra/factory/update.sh
 
 factory.daemon: ## start the scheduler by hand, e.g. after installing code-factory
 	$(FACTORY_COMPOSE) exec -d factory factory-daemon

@@ -1230,7 +1230,7 @@ Pinned runner (D-01..D-03):
   Reversible: a Dockerfile and Makefile change.
 - **Update and rollback (D-02).** The sequence lives in the operator guide
   (`docs/guides/factory-container.md`, "Update the pinned runner"). A guarded
-  `factory.update` target is deferred.
+  `factory.update` target is deferred. Superseded by L31.
 - **Sha in the journal (D-03).** Planner choice: the sha is embedded by
   `export-subst` in `src/code_factory/runner_sha.txt` (`.gitattributes`); rejected:
   `ENV` from the build arg, which a working-tree run could not reproduce. Tick
@@ -1658,7 +1658,7 @@ hand (L28 D-02 deferred a guarded `factory.update`). That trigger has fired: the
 runner ran `703ad33` while L29 and the gate fix sat merged on `main`.
 
 - **Where.** A host script `infra/factory/update.sh` behind `make factory.update`,
-  run by a host timer every 30 minutes (systemd user timer or cron; the guide shows
+  run by a host timer every 5 minutes (systemd user timer or cron; the guide shows
   both, the operator installs it once). The container has no docker, so the update
   cannot run from inside it.
 - **When.** Fetch `origin/main`. Update only if the image label
@@ -1688,12 +1688,39 @@ one-commit image of L28 D-01).
 Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
 does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
 
+Amended 2026-11-13: interval 30 -> 5 min, operator decision (a check is only a
+git fetch and an image inspect, so the conveyor picks up fixes with no long gap).
+A run that waits for quiet overlaps later timer runs; they hit the lock and exit
+with `skip: another update is running`.
+
+Implementation notes (T-0019, planner choices):
+
+- **Health signal.** `status --json` carries top-level `runner_sha` (the installed
+  pin) and `last_tick_at`. Healthy = the new sha and a `last_tick_at` that differs
+  from the one read right after `factory.up`. The host parses it with `grep`/`sed`,
+  no `jq` or Python on the host.
+- **Decide before drain.** Every skip happens before `code-factory drain` (L33), so
+  a skipped run never touches the conveyor. If `drain` says `already draining`, the
+  operator holds the conveyor: the run skips and never calls `undrain`. An EXIT
+  trap undrains a conveyor the script itself drained, so a crash between drain and
+  undrain does not leave it held.
+- **Watchdog probe.** A narrow `RunnerHistory` port, implemented by `GitClient`,
+  fetches the base into the private ref `refs/code-factory/runner-stale` (no ref
+  lock fight with tick's fetch of `origin/<base_ref>`) and lists
+  `git log --first-parent` commits over `src/`, `pyproject.toml` and `uv.lock`
+  since the running sha. Age is measured from the committer time of the oldest
+  such commit, which is when it landed on main. The probe is skipped when the
+  running sha is not a commit in `target.checkout` (that target is not the
+  runner's repo) or the runner runs from a working tree. Episode key:
+  `runner_stale:<running sha>:<oldest missing sha>`; config
+  `watchdog.checks.runner_stale` (`threshold_minutes: 120`, `action: alert`).
+
 ## L32 — A debt item can be closed as won't fix
 
 A tech-debt item that is not worth fixing, or that was merged into another item,
 leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
-to `docs/tech_debt/resolved/` with `git mv`, and its INDEX row moves to Resolved
-tagged `[wontfix]`. A merged item names the item it went into. Nothing is deleted.
+to `docs/tech_debt/resolved/` with `git mv` (it once also moved an INDEX row; L35
+dropped the INDEX). A merged item names the item it went into. Nothing is deleted.
 `make verify` checks that every item under `resolved/` has `Status: resolved` or
 `Status: wontfix`, and that a wontfix item has a `Closed:` line.
 
@@ -1729,3 +1756,51 @@ only the feed (queued tasks would still start).
 
 Reason: the operator needs the conveyor to wind down without freezing started work.
 Operator decision (2026-11-13).
+
+## L34 — A human-gate report carries its gate note, and the report command checks it
+
+Agents at a human gate wrote the pitch only in their thinking and then showed the
+bare "Approve discuss?" buttons (T-0020, T-0022). A prompt line saying "not in
+your thinking" did not stop it.
+
+- **Field.** An agent stage with `gate: human` gets an optional `gate_note` string
+  in its report schema. It is reserved: a pipeline may not declare it, and it stays
+  out of artifact blocks and the PR body.
+- **Check.** `code-factory report` refuses an `ok` report at a human gate when
+  `gate_note` is empty, has more than 8 non-blank lines, or misses a label. The
+  labels are the `Label: <...>` lines of the task's pinned `gate.md`, so an operator
+  override (for example Russian labels) sets its own. Other outcomes need no note.
+  Tick's own re-read of `report.json` does not check it, so a report saved before
+  this change still replays.
+- **Showing it.** The prompt says to post the note as a chat message and to use the
+  same note as the AskUserQuestion question text, followed by "Approve <stage>?".
+  The click is matched on option labels only (`clicked_gate_label`), so the
+  question text is free.
+
+Not chosen: only putting the note in the question text, with no check (an agent can
+still skip it); a stricter prompt alone (tried in `1f78af4`, did not hold).
+
+Reason: the human decides the gate from this note; a missing note must fail loudly
+at report time, not show up as bare buttons. Operator decision (2026-11-13).
+
+## L35 — The ideas and tech-debt directories are their own index
+
+`docs/tech_debt/INDEX.md` and `docs/ideas/INDEX.md` are gone. Every debt PR
+appended a row to the end of Active or the top of Resolved, so parallel PRs
+edited the same lines and always conflicted. Nothing in the code read the index:
+the debt feeder globs `docs/tech_debt/active/**/*.md` and the label checks read
+each item file.
+
+- **Index.** `active/` vs `resolved/` is the state; each file's `Severity:`,
+  `Effort:` and `Status:` lines are the labels. `make debt.list` and
+  `make ideas.list` print the list. A static `README.md` per directory holds the
+  rubric and is not edited per item.
+- **Filing and resolving.** Add or `git mv` the item file only. Amends the INDEX
+  row steps in AGENTS.md and L32.
+
+Not chosen: a generated INDEX checked by `make verify` (still conflicts, only the
+fix is mechanical); `merge=union` in `.gitattributes` (can duplicate or misplace a
+moved row; unverified whether GitHub's merge honors it).
+
+Reason: parallel debt PRs must not conflict on bookkeeping. Operator decision
+(2026-11-13).
