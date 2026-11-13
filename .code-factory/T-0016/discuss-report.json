@@ -1,0 +1,21 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "factory.yaml now refuses zero or negative attempt limits, stall timeouts, backoff delays and budgets at load, so a typo can't silently change failure handling.",
+  "goal": "Add load-time bounds to six factory.yaml numbers (max_attempts_per_stage>=1, stall_timeout_minutes>=1, backoff base/max_seconds>=0, budget_usd per_task/per_day>0 or null), with a load test per field, and resolve the tech-debt item.",
+  "non_goals": ["No cross-field rule like max_seconds >= base_seconds", "No upper bounds", "No change to other config fields or error message format", "No runtime behavior change", "No decision-log entry"],
+  "acceptance_checks": [
+    "d=$(mktemp -d); printf 'target: {repo_url: x}\\nmax_attempts_per_stage: 0\\n' > \"$d/factory.yaml\"; uv run code-factory --tasks-dir \"$d\" lifecycle check 2>&1 | grep -E 'invalid config|pipeline ok'; echo \"exit=${PIPESTATUS[0]}\" -> expected: a line containing 'invalid config: max_attempts_per_stage: Input should be greater than or equal to 1', then 'exit=1'",
+    "Same command with 'stall_timeout_minutes: 0' in place of 'max_attempts_per_stage: 0' -> expected: 'invalid config: stall_timeout_minutes: Input should be greater than or equal to 1', then 'exit=1'",
+    "Same command with 'backoff: {base_seconds: -1}' -> expected: 'invalid config: backoff.base_seconds: Input should be greater than or equal to 0', then 'exit=1'",
+    "Same command with 'backoff: {max_seconds: -1}' -> expected: 'invalid config: backoff.max_seconds: Input should be greater than or equal to 0', then 'exit=1'",
+    "Same command with 'budget_usd: {per_task: 0}' -> expected: 'invalid config: budget_usd.per_task: Input should be greater than 0', then 'exit=1'",
+    "Same command with 'budget_usd: {per_day: -5}' -> expected: 'invalid config: budget_usd.per_day: Input should be greater than 0', then 'exit=1'",
+    "d=$(mktemp -d); printf 'target: {repo_url: x}\\nmax_attempts_per_stage: 1\\nstall_timeout_minutes: 1\\nbackoff: {base_seconds: 0, max_seconds: 0}\\nbudget_usd: {per_task: 0.01, per_day: 0.01}\\n' > \"$d/factory.yaml\"; uv run code-factory --tasks-dir \"$d\" lifecycle check 2>&1 | grep -E 'invalid config|pipeline ok'; echo \"exit=${PIPESTATUS[0]}\" -> expected: 'pipeline ok (default): ...' then 'exit=0'",
+    "Same command with only 'budget_usd: {per_task: null, per_day: null}' after the target line, and again with only the target line -> expected: both print 'pipeline ok (default): ...' and 'exit=0'",
+    "test -f docs/tech_debt/resolved/2026-11-10-config-numbers-unbounded.md && test ! -e docs/tech_debt/active/2026-11-10-config-numbers-unbounded.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-10-config-numbers-unbounded.md -> expected: 1",
+    "make verify; echo \"exit=$?\" -> expected: pytest summary line shows 'passed' with no 'failed', then 'exit=0'"
+  ],
+  "open_questions": [],
+  "ambiguity": 0.05,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0016-2026-11-10-co-e5b77bee71e34073/.code-factory/T-0016/spec.md"
+}

@@ -207,8 +207,8 @@ class VerifierConfig(FrozenModel):
 
 
 class BackoffConfig(FrozenModel):
-    base_seconds: int = 60
-    max_seconds: int = 1800
+    base_seconds: int = Field(default=60, ge=0)
+    max_seconds: int = Field(default=1800, ge=0)
 
 
 class StatsConfig(FrozenModel):
@@ -216,8 +216,8 @@ class StatsConfig(FrozenModel):
 
 
 class BudgetConfig(FrozenModel):
-    per_task: float | None = None
-    per_day: float | None = None
+    per_task: float | None = Field(default=None, gt=0)
+    per_day: float | None = Field(default=None, gt=0)
 
 
 class ModelPrice(FrozenModel):
@@ -314,9 +314,9 @@ class FactoryConfig(FrozenModel):
     wip_review_cap: int = Field(default=5, ge=5, le=10)
     max_running: int = Field(default=3, ge=1)
     stage_caps: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    stall_timeout_minutes: int = 15
+    stall_timeout_minutes: int = Field(default=15, ge=1)
     stage_timeout_minutes: dict[StageName, PositiveInt] = Field(default_factory=dict)
-    max_attempts_per_stage: int = 3
+    max_attempts_per_stage: int = Field(default=3, ge=1)
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)

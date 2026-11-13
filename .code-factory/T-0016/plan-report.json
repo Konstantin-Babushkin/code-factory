@@ -1,0 +1,11 @@
+{
+  "outcome": "ok",
+  "summary": "One commit: add Field bounds to six config fields in models.py (ge=1 attempts/stall, ge=0 backoff, gt=0 nullable budgets), add reject/accept-edge cases to tests/test_models.py, move the debt item to resolved with INDEX update, run make verify.",
+  "steps": [
+    "models.py: Field(ge=0) on BackoffConfig base_seconds/max_seconds, Field(gt=0) on BudgetConfig per_task/per_day (default None kept), Field(ge=1) on FactoryConfig stall_timeout_minutes/max_attempts_per_stage; defaults unchanged. Check: spec acceptance checks 1-8.",
+    "tests/test_models.py: add 8 reject params to test_config_rejects_malformed_input (0 for ge=1 fields, -1 for backoff, 0 and negative for each budget) and a new accept-at-edge test (1, 1, 0, 0, 0.01, 0.01 and null budgets). Check: uv run pytest tests/test_models.py -q.",
+    "Debt item: Status: resolved + 'Resolved in: T-0016 commit ...' line, git mv to docs/tech_debt/resolved/, move INDEX.md row from Active to Resolved with resolved/ link. Check: acceptance check 9.",
+    "make verify exits 0 (check 10); commit as fix(config): bound attempt, stall, backoff and budget numbers in factory.yaml."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0016-2026-11-10-co-e5b77bee71e34073/.code-factory/T-0016/plan.md"
+}
