@@ -1,0 +1,12 @@
+{
+ "outcome": "ok",
+ "summary": "Store the mint's client label in the token file; on re-mint, if the old session_id is null, look it up by that label just before revoke; keep the warning when still missing. Tests, debt item moved to resolved, one commit.",
+ "steps": [
+  "Add client_name to _StoredToken/_Minted and save it at mint (t3.py)",
+  "Add _old_session_id: late lookup by stored label before _revoke (t3.py)",
+  "Extend test rig (client_name, extra_sessions) and add 3 named tests (test_t3_mcp.py)",
+  "Resolve debt item: Status resolved, git mv to resolved/, move INDEX row",
+  "make verify exit 0, single Conventional Commit"
+ ],
+ "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0025-2026-11-12-t3-f4df901f2be12d85/.code-factory/T-0025/plan.md"
+}

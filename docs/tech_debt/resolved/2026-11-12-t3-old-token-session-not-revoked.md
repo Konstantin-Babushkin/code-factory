@@ -2,8 +2,9 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-12
+Resolved in: T-0025 commit "fix(t3): revoke an old token session found late by its client label"
 Source: T-0009 (task threads carry live status in T3, L29)
 Related files:
 - src/code_factory/clients/t3.py (`_session_id_of`, `_revoke`)

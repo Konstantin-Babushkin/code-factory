@@ -5,6 +5,10 @@ current_phase: 5
 current_phase_name: Dogfood
 status: executing
 stopped_at: Completed 05-05-PLAN.md
+last_updated: "2026-11-13T07:23:19.969Z"
+last_activity: 2026-11-12
+last_activity_desc: Phase 4 complete, transitioned to Phase 5
+state_head: 8c98cf1abbe72ad8063daa3810f991ec66affb4e
 last_updated: "2026-11-13T06:54:14.738Z"
 last_activity: 2026-11-12
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
@@ -36,7 +40,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-13 - Completed quick task 261113-8oe: Archive verifier/acceptance session threads when their run lease ends (T-0024)
+Last activity: 2026-11-13 - Completed quick task 261113-9v6: T-0025 revoke old T3 token session found late by client label
 
 Progress: [██████████] 98%
 
@@ -131,6 +135,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-37s | T-0011 static HTML dashboard of task lifecycle (L30) | 2026-11-13 | 58d7fc6 | passed | [261113-37s-t-0011-static-html-dashboard-of-task-lif](./quick/261113-37s-t-0011-static-html-dashboard-of-task-lif/) |
 | 261113-8q6 | T-0023 PR body length cap | 2026-11-13 | 17554ef | passed | [261113-8q6-t-0023-pr-body-length-cap](./quick/261113-8q6-t-0023-pr-body-length-cap/) |
 | 261113-3g7 | host auto-update of the pinned runner (T-0019, L31) | 2026-11-13 | ec9b5a1 | Verified | [261113-3g7-host-auto-update-of-the-pinned-runner-t-](./quick/261113-3g7-host-auto-update-of-the-pinned-runner-t-/) |
+| 261113-9v6 | T-0025 revoke old T3 token session found late by client label | 2026-11-13 | 8c98cf1 | Verified | [261113-9v6-t-0025-revoke-old-t3-token-session-found](./quick/261113-9v6-t-0025-revoke-old-t3-token-session-found/) |
 | 261113-8oe | Archive verifier/acceptance session threads when their run lease ends (T-0024) | 2026-11-13 | 06cf491 | Verified | [261113-8oe-archive-verifier-acceptance-session-thre](./quick/261113-8oe-archive-verifier-acceptance-session-thre/) |
 | 261113-8mq | debt feeder stops while a debt task is failed; oversized item warned once (T-0021) | 2026-11-13 | dde908e | Verified | [261113-8mq-debt-feeder-stops-while-a-debt-task-is-f](./quick/261113-8mq-debt-feeder-stops-while-a-debt-task-is-f/) |
 | 261113-b2y | T-0026 log task id and stage on turn sent and run adopted | 2026-11-13 | 0287075 | Verified | [261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen](./quick/261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen/) |
