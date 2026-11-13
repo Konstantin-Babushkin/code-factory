@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon
+.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update
 
 install:
 	uv sync
@@ -66,6 +66,9 @@ factory.pair: ## one-time pairing code for linking the container into host T3
 
 factory.codex-login: ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
+
+factory.update: ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
+	@infra/factory/update.sh
 
 factory.daemon: ## start the scheduler by hand, e.g. after installing code-factory
 	$(FACTORY_COMPOSE) exec -d factory factory-daemon
