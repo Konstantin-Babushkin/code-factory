@@ -79,6 +79,23 @@ def test_valid_task_data_is_accepted() -> None:
     assert task.status is Status.QUEUED
 
 
+def test_a_legacy_null_verified_base_sha_is_dropped_on_load() -> None:
+    data = make_task().model_dump(mode="json")
+    data["verified_base_sha"] = None
+
+    task = Task.model_validate(data)
+
+    assert "verified_base_sha" not in task.model_dump()
+
+
+def test_a_non_null_verified_base_sha_is_rejected() -> None:
+    data = make_task().model_dump(mode="json")
+    data["verified_base_sha"] = "abc123"
+
+    with pytest.raises(ValidationError, match="verified_base_sha"):
+        Task.model_validate(data)
+
+
 def test_task_survives_yaml_round_trip() -> None:
     task = make_task(
         Status.RUNNING,

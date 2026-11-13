@@ -745,8 +745,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   executor and an L08 exception.
 - **Default order (D-10).** `discuss -> plan -> implement -> rebase -> verify_cmd
   -> verify_review -> review`. Verification always runs on rebased code, so no
-  `verified_base_sha` comparison exists and the field is unused (kept in
-  `task.yaml`). The base can still move during `verify_review`; the human merge
+  `verified_base_sha` comparison exists and the field was removed (T-0018); a
+  legacy `verified_base_sha: null` is accepted and dropped on load, a non-null
+  value is rejected. The base can still move during `verify_review`; the human merge
   catches that. The L18 default-pipeline sentence is amended to this order.
 - **PR at the final gate (D-11).** A task waiting at a publish stage with a
   `pr_url` is polled each tick through the pure `pr_event`: merged -> `approve`,
