@@ -119,6 +119,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261112-79y | task threads carry live status in T3 (T-0009, L29) | 2026-11-12 | d56b1c4 | Needs Review | [261112-79y-t-0009-task-threads-carry-live-status-in](./quick/261112-79y-t-0009-task-threads-carry-live-status-in/) |
 | 261112-7bl | T-0010 continue_rebase ignores intended conflict-marker lines | 2026-11-12 | 8a994d9 | Verified | [261112-7bl-t-0010-continue-rebase-ignores-intended-](./quick/261112-7bl-t-0010-continue-rebase-ignores-intended-/) |
 | 261112-8un | pipeline target checks (T-0012) | 2026-11-12 | f4ddce5 | Verified | [261112-8un-pipeline-target-checks](./quick/261112-8un-pipeline-target-checks/) |
+| 261112-i66 | T-0015 verify the pid before command cancel signals it | 2026-11-12 | 0ffbd04 | Verified | [261112-i66-t-0015-verify-the-pid-before-command-can](./quick/261112-i66-t-0015-verify-the-pid-before-command-can/) |
 | 261113-1wp | JSON logs keep worktree and git context keys (T-0017) | 2026-11-13 | 1cc929c | Verified | [261113-1wp-t-0017-add-dropped-extras-to-log-fields](./quick/261113-1wp-t-0017-add-dropped-extras-to-log-fields/) |
 
 ## Deferred Items

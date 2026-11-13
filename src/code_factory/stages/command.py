@@ -7,6 +7,7 @@ from code_factory.models import Outcome, RunFacts, RunLease
 from code_factory.process import (
     ProcessStartError,
     kill_group,
+    process_start_ticks,
     redact,
     secret_values,
     spawn_detached,
@@ -36,6 +37,8 @@ ERROR_UNREADABLE_EXIT = "unreadable exit code"
 EXIT_CANNOT_CHANGE_DIRECTORY = 127
 
 WRAPPER_SCRIPT = f"""\
+echo "$$ $(cut -d ' ' -f 22 /proc/$$/stat)" > "$5.tmp"
+mv "$5.tmp" "$5"
 : > "$2"
 if ! cd "$4"; then
   echo {EXIT_CANNOT_CHANGE_DIRECTORY} > "$3.tmp"
@@ -55,6 +58,7 @@ mv "$3.tmp" "$3"
 
 type Spawn = Callable[[Sequence[str], Mapping[str, str]], int]
 type Kill = Callable[[int], bool]
+type StartTicks = Callable[[int], int | None]
 
 
 def spawn_with_env(argv: Sequence[str], env: Mapping[str, str]) -> int:
@@ -74,10 +78,12 @@ class CommandExecutor:
         environ: Mapping[str, str],
         spawn: Spawn = spawn_with_env,
         kill: Kill = kill_group,
+        start_ticks: StartTicks = process_start_ticks,
     ) -> None:
         self.environ = environ
         self.spawn = spawn
         self.kill = kill
+        self.start_ticks = start_ticks
 
     def prepare(self, _ctx: StageContext) -> RunIntent:
         return RunIntent()
@@ -96,7 +102,6 @@ class CommandExecutor:
         except ProcessStartError:
             started_marker.unlink(missing_ok=True)
             raise
-        write_file_atomic(ctx.run_dir / PID_FILE, f"{pid}\n")
         logger.info("command started", extra={**_log_extra(ctx), "pid": pid})
         return Started(ctx.run, RunFacts())
 
@@ -118,9 +123,16 @@ class CommandExecutor:
         return Finished(report, RunFacts())
 
     def cancel(self, ctx: StageContext) -> None:
-        pid = _read_pid(ctx.run_dir / PID_FILE)
-        if pid is None:
+        if (ctx.run_dir / EXIT_FILE).exists():
+            logger.info("command already finished", extra=_log_extra(ctx))
+            return
+        recorded = _read_pid(ctx.run_dir / PID_FILE)
+        if recorded is None:
             logger.warning("no pid to signal", extra=_log_extra(ctx))
+            return
+        pid, recorded_ticks = recorded
+        if self.start_ticks(pid) != recorded_ticks:
+            logger.warning("pid is no longer the command", extra={**_log_extra(ctx), "pid": pid})
             return
         self.kill(pid)
 
@@ -156,14 +168,18 @@ def _wrapper_argv(ctx: StageContext, worktree: Path) -> tuple[str, ...]:
         str(ctx.run_dir / LOG_FILE),
         str(ctx.run_dir / EXIT_FILE),
         str(worktree),
+        str(ctx.run_dir / PID_FILE),
     )
 
 
-def _read_pid(pid_file: Path) -> int | None:
+def _read_pid(pid_file: Path) -> tuple[int, int] | None:
     if not pid_file.is_file():
         return None
     try:
-        return int(pid_file.read_text(encoding="utf-8").strip())
+        fields = pid_file.read_text(encoding="utf-8").split()
+        if len(fields) != 2:
+            return None
+        return int(fields[0]), int(fields[1])
     except ValueError, UnicodeDecodeError:
         return None
 
