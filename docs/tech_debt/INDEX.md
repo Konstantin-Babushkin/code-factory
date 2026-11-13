@@ -45,7 +45,6 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [must] [Rebase settle and poll-time sends are not replay-safe](active/2026-11-10-poll-time-side-effects-not-replay-safe.md)
 - [must] [Publish commits unverified leftovers and steers spec and plan files into the PR](active/2026-11-10-publish-commits-unverified-leftovers.md)
 - [must] [Operator cancel and PR-gate approve leave processes and worktrees](active/2026-11-10-operator-cancel-and-gate-approve-leave-work-behind.md)
-- [must] [Phase 3 review dead and inconsistent bits](active/2026-11-10-phase-3-review-dead-bits.md)
 - [must] [A malformed foreign transcript line refuses every tick](active/2026-11-10-foreign-transcript-line-refuses-tick.md)
 - [must] [An unclassified exception in a tick step is logged but never counted](active/2026-11-10-unclassified-tick-error-not-counted.md)
 - [must] [The implement stage skips /gsd-quick when the target has no ROADMAP.md](active/2026-11-10-gsd-quick-needs-target-roadmap.md)
@@ -63,6 +62,7 @@ Effort (grep-able `Effort:` field, set by the filing agent; the debt feeder rank
 - [nice] [test_kill_group_stops_the_child_and_its_forked_helper can raise ProcessLookupError](active/2026-11-12-kill-group-test-races-on-proc-read.md)
 
 ## Resolved
+- [must] [Phase 3 review dead and inconsistent bits](resolved/2026-11-10-phase-3-review-dead-bits.md)
 - [must] [Stale gsd-core installs on the operator machine](resolved/2026-11-06-stale-gsd-installs.md)
 - [must] [A settle is replaced when the next stage dispatches in the same tick](resolved/2026-11-12-settle-lost-when-next-stage-starts-in-the-same-tick.md)
 - [wontfix] [nice] [Debt feeder reads every untaken backlog item on each idle tick](resolved/2026-11-10-feeder-reads-every-item-each-idle-tick.md)

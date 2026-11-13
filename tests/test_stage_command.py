@@ -468,6 +468,13 @@ def test_start_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
         CommandExecutor(environ=BASE_ENVIRON).start(ctx_of(run_dir, None))
 
 
+def test_prepare_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, _ = setup_dirs(tmp_path)
+
+    with pytest.raises(StageSetupError, match="no worktree yet"):
+        CommandExecutor(environ=BASE_ENVIRON).prepare(ctx_of(run_dir, None))
+
+
 def test_workdir_is_the_task_worktree(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
 

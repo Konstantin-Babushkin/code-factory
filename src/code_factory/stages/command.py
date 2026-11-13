@@ -35,6 +35,7 @@ COMMAND_ENV_KEYS = ("PATH", "HOME", "LANG")
 TAIL_CHARS = 4000
 RETRY_MARKER = "--- retry ---"
 ERROR_UNREADABLE_EXIT = "unreadable exit code"
+ERROR_NO_WORKTREE = "no worktree yet"
 EXIT_CANNOT_CHANGE_DIRECTORY = 127
 
 WRAPPER_SCRIPT = f"""\
@@ -80,13 +81,15 @@ class CommandExecutor:
         self.kill = kill
         self.start_ticks = start_ticks
 
-    def prepare(self, _ctx: StageContext) -> RunIntent:
+    def prepare(self, ctx: StageContext) -> RunIntent:
+        if self.workdir(ctx) is None:
+            raise StageSetupError(ctx.stage.name, ERROR_NO_WORKTREE)
         return RunIntent()
 
     def start(self, ctx: StageContext) -> Started:
         worktree = self.workdir(ctx)
         if worktree is None:
-            raise StageSetupError(ctx.stage.name, "no worktree yet")
+            raise StageSetupError(ctx.stage.name, ERROR_NO_WORKTREE)
         if any((ctx.run_dir / name).exists() for name in (STARTED_FILE, PID_FILE, EXIT_FILE)):
             logger.info("command re-attached", extra=_log_extra(ctx))
             return Started(ctx.run, RunFacts())

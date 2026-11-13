@@ -146,6 +146,9 @@ class StagePresenceError(ValueError):
         super().__init__(f"stage {stage} is invalid for status {status} (L22)")
 
 
+LEGACY_NULL_TASK_KEYS = ("verified_base_sha",)
+
+
 class Task(FrozenModel):
     id: str = Field(pattern=r"^T-\d{4,}$")
     slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=40)
@@ -162,7 +165,6 @@ class Task(FrozenModel):
     branch: str | None = None
     worktree: Path | None = None
     base_sha: str | None = None
-    verified_base_sha: str | None = None
     thread_id: str | None = None
     pr_url: str | None = None
     source: str | None = None
@@ -171,6 +173,14 @@ class Task(FrozenModel):
     cost_usd: float = Field(default=0.0, ge=0)
     not_before: AwareDatetime | None = None
     pr_state: PrState | None = None
+
+    # removed by L24 D-10; old task.yaml files carry it as null
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_null_keys(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        return {k: v for k, v in data.items() if not (k in LEGACY_NULL_TASK_KEYS and v is None)}
 
     @model_validator(mode="after")
     def check_resume_status(self) -> Self:
