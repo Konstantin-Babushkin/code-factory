@@ -24,3 +24,4 @@ task store. No database, no new writer of task state (L03), stdlib only (L15).
 
 ## Next step
 Decided as L30 (port 127.0.0.1:7332, after L29). Queued as a conveyor task, held until T-0009 merges.
+Built in T-0011 (`dashboard.py`, `dashboard_server.py`, `infra/factory/start-dashboard.sh`).

@@ -96,6 +96,16 @@ IP replaced by `127.0.0.1:7331`. Container projects and task threads then show
 in the sidebar (environment badge). This is separate from "Linked
 environments" below, which only grants host agents access.
 
+## Task dashboard
+
+Open `http://127.0.0.1:7332/` in a host browser or a T3 preview tab (L30). One row
+per task: id, stage, status, time in stage, attempt, last error, thread title, PR.
+Each tick rewrites `<tasks_dir>/dashboard.html`; the page reloads itself every 30 s.
+A `503` means no tick has rendered it yet. The port is published on host localhost
+only, the server answers `/` and nothing else, and its process gets no token.
+Check it runs with `docker exec factory pgrep -af "code-factory dashboard"`; a
+dead server comes back with the container (`make factory.up`).
+
 ## Link into the host T3 desktop (agent access)
 
 Both sides need Settings → Labs → Linked environments. The container side is

@@ -69,6 +69,10 @@ Built so far, all under `src/code_factory/`:
   the fetched base and creates one `debt` task per backlog path, forever.
 - `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
   subprocesses on the intervals in `factory.yaml`; imports `process` only.
+- `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
+  task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
+  task state); `code-factory dashboard` serves only that file read-only on 7332,
+  started by the entrypoint beside the daemon with no token (L30).
 - `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
   provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks
