@@ -18,10 +18,6 @@ def seeded_rig(root: Path) -> Rig:
     return rig
 
 
-def without_dashboard(files: dict[str, bytes]) -> dict[str, bytes]:
-    return {name: body for name, body in files.items() if name != DASHBOARD_FILE}
-
-
 def fail(*_args: object) -> str:
     raise RuntimeError(RENDER_ERROR)
 
@@ -74,7 +70,7 @@ def test_tick_survives_dashboard_failure(
     assert isinstance(report, TickReport)
     assert report.applied == healthy_report.applied
     assert not (broken.store.tasks_dir / DASHBOARD_FILE).exists()
-    assert broken.snapshot() == without_dashboard(healthy.snapshot())
+    assert broken.snapshot() == healthy.snapshot()
     assert any(record.message == "dashboard write failed" for record in caplog.records)
 
 
