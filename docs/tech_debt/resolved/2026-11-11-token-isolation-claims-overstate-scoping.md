@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: docs(security): scope token isolation claims to the environment
 Date: 2026-11-11
 Source: phase 04 code review CR-01, phase 04 security audit
 Related files:

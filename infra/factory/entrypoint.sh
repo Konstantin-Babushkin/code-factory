@@ -30,7 +30,7 @@ EOF
 git config --global user.name "${FACTORY_GIT_NAME:-code-factory}"
 git config --global user.email "${FACTORY_GIT_EMAIL:-code-factory@localhost}"
 
-# The daemon gets the Telegram token; t3 serve and the agents it spawns never do.
+# Only the daemon's environment gets the Telegram token; t3 serve and its agents' environments do not (same-uid file and /proc reads remain, L26 D-14).
 factory-daemon &
 # Read-only task dashboard on 7332 (L30); its start script drops every token.
 factory-dashboard &

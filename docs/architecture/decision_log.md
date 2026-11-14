@@ -1097,9 +1097,11 @@ Scheduling and secrets:
   cron or systemd (host may sleep), T3 scheduled task (unverified).
 - **Token scoping (D-14).** `telegram_token` is a container secret. The
   `factory-daemon` start script exports it into the daemon only; watchdog runs
-  receive it, tick runs have it stripped, `t3 serve` never has it. Residual
-  (L10): agents run as the same uid and can read `/run/secrets/telegram_token`,
-  as they can read `claude_token` and `gh_token`.
+  receive it, tick runs have it stripped, `t3 serve`'s environment never has
+  it. Residual (L10): agents run as the same uid and can read
+  `/run/secrets/telegram_token` and `/proc/<daemon pid>/environ`, as they can
+  read `claude_token` and `gh_token`. A real boundary needs a separate uid or
+  service for the alert sender (not decided).
 
 Debt feeder:
 
