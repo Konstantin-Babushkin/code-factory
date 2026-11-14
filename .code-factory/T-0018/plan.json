@@ -1,0 +1,16 @@
+{
+  "outcome": "ok",
+  "questions": null,
+  "summary": "Three surgical fixes in 3 commits: remove Task.verified_base_sha with a before-validator that drops a null legacy key (non-null still rejected); move the no-worktree check into CommandExecutor.prepare so the tick takes the existing SetupFailed path; make plan_tick return early on STOP and pass is_day_over_budget computed from day_spend.json (today's record only, unreadable -> warning, not over). Docs (v0.md, L24 bullets) and the debt item are updated in the same change; tests carry the names the acceptance checks run.",
+  "steps": [
+    "1. models.py: delete verified_base_sha field; add mode='before' validator dropping the key when null; two tests in test_models.py.",
+    "2. Docs: remove the field from the v0.md task.yaml example; amend L24 D-10 sentence. Commit 1.",
+    "3. stages/command.py: prepare raises StageSetupError('no worktree yet') when workdir is None (shared constant, start keeps its check); tests test_prepare_without_a_worktree_is_a_setup_error and test_command_stage_without_a_worktree_fails_setup_before_dispatch. Commit 2.",
+    "4. operations.py/cli.py: TickPlan.is_stopped; plan_tick returns early on STOP before config and lock; handle_tick prints 'tick stopped: STOP present'; test test_tick_dry_run_reports_stop.",
+    "5. operations.py: _is_day_over_budget reads day_spend.json (today only, health.is_over_day_budget), logs 'daily budget reached' / 'day spend unreadable', feeds decide_dispatches; three dry-run tests.",
+    "6. Docs: amend L24 'Dry-run reads no usage' bullet and v0.md tick line.",
+    "7. git mv the debt item to resolved/, Status: resolved + Resolved in, move INDEX row; fold into commit 3 (fix commit) per CLAUDE.md.",
+    "8. make verify and run all 17 acceptance checks as written."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0018-2026-11-10-ph-6e409ec104137e89/.code-factory/T-0018/plan.md"
+}

@@ -7,6 +7,7 @@ from code_factory.models import (
     Clean,
     Conflict,
     DiffStat,
+    LandedCommit,
     MetadataFailure,
     Organize,
     PrRef,
@@ -92,6 +93,10 @@ class StaleLockError(SourceControlError):
         self.lock_path = lock_path
 
 
+class UnknownCommit(SourceControlError):
+    pass
+
+
 class PushRejected(SourceControlError):
     def __init__(self, branch: str, detail: str) -> None:
         super().__init__("push", detail)
@@ -166,6 +171,15 @@ class SourceControl(Protocol):
     def clean_up(self, checkout: Path, worktree: Path, branch: str) -> None: ...
 
     def diff_stat(self, worktree: Path, base_sha: str) -> DiffStat: ...
+
+
+RUNNER_PATHS: tuple[str, ...] = ("src", "pyproject.toml", "uv.lock")
+
+
+class RunnerHistory(Protocol):
+    def commits_missing_from(
+        self, checkout: Path, sha: str, base_ref: str
+    ) -> list[LandedCommit]: ...
 
 
 class UsageSource(Protocol):

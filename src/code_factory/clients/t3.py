@@ -200,6 +200,7 @@ class _StoredToken(_VendorModel):
     expires_at: AwareDatetime | None = None
     session_id: str | None = None
     client_id: str | None = None
+    client_name: str | None = None
     mint_failed_at: AwareDatetime | None = None
     last_attempt_at: AwareDatetime | None = None
     last_error: str | None = None
@@ -219,6 +220,7 @@ class _Minted:
     expires_at: datetime
     client_id: str
     session_id: str | None
+    client_name: str
 
 
 class _TokenRejected(Exception):
@@ -757,10 +759,11 @@ class T3Client:
                 expires_at=minted.expires_at,
                 session_id=minted.session_id,
                 client_id=minted.client_id,
+                client_name=minted.client_name,
             )
         )
         if stored is not None and stored.access_token is not None:
-            self._revoke(stored.session_id)
+            self._revoke(self._old_session_id(stored))
         return minted.access_token
 
     def _failed(self, stored: _StoredToken | None, reason: str, now: datetime) -> _StoredToken:
@@ -820,6 +823,7 @@ class T3Client:
             expires_at=now + timedelta(seconds=issued.expires_in),
             client_id=registered.client_id,
             session_id=self._session_id_of(name),
+            client_name=name,
         )
 
     def _post_json[M: BaseModel](
@@ -874,6 +878,14 @@ class T3Client:
             logger.warning("t3 token session id not found", extra={"matches": len(found)})
             return None
         return found[0]
+
+    def _old_session_id(self, stored: _StoredToken) -> str | None:
+        if stored.session_id is not None or stored.client_name is None:
+            return stored.session_id
+        found = self._session_id_of(stored.client_name)
+        if found is not None:
+            logger.info("t3 token old session found by label", extra={"session_id": found})
+        return found
 
     def _revoke(self, session_id: str | None) -> None:
         if session_id is None:

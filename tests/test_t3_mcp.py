@@ -1,9 +1,11 @@
 import base64
+import copy
 import hashlib
 import json
 import logging
 import socket
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +33,7 @@ CLIENT_NAME = "code-factory-test"
 OLD_TOKEN = "stored-token-secret-0001"
 NEW_TOKEN = "access-token-placeholder"
 OLD_SESSION = "session-old"
+OLD_CLIENT_NAME = "code-factory-old"
 NEW_SESSION = "session-new"
 MCP_SESSION = "mcp-session-1"
 REGISTER_PATH = "/oauth/mcp/register"
@@ -73,18 +76,22 @@ class Rig:
         loaded: dict[str, object] = json.loads(self.token_file.read_text(encoding="utf-8"))
         return loaded
 
-    def store_token(self, *, expires_in: timedelta, session_id: str | None = OLD_SESSION) -> None:
-        self.token_file.write_text(
-            json.dumps(
-                {
-                    "access_token": OLD_TOKEN,
-                    "expires_at": (NOW + expires_in).isoformat(),
-                    "session_id": session_id,
-                    "client_id": "old-client",
-                }
-            ),
-            encoding="utf-8",
-        )
+    def store_token(
+        self,
+        *,
+        expires_in: timedelta,
+        session_id: str | None = OLD_SESSION,
+        client_name: str | None = None,
+    ) -> None:
+        payload: dict[str, object] = {
+            "access_token": OLD_TOKEN,
+            "expires_at": (NOW + expires_in).isoformat(),
+            "session_id": session_id,
+            "client_id": "old-client",
+        }
+        if client_name is not None:
+            payload["client_name"] = client_name
+        self.token_file.write_text(json.dumps(payload), encoding="utf-8")
 
 
 def make_rig(
@@ -93,10 +100,16 @@ def make_rig(
     *,
     session_label: str = CLIENT_NAME,
     revoke_exit: int = 0,
+    extra_sessions: Sequence[tuple[str, str]] = (),
 ) -> Rig:
     sessions = json.loads(mcp_text("session_list.json"))
     sessions[1]["sessionId"] = NEW_SESSION
     sessions[1]["client"]["label"] = session_label
+    for extra_id, extra_label in extra_sessions:
+        extra = copy.deepcopy(sessions[1])
+        extra["sessionId"] = extra_id
+        extra["client"]["label"] = extra_label
+        sessions.append(extra)
     cli = make_dispatch_stub(
         tmp_path / "bin",
         "t3",
@@ -541,6 +554,48 @@ def test_an_old_token_without_a_session_id_is_not_revoked_and_warns(
     assert any(
         record.getMessage() == "t3 token old session not revoked" for record in caplog.records
     )
+
+
+def test_an_old_token_without_a_session_id_is_looked_up_by_label_and_revoked(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    with serve([*MINT, INIT, RENAME_OK]) as server:
+        rig = make_rig(tmp_path, server.base_url, extra_sessions=[(OLD_SESSION, OLD_CLIENT_NAME)])
+        rig.store_token(expires_in=timedelta(days=1), session_id=None, client_name=OLD_CLIENT_NAME)
+
+        rig.client.rename_thread(THREAD, TITLE)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert ["auth", "session", "revoke", OLD_SESSION] in rig.cli.calls()
+    assert "t3 token old session found by label" in messages
+    assert "t3 token old session not revoked" not in messages
+
+
+def test_an_old_token_whose_session_is_still_not_found_is_not_revoked_and_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    with serve([*MINT, INIT, RENAME_OK]) as server:
+        rig = make_rig(tmp_path, server.base_url)
+        rig.store_token(expires_in=timedelta(days=1), session_id=None, client_name=OLD_CLIENT_NAME)
+
+        rig.client.rename_thread(THREAD, TITLE)
+
+    assert not any("revoke" in call for call in rig.cli.calls())
+    assert any(
+        record.getMessage() == "t3 token old session not revoked" for record in caplog.records
+    )
+    assert rig.stored()["access_token"] == NEW_TOKEN
+
+
+def test_the_minted_client_name_is_stored(tmp_path: Path) -> None:
+    with serve([*MINT, INIT, RENAME_OK]) as server:
+        rig = make_rig(tmp_path, server.base_url)
+
+        rig.client.rename_thread(THREAD, TITLE)
+
+    assert rig.stored()["client_name"] == CLIENT_NAME
 
 
 def test_a_failed_revoke_only_logs_a_warning(

@@ -137,6 +137,11 @@ def _rank_text(item: DebtItem) -> str:
     return f"severity {severity}, effort {effort}"
 
 
+def failed_debt_task(tasks: Sequence[Task]) -> Task | None:
+    failed = (t for t in tasks if t.kind is TaskKind.DEBT and lifecycle.is_failed(t))
+    return min(failed, key=lambda task: task.id, default=None)
+
+
 class DebtFeeder:
     def __init__(
         self, store: TaskStore, source_control: SourceControl, now: Callable[[], datetime]
@@ -150,6 +155,17 @@ class DebtFeeder:
         if feeder is None or not feeder.enabled:
             return None
         if any(lifecycle.is_conveyor_work(task) for task in loaded.tasks):
+            return None
+        waiting = len(lifecycle.tasks_waiting_at_first_stage(loaded.tasks, loaded.pipelines))
+        if waiting > feeder.max_waiting_at_first_stage:
+            logger.info(
+                "debt feed skipped: first-stage gate backlog",
+                extra={"count": waiting, "reason": f"limit {feeder.max_waiting_at_first_stage}"},
+            )
+            return None
+        braking = failed_debt_task(loaded.tasks)
+        if braking is not None:
+            _skip(f"debt task {braking.id} is failed")
             return None
         if loaded.errors:
             _skip(SKIP_UNREADABLE_TASKS)
@@ -193,7 +209,11 @@ class DebtFeeder:
             return None
         if len(text) > MAX_ITEM_CHARS:
             reason = f"over {MAX_ITEM_CHARS} characters"
+            if path in self.store.debt_skips():
+                logger.debug("debt item skipped", extra={"source": path, "reason": reason})
+                return None
             logger.warning("debt item skipped", extra={"source": path, "reason": reason})
+            self.store.record_debt_skip(path)
             return None
         return parse_item(path, text, feeder)
 

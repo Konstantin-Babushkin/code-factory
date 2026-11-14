@@ -13,6 +13,7 @@ from tick_harness import (
     SPEC,
     TASK_ID,
     THREAD,
+    TICKS,
     VERDICT,
     VERIFY_LOG,
     rig_for,
@@ -75,6 +76,25 @@ def test_missing_consumed_artifact_counts_a_failed_start_and_names_the_artifact(
     assert rig.ide.sent == []
     (record,) = warnings_named(caplog, "stage cannot start")
     assert "spec" in record.__dict__["reason"]
+
+
+def test_command_stage_without_a_worktree_fails_setup_before_dispatch(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("run_checks", artifacts={"spec": SPEC}, changes={"worktree": None})
+
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage, task.run) == (Status.QUEUED, "run_checks", None)
+    assert task.attempt == 0
+    assert task.stage_attempts == {"run_checks": 1}
+    assert task.last_error is not None
+    assert "no worktree yet" in task.last_error
+    journal = rig.store.read_journal(TASK_ID)
+    assert journal[-1].reason == "stage cannot start"
+    assert all(entry.reason != "dispatch" for entry in journal)
+    assert rig.processes.spawned == []
+    assert not list(rig.task_dir().glob("runs/*"))
 
 
 def test_a_task_that_cannot_start_fails_when_its_attempts_run_out(tmp_path: Path) -> None:
@@ -203,11 +223,12 @@ def test_command_stage_is_started_in_the_task_worktree_and_the_lease_is_saved(
     task = rig.task()
     (argv,) = rig.processes.spawned
     assert argv[4] == "make verify"
-    assert argv[-1] == str(task.worktree)
+    assert argv[-2] == str(task.worktree)
+    assert argv[-1].endswith("runs/01-run_checks/pid")
     assert task.status is Status.RUNNING
     assert task.run is not None
     assert task.run.sent_at == rig.clock.current
-    assert rig.read("runs/01-run_checks/pid") == f"{PID}\n"
+    assert rig.read("runs/01-run_checks/pid") == f"{PID} {TICKS}\n"
     assert rig.read("runs/01-run_checks/prompt.md") == ""
 
 

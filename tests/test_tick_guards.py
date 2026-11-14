@@ -110,6 +110,50 @@ def test_stop_created_during_reconcile_keeps_the_results_and_dispatches_nothing(
     assert rig.store.read_last_tick_at() == rig.clock.current
 
 
+def test_drain_settles_running_work_but_starts_no_new_task(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("discuss", has_thread=False)
+    rig.tick()
+    rig.write_report(SPEC)
+    rig.settle_thread()
+    rig.seed("discuss", has_thread=False, task_id=SECOND_TASK)
+    rig.store.request_drain()
+
+    with caplog.at_level(logging.INFO):
+        report = rig.tick()
+
+    assert not report.is_stopped
+    assert rig.task().status is Status.WAITING
+    assert rig.task(SECOND_TASK).status is Status.QUEUED
+    assert [applied.event for applied in report.applied] == ["stage_done"]
+    assert len(records_named(caplog, "feed skipped: DRAIN present")) == 1
+
+
+def test_drain_still_dispatches_a_queued_task_that_already_has_a_thread(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("discuss")
+    rig.store.request_drain()
+
+    rig.tick()
+
+    assert rig.task().status is Status.RUNNING
+
+
+def test_undrain_lets_the_held_back_task_start(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.seed("discuss", has_thread=False)
+    rig.store.request_drain()
+    rig.tick()
+    assert rig.task().status is Status.QUEUED
+
+    rig.store.clear_drain()
+    rig.tick()
+
+    assert rig.task().status is Status.RUNNING
+
+
 def test_an_invalid_config_refuses_the_tick_and_changes_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

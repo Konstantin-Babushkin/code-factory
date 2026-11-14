@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
-from code_factory import build_info, daemon, health, lifecycle, ports, status
+from code_factory import build_info, cli, daemon, health, lifecycle, ports, status
 from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
@@ -329,3 +329,52 @@ def test_watchdog_store_view_has_only_readers() -> None:
 
     assert public
     assert all(name.startswith(("load_", "read_")) or name == "tasks_dir" for name in public)
+
+
+def dict_string_keys(node: ast.Dict) -> set[str]:
+    return {
+        key.value
+        for key in node.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    }
+
+
+def logged_extra_keys(source: str) -> set[str]:
+    keys: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.keyword) and node.arg == "extra":
+            if isinstance(node.value, ast.Dict):
+                keys |= dict_string_keys(node.value)
+        elif isinstance(node, ast.Assign):
+            is_extra = len(node.targets) == 1 and (
+                isinstance(node.targets[0], ast.Name) and node.targets[0].id == "extra"
+            )
+            if is_extra and isinstance(node.value, ast.Dict):
+                keys |= dict_string_keys(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name.endswith("_log_extra"):
+            for child in ast.walk(node):
+                if isinstance(child, ast.Return) and isinstance(child.value, ast.Dict):
+                    keys |= dict_string_keys(child.value)
+    return keys
+
+
+def test_extra_key_scan_reads_keyword_assignment_and_log_extra_returns() -> None:
+    source = """
+log.info("m", extra={"a": 1, **rest})
+extra = {"b": 2}
+def run_log_extra():
+    return {"c": 3}
+def other():
+    return {"d": 4}
+options = {"e": 5}
+"""
+
+    assert logged_extra_keys(source) == {"a", "b", "c"}
+
+
+def test_every_logged_extra_key_is_in_log_fields() -> None:
+    keys: set[str] = set()
+    for path in sorted(PACKAGE_DIR.rglob("*.py")):
+        keys |= logged_extra_keys(path.read_text())
+
+    assert sorted(keys - set(cli.LOG_FIELDS)) == []

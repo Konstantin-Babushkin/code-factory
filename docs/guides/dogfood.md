@@ -28,7 +28,8 @@ Measurement pieces in this run: journal facts shipped, stats shipped, recurring 
 4. Check the daemon: `docker logs factory` shows `daemon started`.
 
 Moving the pin is covered in `docs/guides/factory-container.md`, section
-`Update the pinned runner`. Do not do it during the run, and do not run
+`Update the pinned runner`. The host timer (L31) moves it by itself; disable the
+timer for a run that must stay on one sha. Do not move it by hand during the run, and do not run
 `make smoke` either: it installs the working-tree build over the pin, and the
 measured runner must stay one sha (debt `2026-11-11-smoke-replaces-pinned-runner`).
 

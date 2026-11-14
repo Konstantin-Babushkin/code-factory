@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import assert_never
 
 from code_factory import lifecycle
+from code_factory.dashboard import DashboardRow, UnreadableRow, render_dashboard
 from code_factory.debt_feeder import DebtFeeder
 from code_factory.health import (
     HealthVerdict,
@@ -77,10 +78,11 @@ from code_factory.task_store import (
     PROMPT_FILE,
     TASK_DIR_PATTERN,
     LoadedTasks,
+    StoreError,
     TaskLoadError,
     TaskStore,
 )
-from code_factory.thread_status import thread_outbox_entry
+from code_factory.thread_status import session_archive_entry, thread_outbox_entry
 from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
 
 logger = logging.getLogger(__name__)
@@ -314,7 +316,42 @@ class Tick:
     def _run_locked(self, config: FactoryConfig) -> TickReport:
         report = self._reconcile_and_dispatch(config)
         self._flush_thread_updates()
+        self._write_dashboard()
         return report
+
+    def _write_dashboard(self) -> None:
+        # The page is a view, not task state (L30, L03): no failure here may stop the tick.
+        try:
+            self.store.write_dashboard(self._dashboard_html())
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "dashboard write failed", extra={"reason": f"{type(error).__name__}: {error}"}
+            )
+
+    def _dashboard_html(self) -> str:
+        loaded = self.store.load_tasks()
+        rows = [
+            DashboardRow(
+                task=task,
+                gate_kind=lifecycle.waiting_gate_kind(task, loaded.pipelines[task.id]),
+                entered_at=self._entered_at(task),
+            )
+            for task in loaded.tasks
+        ]
+        unreadable = [UnreadableRow(error.path.name, error.message) for error in loaded.errors]
+        return render_dashboard(rows, unreadable, self.now())
+
+    def _entered_at(self, task: Task) -> datetime:
+        try:
+            journal = self.store.read_journal(task.id)
+        except StoreError as error:
+            logger.warning(
+                "dashboard journal unreadable", extra={"task_id": task.id, "reason": str(error)}
+            )
+            return task.created_at
+        return journal[-1].at if journal else task.created_at
 
     def _reconcile_and_dispatch(self, config: FactoryConfig) -> TickReport:
         applied: list[AppliedEvent] = []
@@ -341,7 +378,10 @@ class Tick:
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
-        if self._feed(loaded, config) is not None:
+        is_draining = self.store.is_draining()
+        if is_draining:
+            logger.info("feed skipped: DRAIN present")
+        elif self._feed(loaded, config) is not None:
             loaded = self.store.load_tasks()
         is_day_over_budget = is_over_day_budget(spend.day_usd, config)
         if is_day_over_budget:
@@ -352,6 +392,7 @@ class Tick:
             config,
             now=self.now(),
             is_day_over_budget=is_day_over_budget,
+            is_draining=is_draining,
         )
         by_id = {task.id: task for task in loaded.tasks}
         for decision in decisions:
@@ -1054,10 +1095,26 @@ class Tick:
         self, task: Task, new: Task, event: lifecycle.Event, stage: StageSpec | None
     ) -> None:
         entry = thread_outbox_entry(task, new, event, stage)
+        if entry is not None:
+            try:
+                self._send_replaced_organize(entry)
+                self.store.queue_thread_update(entry)
+            except OSError as error:
+                logger.warning(
+                    "thread update not queued",
+                    extra={
+                        "task_id": entry.task_id,
+                        "thread_id": entry.thread_id,
+                        "reason": str(error),
+                    },
+                )
+        self._queue_session_archive(task, new)
+
+    def _queue_session_archive(self, task: Task, new: Task) -> None:
+        entry = session_archive_entry(task, new)
         if entry is None:
             return
         try:
-            self._send_replaced_organize(entry)
             self.store.queue_thread_update(entry)
         except OSError as error:
             logger.warning(
@@ -1068,6 +1125,17 @@ class Tick:
                     "reason": str(error),
                 },
             )
+            return
+        logger.info(
+            "session thread archive queued",
+            extra={
+                "task_id": entry.task_id,
+                "thread_id": entry.thread_id,
+                "stage": task.stage,
+                "attempt": task.attempt,
+                "run_id": task.run.id if task.run else None,
+            },
+        )
 
     def _flush_thread_updates(self) -> None:
         try:
@@ -1107,15 +1175,15 @@ class Tick:
         )
         organize = entry.organize
         if organize is None:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             return
         failure = self._thread_call(
             entry, organize.value, partial(self.ide.organize_thread, entry.thread_id, organize)
         )
         if organize is not Organize.ARCHIVE:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
         elif failure is None:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             logger.info("thread archived", extra=thread_log_extra(entry))
         else:
             self._keep_or_abandon_archive(entry, failure)
@@ -1140,7 +1208,7 @@ class Tick:
     def _keep_or_abandon_archive(self, entry: ThreadOutboxEntry, reason: str) -> None:
         attempts = entry.attempts + 1
         if attempts >= THREAD_ARCHIVE_MAX_ATTEMPTS:
-            self.store.drop_thread_update(entry.task_id)
+            self.store.drop_thread_update(entry)
             logger.warning("thread archive abandoned", extra=thread_log_extra(entry, reason=reason))
             return
         self.store.save_thread_update(

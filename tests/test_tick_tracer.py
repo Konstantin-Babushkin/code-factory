@@ -6,7 +6,14 @@ from pathlib import Path
 
 import fakes
 import pytest
-from factories import fake_collaborators, init_store, run_cli, snapshot_store, without_last_tick
+from factories import (
+    SHAPED_GATE_NOTE,
+    fake_collaborators,
+    init_store,
+    run_cli,
+    snapshot_store,
+    without_last_tick,
+)
 from fakes import FakeAgentIDE, thread_state
 
 from code_factory import cli
@@ -29,6 +36,7 @@ VALID_REPORT = {
     "goal": "retry cap lives in factory.yaml",
     "acceptance_checks": ["cap read from config"],
     "ambiguity": 0.1,
+    "gate_note": SHAPED_GATE_NOTE,
 }
 
 
@@ -354,6 +362,33 @@ def test_log_formatter_keeps_every_key_the_phase_logs_and_drops_the_rest() -> No
 
     assert {key: payload[key] for key in PHASE_LOG_KEYS} == {
         key: f"value-{key}" for key in PHASE_LOG_KEYS
+    }
+    assert "prompt" not in payload
+
+
+def test_log_formatter_keeps_worktree_and_git_context_keys() -> None:
+    record = logging.makeLogRecord(
+        {
+            "name": "code_factory.stages.worktree",
+            "msg": "m",
+            "worktree": "/w",
+            "base_ref": "origin/main",
+            "base_sha": "abc",
+            "operation": "git fetch",
+            "error": "boom",
+            "prompt": "p",
+        }
+    )
+
+    payload = json.loads(cli.JsonLogFormatter().format(record))
+
+    keys = ("worktree", "base_ref", "base_sha", "operation", "error")
+    assert {key: payload[key] for key in keys} == {
+        "worktree": "/w",
+        "base_ref": "origin/main",
+        "base_sha": "abc",
+        "operation": "git fetch",
+        "error": "boom",
     }
     assert "prompt" not in payload
 

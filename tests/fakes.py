@@ -10,6 +10,7 @@ from code_factory.models import (
     Conflict,
     DiffStat,
     FactoryConfig,
+    LandedCommit,
     MetadataFailure,
     Organize,
     PrRef,
@@ -299,6 +300,19 @@ class FakeNotifier:
             error, self.error = self.error, None
             raise error
         self.sent.append(text)
+
+
+@dataclass
+class FakeRunnerHistory:
+    commits: list[LandedCommit] = field(default_factory=list)
+    error: SourceControlError | None = None
+    calls: list[tuple[Path, str, str]] = field(default_factory=list)
+
+    def commits_missing_from(self, checkout: Path, sha: str, base_ref: str) -> list[LandedCommit]:
+        self.calls.append((checkout, sha, base_ref))
+        if self.error is not None:
+            raise self.error
+        return list(self.commits)
 
 
 def missing_path_error() -> SourceControlError:

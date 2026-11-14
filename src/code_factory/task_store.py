@@ -1,9 +1,9 @@
 import fcntl
+import hashlib
 import logging
 import os
 import re
 import shutil
-import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -13,6 +13,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from code_factory.fsutil import fsync_directory, write_bytes_atomic
+from code_factory.fsutil import write_text_atomic as write_text_atomic
 from code_factory.lifecycle import unknown_stages
 from code_factory.models import (
     DaySpend,
@@ -43,10 +45,13 @@ QUESTIONS_FILE = "questions.md"
 ANSWERS_FILE = "answers.md"
 REVIEW_FILE = "review.md"
 STOP_FILE = "STOP"
+DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
+DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
+DASHBOARD_FILE = "dashboard.html"
 
 logger = logging.getLogger(__name__)
 
@@ -129,33 +134,6 @@ class LoadedTasks:
 
 def dump_yaml(model: BaseModel) -> str:
     return yaml.safe_dump(model.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
-
-
-def fsync_directory(directory: Path) -> None:
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def write_bytes_atomic(target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        tmp.replace(target)
-        fsync_directory(target.parent)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def write_text_atomic(target: Path, text: str) -> None:
-    write_bytes_atomic(target, text.encode("utf-8"))
 
 
 def append_block(target: Path, heading: str, text: str) -> None:
@@ -454,16 +432,31 @@ class TaskStore:
         return (self.tasks_dir / STOP_FILE).exists()
 
     def request_stop(self) -> bool:
+        return self._create_sentinel(STOP_FILE)
+
+    def clear_stop(self) -> bool:
+        return self._remove_sentinel(STOP_FILE)
+
+    def is_draining(self) -> bool:
+        return (self.tasks_dir / DRAIN_FILE).exists()
+
+    def request_drain(self) -> bool:
+        return self._create_sentinel(DRAIN_FILE)
+
+    def clear_drain(self) -> bool:
+        return self._remove_sentinel(DRAIN_FILE)
+
+    def _create_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).open("x").close()
+            (self.tasks_dir / name).open("x").close()
         except FileExistsError:
             return False
         fsync_directory(self.tasks_dir)
         return True
 
-    def clear_stop(self) -> bool:
+    def _remove_sentinel(self, name: str) -> bool:
         try:
-            (self.tasks_dir / STOP_FILE).unlink()
+            (self.tasks_dir / name).unlink()
         except FileNotFoundError:
             return False
         fsync_directory(self.tasks_dir)
@@ -471,6 +464,9 @@ class TaskStore:
 
     def write_last_tick_at(self, at: datetime) -> None:
         write_text_atomic(self.tasks_dir / LAST_TICK_FILE, at.astimezone(UTC).isoformat())
+
+    def write_dashboard(self, text: str) -> None:
+        write_text_atomic(self.tasks_dir / DASHBOARD_FILE, text)
 
     def read_last_tick_at(self) -> datetime | None:
         path = self.tasks_dir / LAST_TICK_FILE
@@ -483,15 +479,16 @@ class TaskStore:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
 
     def queue_thread_update(self, entry: ThreadOutboxEntry) -> None:
-        existing = self.thread_update(entry.task_id)
-        if existing is not None and existing.organize is Organize.ARCHIVE:
-            entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
+        if not entry.is_session:
+            existing = self.thread_update(entry.task_id)
+            if existing is not None and existing.organize is Organize.ARCHIVE:
+                entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
         self.save_thread_update(entry)
 
     def save_thread_update(self, entry: ThreadOutboxEntry) -> None:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
         outbox.mkdir(exist_ok=True)
-        write_text_atomic(self._thread_update_path(entry.task_id), entry.model_dump_json())
+        write_text_atomic(self._thread_update_path(entry), entry.model_dump_json())
 
     def thread_updates(self) -> list[ThreadOutboxEntry]:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
@@ -501,12 +498,18 @@ class TaskStore:
         return [entry for entry in entries if entry is not None]
 
     def thread_update(self, task_id: str) -> ThreadOutboxEntry | None:
-        return self._read_thread_update(self._thread_update_path(task_id))
+        return self._read_thread_update(self._main_thread_update_path(task_id))
 
-    def drop_thread_update(self, task_id: str) -> None:
-        self._thread_update_path(task_id).unlink(missing_ok=True)
+    def drop_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        self._thread_update_path(entry).unlink(missing_ok=True)
 
-    def _thread_update_path(self, task_id: str) -> Path:
+    def _thread_update_path(self, entry: ThreadOutboxEntry) -> Path:
+        if not entry.is_session:
+            return self._main_thread_update_path(entry.task_id)
+        digest = hashlib.sha256(entry.thread_id.encode()).hexdigest()[:16]
+        return self.tasks_dir / THREAD_OUTBOX_DIR / f"{entry.task_id}.session-{digest}.json"
+
+    def _main_thread_update_path(self, task_id: str) -> Path:
         return self.tasks_dir / THREAD_OUTBOX_DIR / f"{task_id}.json"
 
     def _read_thread_update(self, path: Path) -> ThreadOutboxEntry | None:
@@ -533,6 +536,19 @@ class TaskStore:
             return DaySpend.model_validate_json(text)
         except ValidationError as error:
             raise TaskUnreadableError(path, "not a day spend record") from error
+
+    def debt_skips(self) -> frozenset[str]:
+        text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
+        if text is None:
+            return frozenset()
+        return frozenset(line for line in text.splitlines() if line)
+
+    def record_debt_skip(self, source: str) -> None:
+        known = self.debt_skips()
+        if source in known:
+            return
+        lines = "".join(f"{path}\n" for path in sorted({*known, source}))
+        write_text_atomic(self.tasks_dir / DEBT_SKIPPED_FILE, lines)
 
     def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
         file_name = f"{checked_file_name(name)}{suffix}"

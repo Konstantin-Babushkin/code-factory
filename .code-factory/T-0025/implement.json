@@ -1,0 +1,17 @@
+{
+ "outcome": "ok",
+ "summary": "The token file now stores each mint's client label. On re-mint, when the old session id is missing, the old session is looked up once by that label right before the revoke and then revoked. The 'not revoked' warning is kept when the session is still not found, and for legacy files without a label. Added 3 tests and moved the debt item to resolved. Commits: 8c98cf1 (fix), 98882d7 (GSD quick docs). make verify exit=0: 2441 passed, 6 deselected.",
+ "files_touched": [
+  "src/code_factory/clients/t3.py",
+  "tests/test_t3_mcp.py",
+  "docs/tech_debt/INDEX.md",
+  "docs/tech_debt/resolved/2026-11-12-t3-old-token-session-not-revoked.md",
+  ".planning/STATE.md",
+  ".planning/quick/261113-9v6-t-0025-revoke-old-t3-token-session-found/261113-9v6-PLAN.md",
+  ".planning/quick/261113-9v6-t-0025-revoke-old-t3-token-session-found/261113-9v6-SUMMARY.md",
+  ".planning/quick/261113-9v6-t-0025-revoke-old-t3-token-session-found/261113-9v6-VERIFICATION.md"
+ ],
+ "review_notes": [
+  "The resolved debt note names the fix commit by its title instead of its hash, following earlier resolved notes; nothing to change before merging."
+ ]
+}

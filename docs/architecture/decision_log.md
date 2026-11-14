@@ -745,8 +745,9 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   executor and an L08 exception.
 - **Default order (D-10).** `discuss -> plan -> implement -> rebase -> verify_cmd
   -> verify_review -> review`. Verification always runs on rebased code, so no
-  `verified_base_sha` comparison exists and the field is unused (kept in
-  `task.yaml`). The base can still move during `verify_review`; the human merge
+  `verified_base_sha` comparison exists and the field was removed (T-0018); a
+  legacy `verified_base_sha: null` is accepted and dropped on load, a non-null
+  value is rejected. The base can still move during `verify_review`; the human merge
   catches that. The L18 default-pipeline sentence is amended to this order.
 - **PR at the final gate (D-11).** A task waiting at a publish stage with a
   `pr_url` is polled each tick through the pure `pr_event`: merged -> `approve`,
@@ -865,7 +866,11 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   keys beyond the allowlist plan 03-01 set up. Amended 2026-11-10 (plan 03-16,
   review CR-01): the JSON formatter adds a `traceback` key when a record has
   `exc_info`; it is not a `LOG_FIELDS` extra. Extras outside the allowlist are
-  still dropped (debt `2026-11-10-json-log-formatter-drops-extras`).
+  still dropped. Amended 2026-11-13 (T-0017): `worktree`, `base_ref`,
+  `base_sha`, `operation`, `error`, `matches` and `session_id` (the T3 auth
+  session id, not the token) joined `LOG_FIELDS`;
+  `tests/test_architecture.py` fails when a literal `extra=` key is missing
+  from it.
 
 **Operator commands**
 
@@ -928,8 +933,10 @@ verify run"), amends L08**
   (Superseded by L29: t3 0.1.9 archives through its MCP endpoint and the runner
   archives the thread of a task that ends.)
 - **Rebase conflict turn (D-09 refinement).** See the Rebase item above.
-- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read, so no
-  day-budget skip, and writes nothing, `last_tick_at` included.
+- **Dry-run reads no usage.** `tick --dry-run` plans with no usage read and
+  writes nothing, `last_tick_at` included. It honours STOP (prints `tick stopped:
+  STOP present`) and applies the day-budget skip from the last tick's
+  `day_spend.json` (amended by T-0018).
 - **D-16.** The three gsd unknowns (does `discuss` / `plan` need a phase in the
   target `ROADMAP.md`; do parallel tasks collide on `ROADMAP.md` / `STATE.md`;
   what does `/gsd-quick` commit) are probed by the SC7 real run (plan 03-15),
@@ -1223,7 +1230,7 @@ Pinned runner (D-01..D-03):
   Reversible: a Dockerfile and Makefile change.
 - **Update and rollback (D-02).** The sequence lives in the operator guide
   (`docs/guides/factory-container.md`, "Update the pinned runner"). A guarded
-  `factory.update` target is deferred.
+  `factory.update` target is deferred. Superseded by L31.
 - **Sha in the journal (D-03).** Planner choice: the sha is embedded by
   `export-subst` in `src/code_factory/runner_sha.txt` (`.gitattributes`); rejected:
   `ENV` from the build arg, which a working-tree run could not reproduce. Tick
@@ -1638,6 +1645,12 @@ render is logged and the tick goes on (L03).
 Reason: the T3 sidebar gives a glance per thread; detail across tasks still needs
 the task store. Operator decision (2026-11-12).
 
+**Implementation (T-0011).** Time in stage is the age of the task's last journal
+entry (or `created_at`). The thread title is recomputed with `thread_title()` from
+the current position, so a render makes no T3 call. The page refreshes every 30 s.
+The server answers `503` until the first render and `404` for any path but `/`.
+`start-dashboard.sh` unsets the Claude, Telegram and GitHub tokens before `exec`.
+
 ## L31 — The host updates the pinned runner by itself when the conveyor is quiet
 
 Merged runner fixes stayed off for hours because the image is rebuilt only by
@@ -1645,7 +1658,7 @@ hand (L28 D-02 deferred a guarded `factory.update`). That trigger has fired: the
 runner ran `703ad33` while L29 and the gate fix sat merged on `main`.
 
 - **Where.** A host script `infra/factory/update.sh` behind `make factory.update`,
-  run by a host timer every 30 minutes (systemd user timer or cron; the guide shows
+  run by a host timer every 5 minutes (systemd user timer or cron; the guide shows
   both, the operator installs it once). The container has no docker, so the update
   cannot run from inside it.
 - **When.** Fetch `origin/main`. Update only if the image label
@@ -1675,7 +1688,182 @@ one-commit image of L28 D-01).
 Reason: the conveyor improves its own runner; a fix that waits for a manual rebuild
 does not exist for the tasks running meanwhile. Operator decision (2026-11-13).
 
-## L32 — Publish keeps base-owned paths at the base version
+Amended 2026-11-13: interval 30 -> 5 min, operator decision (a check is only a
+git fetch and an image inspect, so the conveyor picks up fixes with no long gap).
+A run that waits for quiet overlaps later timer runs; they hit the lock and exit
+with `skip: another update is running`.
+
+Implementation notes (T-0019, planner choices):
+
+- **Health signal.** `status --json` carries top-level `runner_sha` (the installed
+  pin) and `last_tick_at`. Healthy = the new sha and a `last_tick_at` that differs
+  from the one read right after `factory.up`. The host parses it with `grep`/`sed`,
+  no `jq` or Python on the host.
+- **Decide before drain.** Every skip happens before `code-factory drain` (L33), so
+  a skipped run never touches the conveyor. If `drain` says `already draining`, the
+  operator holds the conveyor: the run skips and never calls `undrain`. An EXIT
+  trap undrains a conveyor the script itself drained, so a crash between drain and
+  undrain does not leave it held.
+- **Watchdog probe.** A narrow `RunnerHistory` port, implemented by `GitClient`,
+  fetches the base into the private ref `refs/code-factory/runner-stale` (no ref
+  lock fight with tick's fetch of `origin/<base_ref>`) and lists
+  `git log --first-parent` commits over `src/`, `pyproject.toml` and `uv.lock`
+  since the running sha. Age is measured from the committer time of the oldest
+  such commit, which is when it landed on main. The probe is skipped when the
+  running sha is not a commit in `target.checkout` (that target is not the
+  runner's repo) or the runner runs from a working tree. Episode key:
+  `runner_stale:<running sha>:<oldest missing sha>`; config
+  `watchdog.checks.runner_stale` (`threshold_minutes: 120`, `action: alert`).
+
+## L32 — A debt item can be closed as won't fix
+
+A tech-debt item that is not worth fixing, or that was merged into another item,
+leaves `active/` as `Status: wontfix` with a `Closed: <date>, <reason>` line, moves
+to `docs/tech_debt/resolved/` with `git mv` (it once also moved an INDEX row; L35
+dropped the INDEX). A merged item names the item it went into. Nothing is deleted.
+`make verify` checks that every item under `resolved/` has `Status: resolved` or
+`Status: wontfix`, and that a wontfix item has a `Closed:` line.
+
+- **Not chosen.** Deleting the file (loses the history and the reason); a third
+  `wontfix/` directory (one more place to look, and the debt feeder already reads
+  only `active/`); leaving low-value items active (the debt feeder hands them to
+  paid agent runs).
+- **When.** Latent-only items whose trigger is far off, items with no effect in the
+  factory container, and duplicates. A blocker is never closed this way.
+
+Reason: the backlog is the debt feeder's input, so stale and duplicate items cost
+agent runs. Operator decision (2026-11-12).
+
+## L33 — `drain` takes no new work and lets started tasks finish
+
+`stop` ends the tick before reconcile (Tick order, L24), so a run in flight is
+never settled while STOP is set. There was no way to quiet intake and keep working.
+
+- **Command.** `code-factory drain` creates a `DRAIN` file in the task store;
+  `undrain` removes it. Both are idempotent, need no config and no tick lock, like
+  `stop` and `start`. `DRAIN` and `STOP` are independent; STOP still wins.
+- **Tick.** With DRAIN present tick reconciles, settles gates and dispatches as
+  usual, with two exceptions: the debt feed is skipped (log `feed skipped: DRAIN
+  present`), and a task that never started is not dispatched (decision reason
+  `draining`, checked before the budgets). It takes no stage slot.
+- **"Never started".** A `queued` task with no `thread_id` (`lifecycle.is_unstarted`).
+  A task that has a thread keeps advancing, including to its next stage.
+- **Quiet for L31.** The host update uses `drain` instead of `stop`, then waits for no
+  task `running`; `undrain` after the swap. Amends the L31 Quiet bullet.
+
+Not chosen: block all dispatch (started tasks would freeze between stages); block
+only the feed (queued tasks would still start).
+
+Reason: the operator needs the conveyor to wind down without freezing started work.
+Operator decision (2026-11-13).
+
+## L34 — A human-gate report carries its gate note, and the report command checks it
+
+Agents at a human gate wrote the pitch only in their thinking and then showed the
+bare "Approve discuss?" buttons (T-0020, T-0022). A prompt line saying "not in
+your thinking" did not stop it.
+
+- **Field.** An agent stage with `gate: human` gets an optional `gate_note` string
+  in its report schema. It is reserved: a pipeline may not declare it, and it stays
+  out of artifact blocks and the PR body.
+- **Check.** `code-factory report` refuses an `ok` report at a human gate when
+  `gate_note` is empty, has more than 8 non-blank lines, or misses a label. The
+  labels are the `Label: <...>` lines of the task's pinned `gate.md`, so an operator
+  override (for example Russian labels) sets its own. Other outcomes need no note.
+  Tick's own re-read of `report.json` does not check it, so a report saved before
+  this change still replays.
+- **Showing it.** The prompt says to post the note as a chat message and to use the
+  same note as the AskUserQuestion question text, followed by "Approve <stage>?".
+  The click is matched on option labels only (`clicked_gate_label`), so the
+  question text is free.
+
+Not chosen: only putting the note in the question text, with no check (an agent can
+still skip it); a stricter prompt alone (tried in `1f78af4`, did not hold).
+
+Reason: the human decides the gate from this note; a missing note must fail loudly
+at report time, not show up as bare buttons. Operator decision (2026-11-13).
+
+## L35 — The ideas and tech-debt directories are their own index
+
+`docs/tech_debt/INDEX.md` and `docs/ideas/INDEX.md` are gone. Every debt PR
+appended a row to the end of Active or the top of Resolved, so parallel PRs
+edited the same lines and always conflicted. Nothing in the code read the index:
+the debt feeder globs `docs/tech_debt/active/**/*.md` and the label checks read
+each item file.
+
+- **Index.** `active/` vs `resolved/` is the state; each file's `Severity:`,
+  `Effort:` and `Status:` lines are the labels. `make debt.list` and
+  `make ideas.list` print the list. A static `README.md` per directory holds the
+  rubric and is not edited per item.
+- **Filing and resolving.** Add or `git mv` the item file only. Amends the INDEX
+  row steps in AGENTS.md and L32.
+
+Not chosen: a generated INDEX checked by `make verify` (still conflicts, only the
+fix is mechanical); `merge=union` in `.gitattributes` (can duplicate or misplace a
+moved row; unverified whether GitHub's merge honors it).
+
+Reason: parallel debt PRs must not conflict on bookkeeping. Operator decision
+(2026-11-13).
+
+## L36 — The dashboard refreshes in place and remembers the operator's view
+
+The meta refresh of L30 reloaded the whole page every 30 s, which reset the
+operator's scroll position and selection. The page now carries one inline,
+constant script (no external source, no interpolated data) that every 30 s
+fetches its own URL and replaces only the table block, so the rest of the page is
+never reloaded. Amends L30.
+
+- **View settings.** A "hide finished" checkbox and click-to-sort column headers,
+  saved in the browser's `localStorage`. A blocked or empty `localStorage` leaves
+  the page working with defaults.
+- **Serving.** The refresh needs the page served over HTTP (`code-factory
+  dashboard`, L30). A file opened by hand shows one render and does not update.
+- **Failure.** A failed fetch leaves the page as it was and tries again later.
+
+Not chosen: a `/tasks.json` endpoint with client-side rendering (a second
+endpoint and a second renderer for one table, against L15); a longer meta refresh
+(still resets the view).
+
+Reason: the operator keeps the dashboard open to watch tasks and loses the view on
+every reload. Operator decision (2026-11-13).
+
+## L37 — The debt feeder stops while more than five tasks wait at the first gate
+
+Amends L26 D-16 ("tasks waiting at a gate do not block feeding"). The feeder fed
+whenever nothing was queued or running, so an operator who was slow at the discuss
+gate saw specs pile up without bound. Now `feed` also skips while the number of
+tasks waiting at the first stage (any kind) is above
+`debt_feeder.max_waiting_at_first_stage` (default 5, so feeding stops at the sixth
+waiting task). The count comes from the pipeline's first stage, not the stage name
+(L18). A skip logs `debt feed skipped: first-stage gate backlog` at info with
+`count` and `reason: limit N`.
+
+Not chosen: counting only debt tasks (feature tasks waiting at the same gate cost
+the same review time); a global config key (the cap guards only the feeder).
+
+Reason: review bandwidth at the spec gate is the bottleneck (L04). Operator
+decision (2026-11-14).
+
+## L38 — A gate answer that arrives as a message is checked against the click
+
+Live run T-0035 (2026-11-13): T3 delivered the first `Approve` click to the agent as
+an `async-answer` user message, not as the question's tool result, although the
+transcript held a completed question answered `Approve`. The gate prompt said "if the
+human writes instead of clicking, ask again", so the agent asked again and the
+operator clicked twice. Why T3 delivers a click that way is unverified (T3 side).
+
+Now the prompt tells the agent to run `code-factory gate <id> approve|reject` first.
+The command reads the click from the thread (L28, "Amended 2026-11-12"): success
+continues as before; "not waiting at a gate" means a tick already applied the click,
+so the agent ends its turn; no click means the agent answers and asks with buttons
+again. Typed text alone still decides nothing. Amends the 2026-11-12 note that the
+agent does nothing after Approve: it does nothing only when the click arrives as a
+button result.
+
+Reason: the transcript, not the delivery path, is the evidence of a click. Operator
+decision (2026-11-14).
+
+## L39 — Publish keeps base-owned paths at the base version
 
 Answers the L09 / L24 D-16 question: parallel tasks do collide on
 `.planning/STATE.md`. Every `/gsd-quick` run rewrites the same frontmatter lines

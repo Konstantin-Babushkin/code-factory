@@ -67,7 +67,7 @@ class PublishExecutor:
         return worktree, checked_task_branch(ctx.task, branch), checkout
 
     def _restore_base_owned(self, ctx: StageContext, worktree: Path) -> None:
-        # parallel task PRs all edit these files; keeping them at base keeps each PR mergeable (L32)
+        # parallel task PRs all edit these files; keeping them at base keeps each PR mergeable (L39)
         paths = ctx.config.target.base_owned_paths
         base_sha = _restore_base(ctx)
         if base_sha is None:
