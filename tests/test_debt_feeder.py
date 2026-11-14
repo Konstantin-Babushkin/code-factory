@@ -305,6 +305,49 @@ def test_a_waiting_or_held_debt_task_does_not_stop_feeding(tmp_path: Path, statu
     assert feed(rig) is not None
 
 
+def seed_waiting(rig: Rig, count: int, stage: str = "discuss") -> None:
+    for number in range(1, count + 1):
+        task_id = f"T-{number:04d}"
+        task = make_task(Status.WAITING, stage=stage, task_id=task_id, slug=f"wait-{number}")
+        seed_task(rig.store, task)
+
+
+def test_feeding_continues_with_five_tasks_waiting_at_the_first_gate(tmp_path: Path) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/a.md": item_text()})
+    seed_waiting(rig, 5)
+
+    assert feed(rig) is not None
+
+
+def test_feeding_stops_with_more_than_five_tasks_waiting_at_the_first_gate(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/a.md": item_text()})
+    seed_waiting(rig, 6)
+
+    with caplog.at_level(logging.INFO):
+        assert feed(rig) is None
+
+    assert rig.source_control.fetched == []
+    [record] = records(caplog, "debt feed skipped: first-stage gate backlog")
+    assert (record.count, record.reason) == (6, "limit 5")  # type: ignore[attr-defined]
+
+
+def test_tasks_waiting_past_the_first_stage_do_not_count_toward_the_limit(tmp_path: Path) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/a.md": item_text()})
+    seed_waiting(rig, 6, stage="plan")
+
+    assert feed(rig) is not None
+
+
+def test_the_limit_is_configurable(tmp_path: Path) -> None:
+    rig = rig_with(tmp_path, {f"{BACKLOG}/a.md": item_text()})
+    rig.configure(debt_feeder=DebtFeederConfig(enabled=True, max_waiting_at_first_stage=1))
+    seed_waiting(rig, 2)
+
+    assert feed(rig) is None
+
+
 def test_a_blocked_debt_task_keeps_feeding(tmp_path: Path) -> None:
     rig = rig_with(tmp_path, {f"{BACKLOG}/b.md": item_text()})
     seed(rig, "T-0001", Status.BLOCKED, source=f"{BACKLOG}/a.md")

@@ -88,7 +88,10 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
         message
     )
     assert '"Approve" and "Reject"' in message
-    assert "code-factory gate T-0001 approve" not in message
+    assert "plain message instead of a button result" in message
+    assert "`code-factory gate T-0001 approve` or `reject`" in message
+    assert "the runner already applied the click, so end your turn" in message
+    assert "then ask with the buttons again" in message
     assert "code-factory gate T-0001 reject --notes" in message
     assert message.endswith(CONTRACT)
 

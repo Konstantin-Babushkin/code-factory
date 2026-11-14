@@ -249,6 +249,7 @@ class DebtFeederConfig(FrozenModel):
     severity_label: str = Field(default="Severity:", min_length=1)
     effort_label: str = Field(default="Effort:", min_length=1)
     date_label: str = Field(default="Date:", min_length=1)
+    max_waiting_at_first_stage: PositiveInt = 5
 
 
 DEFAULT_MAX_SEND_ATTEMPTS = 5

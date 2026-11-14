@@ -156,6 +156,13 @@ class DebtFeeder:
             return None
         if any(lifecycle.is_conveyor_work(task) for task in loaded.tasks):
             return None
+        waiting = len(lifecycle.tasks_waiting_at_first_stage(loaded.tasks, loaded.pipelines))
+        if waiting > feeder.max_waiting_at_first_stage:
+            logger.info(
+                "debt feed skipped: first-stage gate backlog",
+                extra={"count": waiting, "reason": f"limit {feeder.max_waiting_at_first_stage}"},
+            )
+            return None
         braking = failed_debt_task(loaded.tasks)
         if braking is not None:
             _skip(f"debt task {braking.id} is failed")

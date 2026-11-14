@@ -1826,3 +1826,39 @@ endpoint and a second renderer for one table, against L15); a longer meta refres
 
 Reason: the operator keeps the dashboard open to watch tasks and loses the view on
 every reload. Operator decision (2026-11-13).
+
+## L37 — The debt feeder stops while more than five tasks wait at the first gate
+
+Amends L26 D-16 ("tasks waiting at a gate do not block feeding"). The feeder fed
+whenever nothing was queued or running, so an operator who was slow at the discuss
+gate saw specs pile up without bound. Now `feed` also skips while the number of
+tasks waiting at the first stage (any kind) is above
+`debt_feeder.max_waiting_at_first_stage` (default 5, so feeding stops at the sixth
+waiting task). The count comes from the pipeline's first stage, not the stage name
+(L18). A skip logs `debt feed skipped: first-stage gate backlog` at info with
+`count` and `reason: limit N`.
+
+Not chosen: counting only debt tasks (feature tasks waiting at the same gate cost
+the same review time); a global config key (the cap guards only the feeder).
+
+Reason: review bandwidth at the spec gate is the bottleneck (L04). Operator
+decision (2026-11-14).
+
+## L38 — A gate answer that arrives as a message is checked against the click
+
+Live run T-0035 (2026-11-13): T3 delivered the first `Approve` click to the agent as
+an `async-answer` user message, not as the question's tool result, although the
+transcript held a completed question answered `Approve`. The gate prompt said "if the
+human writes instead of clicking, ask again", so the agent asked again and the
+operator clicked twice. Why T3 delivers a click that way is unverified (T3 side).
+
+Now the prompt tells the agent to run `code-factory gate <id> approve|reject` first.
+The command reads the click from the thread (L28, "Amended 2026-11-12"): success
+continues as before; "not waiting at a gate" means a tick already applied the click,
+so the agent ends its turn; no click means the agent answers and asks with buttons
+again. Typed text alone still decides nothing. Amends the 2026-11-12 note that the
+agent does nothing after Approve: it does nothing only when the click arrives as a
+button result.
+
+Reason: the transcript, not the delivery path, is the evidence of a click. Operator
+decision (2026-11-14).
