@@ -1693,6 +1693,12 @@ git fetch and an image inspect, so the conveyor picks up fixes with no long gap)
 A run that waits for quiet overlaps later timer runs; they hit the lock and exit
 with `skip: another update is running`.
 
+Amended 2026-11-13 (T-0031, operator decision at the discuss gate): a sha that rolled
+back is written to `factory-update.failed` next to the lock; later runs log
+`skip: <sha> failed before` before draining, until `origin/main` moves. A healthy
+update removes the file. Replaces T-0019's non-goal "no backoff for a sha that
+already failed".
+
 Implementation notes (T-0019, planner choices):
 
 - **Health signal.** `status --json` carries top-level `runner_sha` (the installed

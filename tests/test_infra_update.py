@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).parents[1]
 SCRIPT = REPO_ROOT / "infra" / "factory" / "update.sh"
 PIN_SHA = "1" * 40
 NEW_SHA = "2" * 40
+MARKER = "factory-update.failed"
 LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ factory-update [a-z]+: ")
 
 FAKE_GIT = """\
@@ -230,6 +231,53 @@ def test_update_rolls_back_when_the_new_image_reports_another_sha(host: Host) ->
 
     assert result.returncode != 0
     assert "rollback: no healthy tick" in result.stdout
+
+
+def failed_marker(host: Host) -> Path:
+    return host.root / "gitdir" / MARKER
+
+
+@pytest.mark.parametrize("cause", ["build", "health"])
+def test_update_records_failed_sha_on_rollback(host: Host, cause: str) -> None:
+    if cause == "health":
+        (host.root / "healthy").unlink()
+    result = host.update(FAKE_BUILD_RC="1" if cause == "build" else "0")
+
+    assert result.returncode != 0
+    assert f"rollback: recorded {NEW_SHA} as failed" in result.stdout
+    assert failed_marker(host).read_text(encoding="utf-8").strip() == NEW_SHA
+
+
+def test_update_skips_sha_that_failed_before(host: Host) -> None:
+    failed_marker(host).write_text(f"{NEW_SHA}\n", encoding="utf-8")
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert f"skip: {NEW_SHA} failed before; delete {failed_marker(host)} to retry" in result.stdout
+    assert_untouched(host)
+    assert_log_format(result)
+
+
+def test_update_retries_once_origin_moves(host: Host) -> None:
+    failed_marker(host).write_text("3" * 40 + "\n", encoding="utf-8")
+
+    result = host.update()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"done: runner at {NEW_SHA}" in result.stdout
+    assert f"make factory.build REF={NEW_SHA}" in host.calls()
+    assert not failed_marker(host).exists()
+
+
+def test_update_still_rolls_back_when_the_marker_cannot_be_written(host: Host) -> None:
+    failed_marker(host).mkdir()
+
+    result = host.update(FAKE_BUILD_RC="1")
+
+    assert result.returncode == 1
+    assert "rollback: error: cannot record failed sha" in result.stdout
+    assert_rolled_back(host, f"make factory.build REF={NEW_SHA}")
 
 
 def test_update_treats_an_unreadable_status_as_not_quiet(host: Host) -> None:
