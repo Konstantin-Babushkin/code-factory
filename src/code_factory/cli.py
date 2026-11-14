@@ -48,7 +48,7 @@ from code_factory.ports import (
     SourceControlError,
     UsageFormatError,
 )
-from code_factory.process import ProcessError, run_attached
+from code_factory.process import ProcessError, run_attached, secret_values
 from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
 from code_factory.task_store import (
@@ -743,6 +743,7 @@ def default_watchdog_collaborators(
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
         runner_history=GitClient.from_environ(environ),
         runner_sha=installed_runner_sha,
+        secrets=secret_values(environ),
     )
 
 
