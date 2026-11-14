@@ -50,6 +50,9 @@ def run(
     stdin_text: str | None = None,
 ) -> ProcessResult:
     program = Path(argv[0]).name
+    if cwd is not None and not cwd.is_dir():
+        logger.warning("process failed to start", extra={"command": program, "cwd": str(cwd)})
+        raise ProcessStartError(program, f"working directory not found: {cwd}")
     started = time.monotonic()
     try:
         process = subprocess.Popen(
