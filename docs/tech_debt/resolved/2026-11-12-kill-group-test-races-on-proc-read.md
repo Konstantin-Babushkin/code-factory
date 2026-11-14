@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(tests): treat a vanished /proc entry as gone in is_alive"
 Date: 2026-11-12
 Source: T-0009 `make verify` run (the test failed once, then passed on three reruns and on the next full run)
 Related files:
