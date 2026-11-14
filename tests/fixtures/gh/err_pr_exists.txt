@@ -1,2 +1,2 @@
-a pull request for branch "cf/T-0001" into branch "main" already exists:
-https://github.com/o/r/pull/7
+a pull request for branch "cf-smoke-gh-117579dd" into branch "main" already exists:
+https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/4

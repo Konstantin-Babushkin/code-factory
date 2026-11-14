@@ -1,0 +1,14 @@
+{
+ "outcome": "ok",
+ "summary": "Six steps: write the skip-gated smoke test, run it live once on code-factory-smoke, record err_pr_exists/pr_create_ok fixtures from its probe lines, repoint unit/contract test URL constants, resolve the debt item and fix the HOW_TO_DEVELOP pointer, then make verify and one commit.",
+ "steps": [
+  "1. Write tests/test_smoke_gh.py: one smoke test, skips without CF_SMOKE_TARGET_REPO; clone, push cf-smoke-gh-<hex>, raw create, raw re-create, client PrAlreadyExists, close, client create new, find_pr newest; finally cleanup",
+  "2. Run it live against code-factory-smoke; expect exit=0 and 4 SMOKE PROBE lines; fix client + stub test only if real gh disproves it",
+  "3. Record err_pr_exists.txt and pr_create_ok.txt verbatim from probe lines; mark both README rows recorded with the exit code",
+  "4. Repoint CREATED_URL (test_github_client.py) and OPEN_PR_URL (test_ports_contract.py) to recorded URLs; adjust exit_code if not 1",
+  "5. git mv debt item to resolved, Status resolved, Resolved in commit message, Update section; drop the debt pointer in HOW_TO_DEVELOP.md",
+  "6. make verify, one commit, re-run spec checks 1-8"
+ ],
+ "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0039-2026-11-06-gh-18a53a9ae22a4800/.code-factory/T-0039/plan.md",
+ "gate_note": "Итог: новый ручной смоук tests/test_smoke_gh.py один раз прогоняется вживую на code-factory-smoke; два «угаданных» фикстура gh заменяются настоящим выводом; долг переезжает в resolved.\nКак: тест сам создаёт ветку cf-smoke-gh-*, открывает PR, проверяет «already exists», закрывает, открывает второй, проверяет, что find_pr видит новый, и в finally убирает PR и ветку.\nКак: юнит- и контрактные тесты переводятся на URL из записанных фикстуров; клиент gh правим, только если живой прогон его опровергнет.\nПроверка: смоук даёт exit=0 и 4 строки SMOKE PROBE, мусора в репо нет, make verify зелёный.\nОткрыто: если реальный gh поведёт себя не так, как ждёт клиент, нужна правка клиента; при выборе дизайна остановлюсь и спрошу.\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0039-2026-11-06-gh-18a53a9ae22a4800/.code-factory/T-0039/plan.md"
+}
