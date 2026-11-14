@@ -1,11 +1,10 @@
 {
  "outcome": "ok",
- "summary": "process.run now checks cwd before Popen; a missing or non-directory cwd raises ProcessStartError('working directory not found: <cwd>') with a warning log, so gh against a removed checkout names the checkout, not gh. Added 4 tests (missing cwd, cwd is a file, log record, GitHubClient with removed checkout). Debt item moved to resolved with its INDEX row in the same fix commit (196ef17); GSD quick docs in a separate commit. make verify: 2442 passed, exit 0; spec checks 1-4 pass.",
+ "summary": "Fixed the run_checks failure: the cwd guard in process.run logged a 'cwd' extra not listed in LOG_FIELDS, failing test_every_logged_extra_key_is_in_log_fields. Dropped that extra so the warning matches the other start-failure branches; the directory still appears in the error text. Committed as 356e081 on top of the fix (05c0003). make verify: 2602 passed, 6 deselected, exit 0; spec checks 1-4 pass.",
  "files_touched": [
   "src/code_factory/process.py",
   "tests/test_process.py",
   "tests/test_github_client.py",
-  "docs/tech_debt/INDEX.md",
   "docs/tech_debt/resolved/2026-11-09-process-start-error-blames-program.md",
   ".planning/STATE.md",
   ".planning/quick/261114-002-process-run-names-a-missing-working-dire/261114-002-PLAN.md",
