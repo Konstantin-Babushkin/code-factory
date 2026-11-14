@@ -1,10 +1,18 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    model_validator,
+)
 
 from code_factory.status import FINISHED_STATUSES, PARKED_STATUSES, Status
 
@@ -66,6 +74,21 @@ StageName = Identifier
 ArtifactName = Identifier
 FieldName = Identifier
 PromptName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*\.md$")]
+
+
+class RepoPathError(ValueError):
+    def __init__(self, value: str) -> None:
+        super().__init__(f"not a plain repo-relative path: {value!r}")
+
+
+def _repo_relative(value: str) -> str:
+    path = PurePosixPath(value)
+    if not value or path.is_absolute() or ".." in path.parts or value.startswith("-"):
+        raise RepoPathError(value)
+    return value
+
+
+RepoPath = Annotated[str, AfterValidator(_repo_relative)]
 FieldDefault = str | int | float | bool | list[str]
 
 
@@ -194,6 +217,7 @@ class TargetConfig(FrozenModel):
     checkout: Path | None = None
     base_ref: str = "main"
     verify_command: str = "make verify"
+    base_owned_paths: list[RepoPath] = Field(default_factory=list)
 
 
 class T3Config(FrozenModel):

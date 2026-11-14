@@ -38,7 +38,7 @@ measured runner must stay one sha (debt `2026-11-11-smoke-replaces-pinned-runner
 2. Edit `<tasks_dir>/factory.yaml`; keep everything not listed here at its default:
 
 ```
-target: {repo_url: <as above>, checkout: <path>, base_ref: main, verify_command: make verify}
+target: {repo_url: <as above>, checkout: <path>, base_ref: main, verify_command: make verify, base_owned_paths: [.planning/STATE.md]}
 t3: {provider: <implementer provider>, model: <implementer model>}
 verifier: {provider: <provider>, model: <a different model than t3>}
 debt_feeder: {enabled: true, prefer: effort}

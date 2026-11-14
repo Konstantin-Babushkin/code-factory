@@ -244,6 +244,30 @@ class GitClient:
         logger.info("leftovers committed")
         return True
 
+    def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
+        self._ref(ref, "restore")
+        if not paths:
+            return False
+        for path in paths:
+            self._restore_one(worktree, ref, path)
+        changed = self._run(
+            "diff", worktree, ["--literal-pathspecs", "diff", "--cached", "--quiet", "--", *paths]
+        )
+        if changed.returncode == 0:
+            logger.info("paths already match base", extra={"count": len(paths)})
+            return False
+        if changed.returncode != 1:
+            raise self._failure("diff", changed)
+        committed = self._run(
+            "commit",
+            worktree,
+            ["--literal-pathspecs", "commit", f"--message={message}", "--", *paths],
+        )
+        if committed.returncode != 0:
+            raise self._failure("commit", committed)
+        logger.info("paths restored from base", extra={"count": len(paths)})
+        return True
+
     def push(self, worktree: Path, branch: str) -> None:
         _branch(branch, "push")
         self._require_head_on(worktree, branch)
@@ -298,6 +322,16 @@ class GitClient:
         if result.returncode != 0:
             raise self._failure("diff", result)
         return _parse_numstat(result.stdout)
+
+    def _restore_one(self, worktree: Path, ref: str, path: str) -> None:
+        exists = self._run("cat-file", worktree, ["cat-file", "-e", f"{ref}:{path}"])
+        if exists.returncode == 0:
+            args = ["restore", f"--source={ref}", "--staged", "--worktree", "--", path]
+        else:
+            args = ["rm", "-r", "--quiet", "--ignore-unmatch", "--", path]
+        result = self._run(args[0], worktree, ["--literal-pathspecs", *args])
+        if result.returncode != 0:
+            raise self._failure(args[0], result)
 
     def _bound_worktree(self, checkout: Path, worktree: Path, branch: str) -> _Worktree | None:
         result = self._run(LIST_OPERATION, checkout, ["worktree", "list", "--porcelain", "-z"])

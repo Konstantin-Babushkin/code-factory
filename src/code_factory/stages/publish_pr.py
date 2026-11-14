@@ -19,6 +19,8 @@ from code_factory.stages.worktree import commit_leftovers_safely
 logger = logging.getLogger(__name__)
 
 REUSABLE_PR_STATES = frozenset({PrState.OPEN, PrState.CHANGES_REQUESTED})
+RESTORE_MESSAGE = "chore(cf): keep base-owned paths at base"
+ERROR_BASE_UNKNOWN = "base_owned_paths needs the base sha from a rebase stage before publish"
 
 
 class PublishExecutor:
@@ -30,11 +32,13 @@ class PublishExecutor:
 
     def prepare(self, ctx: StageContext) -> RunIntent:
         self._targets(ctx)
+        _restore_base(ctx)
         return RunIntent()
 
     def start(self, ctx: StageContext) -> Started:
         worktree, branch, checkout = self._targets(ctx)
         commit_leftovers_safely(self.source_control, worktree)
+        self._restore_base_owned(ctx, worktree)
         self.source_control.push(worktree, branch)
         logger.info("branch pushed for review", extra=_log_extra(ctx, branch, None))
         host = self.code_host_for(checkout)
@@ -62,6 +66,18 @@ class PublishExecutor:
             raise StageSetupError(ctx.stage.name, "target.checkout is not set; run init --checkout")
         return worktree, checked_task_branch(ctx.task, branch), checkout
 
+    def _restore_base_owned(self, ctx: StageContext, worktree: Path) -> None:
+        # parallel task PRs all edit these files; keeping them at base keeps each PR mergeable (L32)
+        paths = ctx.config.target.base_owned_paths
+        base_sha = _restore_base(ctx)
+        if base_sha is None:
+            return
+        restored = self.source_control.restore_paths(worktree, base_sha, paths, RESTORE_MESSAGE)
+        logger.info(
+            "base-owned paths restored" if restored else "base-owned paths untouched",
+            extra=_log_extra(ctx, ctx.task.branch, None),
+        )
+
     def _reuse_or_create(self, ctx: StageContext, host: CodeHost, branch: str) -> PrRef:
         found = host.find_pr(branch)
         if found is not None and host.pr_state(found.url) in REUSABLE_PR_STATES:
@@ -82,6 +98,14 @@ class PublishExecutor:
             return raced
         logger.info("pr created", extra=_log_extra(ctx, branch, created.url))
         return created
+
+
+def _restore_base(ctx: StageContext) -> str | None:
+    if not ctx.config.target.base_owned_paths:
+        return None
+    if ctx.task.base_sha is None:
+        raise StageSetupError(ctx.stage.name, ERROR_BASE_UNKNOWN)
+    return ctx.task.base_sha
 
 
 def _log_extra(
