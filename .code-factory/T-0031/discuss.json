@@ -1,0 +1,24 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "The host updater remembers a main commit that failed to deploy and stops re-draining the conveyor for it until main moves on.",
+  "goal": "After a rollback, update.sh records the failed origin/main sha next to its lock and later timer runs skip that sha before draining, until origin/main moves.",
+  "non_goals": [
+    "No time-based backoff or attempt counter for the same sha",
+    "No change to timer interval, quiet wait, health check or lock",
+    "No Telegram from the host (L27)",
+    "No runner Python changes"
+  ],
+  "acceptance_checks": [
+    "`uv run pytest -q tests/test_infra_update.py 2>&1 | tail -1` -> expected: the line matches `^[0-9]+ passed` and contains no `failed` or `error`.",
+    "`uv run pytest -q tests/test_infra_update.py -k \"records_failed_sha or skips_sha_that_failed_before or retries_once_origin_moves\" 2>&1 | tail -1` -> expected: the line matches `^4 passed, [0-9]+ deselected`.",
+    "`grep -c 'factory-update.failed' infra/factory/update.sh; grep -c 'failed before' infra/factory/update.sh` -> expected: two numbers, each 1 or more.",
+    "`grep -c 'next run retries the same sha' docs/guides/factory-container.md; grep -c 'factory-update.failed' docs/guides/factory-container.md` -> expected: first number 0, second number 1 or more.",
+    "`sed -n '/^## L31/,/^## L32/p' docs/architecture/decision_log.md | grep -c 'failed before'` -> expected: 1 or more.",
+    "`test ! -e docs/tech_debt/active/2026-11-13-update-retries-a-failing-sha-every-run.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-13-update-retries-a-failing-sha-every-run.md` -> expected: prints 1.",
+    "`make verify; echo \"rc=$?\"` -> expected: pytest summary line shows passed with no failed, and the last line is `rc=0`."
+  ],
+  "open_questions": [],
+  "ambiguity": 0.1,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0031-2026-11-13-up-861d71d66ba8f8a8/.code-factory/T-0031/spec.md",
+  "gate_note": "Итог: если обновление раннера на коммит из main откатилось, скрипт запомнит этот коммит и не будет каждые 5 минут заново останавливать конвейер ради него — пока в main не появится новый коммит.\nКак: sha пишется в .git/factory-update.failed при любом rollback; следующий запуск пишет «skip: <sha> failed before» до drain; при успешном обновлении файл удаляется; ручной повтор — удалить файл.\nКак: в L31 добавляется поправка (отменяет non-goal T-0019 «без backoff»), гайд и долг обновляются.\nПроверка: 4 новых теста в tests/test_infra_update.py, grep по скрипту/гайду/L31, make verify.\nОткрыто: ветка задачи отстаёт от main (нет update.sh) — implement должен сначала сделать rebase на origin/main.\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0031-2026-11-13-up-861d71d66ba8f8a8/.code-factory/T-0031/spec.md"
+}
