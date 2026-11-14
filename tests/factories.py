@@ -162,6 +162,7 @@ def watchdog_collaborators(
     free_disk_mb: Callable[[Path], int] = lambda _path: PLENTY_OF_DISK_MB,
     runner_history: FakeRunnerHistory | None = None,
     runner_sha: Callable[[], str | None] = lambda: None,
+    secrets: tuple[str, ...] = (),
 ) -> WatchdogCollaborators:
     channel = NoNotifier("alerts not configured") if notifier is None else notifier
     return WatchdogCollaborators(
@@ -171,6 +172,7 @@ def watchdog_collaborators(
         free_disk_mb=free_disk_mb,
         runner_history=runner_history or FakeRunnerHistory(),
         runner_sha=runner_sha,
+        secrets=secrets,
     )
 
 

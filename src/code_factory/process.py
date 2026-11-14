@@ -7,10 +7,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from code_factory.redaction import REDACTED as REDACTED
+from code_factory.redaction import redact as redact
+
 logger = logging.getLogger(__name__)
 
 MAX_DETAIL_CHARS = 500
-REDACTED = "***"
 NO_OUTPUT = "no output"
 SECRET_NAME_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD")
 
@@ -50,6 +52,9 @@ def run(
     stdin_text: str | None = None,
 ) -> ProcessResult:
     program = Path(argv[0]).name
+    if cwd is not None and not cwd.is_dir():
+        logger.warning("process failed to start", extra={"command": program})
+        raise ProcessStartError(program, f"working directory not found: {cwd}")
     started = time.monotonic()
     try:
         process = subprocess.Popen(
@@ -171,12 +176,6 @@ def process_start_ticks(pid: int) -> int | None:
     except OSError:
         return None
     return int(stat.rsplit(")", 1)[1].split()[START_TICKS_FIELD])
-
-
-def redact(text: str, secrets: Iterable[str]) -> str:
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        text = text.replace(secret, REDACTED)
-    return text
 
 
 def secret_values(environ: Mapping[str, str]) -> tuple[str, ...]:

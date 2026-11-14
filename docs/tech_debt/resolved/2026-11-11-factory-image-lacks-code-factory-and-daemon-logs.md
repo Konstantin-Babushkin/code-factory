@@ -2,8 +2,9 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-11
+Resolved in: T-0022 commit "fix(infra): keep hand-started daemon logs and warn on empty prices"; image part by L28
 Source: phase 4 live UAT (04-UAT.md), recreating the `factory` container
 Related files:
 - infra/factory/Dockerfile

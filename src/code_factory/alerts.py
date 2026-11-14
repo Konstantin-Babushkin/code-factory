@@ -1,7 +1,7 @@
 import fcntl
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, Field, ValidationError
 
 from code_factory.models import FrozenModel
 from code_factory.ports import Notifier, NotifierError
+from code_factory.redaction import redact
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +81,18 @@ def _clipped_logged(text: str, limit: int, alert_key: str) -> str:
     return clipped
 
 
-def render_alert(alert: Alert) -> str:
-    subject = _clipped_logged(_one_line(alert.subject), MAX_SUBJECT_CHARS, alert.key)
-    evidence = _clipped_logged(_one_line(alert.evidence), MAX_DETAIL_CHARS, alert.key)
+def _redacted(alert: Alert, secrets: Sequence[str]) -> tuple[str, str]:
+    subject = redact(alert.subject, secrets)
+    evidence = redact(alert.evidence, secrets)
+    if subject != alert.subject or evidence != alert.evidence:
+        logger.info("alert redacted", extra={"alert_key": alert.key})
+    return subject, evidence
+
+
+def render_alert(alert: Alert, secrets: Sequence[str]) -> str:
+    redacted_subject, redacted_evidence = _redacted(alert, secrets)
+    subject = _clipped_logged(_one_line(redacted_subject), MAX_SUBJECT_CHARS, alert.key)
+    evidence = _clipped_logged(_one_line(redacted_evidence), MAX_DETAIL_CHARS, alert.key)
     position = " ".join(part for part in (alert.stage, alert.status) if part is not None)
     detail = f"{position}: {evidence}" if position else evidence
     return f"{subject}\n{detail}"
@@ -165,13 +175,15 @@ def deliver(
     ledger: AlertLedger,
     now: datetime,
     max_attempts: int,
+    *,
+    secrets: Sequence[str],
 ) -> DeliveryReport:
     if isinstance(channel, NoNotifier):
         return _report_undeliverable(alerts, channel.reason, ledger)
     if not alerts:
         return DeliveryReport()
     with ledger.exclusive():
-        return _deliver_locked(alerts, channel, ledger, now, max_attempts)
+        return _deliver_locked(alerts, channel, ledger, now, max_attempts, secrets)
 
 
 def _deliver_locked(
@@ -180,6 +192,7 @@ def _deliver_locked(
     ledger: AlertLedger,
     now: datetime,
     max_attempts: int,
+    secrets: Sequence[str],
 ) -> DeliveryReport:
     states = ledger.states()
     sent = already_sent = failed = abandoned = 0
@@ -195,7 +208,7 @@ def _deliver_locked(
             continue
         attempt = state.failures + 1
         try:
-            channel.send(render_alert(alert))
+            channel.send(render_alert(alert, secrets))
         except NotifierError as error:
             record = _failure_record(alert, now, attempt, error.detail)
             ledger.record(record)

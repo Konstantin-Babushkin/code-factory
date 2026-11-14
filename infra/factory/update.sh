@@ -45,6 +45,11 @@ on_exit() {
 
 rollback() {
   log rollback "rollback: $1"
+  if printf '%s\n' "$new" > "$failed_marker"; then
+    log rollback "rollback: recorded $new as failed"
+  else
+    log rollback "rollback: error: cannot record failed sha"
+  fi
   if docker tag "$IMAGE:previous" "$IMAGE:dev"; then
     log rollback "rollback: retag :previous as :dev"
   else
@@ -60,7 +65,9 @@ rollback() {
   exit 1
 }
 
-exec 9>"$(git rev-parse --path-format=absolute --git-common-dir)/factory-update.lock"
+state_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+failed_marker="$state_dir/factory-update.failed"
+exec 9>"$state_dir/factory-update.lock"
 if ! flock -n 9; then
   log lock "skip: another update is running"
   exit 0
@@ -83,6 +90,10 @@ log pin "image at $pin"
 
 if [ "$pin" = "$new" ]; then
   log decide "skip: image is current"
+  exit 0
+fi
+if [ -f "$failed_marker" ] && [ "$(head -n 1 "$failed_marker")" = "$new" ]; then
+  log decide "skip: $new failed before; delete $failed_marker to retry"
   exit 0
 fi
 if ! changed=$(git diff --name-only "$pin" "$new"); then
@@ -146,6 +157,7 @@ while :; do
   sha=$(printf '%s\n' "$status" | json_value runner_sha)
   tick=$(printf '%s\n' "$status" | json_value last_tick_at)
   if [ "$sha" = "$new" ] && [ -n "$tick" ] && [ "$tick" != null ] && [ "$tick" != "$baseline" ]; then
+    rm -f "$failed_marker"
     log done "done: runner at $new, tick at $tick"
     exit 0
   fi

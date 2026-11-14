@@ -3,7 +3,8 @@
 Severity: must
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: T-0031, commit "fix(infra): skip an origin sha that already rolled back"
 Date: 2026-11-13
 Source: T-0019 implement (verifier observation); the spec's non-goal "no backoff for a sha that already failed"
 Related files:

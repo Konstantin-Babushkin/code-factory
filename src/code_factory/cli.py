@@ -48,7 +48,7 @@ from code_factory.ports import (
     SourceControlError,
     UsageFormatError,
 )
-from code_factory.process import ProcessError, run_attached
+from code_factory.process import ProcessError, run_attached, secret_values
 from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
 from code_factory.task_store import (
@@ -71,6 +71,10 @@ BYTES_PER_MIB = 2**20
 CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 STOPPED_LINE = "tick stopped: STOP present"
+UNPRICED_INIT_WARNING = (
+    "code-factory: warning: factory.yaml has no prices; "
+    "tick refuses until prices are set for every model the agents use"
+)
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
 MINUTES_PER_HOUR = 60
@@ -282,8 +286,10 @@ def customizations_dir(environ: Mapping[str, str]) -> Path | None:
 
 
 def handle_init(operations: Operations, args: argparse.Namespace) -> int:
-    path = operations.init(args.target, args.checkout.absolute())
-    print(f"created {path}")
+    result = operations.init(args.target, args.checkout.absolute())
+    print(f"created {result.path}")
+    if result.is_unpriced:
+        print(UNPRICED_INIT_WARNING, file=sys.stderr)
     return EXIT_OK
 
 
@@ -743,6 +749,7 @@ def default_watchdog_collaborators(
         free_disk_mb=lambda path: shutil.disk_usage(path).free // BYTES_PER_MIB,
         runner_history=GitClient.from_environ(environ),
         runner_sha=installed_runner_sha,
+        secrets=secret_values(environ),
     )
 
 

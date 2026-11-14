@@ -140,6 +140,13 @@ def test_pr_state_reports_a_missing_gh_program(tmp_path: Path, checkout: Path) -
         client.pr_state(CLI_PR_URL)
 
 
+def test_pr_state_names_a_missing_checkout(tmp_path: Path) -> None:
+    client = client_with(make_stub(tmp_path / "bin", "gh"), tmp_path / "removed")
+
+    with pytest.raises(CodeHostError, match="working directory not found"):
+        client.pr_state(CLI_PR_URL)
+
+
 def test_pr_state_error_never_holds_the_gh_token(
     tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

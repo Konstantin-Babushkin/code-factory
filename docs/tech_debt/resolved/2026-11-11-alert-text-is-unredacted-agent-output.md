@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(alerts): redact env secrets from alert text before sending"
 Date: 2026-11-11
 Source: phase 04 code review IN-04, confirmed by the phase 04 security audit (no registered threat covers the Telegram payload)
 Related files:

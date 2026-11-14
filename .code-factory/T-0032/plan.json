@@ -1,0 +1,13 @@
+{
+ "outcome": "ok",
+ "summary": "Inline cwd.is_dir() guard at the top of process.run raises ProcessStartError('working directory not found: <cwd>') with a warning log; tests in test_process and test_github_client; debt item moved to resolved in the same commit.",
+ "steps": [
+  "Add 3 failing tests in tests/test_process.py: missing cwd, cwd is a file, warning log record.",
+  "Add the 3-line guard in process.run before Popen; leave run_attached/spawn_detached and callers alone.",
+  "Add test_pr_state_names_a_missing_checkout in tests/test_github_client.py.",
+  "git mv the debt item to resolved/, set Status: resolved + Resolved in, move the INDEX row.",
+  "Run acceptance checks 1-3 and make verify; one fix(process) commit."
+ ],
+ "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0032-2026-11-09-pr-7bba4f7a67ef8a9c/.code-factory/T-0032/plan.md",
+ "gate_note": "Итог: process.run перед запуском проверяет, что рабочая папка есть; если нет — ошибка «cannot start <prog>: working directory not found: <путь>».\nКак: проверка в 3 строки в начале run плюс warning в лог; тесты на отсутствующую папку, папку-файл, лог и на клиент gh с удалённым checkout; карточка долга переезжает в resolved в том же коммите.\nПроверка: тесты падают до правки и проходят после; проверки 1–4 из спеки; make verify зелёный.\nОткрыто: нет.\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0032-2026-11-09-pr-7bba4f7a67ef8a9c/.code-factory/T-0032/plan.md"
+}
