@@ -232,6 +232,25 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "STATE.md" not in template
 
 
+@pytest.mark.parametrize(
+    ("stage_name", "path"),
+    [
+        ("discuss", ".code-factory/T-0001/spec.md"),
+        ("plan", ".code-factory/T-0001/plan.md"),
+    ],
+)
+def test_spec_and_plan_prompts_name_a_worktree_relative_file(stage_name: str, path: str) -> None:
+    pipeline = default_pipeline()
+    stage = next(stage for stage in pipeline.stages if stage.name == stage_name)
+    artifacts = {name: f"<{name}>" for name in stage.consumes}
+    prompt_inputs = PromptInputs("T-0001", artifacts, "", produces_schema_text(stage))
+
+    message = render_stage_message(stage, pipeline.prompts[stage_name], prompt_inputs)
+
+    assert path in message
+    assert "task directory" not in message
+
+
 SHIPPED_BODY = read_prompt("pr_body.md", ()) or ""
 ROLES = {"headline": PrRole.SUMMARY, "notes": PrRole.NOTE, "secret_id": PrRole.HIDDEN}
 
