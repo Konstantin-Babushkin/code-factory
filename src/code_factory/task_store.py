@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import logging
 import os
 import re
@@ -47,6 +48,7 @@ STOP_FILE = "STOP"
 DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
+DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
 DASHBOARD_FILE = "dashboard.html"
@@ -477,15 +479,16 @@ class TaskStore:
             raise TaskUnreadableError(path, "not an ISO 8601 timestamp") from error
 
     def queue_thread_update(self, entry: ThreadOutboxEntry) -> None:
-        existing = self.thread_update(entry.task_id)
-        if existing is not None and existing.organize is Organize.ARCHIVE:
-            entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
+        if not entry.is_session:
+            existing = self.thread_update(entry.task_id)
+            if existing is not None and existing.organize is Organize.ARCHIVE:
+                entry = entry.model_copy(update={"organize": Organize.ARCHIVE})
         self.save_thread_update(entry)
 
     def save_thread_update(self, entry: ThreadOutboxEntry) -> None:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
         outbox.mkdir(exist_ok=True)
-        write_text_atomic(self._thread_update_path(entry.task_id), entry.model_dump_json())
+        write_text_atomic(self._thread_update_path(entry), entry.model_dump_json())
 
     def thread_updates(self) -> list[ThreadOutboxEntry]:
         outbox = self.tasks_dir / THREAD_OUTBOX_DIR
@@ -495,12 +498,18 @@ class TaskStore:
         return [entry for entry in entries if entry is not None]
 
     def thread_update(self, task_id: str) -> ThreadOutboxEntry | None:
-        return self._read_thread_update(self._thread_update_path(task_id))
+        return self._read_thread_update(self._main_thread_update_path(task_id))
 
-    def drop_thread_update(self, task_id: str) -> None:
-        self._thread_update_path(task_id).unlink(missing_ok=True)
+    def drop_thread_update(self, entry: ThreadOutboxEntry) -> None:
+        self._thread_update_path(entry).unlink(missing_ok=True)
 
-    def _thread_update_path(self, task_id: str) -> Path:
+    def _thread_update_path(self, entry: ThreadOutboxEntry) -> Path:
+        if not entry.is_session:
+            return self._main_thread_update_path(entry.task_id)
+        digest = hashlib.sha256(entry.thread_id.encode()).hexdigest()[:16]
+        return self.tasks_dir / THREAD_OUTBOX_DIR / f"{entry.task_id}.session-{digest}.json"
+
+    def _main_thread_update_path(self, task_id: str) -> Path:
         return self.tasks_dir / THREAD_OUTBOX_DIR / f"{task_id}.json"
 
     def _read_thread_update(self, path: Path) -> ThreadOutboxEntry | None:
@@ -527,6 +536,19 @@ class TaskStore:
             return DaySpend.model_validate_json(text)
         except ValidationError as error:
             raise TaskUnreadableError(path, "not a day spend record") from error
+
+    def debt_skips(self) -> frozenset[str]:
+        text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
+        if text is None:
+            return frozenset()
+        return frozenset(line for line in text.splitlines() if line)
+
+    def record_debt_skip(self, source: str) -> None:
+        known = self.debt_skips()
+        if source in known:
+            return
+        lines = "".join(f"{path}\n" for path in sorted({*known, source}))
+        write_text_atomic(self.tasks_dir / DEBT_SKIPPED_FILE, lines)
 
     def _named_file(self, task_id: str, directory: str, name: str, suffix: str) -> Path:
         file_name = f"{checked_file_name(name)}{suffix}"

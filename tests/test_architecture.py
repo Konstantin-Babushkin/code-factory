@@ -247,6 +247,7 @@ SOURCE_CONTROL_METHODS = {
     "continue_rebase",
     "abort_rebase",
     "commit_leftovers",
+    "restore_paths",
     "push",
     "clean_up",
     "diff_stat",

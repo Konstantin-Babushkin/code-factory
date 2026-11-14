@@ -14,6 +14,8 @@ from code_factory.models import (
 )
 from code_factory.pipeline import default_pipeline, read_prompt
 from code_factory.render import (
+    ARTIFACT_LIMIT,
+    BODY_LIMIT,
     NOTE_LIMIT,
     SUMMARY_LIMIT,
     PrArtifact,
@@ -86,7 +88,10 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
         message
     )
     assert '"Approve" and "Reject"' in message
-    assert "code-factory gate T-0001 approve" not in message
+    assert "plain message instead of a button result" in message
+    assert "`code-factory gate T-0001 approve` or `reject`" in message
+    assert "the runner already applied the click, so end your turn" in message
+    assert "then ask with the buttons again" in message
     assert "code-factory gate T-0001 reject --notes" in message
     assert message.endswith(CONTRACT)
 
@@ -230,6 +235,25 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "STATE.md" not in template
 
 
+@pytest.mark.parametrize(
+    ("stage_name", "path"),
+    [
+        ("discuss", ".code-factory/T-0001/spec.md"),
+        ("plan", ".code-factory/T-0001/plan.md"),
+    ],
+)
+def test_spec_and_plan_prompts_name_a_worktree_relative_file(stage_name: str, path: str) -> None:
+    pipeline = default_pipeline()
+    stage = next(stage for stage in pipeline.stages if stage.name == stage_name)
+    artifacts = {name: f"<{name}>" for name in stage.consumes}
+    prompt_inputs = PromptInputs("T-0001", artifacts, "", produces_schema_text(stage))
+
+    message = render_stage_message(stage, pipeline.prompts[stage_name], prompt_inputs)
+
+    assert path in message
+    assert "task directory" not in message
+
+
 SHIPPED_BODY = read_prompt("pr_body.md", ()) or ""
 ROLES = {"headline": PrRole.SUMMARY, "notes": PrRole.NOTE, "secret_id": PrRole.HIDDEN}
 
@@ -351,6 +375,59 @@ def test_a_pipe_inside_a_labelled_command_stays_in_that_line() -> None:
     details = body(artifact("acceptance_report", {"cases": [case]})).split("<details>")[1]
 
     assert "    - ran: sed -n 'p' f | grep -E 'x'\n" in details
+
+
+CLIPPED = "\u2026 clipped; full text: `code-factory show T-0001`"
+
+
+def test_an_artifact_block_over_the_limit_is_clipped_at_a_line_with_a_pointer() -> None:
+    lines = [f"{i:03d} " + "z" * 96 for i in range(500)]
+
+    details = body(artifact("acceptance_report", {"cases": lines})).split("<details>")[1]
+
+    pointer = f"{CLIPPED}, file artifacts/acceptance_report.json"
+    assert details.count(pointer) == 1
+    before = details.split(f"\n{pointer}")[0].splitlines()[-1]
+    assert before.startswith("  - ")
+    assert len(before) == len("  - ") + 100
+    assert details.rstrip().endswith("</details>")
+
+
+def test_an_artifact_block_at_the_limit_is_unchanged() -> None:
+    exact = artifact("a", {"text": "y" * (ARTIFACT_LIMIT - len("**a**\n- text: "))})
+    block = artifact_markdown(exact)
+    assert len(block) == ARTIFACT_LIMIT
+
+    text = body(exact)
+
+    assert block in text
+    assert "clipped" not in text
+
+
+def test_an_old_style_placeholder_is_clipped_with_the_same_pointer() -> None:
+    inputs = PrBodyInputs("T-0001", {"spec": "- goal: g\n" * 20000}, 0.0, 1)
+
+    text = render_pr_body("$task\n\n$spec", inputs)
+
+    assert f"{CLIPPED}, file artifacts/spec.json" in text
+    assert len(text) <= ARTIFACT_LIMIT + 200
+
+
+def test_many_large_artifacts_keep_the_body_under_the_body_limit() -> None:
+    many = [artifact(f"a{i}", {"lines": ["z" * 100] * 500}) for i in range(12)]
+
+    text = body(*many)
+
+    assert len(text) <= BODY_LIMIT
+    assert text.rstrip().endswith(CLIPPED)
+
+
+def test_a_block_with_no_newline_is_cut_at_the_limit() -> None:
+    inputs = PrBodyInputs("T-0001", {"spec": "q" * 30000}, 0.0, 1)
+
+    text = render_pr_body("$spec", inputs)
+
+    assert text == "q" * ARTIFACT_LIMIT + f"\n{CLIPPED}, file artifacts/spec.json\n"
 
 
 def test_the_shipped_body_names_no_artifact_so_an_override_needs_no_template() -> None:

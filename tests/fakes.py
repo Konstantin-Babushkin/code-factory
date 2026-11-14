@@ -24,6 +24,7 @@ from code_factory.models import (
 )
 from code_factory.ports import (
     AgentIDEError,
+    AgentIDEOutcomeUnknown,
     CodeHostError,
     NotifierError,
     PrAlreadyExists,
@@ -106,6 +107,7 @@ class FakeAgentIDE:
     error: AgentIDEError | None = None
     metadata_error: AgentIDEError | None = None
     archive_error: AgentIDEError | None = None
+    is_send_timing_out: bool = False
     failure: MetadataFailure | None = None
     worktree_root: Path | None = None
     clock: Callable[[], datetime] | None = None
@@ -170,6 +172,9 @@ class FakeAgentIDE:
 
     def send(self, thread_id: str, message: str) -> SendReceipt:
         self._raise_scripted_error()
+        if self.is_send_timing_out:
+            timeout = AgentIDEOutcomeUnknown("thread send", "timed out")
+            raise timeout
         if thread_id not in self.states:
             error = ThreadNotFound("thread send", thread_id)
             raise error
@@ -338,6 +343,8 @@ class FakeSourceControl:
     continued: list[Path] = field(default_factory=list)
     aborted: list[Path] = field(default_factory=list)
     committed: list[tuple[Path, str]] = field(default_factory=list)
+    restored: list[tuple[Path, str, tuple[str, ...], str]] = field(default_factory=list)
+    restore_changes: bool = True
     pushed: list[tuple[Path, str]] = field(default_factory=list)
     cleaned: list[tuple[Path, Path, str]] = field(default_factory=list)
     diff_stats: dict[Path, DiffStat] = field(default_factory=dict)
@@ -385,6 +392,11 @@ class FakeSourceControl:
         self._raise_scripted_error()
         self.committed.append((worktree, message))
         return True
+
+    def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
+        self._raise_scripted_error()
+        self.restored.append((worktree, ref, tuple(paths), message))
+        return self.restore_changes
 
     def push(self, worktree: Path, branch: str) -> None:
         self._raise_scripted_error()

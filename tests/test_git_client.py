@@ -1347,3 +1347,116 @@ def test_commits_missing_from_refuses_a_sha_that_is_not_a_full_hex_sha(
 ) -> None:
     with pytest.raises(SourceControlError):
         client.commits_missing_from(repos.checkout, "--all", "main")
+
+
+STATE = "STATE.md"
+RESTORE_MESSAGE = "chore(cf): keep base-owned paths at base"
+
+
+def branch_off(repos: Repos, branch: str) -> Path:
+    worktree = repos.worktree.parent / branch.replace("/", "-")
+    git(repos.checkout, repos.env, "worktree", "add", "-b", branch, str(worktree), "main")
+    return worktree
+
+
+def test_restore_paths_puts_a_changed_path_back_to_the_base_version(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.checkout, repos.env, STATE, "base state\n", "docs: state")
+    base = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "reset", "--hard", base)
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+    commit_file(repos.worktree, repos.env, "a.txt", "task\n", "feat: task")
+
+    made_commit = client.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
+
+    assert made_commit is True
+    assert git(repos.worktree, repos.env, "log", "-1", "--format=%s") == RESTORE_MESSAGE
+    assert git(repos.worktree, repos.env, "diff", "--name-only", base, "HEAD") == "a.txt"
+    assert git(repos.worktree, repos.env, "status", "--porcelain") == ""
+
+
+def test_restore_paths_removes_a_path_the_base_does_not_have(
+    repos: Repos, client: GitClient
+) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+
+    made_commit = client.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
+
+    assert made_commit is True
+    assert not (repos.worktree / STATE).exists()
+    assert git(repos.worktree, repos.env, "diff", "--name-only", base, "HEAD") == ""
+
+
+def test_restore_paths_commits_only_the_named_paths(repos: Repos, client: GitClient) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+    (repos.worktree / "a.txt").write_text("staged elsewhere\n", encoding="utf-8")
+    git(repos.worktree, repos.env, "add", "a.txt")
+
+    client.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
+
+    assert git(repos.worktree, repos.env, "show", "--name-only", "--format=", "HEAD") == STATE
+    assert git(repos.worktree, repos.env, "diff", "--cached", "--name-only") == "a.txt"
+
+
+def test_restore_paths_with_nothing_to_restore_commits_nothing(
+    repos: Repos, client: GitClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    head = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    with caplog.at_level(logging.INFO, logger="code_factory"):
+        made_commit = client.restore_paths(repos.worktree, head, [STATE, "a.txt"], RESTORE_MESSAGE)
+
+    assert made_commit is False
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head
+    assert "paths already match base" in [r.getMessage() for r in caplog.records]
+
+
+def test_restore_paths_with_no_paths_runs_no_git(tmp_path: Path) -> None:
+    client = GitClient(("false",), env={}, timeout_seconds=30)
+
+    assert client.restore_paths(tmp_path, "base", [], RESTORE_MESSAGE) is False
+
+
+def test_restore_paths_refuses_an_option_shaped_ref(repos: Repos, client: GitClient) -> None:
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.restore_paths(repos.worktree, "--orphan", [STATE], RESTORE_MESSAGE)
+
+
+@pytest.mark.parametrize("subcommand", ["restore", "diff --cached", "commit"])
+def test_restore_paths_surfaces_a_failing_git_step(
+    repos: Repos, tmp_path: Path, subcommand: str
+) -> None:
+    commit_file(repos.checkout, repos.env, STATE, "base state\n", "docs: state")
+    base = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "reset", "--hard", base)
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+    # exit 1 from diff --quiet means "changed", so the fake fails like a real git error
+    script = write_script(
+        tmp_path / "git-fails-128",
+        f'case "$*" in *"{subcommand}"*) echo "fatal: cannot {subcommand}" >&2; exit 128;; esac\n'
+        'exec git "$@"',
+    )
+    broken = GitClient((str(script),), env=repos.env, timeout_seconds=30)
+
+    with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
+        broken.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
+
+
+def test_two_restored_branches_both_merge_after_main_moves(repos: Repos, client: GitClient) -> None:
+    commit_file(repos.checkout, repos.env, STATE, "base state\n", "docs: state")
+    base = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    for index, branch in enumerate(("cf/T-0002", "cf/T-0003")):
+        worktree = branch_off(repos, branch)
+        commit_file(worktree, repos.env, STATE, f"state {index}\n", "docs: task state")
+        commit_file(worktree, repos.env, f"task{index}.txt", "work\n", "feat: task")
+        client.restore_paths(worktree, base, [STATE], RESTORE_MESSAGE)
+    commit_file(repos.checkout, repos.env, STATE, "main moved\n", "docs: main state")
+
+    git(repos.checkout, repos.env, "merge", "--no-ff", "--no-edit", "cf/T-0002")
+    git(repos.checkout, repos.env, "merge", "--no-ff", "--no-edit", "cf/T-0003")
+
+    assert (repos.checkout / STATE).read_text(encoding="utf-8") == "main moved\n"
+    assert (repos.checkout / "task1.txt").exists()

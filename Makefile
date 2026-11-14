@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update debt.list ideas.list
+.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update debt.list ideas.list
 
 install:
 	uv sync
@@ -6,7 +6,7 @@ install:
 hooks:
 	uv run pre-commit install
 
-verify: lint typecheck lint-imports check-markers test
+verify: lint typecheck lint-imports check-markers check-no-index test
 
 test:
 	uv run pytest
@@ -23,6 +23,9 @@ lint-imports:
 
 check-markers: ## fail on fake-done markers in shipped code
 	@! grep -rnE '\b(TODO|FIXME|XXX)\b|NotImplementedError' src || { echo "fake-done marker found"; exit 1; }
+
+check-no-index: ## fail if a tech-debt or ideas INDEX.md comes back (L35)
+	@! find docs/tech_debt docs/ideas -name INDEX.md | grep . || { echo "INDEX.md is dropped (L35); the directories are the index"; exit 1; }
 
 fmt:
 	uv run ruff format .

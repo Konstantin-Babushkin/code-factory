@@ -77,8 +77,12 @@ def gate_contract(task_id: str, stage: str, note: str) -> str:
         f"4. {GATE_REJECT_LABEL}: ask what to change, wait for the answer, then run "
         f'`code-factory gate {task_id} reject --notes "<what to change, in plain words>"`. '
         "The command checks the click and refuses without one.\n\n"
-        "If the human writes instead of clicking, answer them, then ask with the buttons "
-        "again.\n"
+        "If the human's answer reaches you as a plain message instead of a button result, "
+        "the click may still have been recorded. Do not ask again yet. Run "
+        f"`code-factory gate {task_id} approve` or `reject`, as they answered. The command "
+        "reads the click from the thread. Success: follow step 3 or 4. "
+        '"not waiting at a gate": the runner already applied the click, so end your turn. '
+        "Refused for no button click: answer the human, then ask with the buttons again.\n"
     )
 
 
@@ -98,6 +102,9 @@ def render_stage_message(
 SUMMARY_LIMIT = 160
 NOTE_LIMIT = 120
 NOTES_SHOWN = 2
+ARTIFACT_LIMIT = 10000
+BODY_LIMIT = 65000
+CLIP_MARK = "\u2026 clipped; full text: `code-factory show {task}`"
 BLANK_RUNS = re.compile(r"\n{3,}")
 FIELD_BREAK = re.compile(r" \| (?=[a-z]+: |pass$|fail$)")
 
@@ -128,6 +135,22 @@ def _is_empty(value: object) -> bool:
 def _clip(text: str, limit: int) -> str:
     one_line = " ".join(text.split())
     return one_line if len(one_line) <= limit else one_line[: limit - 1] + "\u2026"
+
+
+def _clip_block(text: str, limit: int, task_id: str, name: str) -> str:
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    cut = head.rfind("\n")
+    kept = head[:cut] if cut > 0 else head
+    return f"{kept}\n{CLIP_MARK.format(task=task_id)}, file artifacts/{name}.json"
+
+
+def _clip_body(text: str, task_id: str) -> str:
+    if len(text) <= BODY_LIMIT:
+        return text
+    tail = f"\n{CLIP_MARK.format(task=task_id)}\n"
+    return text[: BODY_LIMIT - len(tail)] + tail
 
 
 def _shown_fields(artifact: PrArtifact) -> list[tuple[str, object]]:
@@ -190,17 +213,24 @@ def _notes_block(consumed: Sequence[PrArtifact]) -> str:
     return "\n".join(lines)
 
 
-def _details_block(consumed: Sequence[PrArtifact]) -> str:
+def _details_block(consumed: Sequence[PrArtifact], task_id: str) -> str:
     if not consumed:
         return ""
-    sections = "\n\n".join(artifact_markdown(artifact) for artifact in consumed)
+    sections = "\n\n".join(
+        _clip_block(artifact_markdown(artifact), ARTIFACT_LIMIT, task_id, artifact.name)
+        for artifact in consumed
+    )
     return f"<details><summary>Details</summary>\n\n{sections}\n\n</details>"
 
 
 def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
     summaries = _values_with_role(inputs.consumed, PrRole.SUMMARY)
+    clipped = {
+        name: _clip_block(text, ARTIFACT_LIMIT, inputs.task_id, name)
+        for name, text in inputs.artifacts.items()
+    }
     values = {
-        **inputs.artifacts,
+        **clipped,
         "task": inputs.task_id,
         "cost": f"{inputs.cost_usd:.2f} USD",
         "attempts": str(inputs.runs),
@@ -208,6 +238,7 @@ def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
         "debt": f"Closes debt: {inputs.debt_source}" if inputs.debt_source else "",
         "gates": "\u2705 Checks passed" if inputs.has_gates else "",
         "notes": _notes_block(inputs.consumed),
-        "details": _details_block(inputs.consumed),
+        "details": _details_block(inputs.consumed, inputs.task_id),
     }
-    return BLANK_RUNS.sub("\n\n", Template(template).substitute(values)).strip() + "\n"
+    text = BLANK_RUNS.sub("\n\n", Template(template).substitute(values)).strip() + "\n"
+    return _clip_body(text, inputs.task_id)

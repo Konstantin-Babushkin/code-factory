@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0026 commit "fix(stages): log task id and stage on turn sent and run adopted"
 Date: 2026-11-09
 Source: plan 03-03 (stages/agent_run.py)
 Related files:

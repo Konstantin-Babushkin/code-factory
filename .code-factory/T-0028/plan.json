@@ -1,0 +1,14 @@
+{
+ "outcome": "ok",
+ "summary": "Seven steps in one commit: FakeAgentIDE gets an is_send_timing_out knob that builds its own error; serve_raw takes a reset_after Event set by a monkeypatched HTTPResponse.begin instead of sleeping; serve_raw shuts the listener down so exit is instant; connect-timeout test skipped off Linux; generic Telegram failure warning carries error_type; debt item moved to resolved; make verify gates.",
+ "steps": [
+  "Fake send timeout: FakeAgentIDE.is_send_timing_out raises its own AgentIDEOutcomeUnknown('thread send'); contract fake_ide sets the knob (tests/fakes.py, tests/test_ports_contract.py)",
+  "Reset handshake: serve_raw(reply, reset_after: threading.Event | None); _answer_once waits on it before SO_LINGER reset; reset test sets it via monkeypatched http.client.HTTPResponse.begin; delete time.sleep(0.05) (tests/http_stub.py, tests/test_telegram_client.py)",
+  "Prompt exit: accept() OSError returns quietly; serve_raw finally shuts the listener (suppress OSError) before join (tests/http_stub.py)",
+  "skipif(sys.platform != 'linux') on test_send_reports_a_connect_timeout (tests/test_telegram_client.py)",
+  "error_type=type(error).__name__ in the generic Telegram failure branch via _failure; tests assert IncompleteRead and ConnectionResetError (src/code_factory/clients/telegram.py, tests/test_telegram_client.py)",
+  "Resolve debt: Status resolved, Resolved in line, git mv to resolved/, move INDEX row",
+  "make verify, then one Conventional Commit"
+ ],
+ "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0028-2026-11-09-ga-ddbf11b6ed1d3808/.code-factory/T-0028/plan.md"
+}
