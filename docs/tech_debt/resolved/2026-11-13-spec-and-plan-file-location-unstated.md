@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0030 commit "fix(prompts): name the worktree path for spec and plan files"
 Date: 2026-11-13
 Source: gate pitch investigation (T-0020, T-0022 discuss threads)
 Related files:

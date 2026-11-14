@@ -1,0 +1,25 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "The discuss and plan prompts now name one exact in-repo path for the spec and plan files, so agents stop writing them where the report step rejects them.",
+  "goal": "Replace 'in the task directory' in prompts/discuss.md and prompts/plan.md with the worktree-relative paths .code-factory/$task/spec.md and .code-factory/$task/plan.md, add render tests that the paths appear in the rendered message, and resolve the matching tech-debt item.",
+  "non_goals": [
+    "No change to checked_source or report path validation.",
+    "No change to other prompts or report JSON locations.",
+    "No moving of earlier tasks' spec/plan files.",
+    "No new template placeholder."
+  ],
+  "acceptance_checks": [
+    "grep -c 'task directory' src/code_factory/prompts/discuss.md src/code_factory/prompts/plan.md -> expected: both lines end in :0",
+    "grep -c '\\.code-factory/\\$task/spec\\.md' src/code_factory/prompts/discuss.md -> expected: 1 or more",
+    "grep -c '\\.code-factory/\\$task/plan\\.md' src/code_factory/prompts/plan.md -> expected: 1 or more",
+    "Run check 4 from .code-factory/T-0030/spec.md (uv run python rendering the discuss prompt for T-0042) -> expected: prints True",
+    "Run check 5 from .code-factory/T-0030/spec.md (same for the plan prompt) -> expected: prints True",
+    "grep -n 'code-factory/T-0001/spec.md\\|code-factory/T-0001/plan.md' tests/test_render.py -> expected: at least one line for each path",
+    "make verify -> expected: exits 0, pytest summary shows passed and no failed",
+    "ls docs/tech_debt/resolved/ | grep -c spec-and-plan-file-location-unstated; ls docs/tech_debt/active/ | grep -c spec-and-plan-file-location-unstated -> expected: prints 1 then 0"
+  ],
+  "open_questions": [],
+  "ambiguity": 0.1,
+  "spec_file": ".code-factory/T-0030/spec.md",
+  "gate_note": "Итог: промпты discuss и plan назовут точный путь для файлов: .code-factory/<задача>/spec.md и plan.md внутри worktree. Агенты перестанут писать их туда, где report их отклоняет.\nКак: правим только два промпта, используем уже готовый $task; добавляем тесты рендера на путь; закрываем запись о техдолге.\nПроверка: grep по промптам, рендер для T-0042 содержит путь, make verify зелёный.\nОткрыто: ветка отстаёт от main, а файл техдолга есть только в main, поэтому сначала нужно влить main.\nФайл: .code-factory/T-0030/spec.md"
+}

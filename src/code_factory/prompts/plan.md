@@ -22,7 +22,8 @@ $feedback
 
 1. Read the repository parts the spec touches.
 2. Write the plan file (small steps, each with the files it changes and the check that
-   proves it) in the task directory and set `plan_file` to its path.
+   proves it) to `.code-factory/$task/plan.md`, relative to the root of the task
+   worktree, and set `plan_file` to that path.
 3. Summarise the approach in `summary` and list the steps in `steps`.
 
 ## Artifact
