@@ -112,6 +112,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261114-19a | vendor-leak guard in make verify (T-0034) | 2026-11-14 | c39515a | Verified | [261114-19a-t-0034-vendor-leak-guard-in-make-verify](./quick/261114-19a-t-0034-vendor-leak-guard-in-make-verify/) |
 | 261112-3gf | skip unreadable threads in find_thread (T-0005) | 2026-11-12 | d16a6f6 | Verified | [261112-3gf-skip-unreadable-threads-in-find-thread-t](./quick/261112-3gf-skip-unreadable-threads-in-find-thread-t/) |
 | 261112-3s1 | clean-up refuses while worktree remains | 2026-11-12 | cfe4803 | Verified | [261112-3s1-clean-up-refuses-while-worktree-remains](./quick/261112-3s1-clean-up-refuses-while-worktree-remains/) |
 | 261112-5ul | tests hermetic against runner env | 2026-11-12 | 8df5a4a | Verified | [261112-5ul-tests-hermetic-against-runner-env](./quick/261112-5ul-tests-hermetic-against-runner-env/) |
