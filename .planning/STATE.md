@@ -5,10 +5,10 @@ current_phase: 5
 current_phase_name: Dogfood
 status: executing
 stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-11-14T01:08:07.948Z"
+last_updated: "2026-11-14T01:52:49.578Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: d97cd7ee939c5ddf0fd040f3f548656bee235725
+state_head: 6b1bd9348e7868fdc0871d8ec6e81749d8b744dd
 progress:
   total_phases: 5
   completed_phases: 4
@@ -40,7 +40,7 @@ Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see R
 ## Accumulated Context
 
 ### Decisions
-Last activity: 2026-11-14 - Completed quick task 261113-x7l: T-0030 name worktree path for spec and plan files in discuss/plan prompts
+Last activity: 2026-11-14 - Completed quick task 261114-1vm: T-0036 scope token isolation claims to the environment
 Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md `<decisions>` block may lag).
 
 - [Roadmap]: M0 (container) shipped pre-roadmap, recorded as Validated
@@ -132,6 +132,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-b2y | T-0026 log task id and stage on turn sent and run adopted | 2026-11-13 | 0287075 | Verified | [261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen](./quick/261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen/) |
 | 261113-x7l | T-0030: name worktree path .code-factory/$task/spec.md and plan.md in discuss/plan prompts, add render test, resolve debt item | 2026-11-14 | d97cd7e | passed | [261113-x7l-t-0030-name-worktree-path-code-factory-t](./quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/) |
 | 261114-197 | T-0033 name T3 mutating operations once and log their context | 2026-11-14 | 445c868 | Verified | [261114-197-t-0033-name-t3-mutating-operations-once-](./quick/261114-197-t-0033-name-t3-mutating-operations-once-/) |
+| 261114-1vm | T-0036 scope token isolation claims to the environment | 2026-11-14 | 6b1bd93 | Verified | [261114-1vm-t-0036-scope-token-isolation-claims-to-t](./quick/261114-1vm-t-0036-scope-token-isolation-claims-to-t/) |
 
 ## Deferred Items
 
