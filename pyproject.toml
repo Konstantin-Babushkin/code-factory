@@ -114,6 +114,7 @@ source_modules = [
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.ports",
+    "code_factory.redaction",
     "code_factory.render",
     "code_factory.reports",
     "code_factory.scoring",

@@ -88,7 +88,10 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
         message
     )
     assert '"Approve" and "Reject"' in message
-    assert "code-factory gate T-0001 approve" not in message
+    assert "plain message instead of a button result" in message
+    assert "`code-factory gate T-0001 approve` or `reject`" in message
+    assert "the runner already applied the click, so end your turn" in message
+    assert "then ask with the buttons again" in message
     assert "code-factory gate T-0001 reject --notes" in message
     assert message.endswith(CONTRACT)
 
@@ -230,6 +233,25 @@ def test_implement_prompt_runs_gsd_quick_validate() -> None:
     assert "/gsd-quick --validate" in template
     assert "ROADMAP.md" not in template
     assert "STATE.md" not in template
+
+
+@pytest.mark.parametrize(
+    ("stage_name", "path"),
+    [
+        ("discuss", ".code-factory/T-0001/spec.md"),
+        ("plan", ".code-factory/T-0001/plan.md"),
+    ],
+)
+def test_spec_and_plan_prompts_name_a_worktree_relative_file(stage_name: str, path: str) -> None:
+    pipeline = default_pipeline()
+    stage = next(stage for stage in pipeline.stages if stage.name == stage_name)
+    artifacts = {name: f"<{name}>" for name in stage.consumes}
+    prompt_inputs = PromptInputs("T-0001", artifacts, "", produces_schema_text(stage))
+
+    message = render_stage_message(stage, pipeline.prompts[stage_name], prompt_inputs)
+
+    assert path in message
+    assert "task directory" not in message
 
 
 SHIPPED_BODY = read_prompt("pr_body.md", ()) or ""

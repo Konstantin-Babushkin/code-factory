@@ -603,6 +603,16 @@ def tasks_at_review_gate(tasks: Sequence[Task], pipelines: Mapping[str, Pipeline
     ]
 
 
+def tasks_waiting_at_first_stage(
+    tasks: Sequence[Task], pipelines: Mapping[str, Pipeline]
+) -> list[Task]:
+    return [
+        task
+        for task in tasks
+        if task.status is Status.WAITING and task.stage == pipelines[task.id].stages[0].name
+    ]
+
+
 def waiting_at_pr_gate(task: Task, pipeline: Pipeline) -> bool:
     return waiting_gate_kind(task, pipeline) is StageKind.PUBLISH_PR and task.pr_url is not None
 

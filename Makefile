@@ -85,8 +85,8 @@ factory.codex-login: ## one-time ChatGPT device login for Codex inside the conta
 factory.update: ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
 	@infra/factory/update.sh
 
-factory.daemon: ## start the scheduler by hand, e.g. after installing code-factory
-	$(FACTORY_COMPOSE) exec -d factory factory-daemon
+factory.daemon: ## start the scheduler by hand; logs go to docker logs factory
+	$(FACTORY_COMPOSE) exec -d factory sh -c 'exec factory-daemon >/proc/1/fd/1 2>/proc/1/fd/2'
 
 # --- Worktrees: isolated, parallel agent work ---
 

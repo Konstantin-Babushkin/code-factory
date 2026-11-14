@@ -11,7 +11,7 @@ from redaction import assert_secret_absent
 from stubs import Stub, make_stub, write_script
 
 from code_factory import cli
-from code_factory.operations import Operations
+from code_factory.operations import InitResult, Operations
 from code_factory.ports import AgentIDEError, AgentIDEUnavailable
 from code_factory.task_store import TaskStore
 
@@ -204,6 +204,24 @@ def test_operations_init_registers_the_project_before_creating_the_store(tmp_pat
         operations.init(URL, tmp_path / "repo")
 
     assert not store.exists()
+
+
+def test_operations_init_reports_an_unpriced_config_and_logs_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = tmp_path / "store"
+    operations = Operations(TaskStore(store), now=lambda: NOW, ide=FakeAgentIDE())
+
+    with caplog.at_level(logging.WARNING):
+        result = operations.init(URL, tmp_path / "repo")
+
+    assert result == InitResult(path=store / "factory.yaml", is_unpriced=True)
+    assert any(
+        r.name == "code_factory.operations"
+        and r.levelno == logging.WARNING
+        and r.getMessage() == "init wrote no prices"
+        for r in caplog.records
+    )
 
 
 def test_log_formatter_emits_client_keys_and_drops_unknown_extras() -> None:

@@ -1832,3 +1832,74 @@ endpoint and a second renderer for one table, against L15); a longer meta refres
 
 Reason: the operator keeps the dashboard open to watch tasks and loses the view on
 every reload. Operator decision (2026-11-13).
+
+## L37 — The debt feeder stops while more than five tasks wait at the first gate
+
+Amends L26 D-16 ("tasks waiting at a gate do not block feeding"). The feeder fed
+whenever nothing was queued or running, so an operator who was slow at the discuss
+gate saw specs pile up without bound. Now `feed` also skips while the number of
+tasks waiting at the first stage (any kind) is above
+`debt_feeder.max_waiting_at_first_stage` (default 5, so feeding stops at the sixth
+waiting task). The count comes from the pipeline's first stage, not the stage name
+(L18). A skip logs `debt feed skipped: first-stage gate backlog` at info with
+`count` and `reason: limit N`.
+
+Not chosen: counting only debt tasks (feature tasks waiting at the same gate cost
+the same review time); a global config key (the cap guards only the feeder).
+
+Reason: review bandwidth at the spec gate is the bottleneck (L04). Operator
+decision (2026-11-14).
+
+## L38 — A gate answer that arrives as a message is checked against the click
+
+Live run T-0035 (2026-11-13): T3 delivered the first `Approve` click to the agent as
+an `async-answer` user message, not as the question's tool result, although the
+transcript held a completed question answered `Approve`. The gate prompt said "if the
+human writes instead of clicking, ask again", so the agent asked again and the
+operator clicked twice. Why T3 delivers a click that way is unverified (T3 side).
+
+Now the prompt tells the agent to run `code-factory gate <id> approve|reject` first.
+The command reads the click from the thread (L28, "Amended 2026-11-12"): success
+continues as before; "not waiting at a gate" means a tick already applied the click,
+so the agent ends its turn; no click means the agent answers and asks with buttons
+again. Typed text alone still decides nothing. Amends the 2026-11-12 note that the
+agent does nothing after Approve: it does nothing only when the click arrives as a
+button result.
+
+Reason: the transcript, not the delivery path, is the evidence of a click. Operator
+decision (2026-11-14).
+
+## L39 — Publish keeps base-owned paths at the base version
+
+Answers the L09 / L24 D-16 question: parallel tasks do collide on
+`.planning/STATE.md`. Every `/gsd-quick` run rewrites the same frontmatter lines
+(`last_updated`, `state_head`), the `Last activity:` line and the end of the Quick
+Tasks table, so after one task PR merges every other open one conflicts.
+
+- **What.** `target.base_owned_paths` (config, default empty) lists repo-relative
+  paths a task branch must not change. The publish stage, after it commits
+  leftovers and before it pushes, restores each path to the task's `base_sha` (the
+  sha the rebase stage rebased onto) and commits that as
+  `chore(cf): keep base-owned paths at base`. A path the base lacks is removed. The
+  PR's net diff then leaves the path alone, so a merge-commit or squash merge of
+  any number of such PRs does not conflict on it. GitHub's "rebase and merge"
+  replays commits and still can.
+- **This target.** code-factory's config sets `base_owned_paths: [.planning/STATE.md]`.
+  The task's own record stays on the branch in `.planning/quick/<id>/`.
+- **Stale log accepted.** On `main`, `STATE.md` no longer gains Quick Tasks rows or
+  `Last activity` from tasks. `.planning/quick/` is the source of truth; phase
+  position and progress are unaffected (phase work is serial). Not chosen: the
+  runner refreshing `STATE.md` on `main` after a merge (an unreviewed push to main),
+  an operator `make state.sync` target.
+- **Guard.** A configured path with no `base_sha` refuses the stage
+  (`StageSetupError`) instead of guessing a base.
+- **Rollback.** Empty the config list; a restore commit is an ordinary commit on the
+  task branch and reverts cleanly.
+
+Not chosen: untracking `STATE.md` (fresh worktrees lose gsd's position); a
+`merge=union` attribute (GitHub ignores merge drivers, and union duplicates YAML
+keys); runner re-rebase of open PRs after each merge (serial merges, more code). The
+path list is config, not code, so the runner keeps no gsd file names (L09).
+
+Reason: several task PRs must merge one after another with no hand-resolved
+conflicts. Operator decision (2026-11-14).
