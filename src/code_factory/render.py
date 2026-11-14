@@ -77,8 +77,12 @@ def gate_contract(task_id: str, stage: str, note: str) -> str:
         f"4. {GATE_REJECT_LABEL}: ask what to change, wait for the answer, then run "
         f'`code-factory gate {task_id} reject --notes "<what to change, in plain words>"`. '
         "The command checks the click and refuses without one.\n\n"
-        "If the human writes instead of clicking, answer them, then ask with the buttons "
-        "again.\n"
+        "If the human's answer reaches you as a plain message instead of a button result, "
+        "the click may still have been recorded. Do not ask again yet. Run "
+        f"`code-factory gate {task_id} approve` or `reject`, as they answered. The command "
+        "reads the click from the thread. Success: follow step 3 or 4. "
+        '"not waiting at a gate": the runner already applied the click, so end your turn. '
+        "Refused for no button click: answer the human, then ask with the buttons again.\n"
     )
 
 

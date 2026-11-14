@@ -1,6 +1,9 @@
+import http.client
 import json
 import logging
 import socket
+import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -170,6 +173,11 @@ def test_send_failure_is_logged_without_the_alert_text(caplog: pytest.LogCapture
     assert_secret_absent("ALERT-MARKER-0001", records=caplog.records)
 
 
+def failure_record(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    (record,) = [r for r in caplog.records if r.getMessage() == "telegram send failed"]
+    return record
+
+
 def assert_no_leak(error: NotifierError, caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
     assert_secret_absent(
         TOKEN,
@@ -263,19 +271,30 @@ def test_send_reports_a_truncated_body_without_the_token(
         client_at(url).send("x")
 
     assert "IncompleteRead" in str(raised.value)
+    assert vars(failure_record(caplog))["error_type"] == "IncompleteRead"
     assert_no_leak(raised.value, caplog, tmp_path)
 
 
 def test_send_reports_a_connection_reset_mid_body_without_the_token(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level(logging.INFO)
     reply = b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"ok"'
+    headers_read = threading.Event()
+    original_begin = http.client.HTTPResponse.begin
 
-    with serve_raw(reply, is_reset=True) as url, pytest.raises(NotifierError) as raised:
+    def begin(response: http.client.HTTPResponse) -> None:
+        original_begin(response)
+        headers_read.set()
+
+    # reset only once headers are parsed, so it lands mid-body instead of in urlopen
+    monkeypatch.setattr(http.client.HTTPResponse, "begin", begin)
+
+    with serve_raw(reply, reset_after=headers_read) as url, pytest.raises(NotifierError) as raised:
         client_at(url).send("x")
 
     assert str(raised.value).startswith("notification failed: telegram request failed:")
+    assert vars(failure_record(caplog))["error_type"] == "ConnectionResetError"
     assert_no_leak(raised.value, caplog, tmp_path)
 
 
@@ -293,6 +312,7 @@ def test_http_error_with_a_truncated_body_is_a_notifier_error(
     assert_no_leak(raised.value, caplog, tmp_path)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux SYN drop on a full backlog")
 def test_send_reports_a_connect_timeout(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
 

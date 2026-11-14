@@ -79,6 +79,7 @@ class WatchdogCollaborators:
     free_disk_mb: Callable[[Path], int]
     runner_history: RunnerHistory
     runner_sha: Callable[[], str | None]
+    secrets: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,7 @@ class Watchdog:
             self._ledger,
             snapshot.now,
             max_attempts,
+            secrets=self._collaborators.secrets,
         )
         logger.info(
             "watchdog finished",

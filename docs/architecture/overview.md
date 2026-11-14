@@ -65,14 +65,15 @@ Built so far, all under `src/code_factory/`:
   stats` reads them and writes nothing (L28, D-16). `code-factory export <id>`
   saves a finished task's brief, spec, artifacts, verdict and scores as a replay
   fixture under `<tasks_dir>/fixtures/<id>/`, the only place it writes (L28, D-17).
-- `debt_feeder`: inside `tick` on an idle conveyor, reads the tech-debt backlog at
+- `debt_feeder`: inside `tick` on an idle conveyor (and while at most `max_waiting_at_first_stage` tasks wait at the first gate, L37), reads the tech-debt backlog at
   the fetched base and creates one `debt` task per backlog path, forever.
 - `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
   subprocesses on the intervals in `factory.yaml`; imports `process` only.
 - `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
   task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
   task state); `code-factory dashboard` serves only that file read-only on 7332,
-  started by the entrypoint beside the daemon with no token (L30).
+  started by the entrypoint beside the daemon with no token (L30). The page refreshes its table in place and keeps the
+  operator's sort and hide-finished choice in the browser (L36).
 - `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
   provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks
