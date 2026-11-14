@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0034 commit "test(arch): guard vendor literals outside clients in make verify"
 Date: 2026-11-09
 Source: Phase 2 plan check (W4); accepted as debt by the operator 2026-11-09, no new guard now
 Related files:
