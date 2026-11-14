@@ -161,6 +161,12 @@ class TickPlan:
     is_stopped: bool = False
 
 
+@dataclass(frozen=True)
+class InitResult:
+    path: Path
+    is_unpriced: bool
+
+
 def slug_from_title(title: str) -> str:
     dashed = NON_SLUG_RUN.sub("-", title.lower()).strip("-")
     slug = dashed[:MAX_SLUG_LENGTH].strip("-")
@@ -238,11 +244,15 @@ class Operations:
         self.now = now
         self.ide = ide
 
-    def init(self, repo_url: str, checkout: Path) -> Path:
+    def init(self, repo_url: str, checkout: Path) -> InitResult:
         config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
         self.ide.ensure_project(checkout)
         logger.info("agent ide project ensured")
-        return self.store.initialize(config)
+        path = self.store.initialize(config)
+        is_unpriced = not config.prices
+        if is_unpriced:
+            logger.warning("init wrote no prices")
+        return InitResult(path=path, is_unpriced=is_unpriced)
 
     def add(
         self,

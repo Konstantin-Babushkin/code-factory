@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "summary": "Merge origin/main to get the debt item (main has no INDEX.md any more, L35), replace 'in the task directory' in discuss.md and plan.md with .code-factory/$task/spec.md and plan.md, add a parametrized render test in tests/test_render.py, move the debt item to resolved/, run make verify, commit once.",
+  "steps": [
+    "Merge origin/main into the branch; confirm the debt file exists and INDEX.md does not.",
+    "discuss.md step 2: write the spec to .code-factory/$task/spec.md relative to the worktree root.",
+    "plan.md step 2: write the plan to .code-factory/$task/plan.md relative to the worktree root.",
+    "tests/test_render.py: parametrized test that rendered discuss/plan prompts for T-0001 contain .code-factory/T-0001/spec.md / plan.md and no 'task directory'.",
+    "git mv the debt item to docs/tech_debt/resolved/, set Status: resolved, add Resolved in line.",
+    "make verify, spec checks 4-5, one commit fix(prompts): name the worktree path for spec and plan files."
+  ],
+  "plan_file": ".code-factory/T-0030/plan.md",
+  "gate_note": "Итог: в промптах discuss и plan будет точный путь .code-factory/<задача>/spec.md и plan.md в worktree; report перестанет отклонять файлы.\nКак: сначала вливаем main (там файл техдолга, а INDEX.md уже удалён, его не трогаем); правим две строки в промптах; добавляем параметризованный тест рендера; переносим техдолг в resolved/.\nПроверка: новый тест (2 passed), grep по промптам, make verify зелёный.\nОткрыто: нет.\nФайл: .code-factory/T-0030/plan.md"
+}

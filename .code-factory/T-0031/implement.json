@@ -1,0 +1,18 @@
+{
+  "outcome": "ok",
+  "summary": "Fast-forwarded the branch to origin/main 3935ae2. update.sh now writes a rolled-back origin/main sha to <git common dir>/factory-update.failed; later runs with that sha log 'skip: <sha> failed before; delete <path> to retry' and exit 0 before draining; a new sha updates as before and a healthy update removes the file; a failed marker write is logged and the rollback continues. Added 5 tests (19 in test_infra_update.py), updated the guide, amended L31, and moved the debt item to resolved. make verify: 2603 passed, rc=0; all 7 acceptance checks pass; GSD plan-checker and verifier passed. Commits 30a7ab6 (fix) and 8bbd4a6 (quick-task docs).",
+  "files_touched": [
+    "infra/factory/update.sh",
+    "tests/test_infra_update.py",
+    "docs/guides/factory-container.md",
+    "docs/architecture/decision_log.md",
+    "docs/tech_debt/resolved/2026-11-13-update-retries-a-failing-sha-every-run.md",
+    ".planning/STATE.md",
+    ".planning/quick/261113-x8z-skip-an-origin-sha-that-already-rolled-b/261113-x8z-PLAN.md",
+    ".planning/quick/261113-x8z-skip-an-origin-sha-that-already-rolled-b/261113-x8z-SUMMARY.md",
+    ".planning/quick/261113-x8z-skip-an-origin-sha-that-already-rolled-b/261113-x8z-VERIFICATION.md"
+  ],
+  "review_notes": [
+    "The resolved debt item names the fix commit by its title, not its id, because a commit cannot contain its own id."
+  ]
+}

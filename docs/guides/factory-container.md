@@ -117,10 +117,12 @@ Or cron (`crontab -e`):
 
 - `skip: ...`: nothing changed. Covers the image being current, no runner change,
   an infra or Makefile diff, a conveyor drained by hand, a conveyor not quiet
-  within 60 minutes, or another run holding the lock.
+  within 60 minutes, another run holding the lock, or a sha that failed before.
 - `done: runner at <sha>`: the new image is up and ticking.
 - `rollback: ...`: the update failed and the old image runs again; the line says
-  why. The run exits non-zero, and the next run retries the same sha.
+  why. The run exits non-zero and records the sha in `.git/factory-update.failed`;
+  later runs log `skip: <sha> failed before` until `origin/main` moves. To retry
+  the same sha by hand: `rm "$(git rev-parse --git-common-dir)/factory-update.failed"`.
 - `error: ...`: fetch failed or the image label is unreadable; nothing was changed.
 
 ### Roll back or update by hand

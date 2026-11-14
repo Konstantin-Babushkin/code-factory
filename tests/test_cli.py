@@ -133,6 +133,24 @@ def test_init_writes_loadable_config(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert config == FactoryConfig(target=TargetConfig(repo_url=REPO_URL, checkout=Path(CHECKOUT)))
 
 
+def test_init_warns_that_prices_are_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+
+    code, out, err = run_cli(
+        capsys, "--tasks-dir", str(store), "init", "--target", REPO_URL, "--checkout", CHECKOUT
+    )
+
+    assert code == 0
+    assert out.strip() == f"created {store}/factory.yaml"
+    assert (
+        "code-factory: warning: factory.yaml has no prices; "
+        "tick refuses until prices are set for every model the agents use"
+    ) in err.splitlines()
+    assert TaskStore(store).load_config().prices == {}
+
+
 def test_add_reads_brief_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     store = tmp_path / "store"
     base = init_store(capsys, store)

@@ -106,7 +106,9 @@ class TelegramClient:
             failure = self._failure(self._unreachable_detail(error.reason))
         except (OSError, HTTPException, ValueError) as error:
             # these carry the URL with the token repr-escaped, which redact cannot match
-            failure = self._failure(f"{REQUEST_FAILED}: {type(error).__name__}")
+            failure = self._failure(
+                f"{REQUEST_FAILED}: {type(error).__name__}", error_type=type(error).__name__
+            )
         else:
             failure = self._reply_failure(body, status)
             if failure is None:
@@ -141,8 +143,14 @@ class TelegramClient:
             f"telegram replied HTTP {error.code}: {description or NO_DESCRIPTION}", error.code
         )
 
-    def _failure(self, detail: str, http_status: int | None = None) -> NotifierError:
+    def _failure(
+        self, detail: str, http_status: int | None = None, error_type: str | None = None
+    ) -> NotifierError:
         failure = NotifierError(redact(detail, [self._token]))
-        extra = {} if http_status is None else {"http_status": http_status}
+        extra: dict[str, int | str] = {}
+        if http_status is not None:
+            extra["http_status"] = http_status
+        if error_type is not None:
+            extra["error_type"] = error_type
         logger.warning("telegram send failed", extra=extra)
         return failure

@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0028 commit "test: make 02-08 socket helpers deterministic and fake parity honest"
 Date: 2026-11-09
 Source: gap-closure re-review of 3a8b61c..c2396f9 (IN-01, IN-02, IN-03)
 Related files:

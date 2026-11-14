@@ -862,3 +862,27 @@ def test_a_stats_block_rejects_a_bad_threshold(stats: dict[str, object]) -> None
 
     with pytest.raises(ValidationError):
         FactoryConfig.model_validate(data)
+
+
+def target_with(base_owned_paths: list[str]) -> FactoryConfig:
+    return FactoryConfig.model_validate(
+        {"target": {"repo_url": REPO_URL, "base_owned_paths": base_owned_paths}}
+    )
+
+
+def test_base_owned_paths_default_to_none() -> None:
+    config = FactoryConfig.model_validate({"target": {"repo_url": REPO_URL}})
+
+    assert config.target.base_owned_paths == []
+
+
+def test_base_owned_paths_accept_a_repo_relative_path() -> None:
+    config = target_with([".planning/STATE.md"])
+
+    assert config.target.base_owned_paths == [".planning/STATE.md"]
+
+
+@pytest.mark.parametrize("path", ["", "/etc/passwd", "../outside.md", "a/../../b", "-p"])
+def test_base_owned_paths_reject_a_path_outside_the_repo(path: str) -> None:
+    with pytest.raises(ValidationError, match="repo-relative"):
+        target_with([path])
