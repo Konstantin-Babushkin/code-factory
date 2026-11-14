@@ -1,0 +1,22 @@
+{
+ "outcome": "ok",
+ "reviewer_summary": "When a command's working folder is missing, the error now names that folder instead of wrongly blaming the program.",
+ "goal": "process.run checks cwd before Popen; a missing or non-directory cwd raises ProcessStartError(program, 'working directory not found: <cwd>') with a warning log, so the message names the checkout instead of the binary.",
+ "non_goals": [
+  "No change to run_attached/spawn_detached (no cwd).",
+  "Missing-binary message unchanged.",
+  "No new exception type; check-then-Popen race keeps old message.",
+  "No caller changes."
+ ],
+ "acceptance_checks": [
+  "uv run python -c \"from pathlib import Path; from code_factory.process import run, ProcessStartError\ntry: run(['git', '--version'], cwd=Path('/nonexistent-cf-checkout'), env={'PATH': '/usr/bin:/bin'}, timeout=5)\nexcept ProcessStartError as e: print(e)\" 2>/dev/null | grep -Fx 'cannot start git: working directory not found: /nonexistent-cf-checkout' -> expected: prints exactly `cannot start git: working directory not found: /nonexistent-cf-checkout`, exit 0",
+  "uv run python -c \"from pathlib import Path; from code_factory.process import run, ProcessStartError\nprint(run(['git', '--version'], cwd=Path('/tmp'), env={'PATH': '/usr/bin:/bin'}, timeout=5).returncode)\" 2>/dev/null -> expected: prints `0` (an existing cwd still runs normally)",
+  "uv run python -c \"from pathlib import Path; from code_factory.process import run, ProcessStartError\ntry: run(['/nonexistent-cf-binary'], cwd=None, env={'PATH': '/usr/bin:/bin'}, timeout=5)\nexcept ProcessStartError as e: print(e)\" 2>/dev/null -> expected: prints `cannot start nonexistent-cf-binary: No such file or directory` (missing-binary message unchanged)",
+  "test -f docs/tech_debt/resolved/2026-11-09-process-start-error-blames-program.md && ! test -e docs/tech_debt/active/2026-11-09-process-start-error-blames-program.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-09-process-start-error-blames-program.md -> expected: prints `1`, exit 0 (debt item moved to resolved with Status: resolved)",
+  "make verify -> expected: exit 0; pytest summary line contains `passed` and no `failed`"
+ ],
+ "open_questions": [],
+ "ambiguity": 0.1,
+ "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0032-2026-11-09-pr-7bba4f7a67ef8a9c/.code-factory/T-0032/spec.md",
+ "gate_note": "Итог: если рабочей папки нет, ошибка скажет «cannot start gh: working directory not found: <путь>», а не будет винить сам gh.\nКак: в process.run проверка cwd.is_dir() до запуска; если папки нет — ProcessStartError с понятной причиной и warning в лог; вызывающий код не трогаем; карточка долга уходит в resolved.\nПроверка: запуск git с несуществующим cwd печатает новую строку; обычный запуск и «нет бинарника» не меняются; make verify зелёный.\nОткрыто: нет (гонку, когда папку удалили между проверкой и запуском, не закрываем).\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0032-2026-11-09-pr-7bba4f7a67ef8a9c/.code-factory/T-0032/spec.md"
+}

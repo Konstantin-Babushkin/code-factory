@@ -1,0 +1,17 @@
+{
+ "outcome": "ok",
+ "summary": "Fixed the run_checks failure: the cwd guard in process.run logged a 'cwd' extra not listed in LOG_FIELDS, failing test_every_logged_extra_key_is_in_log_fields. Dropped that extra so the warning matches the other start-failure branches; the directory still appears in the error text. Committed as 356e081 on top of the fix (05c0003). make verify: 2602 passed, 6 deselected, exit 0; spec checks 1-4 pass.",
+ "files_touched": [
+  "src/code_factory/process.py",
+  "tests/test_process.py",
+  "tests/test_github_client.py",
+  "docs/tech_debt/resolved/2026-11-09-process-start-error-blames-program.md",
+  ".planning/STATE.md",
+  ".planning/quick/261114-002-process-run-names-a-missing-working-dire/261114-002-PLAN.md",
+  ".planning/quick/261114-002-process-run-names-a-missing-working-dire/261114-002-SUMMARY.md",
+  ".planning/quick/261114-002-process-run-names-a-missing-working-dire/261114-002-VERIFICATION.md"
+ ],
+ "review_notes": [
+  "The debt record cites the fix commit by its title, not its hash, because a commit cannot contain its own hash; this matches earlier resolved items."
+ ]
+}

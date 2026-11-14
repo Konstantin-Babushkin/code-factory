@@ -105,6 +105,43 @@ def test_run_missing_binary_raises_start_error(tmp_path: Path) -> None:
     assert "SECRET-ARG" not in str(raised.value)
 
 
+def test_run_missing_cwd_names_the_directory(tmp_path: Path) -> None:
+    missing = tmp_path / "gone"
+    script = make_stub(tmp_path / "bin", "tool").script
+
+    with pytest.raises(ProcessStartError) as raised:
+        run([str(script)], cwd=missing, env=stub_env(), timeout=5)
+
+    assert raised.value.reason == f"working directory not found: {missing}"
+    assert str(raised.value) == f"cannot start tool: working directory not found: {missing}"
+
+
+def test_run_cwd_that_is_a_file_names_the_directory(tmp_path: Path) -> None:
+    cwd = tmp_path / "file"
+    cwd.write_text("x", encoding="utf-8")
+    script = make_stub(tmp_path / "bin", "tool").script
+
+    with pytest.raises(ProcessStartError) as raised:
+        run([str(script)], cwd=cwd, env=stub_env(), timeout=5)
+
+    assert raised.value.reason == f"working directory not found: {cwd}"
+    assert str(raised.value) == f"cannot start tool: working directory not found: {cwd}"
+
+
+def test_run_missing_cwd_logs_start_failure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = make_stub(tmp_path / "bin", "tool").script
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME), pytest.raises(ProcessStartError):
+        run([str(script)], cwd=tmp_path / "gone", env=stub_env(), timeout=5)
+
+    records = [r for r in caplog.records if r.name == LOGGER_NAME]
+    assert [r.getMessage() for r in records] == ["process failed to start"]
+    assert records[0].levelno == logging.WARNING
+    assert records[0].__dict__["command"] == "tool"
+
+
 def test_run_tolerates_non_utf8_output(tmp_path: Path) -> None:
     script = write_script(tmp_path / "tool", "printf '\\377'")
 

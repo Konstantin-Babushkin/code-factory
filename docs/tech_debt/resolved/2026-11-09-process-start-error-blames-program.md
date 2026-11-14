@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(process): name a missing working directory in ProcessStartError" (T-0032)
 Date: 2026-11-09
 Source: Phase 2 code review (.planning/phases/02-clients/02-REVIEW.md IN-01), filed by plan 02-08
 Related files:
