@@ -30,7 +30,7 @@ from code_factory.ports import (
     SourceControlError,
 )
 from code_factory.reports import StageReport
-from code_factory.stages.publish_pr import REUSABLE_PR_STATES, PublishExecutor
+from code_factory.stages.publish_pr import RESTORE_MESSAGE, REUSABLE_PR_STATES, PublishExecutor
 from code_factory.stages.registry import Finished, RunIntent, StageContext, StageSetupError
 from code_factory.stages.worktree import LEFTOVERS_MESSAGE
 from code_factory.status import Status
@@ -50,9 +50,11 @@ def ctx_of(
     worktree: Path | None = WORKTREE,
     branch: str | None = BRANCH,
     checkout: Path | None = CHECKOUT,
+    base_sha: str | None = None,
+    base_owned: tuple[str, ...] = (),
 ) -> StageContext:
     task = make_task(Status.RUNNING, stage=STAGE.name, task_id="T-0001").model_copy(
-        update={"worktree": worktree, "branch": branch}
+        update={"worktree": worktree, "branch": branch, "base_sha": base_sha}
     )
     return StageContext(
         task=task,
@@ -61,7 +63,11 @@ def ctx_of(
         run_dir=Path("/fake/run"),
         message=BODY,
         config=FactoryConfig(
-            target=TargetConfig(repo_url="git@github.com:o/r.git", checkout=checkout)
+            target=TargetConfig(
+                repo_url="git@github.com:o/r.git",
+                checkout=checkout,
+                base_owned_paths=list(base_owned),
+            )
         ),
         now=FAKE_NOW,
     )
@@ -244,3 +250,72 @@ def test_a_branch_the_runner_did_not_choose_is_never_pushed(hostile: str) -> Non
 
     assert git_fake.pushed == []
     assert git_fake.committed == []
+
+
+STATE_PATH = ".planning/STATE.md"
+
+
+class OrderedSourceControl(FakeSourceControl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    def commit_leftovers(self, worktree: Path, message: str) -> bool:
+        self.calls.append("leftovers")
+        return super().commit_leftovers(worktree, message)
+
+    def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
+        self.calls.append("restore")
+        return super().restore_paths(worktree, ref, paths, message)
+
+    def push(self, worktree: Path, branch: str) -> None:
+        self.calls.append("push")
+        super().push(worktree, branch)
+
+
+def test_base_owned_paths_are_restored_to_the_rebased_base_before_the_push() -> None:
+    git_fake = OrderedSourceControl()
+
+    PublishExecutor(git_fake, Hosts(FakeCodeHost())).start(
+        ctx_of(base_sha="base-sha-9", base_owned=(STATE_PATH,))
+    )
+
+    assert git_fake.calls == ["leftovers", "restore", "push"]
+    assert git_fake.restored == [(WORKTREE, "base-sha-9", (STATE_PATH,), RESTORE_MESSAGE)]
+
+
+def test_no_base_owned_paths_restores_nothing() -> None:
+    git_fake = FakeSourceControl()
+
+    PublishExecutor(git_fake, Hosts(FakeCodeHost())).start(ctx_of(base_sha="base-sha-9"))
+
+    assert git_fake.restored == []
+    assert git_fake.pushed == [(WORKTREE, BRANCH)]
+
+
+@pytest.mark.parametrize("is_restored", [True, False])
+def test_the_restore_decision_is_logged(
+    caplog: pytest.LogCaptureFixture, *, is_restored: bool
+) -> None:
+    git_fake = FakeSourceControl(restore_changes=is_restored)
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        PublishExecutor(git_fake, Hosts(FakeCodeHost())).start(
+            ctx_of(base_sha="base-sha-9", base_owned=(STATE_PATH,))
+        )
+
+    expected = "base-owned paths restored" if is_restored else "base-owned paths untouched"
+    assert expected in [record.getMessage() for record in caplog.records]
+
+
+@pytest.mark.parametrize("step", ["prepare", "start"])
+def test_base_owned_paths_without_a_base_sha_refuse_and_push_nothing(step: str) -> None:
+    git_fake = FakeSourceControl()
+    executor = PublishExecutor(git_fake, Hosts(FakeCodeHost()))
+    ctx = ctx_of(base_owned=(STATE_PATH,))
+
+    with pytest.raises(StageSetupError, match="base sha"):
+        executor.prepare(ctx) if step == "prepare" else executor.start(ctx)
+
+    assert git_fake.restored == []
+    assert git_fake.pushed == []
