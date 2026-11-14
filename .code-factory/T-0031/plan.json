@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "summary": "Fast-forward the branch to origin/main, add four tests, then make update.sh write the sha to <git common dir>/factory-update.failed in rollback(), skip a matching origin/main sha before draining, and remove the file after a healthy update; then update the guide, add an L31 amendment, resolve the debt item, and commit once after make verify.",
+  "steps": [
+    "0. git merge --ff-only origin/main (branch is a strict ancestor); baseline 16 tests pass",
+    "1. tests/test_infra_update.py: add records_failed_sha_on_rollback[build|health], skips_sha_that_failed_before, retries_once_origin_moves (red)",
+    "2. infra/factory/update.sh: state_dir + failed_marker at the lock line; rollback() records $new; skip 'failed before' after the image-current check; rm -f marker on done (green, 20 passed)",
+    "3. docs/guides/factory-container.md rollback/skip bullets + retry-by-hand rm; L31 amendment in decision_log.md",
+    "4. git mv the debt item to resolved/, Status: resolved, Resolved in: T-0031 commit subject",
+    "5. make verify rc=0, one commit fix(infra): skip an origin sha that already rolled back, run all 7 acceptance checks"
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0031-2026-11-13-up-861d71d66ba8f8a8/.code-factory/T-0031/plan.md",
+  "gate_note": "Итог: план готов — в update.sh добавляется запоминание коммита, на котором обновление откатилось, и пропуск его на следующих запусках.\nКак: сначала ветка догоняет main (fast-forward, без переписывания истории); затем 4 теста, потом правка скрипта (запись файла в rollback, проверка до drain, удаление после успеха).\nКак: правки гайда и L31, перенос долга в resolved, один коммит.\nПроверка: 20 тестов в test_infra_update.py проходят, 7 проверок из spec, make verify с rc=0.\nОткрыто: нет.\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0031-2026-11-13-up-861d71d66ba8f8a8/.code-factory/T-0031/plan.md"
+}
