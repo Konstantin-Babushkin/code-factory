@@ -31,8 +31,16 @@ class Case:
 CASES = {
     "empty_store": Case(
         rows=[],
-        present=["no tasks", '<meta http-equiv="refresh" content="30">', "<th>time in stage</th>"],
-        absent=["<script", " src="],
+        present=[
+            "no tasks",
+            "<th>time in stage</th>",
+            '<table id="tasks">',
+            '<div id="view">',
+            '<input type="checkbox" id="hide-finished">',
+            "setInterval(refresh, 30 * 1000)",
+            '"code-factory-dashboard"',
+        ],
+        absent=['http-equiv="refresh"', " src=", "http://", "https://"],
     ),
     "waiting_gate": Case(
         rows=[
@@ -47,10 +55,10 @@ CASES = {
             "<td>T-0001</td>",
             "<td>discuss</td>",
             "<td>waiting (agent)</td>",
-            "<td>3h 05m</td>",
+            '<td data-sort="11100">3h 05m</td>',
             "<td>0001 discuss · Sample task</td>",
         ],
-        absent=["no tasks", FAILED_MARK],
+        absent=["no tasks", FAILED_MARK, '<tr class="task" data-finished>'],
     ),
     "failed_task": Case(
         rows=[
@@ -61,7 +69,7 @@ CASES = {
             )
         ],
         present=[
-            '<tr class="failed">',
+            '<tr class="task failed">',
             "<td>failed</td>",
             "<td>2</td>",
             "<td>verify exited 2</td>",
@@ -69,10 +77,20 @@ CASES = {
         ],
         absent=[],
     ),
+    "cancelled_task": Case(
+        rows=[row(make_task(Status.CANCELLED))],
+        present=['<tr class="task" data-finished>'],
+        absent=["task failed"],
+    ),
     "done_task": Case(
         rows=[row(make_task(Status.DONE).model_copy(update={"stage": None, "pr_url": PR_URL}))],
-        present=["<td>-</td>", "<td>done</td>", f'<a href="{PR_URL}">#7</a>'],
-        absent=['class="failed"'],
+        present=[
+            '<tr class="task" data-finished>',
+            "<td>-</td>",
+            "<td>done</td>",
+            f'<a href="{PR_URL}">#7</a>',
+        ],
+        absent=["task failed"],
     ),
 }
 
@@ -94,12 +112,14 @@ def test_escapes_title_and_error() -> None:
 
     page = render_dashboard([row(task)], [UnreadableRow("<i>dir</i>", "<bad>")], NOW)
 
-    assert "<script" not in page
+    assert "a<script>" not in page
+    assert '"><script>' not in page
     assert "<b>" not in page
     assert "<i>" not in page
     assert "&lt;b&gt;x&lt;/b&gt;" in page
     assert "a&lt;script&gt;&amp;&quot;" in page
     assert "&lt;bad&gt;" in page
+    assert page.count("<script>") == 1
 
 
 def test_non_http_pr_url_is_not_a_link() -> None:

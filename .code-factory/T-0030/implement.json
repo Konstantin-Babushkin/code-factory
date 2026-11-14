@@ -1,0 +1,17 @@
+{
+  "outcome": "ok",
+  "summary": "Merged origin/main (fast-forward; brings the debt item, no INDEX.md per L35). Commit d97cd7e: discuss.md and plan.md step 2 now say to write `.code-factory/$task/spec.md` / `.code-factory/$task/plan.md` relative to the task worktree root; parametrized render test in tests/test_render.py asserts the rendered T-0001 messages contain those paths and no 'task directory' (red before, green after); debt item moved to docs/tech_debt/resolved/ with Status: resolved. Commit a72d7d2: GSD quick-task docs. make verify: exit 0, 2600 passed, 6 deselected. Spec checks 1-8 hold; checks 4-5 print True.",
+  "files_touched": [
+    "src/code_factory/prompts/discuss.md",
+    "src/code_factory/prompts/plan.md",
+    "tests/test_render.py",
+    "docs/tech_debt/resolved/2026-11-13-spec-and-plan-file-location-unstated.md",
+    ".planning/STATE.md",
+    ".planning/quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/261113-x7l-PLAN.md",
+    ".planning/quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/261113-x7l-SUMMARY.md",
+    ".planning/quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/261113-x7l-VERIFICATION.md"
+  ],
+  "review_notes": [
+    "The resolved tech-debt note names the fix commit by its message, not its id, because the id did not exist until the commit was made."
+  ]
+}

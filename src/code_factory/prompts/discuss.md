@@ -17,8 +17,9 @@ $feedback
 ## What to do
 
 1. Read the repository to ground the spec in the real code.
-2. Write the spec file (goal, non-goals, acceptance checks, open questions) in the task
-   directory and set `spec_file` to its path. Write every acceptance check as
+2. Write the spec file (goal, non-goals, acceptance checks, open questions) to
+   `.code-factory/$task/spec.md`, relative to the root of the task worktree, and set
+   `spec_file` to that path. Write every acceptance check as
    `<steps> -> expected: <result>`: the exact steps a user takes (commands or actions)
    and the observable result that proves it. "Tests pass" alone is not a check. A later
    stage (`acceptance_run`) runs each check as written in a fresh session.
