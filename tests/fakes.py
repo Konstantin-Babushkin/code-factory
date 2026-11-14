@@ -24,6 +24,7 @@ from code_factory.models import (
 )
 from code_factory.ports import (
     AgentIDEError,
+    AgentIDEOutcomeUnknown,
     CodeHostError,
     NotifierError,
     PrAlreadyExists,
@@ -106,6 +107,7 @@ class FakeAgentIDE:
     error: AgentIDEError | None = None
     metadata_error: AgentIDEError | None = None
     archive_error: AgentIDEError | None = None
+    is_send_timing_out: bool = False
     failure: MetadataFailure | None = None
     worktree_root: Path | None = None
     clock: Callable[[], datetime] | None = None
@@ -170,6 +172,9 @@ class FakeAgentIDE:
 
     def send(self, thread_id: str, message: str) -> SendReceipt:
         self._raise_scripted_error()
+        if self.is_send_timing_out:
+            timeout = AgentIDEOutcomeUnknown("thread send", "timed out")
+            raise timeout
         if thread_id not in self.states:
             error = ThreadNotFound("thread send", thread_id)
             raise error

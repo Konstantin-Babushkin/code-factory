@@ -1,0 +1,16 @@
+{
+ "outcome": "ok",
+ "summary": "Commit b43992e: FakeAgentIDE gets is_send_timing_out and builds its own AgentIDEOutcomeUnknown, so the contract fake case is no longer tautological; serve_raw resets only after a threading.Event set when the client parsed headers (sleep removed) and shuts the listener down on exit (<1 s); connect-timeout test skipped off Linux; generic Telegram failure warning carries error_type; debt item resolved. All 12 acceptance checks pass; make verify exit 0 (2438 passed). GSD quick artifacts in 3833d70.",
+ "files_touched": [
+  "src/code_factory/clients/telegram.py",
+  "tests/fakes.py",
+  "tests/http_stub.py",
+  "tests/test_ports_contract.py",
+  "tests/test_telegram_client.py",
+  "docs/tech_debt/INDEX.md",
+  "docs/tech_debt/resolved/2026-11-09-gap-closure-test-hygiene.md",
+  ".planning/STATE.md",
+  ".planning/quick/261113-ehj-t-0028-02-08-test-hygiene-fake-parity-so/"
+ ],
+ "review_notes": []
+}
