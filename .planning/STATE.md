@@ -5,19 +5,10 @@ current_phase: 5
 current_phase_name: Dogfood
 status: executing
 stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-11-13T07:23:19.969Z"
+last_updated: "2026-11-14T00:15:24.234Z"
 last_activity: 2026-11-12
 last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: 8c98cf1abbe72ad8063daa3810f991ec66affb4e
-last_updated: "2026-11-13T06:54:14.738Z"
-last_activity: 2026-11-12
-last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: 06cf491a360bf03d9ec0d7713ff1c8b9774a6273
-last_updated: "2026-11-13T06:43:49.066Z"
-last_updated: "2026-11-13T08:13:09.248Z"
-last_activity: 2026-11-12
-last_activity_desc: Phase 4 complete, transitioned to Phase 5
-state_head: dde908e6b836c1a9d5ec6f0f1a90855efae53349
+state_head: 196ef17343cc462bf64d2f3ecf6ef225257d6298
 progress:
   total_phases: 5
   completed_phases: 4
@@ -40,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-11)
 Phase: 5 (Dogfood) — EXECUTING
 Plan: 6 of 6
 Status: Ready to execute
-Last activity: 2026-11-13 - Completed quick task 261113-9v6: T-0025 revoke old T3 token session found late by client label
+Last activity: 2026-11-14 - Completed quick task 261114-002: process.run names a missing working directory in ProcessStartError (T-0032)
 
 Progress: [██████████] 98%
 
@@ -139,6 +130,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-8oe | Archive verifier/acceptance session threads when their run lease ends (T-0024) | 2026-11-13 | 06cf491 | Verified | [261113-8oe-archive-verifier-acceptance-session-thre](./quick/261113-8oe-archive-verifier-acceptance-session-thre/) |
 | 261113-8mq | debt feeder stops while a debt task is failed; oversized item warned once (T-0021) | 2026-11-13 | dde908e | Verified | [261113-8mq-debt-feeder-stops-while-a-debt-task-is-f](./quick/261113-8mq-debt-feeder-stops-while-a-debt-task-is-f/) |
 | 261113-b2y | T-0026 log task id and stage on turn sent and run adopted | 2026-11-13 | 0287075 | Verified | [261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen](./quick/261113-b2y-t-0026-log-task-id-and-stage-on-turn-sen/) |
+| 261114-002 | process.run names a missing working directory in ProcessStartError (T-0032) | 2026-11-14 | 196ef17 | Verified | [261114-002-process-run-names-a-missing-working-dire](./quick/261114-002-process-run-names-a-missing-working-dire/) |
 
 ## Deferred Items
 
