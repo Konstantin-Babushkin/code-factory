@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0040 commit "chore(ruff): skip markdown in ruff format"
 Date: 2026-11-07
 Source: Phase 1 planning commit (pre-commit hook rejected `.planning/phases/01-lifecycle-rewrite/01-PATTERNS.md`)
 Related files:
