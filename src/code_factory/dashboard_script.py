@@ -1,20 +1,26 @@
 REFRESH_SECONDS = 30
-STORAGE_KEY = "code-factory-dashboard"
 
 TEMPLATE = """(function () {
-  var KEY = "__KEY__";
-  var state = { hideFinished: false, sortColumn: -1, isDescending: false };
-  try {
-    var saved = JSON.parse(localStorage.getItem(KEY) || "{}");
-    state.hideFinished = saved.hideFinished === true;
-    state.sortColumn = typeof saved.sortColumn === "number" ? saved.sortColumn : -1;
-    state.isDescending = saved.isDescending === true;
-  } catch (error) {}
+  var VERSION = document.querySelector('meta[name="dashboard-version"]').content;
+  var params = new URLSearchParams(location.search);
+  var sort = parseInt(params.get("sort"), 10);
+  var state = {
+    isShowingAll: params.get("show") === "all",
+    sortColumn: isNaN(sort) ? -1 : sort,
+    isDescending: params.get("desc") === "1"
+  };
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (error) {}
+    var next = new URLSearchParams();
+    if (state.isShowingAll) { next.set("show", "all"); }
+    if (state.sortColumn >= 0) { next.set("sort", String(state.sortColumn)); }
+    if (state.sortColumn >= 0 && state.isDescending) { next.set("desc", "1"); }
+    var query = next.toString();
+    try { history.replaceState(null, "", location.pathname + (query ? "?" + query : "")); }
+    catch (error) {}
   }
   function sortKey(row, column) {
     var cell = row.cells[column];
+    if (!cell) { return ""; }
     return cell.hasAttribute("data-sort") ? cell.getAttribute("data-sort") : cell.textContent;
   }
   function compare(left, right) {
@@ -22,6 +28,20 @@ TEMPLATE = """(function () {
     var isNumeric = !isNaN(a) && !isNaN(b) && String(a) === left && String(b) === right;
     if (isNumeric) { return a - b; }
     return left < right ? -1 : left > right ? 1 : 0;
+  }
+  function ageText(seconds) {
+    if (seconds < 60) { return seconds + "s"; }
+    if (seconds < 3600) { return Math.floor(seconds / 60) + "m"; }
+    return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
+  }
+  function showAge() {
+    var mark = document.getElementById("rendered");
+    if (!mark) { return; }
+    var age = Math.max(0, Math.floor(Date.now() / 1000) - Number(mark.getAttribute("data-at")));
+    var isStale = age > Number(mark.getAttribute("data-stale-after"));
+    mark.classList.toggle("stale", isStale);
+    document.getElementById("age").textContent =
+      isStale ? " - STALE, " + ageText(age) + " old" : " (" + ageText(age) + " ago)";
   }
   function apply() {
     var table = document.getElementById("tasks");
@@ -36,25 +56,31 @@ TEMPLATE = """(function () {
       rows.forEach(function (row) { body.appendChild(row); });
     }
     rows.forEach(function (row) {
-      row.hidden = state.hideFinished && row.hasAttribute("data-finished");
+      row.hidden = !state.isShowingAll && row.hasAttribute("data-finished");
     });
-    document.getElementById("hide-finished").checked = state.hideFinished;
+    document.getElementById("hide-finished").checked = !state.isShowingAll;
+    showAge();
   }
   function refresh() {
     fetch(location.href, { cache: "no-store" })
       .then(function (response) { return response.ok ? response.text() : Promise.reject(); })
       .then(function (text) {
-        var next = new DOMParser().parseFromString(text, "text/html").getElementById("view");
+        var page = new DOMParser().parseFromString(text, "text/html");
+        var version = page.querySelector('meta[name="dashboard-version"]');
+        if (version && version.content !== VERSION) {
+          document.getElementById("reload").hidden = false;
+        }
+        var next = page.getElementById("view");
         var current = document.getElementById("view");
         if (next && next.innerHTML !== current.innerHTML) {
           current.replaceWith(next);
-          apply();
         }
+        apply();
       })
-      .catch(function () {});
+      .catch(showAge);
   }
   document.getElementById("hide-finished").addEventListener("change", function (event) {
-    state.hideFinished = event.target.checked;
+    state.isShowingAll = !event.target.checked;
     save();
     apply();
   });
@@ -72,4 +98,4 @@ TEMPLATE = """(function () {
 })();
 """
 
-SCRIPT = TEMPLATE.replace("__KEY__", STORAGE_KEY).replace("__SECONDS__", str(REFRESH_SECONDS))
+SCRIPT = TEMPLATE.replace("__SECONDS__", str(REFRESH_SECONDS))

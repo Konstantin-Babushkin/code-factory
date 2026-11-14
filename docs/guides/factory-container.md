@@ -195,7 +195,16 @@ environments" below, which only grants host agents access.
 
 Open `http://127.0.0.1:7332/` in a host browser or a T3 preview tab (L30). One row
 per task: id, stage, status, time in stage, attempt, last error, thread title, PR.
-Each tick rewrites `<tasks_dir>/dashboard.html`; the page reloads itself every 30 s.
+Each tick rewrites `<tasks_dir>/dashboard.html`; an open page swaps in the new
+table every 30 s. Done and cancelled tasks are hidden by default; the view lives in
+the URL, so bookmark it (L40):
+
+- `http://127.0.0.1:7332/`: ongoing tasks only.
+- `?show=all`: every task. `&sort=<column index from 0>&desc=1`: the sort.
+
+"STALE" next to the render time means no tick rendered the page for two tick
+intervals: the daemon is stopped, stuck, or the server is unreachable. A "page code
+updated, reload" line means a new runner changed the page; reload to get it.
 A `503` means no tick has rendered it yet. The port is published on host localhost
 only, the server answers `/` and nothing else, and its process gets no token.
 Check it runs with `docker exec factory pgrep -af "code-factory dashboard"`; a

@@ -2,7 +2,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import assert_never
@@ -98,6 +98,7 @@ PERMANENT_RUN_ERRORS = (
 
 FEEDBACK_FAIL = "The previous {stage} run reported fail:\n\n{block}"
 FEEDBACK_ERROR = "The previous {stage} run did not finish: {error}"
+STALE_TICKS = 2
 THREAD_ARCHIVE_MAX_ATTEMPTS = 10
 ERROR_STAGE_FAIL = "stage {stage} reported fail"
 ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
@@ -316,13 +317,13 @@ class Tick:
     def _run_locked(self, config: FactoryConfig) -> TickReport:
         report = self._reconcile_and_dispatch(config)
         self._flush_thread_updates()
-        self._write_dashboard()
+        self._write_dashboard(config)
         return report
 
-    def _write_dashboard(self) -> None:
+    def _write_dashboard(self, config: FactoryConfig) -> None:
         # The page is a view, not task state (L30, L03): no failure here may stop the tick.
         try:
-            self.store.write_dashboard(self._dashboard_html())
+            self.store.write_dashboard(self._dashboard_html(config))
         except AssertionError:
             raise
         except Exception as error:
@@ -330,7 +331,7 @@ class Tick:
                 "dashboard write failed", extra={"reason": f"{type(error).__name__}: {error}"}
             )
 
-    def _dashboard_html(self) -> str:
+    def _dashboard_html(self, config: FactoryConfig) -> str:
         loaded = self.store.load_tasks()
         rows = [
             DashboardRow(
@@ -341,7 +342,8 @@ class Tick:
             for task in loaded.tasks
         ]
         unreadable = [UnreadableRow(error.path.name, error.message) for error in loaded.errors]
-        return render_dashboard(rows, unreadable, self.now())
+        stale_after = STALE_TICKS * timedelta(minutes=config.tick.every_minutes)
+        return render_dashboard(rows, unreadable, self.now(), stale_after)
 
     def _entered_at(self, task: Task) -> datetime:
         try:
