@@ -86,3 +86,12 @@ def test_tick_dashboard_falls_back_when_journal_unreadable(
     page = (rig.store.tasks_dir / DASHBOARD_FILE).read_text(encoding="utf-8")
     assert f"<td>{TASK_ID}</td>" in page
     assert any(record.message == "dashboard journal unreadable" for record in caplog.records)
+
+
+def test_tick_dashboard_turns_stale_after_two_tick_intervals(tmp_path: Path) -> None:
+    rig = seeded_rig(tmp_path)
+
+    rig.tick()
+
+    page = (rig.store.tasks_dir / DASHBOARD_FILE).read_text(encoding="utf-8")
+    assert 'data-stale-after="240"' in page

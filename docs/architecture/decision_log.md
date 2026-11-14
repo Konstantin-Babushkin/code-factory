@@ -1897,3 +1897,30 @@ path list is config, not code, so the runner keeps no gsd file names (L09).
 
 Reason: several task PRs must merge one after another with no hand-resolved
 conflicts. Operator decision (2026-11-14).
+
+## L40 — The dashboard hides finished tasks by default and keeps the view in the URL
+
+Most rows on the dashboard were done or cancelled tasks, and the operator wants to see
+ongoing work by default from one link that stays good for days. L36 kept the view in
+`localStorage`, which a T3 preview tab, a private window or another browser does not
+share, so each one opened with every task shown. Amends L36.
+
+- **Default view.** Finished rows (done, cancelled) render with `hidden`, and the
+  "hide finished" checkbox starts checked. `?show=all` shows them.
+- **View in the URL.** The checkbox and the column sort write `show`, `sort` (column
+  index) and `desc` to the query with `history.replaceState`; a page load reads them
+  back. `localStorage` is no longer used. The server already ignores the query (L30).
+- **Staleness.** The render carries its time and a limit of two tick intervals
+  (`tick.every_minutes` from `factory.yaml`). The page shows the render's age and
+  marks it STALE past the limit, so a stopped daemon or an unreachable server shows.
+- **Page updates.** The page carries a version, a hash of its shell, style and
+  script. When a refresh fetches a different version, a "page code updated, reload"
+  line appears: the in-place refresh swaps only the table, so an open tab would keep
+  old code after a runner update (L31).
+
+Not chosen: render on each request from the server (fresher than a tick, but moves
+rendering out of tick against L30; revisit if two-minute freshness is too slow);
+status chips in the URL (more than the operator asked for).
+
+Reason: the operator keeps one bookmarked page open for days and wants only ongoing
+tasks in it. Operator decision (2026-11-14).

@@ -1,3 +1,4 @@
+import hashlib
 import html
 import re
 from collections.abc import Sequence
@@ -18,7 +19,21 @@ STYLE = (
     "th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}"
     "th{background:#f3f3f3;cursor:pointer}"
     ".failed td{background:#fdecea}"
+    ".stale{color:#b00020;font-weight:bold}"
+    "#reload{background:#fff3cd;padding:8px}"
 )
+SHELL = (
+    '<!doctype html>\n<html><head><meta charset="utf-8">'
+    '<meta name="dashboard-version" content="{version}">'
+    "<title>code-factory tasks</title>"
+    "<style>{style}</style></head><body>"
+    "<h1>code-factory tasks</h1>"
+    '<p id="reload" hidden>page code updated, <a href="">reload</a></p>'
+    '<p><label><input type="checkbox" id="hide-finished" checked> hide finished</label></p>'
+    '<div id="view">{view}</div>'
+    "<script>{script}</script></body></html>\n"
+)
+PAGE_VERSION = hashlib.sha256((SHELL + STYLE + SCRIPT).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -35,23 +50,15 @@ class UnreadableRow:
 
 
 def render_dashboard(
-    rows: Sequence[DashboardRow], unreadable: Sequence[UnreadableRow], now: datetime
+    rows: Sequence[DashboardRow],
+    unreadable: Sequence[UnreadableRow],
+    now: datetime,
+    stale_after: timedelta,
 ) -> str:
-    body = [
-        f"<p>rendered at {_escape(now.astimezone(UTC).isoformat())}</p>",
-        _task_table(rows, now),
-    ]
+    body = [_rendered_mark(now, stale_after), _task_table(rows, now)]
     if unreadable:
         body.append(_unreadable_table(unreadable))
-    return (
-        '<!doctype html>\n<html><head><meta charset="utf-8">'
-        "<title>code-factory tasks</title>"
-        f"<style>{STYLE}</style></head><body>"
-        "<h1>code-factory tasks</h1>"
-        '<p><label><input type="checkbox" id="hide-finished"> hide finished</label></p>'
-        f'<div id="view">{"".join(body)}</div>'
-        f"<script>{SCRIPT}</script></body></html>\n"
-    )
+    return SHELL.format(version=PAGE_VERSION, style=STYLE, view="".join(body), script=SCRIPT)
 
 
 def duration_text(delta: timedelta) -> str:
@@ -111,8 +118,16 @@ def _task_row(row: DashboardRow, now: datetime) -> str:
         pr_cell(task.pr_url),
     )
     classes = "task failed" if is_failed(task) else "task"
-    done = " data-finished" if is_finished(task) else ""
+    done = " data-finished hidden" if is_finished(task) else ""
     return f'<tr class="{classes}"{done}>{"".join(cells)}</tr>'
+
+
+def _rendered_mark(now: datetime, stale_after: timedelta) -> str:
+    return (
+        f'<p id="rendered" data-at="{int(now.timestamp())}" '
+        f'data-stale-after="{int(stale_after.total_seconds())}">'
+        f'rendered at {_escape(now.astimezone(UTC).isoformat())}<span id="age"></span></p>'
+    )
 
 
 def _unreadable_table(unreadable: Sequence[UnreadableRow]) -> str:

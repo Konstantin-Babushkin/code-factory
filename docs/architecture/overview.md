@@ -72,8 +72,9 @@ Built so far, all under `src/code_factory/`:
 - `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
   task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
   task state); `code-factory dashboard` serves only that file read-only on 7332,
-  started by the entrypoint beside the daemon with no token (L30). The page refreshes its table in place and keeps the
-  operator's sort and hide-finished choice in the browser (L36).
+  started by the entrypoint beside the daemon with no token (L30). The page refreshes its table in place (L36),
+  hides finished tasks by default and keeps the view in the URL, flags a stale render
+  and asks for a reload when the page code changes (L40).
 - `usage`: `CompositeUsage`, one `UsageSource` reader per agent provider; a
   provider with no reader is cost-unknown and never refuses the tick (L25).
 - `render`: stage messages and the PR body from templates, artifact yaml blocks
