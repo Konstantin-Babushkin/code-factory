@@ -1,12 +1,16 @@
+import errno
 import logging
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from code_factory import jobguard
 from code_factory.redaction import REDACTED as REDACTED
 from code_factory.redaction import redact as redact
 
@@ -15,6 +19,7 @@ logger = logging.getLogger(__name__)
 MAX_DETAIL_CHARS = 500
 NO_OUTPUT = "no output"
 SECRET_NAME_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD")
+GUARD_STOP_GRACE_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -107,13 +112,17 @@ def run_attached(argv: Sequence[str], *, env: Mapping[str, str], timeout: float)
     program = Path(argv[0]).name
     started = time.monotonic()
     try:
+        _require_executable(argv[0], env)
         process = subprocess.Popen(
-            list(argv), env=dict(env), stdin=subprocess.DEVNULL, start_new_session=True
+            [sys.executable, "-m", jobguard.__name__, "--", *argv],
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
         try:
             returncode = process.wait(timeout=timeout)
         except BaseException:
-            _kill_process_group(process)
+            _stop_guarded_job(process)
             raise
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -199,6 +208,27 @@ def _kill_process_group(process: subprocess.Popen[str] | subprocess.Popen[bytes]
     except ProcessLookupError:
         logger.info("process group already gone", extra={"pid": process.pid})
     process.communicate()
+
+
+def _require_executable(program: str, env: Mapping[str, str]) -> None:
+    # the guard, not this process, execs the job, so a missing program must be caught here
+    if "/" in program:
+        path = Path(program)
+        if not path.exists():
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+        if not os.access(path, os.X_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+    elif shutil.which(program, path=env.get("PATH")) is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+
+
+def _stop_guarded_job(guard: subprocess.Popen[bytes]) -> None:
+    guard.terminate()
+    try:
+        guard.wait(timeout=GUARD_STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        logger.warning("job guard did not stop in time", extra={"pid": guard.pid})
+    _kill_process_group(guard)
 
 
 def _elapsed_ms(started: float) -> int:
