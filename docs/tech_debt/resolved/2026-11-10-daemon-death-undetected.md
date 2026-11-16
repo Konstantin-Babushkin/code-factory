@@ -3,7 +3,7 @@
 Severity: must
 Effort: high
 Status: resolved
-Resolved in: dbb2aa4 (feat(infra): supervise the daemon and record each restart), see L41
+Resolved in: 746f08a (feat(infra): supervise the daemon and record each restart), see L41
 Date: 2026-11-10
 Source: phase 04 plan 04-04 (daemon scheduler)
 Related files:
