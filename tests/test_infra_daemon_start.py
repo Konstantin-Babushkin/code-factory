@@ -53,7 +53,7 @@ def start(env: dict[str, str]) -> tuple[int, str]:
     return result.returncode, result.stderr
 
 
-def test_daemon_gets_the_telegram_token_and_no_claude_token(scene: Scene) -> None:
+def test_daemon_env_has_the_telegram_token_and_no_claude_token(scene: Scene) -> None:
     (scene.secrets_dir / "telegram_token").write_text("tg-secret\n", encoding="utf-8")
 
     code, _ = start(scene.env())

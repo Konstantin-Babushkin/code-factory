@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Only this process and its watchdog runs get the Telegram token; t3 serve and its agents never do.
+# Only this process's environment and its watchdog runs get the Telegram token; t3 serve and its agents' environments do not (L26 D-14).
 secrets_dir="${FACTORY_SECRETS_DIR:-/run/secrets}"
 unset CLAUDE_CODE_OAUTH_TOKEN
 
