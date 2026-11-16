@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakes import FakeAgentIDE, FakeCodeHost, FakeSourceControl
 
-from code_factory import build_info, cli, daemon, health, lifecycle, ports, status
+from code_factory import build_info, cli, daemon, health, lifecycle, pipeline_rules, ports, status
 from code_factory.models import StageKind
 from code_factory.pipeline import default_stages
 from code_factory.stages.registry import build_executors
@@ -28,6 +28,14 @@ HEALTH_IMPORT_ALLOWLIST = {
     "dataclasses",
     "enum",
     "collections.abc",
+}
+PIPELINE_RULES_IMPORT_ALLOWLIST = {
+    "code_factory.models",
+    "code_factory.reports",
+    "dataclasses",
+    "keyword",
+    "pydantic",
+    "string",
 }
 BUILD_INFO_IMPORT_ALLOWLIST = {"importlib.resources", "re"}
 DAEMON_IMPORT_ALLOWLIST = {
@@ -80,6 +88,13 @@ def test_health_imports_only_models_and_the_standard_library_it_needs() -> None:
     modules = imported_modules(Path(health.__file__).read_text())
 
     assert modules <= HEALTH_IMPORT_ALLOWLIST
+    assert "code_factory.models" in modules
+
+
+def test_pipeline_rules_imports_only_allowlisted_modules() -> None:
+    modules = imported_modules(Path(pipeline_rules.__file__).read_text())
+
+    assert modules <= PIPELINE_RULES_IMPORT_ALLOWLIST
     assert "code_factory.models" in modules
 
 
