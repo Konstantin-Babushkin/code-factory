@@ -445,6 +445,20 @@ def test_run_attached_timeout_kills_the_child_and_raises(tmp_path: Path) -> None
     assert wait_until(lambda: not is_alive(pid))
 
 
+def test_run_attached_timeout_stops_a_forked_helper_before_returning(tmp_path: Path) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"sleep 30 >/dev/null 2>&1 & echo $! > {pid_file}; wait"
+    started = time.monotonic()
+
+    with pytest.raises(ProcessTimeoutError):
+        run_attached(("sh", "-c", script), env=stub_env(), timeout=0.5)
+
+    assert time.monotonic() - started < 5
+    helper_pid = read_pid(pid_file)
+    assert helper_pid is not None
+    assert wait_until(lambda: not is_alive(helper_pid))
+
+
 def test_run_attached_missing_program_raises_start_error(tmp_path: Path) -> None:
     with pytest.raises(ProcessStartError) as raised:
         run_attached((str(tmp_path / "nope"), "--token=SECRET-ARG"), env=stub_env(), timeout=5)

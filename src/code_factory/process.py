@@ -107,13 +107,14 @@ def run_attached(argv: Sequence[str], *, env: Mapping[str, str], timeout: float)
     program = Path(argv[0]).name
     started = time.monotonic()
     try:
-        completed = subprocess.run(
-            list(argv),
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
+        process = subprocess.Popen(
+            list(argv), env=dict(env), stdin=subprocess.DEVNULL, start_new_session=True
         )
+        try:
+            returncode = process.wait(timeout=timeout)
+        except BaseException:
+            _kill_process_group(process)
+            raise
     except subprocess.TimeoutExpired:
         logger.warning(
             "process timed out",
@@ -130,11 +131,11 @@ def run_attached(argv: Sequence[str], *, env: Mapping[str, str], timeout: float)
         "process finished",
         extra={
             "command": program,
-            "exit_code": completed.returncode,
+            "exit_code": returncode,
             "duration_ms": _elapsed_ms(started),
         },
     )
-    return completed.returncode
+    return returncode
 
 
 def spawn_detached(argv: Sequence[str], *, env: Mapping[str, str]) -> int:
@@ -191,7 +192,7 @@ def failure_detail(result: ProcessResult, secrets: Iterable[str]) -> str:
     return redact(text, secrets)[:MAX_DETAIL_CHARS]
 
 
-def _kill_process_group(process: subprocess.Popen[str]) -> None:
+def _kill_process_group(process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
     # helpers such as git-remote-https or ssh share the group and would outlive the child
     try:
         os.killpg(process.pid, signal.SIGKILL)
