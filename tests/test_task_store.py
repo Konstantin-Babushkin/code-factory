@@ -1,8 +1,9 @@
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -21,6 +22,7 @@ from code_factory.models import (
     StageSpec,
     Task,
     ThreadOutboxEntry,
+    UsagePause,
 )
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
@@ -30,6 +32,7 @@ from code_factory.task_store import (
     FIXTURES_DIR,
     PIPELINE_FILE,
     THREAD_OUTBOX_DIR,
+    USAGE_PAUSE_FILE,
     ConfigError,
     InvalidFileNameError,
     LockHeldError,
@@ -39,6 +42,7 @@ from code_factory.task_store import (
     TaskNotFoundError,
     TaskStore,
     TaskUnreadableError,
+    UsagePauseUnreadableError,
     dump_yaml,
     read_pinned_task,
 )
@@ -872,6 +876,61 @@ def test_a_malformed_day_spend_file_is_unreadable(tmp_path: Path, text: str) -> 
 
     with pytest.raises(TaskUnreadableError, match=DAY_SPEND_FILE):
         store.read_day_spend()
+
+
+def usage_pause() -> UsagePause:
+    return UsagePause(
+        until=FIXED_NOW + timedelta(minutes=60),
+        hit_at=FIXED_NOW,
+        task_id="T-0001",
+        run_id="implement:1",
+    )
+
+
+def test_usage_pause_roundtrips_and_is_none_when_absent(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    assert store.read_usage_pause() is None
+    store.write_usage_pause(usage_pause())
+
+    assert store.read_usage_pause() == usage_pause()
+    assert (store.tasks_dir / USAGE_PAUSE_FILE).is_file()
+
+
+@pytest.mark.parametrize(
+    "text", ["not json", '{"until": "2026-11-06T10:00:00Z"}', "[]", '{"until": "nope"}']
+)
+def test_a_malformed_usage_pause_is_unreadable_and_carries_its_mtime(
+    tmp_path: Path, text: str
+) -> None:
+    store = make_store(tmp_path)
+    path = store.tasks_dir / USAGE_PAUSE_FILE
+    path.write_text(text, encoding="utf-8")
+    os.utime(path, (FIXED_NOW.timestamp(), FIXED_NOW.timestamp()))
+
+    with pytest.raises(UsagePauseUnreadableError, match=USAGE_PAUSE_FILE) as raised:
+        store.read_usage_pause()
+
+    assert raised.value.path == path
+    assert raised.value.modified_at == FIXED_NOW
+
+
+def test_clear_usage_pause_reports_whether_a_pause_was_there(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.write_usage_pause(usage_pause())
+
+    assert store.clear_usage_pause() is True
+    assert store.clear_usage_pause() is False
+    assert store.read_usage_pause() is None
+
+
+def test_the_usage_pause_file_does_not_disturb_task_discovery(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    store.write_usage_pause(usage_pause())
+
+    assert store.load_tasks().tasks == [task]
 
 
 def test_the_day_spend_file_does_not_disturb_task_discovery(tmp_path: Path) -> None:

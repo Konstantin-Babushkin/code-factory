@@ -160,6 +160,8 @@ LOG_FIELDS = (
     "session_id",
     "host",
     "port",
+    "hit_at",
+    "until",
 )
 
 
