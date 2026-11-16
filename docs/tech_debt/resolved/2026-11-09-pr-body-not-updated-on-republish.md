@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0054 commit "fix(publish): update the pr body when a pr is reused"
 Date: 2026-11-09
 Source: plan 03-06 (publish_pr executor, D-11 / D-12)
 Related files:

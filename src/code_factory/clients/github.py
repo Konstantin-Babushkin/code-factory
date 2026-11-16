@@ -155,6 +155,16 @@ class GitHubClient:
             raise CodeHostError(operation, f"unknown pull request state {clipped}")
         return state
 
+    def update_pr_body(self, pr_url: str, body: str) -> None:
+        operation = "pr edit"
+        if PR_URL.fullmatch(pr_url) is None:
+            raise CodeHostError(operation, "not a pull request URL")
+        result = self._run(operation, ["pr", "edit", pr_url, "--body-file=-"], stdin_text=body)
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
+        logger.info("pull request body updated", extra={"pr_url": pr_url})
+
     def _run(
         self, operation: str, args: Sequence[str], stdin_text: str | None = None
     ) -> ProcessResult:
