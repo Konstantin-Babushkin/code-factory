@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0045 commit "feat(tick): pause dispatch on a usage limit hit"
 Date: 2026-11-09
 Source: plan 03-11 (cost and budgets, D-14, TICK-08)
 Related files:

@@ -34,7 +34,7 @@ Built so far, all under `src/code_factory/`:
 - `__init__`: console entry point.
 - `cli`: argparse, dependency building, output, JSON log setup.
 - `operations`: typed operator commands (init, add, status, show, approve,
-  reject, answer, retry, hold, resume, cancel, stop, start, drain, undrain, report, tick
+  reject, answer, retry, hold, resume, cancel, stop, start, drain, undrain, unpause, report, tick
   --dry-run); the layer a future Telegram bot shares.
 - `status`: the fixed status vocabulary and its two status sets; a leaf that
   imports only `enum` (L22).

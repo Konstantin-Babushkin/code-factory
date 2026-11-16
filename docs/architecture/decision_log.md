@@ -819,6 +819,7 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   output. A limit hit is a normal stalled or failed run (counted attempt,
   backoff). The global-pause half of TICK-08 leaves Phase 3; debt
   `2026-11-09-usage-limit-pause-deferred`, trigger: first real limit hit.
+  Amended by L44: a typed rate_limit hit now pauses dispatch and requeues without an attempt.
 - **Red-base check deferred (D-15).** TICK-09 leaves Phase 3 for
   `docs/ideas/2026-11-09-red-base-check.md`: the pipeline cannot express
   "failed command -> blocked". A red base makes `verify_cmd` fail every attempt,
@@ -1058,6 +1059,7 @@ Alerts:
   blocked (question), failed (`last_error`, including an unreadable
   `task.yaml`), budget breach, tick silence. Amends L11: the global-pause alert
   is dropped, there is no global pause after Phase 3 D-14.
+  Amended by L44: the usage-limit pause and its alert are back.
 - **Optional alerts (D-07).** No `watchdog:` block uses the built-in L19
   defaults. No `alerts:` block disables delivery: the watchdog logs an error per
   undeliverable finding and does not exit nonzero for that alone. Operator risk
@@ -2030,3 +2032,51 @@ stopped tick, watchdog and daemon together and nothing could alert (debt
 
 Reason: the operator must hear about a broken `factory.yaml`, the moment it is
 most likely to be misconfigured. Task T-0044.
+
+## L44 — A usage limit hit pauses dispatch
+
+A Claude run that hit its provider usage limit failed like any other: it burned
+attempts and the task ended `failed` although nothing was wrong with it. Amends L24
+D-14 (usage-limit pause deferred) and L26 D-06 (global-pause alert dropped).
+
+- **Detection.** A typed transcript record: `type` assistant, the API-error flag true,
+  `error` equal to `rate_limit`. Only `clients/claude_usage.py` reads it
+  (`limit_hits_for`); no reply text is parsed. ASSUMPTION: a provider usage limit
+  (subscription 5-hour or weekly) surfaces as `rate_limit`. A real hit has never been
+  seen, so this is unverified until the first one. If a real hit shows another value,
+  add it in the client only. Only AGENT stages are checked; a provider with no reader
+  sees no hits.
+- **Pause.** `usage_limit.pause_minutes` is 1-1440, default 60. The transcript has no
+  typed reset time, so `until = hit.at + pause_minutes`. A later hit extends the pause
+  and it never shrinks. The pause lives in `usage_pause.json`, written atomically by
+  tick only, before the task commit, so a crash replays to the same `until`. An
+  unreadable file logs an error and counts as active for `pause_minutes` from its
+  mtime (stability over speed).
+- **Requeue.** The `UsageLimited` event moves a live run from running to queued at the
+  same stage. It consumes no attempt (`stage_attempts` and `last_error` are
+  unchanged), adds the run cost, sets `not_before` to `until` and uses the journal
+  reason `usage limit`. A run whose `report.json` already exists is polled and applied
+  as finished instead. The limit check comes before the per-task budget check, and the
+  limited session is never polled or nudged.
+- **Dispatch.** Decision reason `usage_limit`, checked before `draining`, `daily_budget`,
+  `task_budget` and `backoff`, in `tick` and `tick --dry-run`. Reconcile, gates and the
+  debt feed continue.
+- **Operator.** `code-factory unpause` removes the pause file; it is idempotent, needs
+  no config and no tick lock. `status` prints `usage pause until <ISO>` and
+  `status --json` carries `usage_pause_until` while a pause is active.
+- **Alert.** The watchdog check `usage_limit_pause` (default alert) finds an active
+  pause and is keyed by `until`, so an extended pause alerts once more. It uses the L26
+  D-05 Finding format with the subject `watchdog: usage_limit_pause`, chosen over a
+  custom subject so it reuses the formatter.
+- **Accepted.** A short 429 burst that Claude Code gives up on also reads as
+  `rate_limit` and pauses for `pause_minutes`. `unpause` lifts it early.
+- **Rollback.** `unpause` removes the only new state. Reverting the change leaves a
+  stale `usage_pause.json` that nothing reads; a requeued task is an ordinary
+  `queued` task.
+
+Not chosen: matching the limit message text; a reset time parsed from text; per-provider
+or per-model pauses.
+
+Reason: while a limit holds, every dispatched run fails for no fault of the task, and a
+typed field avoids guessing at text nobody has seen. Human decision at the T-0045 spec
+gate (2026-11-16).

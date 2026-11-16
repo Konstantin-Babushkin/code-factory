@@ -235,6 +235,11 @@ sequenceDiagram
     WD->>TG: "T-0007 blocked: <question>"
     Op->>Tick: code-factory answer T-0007 --file answers.md
     Tick->>T3: send(answers)
+
+    Note over Tick,Ag: usage limit hit
+    T3-->>Tick: rate_limit record in transcript
+    Tick->>Tick: global pause until hit + pause_minutes (no attempt consumed)
+    WD->>TG: "paused until HH:MM"
 ```
 
 ## 6. Operator day
