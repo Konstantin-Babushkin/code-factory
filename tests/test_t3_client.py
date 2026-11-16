@@ -450,7 +450,7 @@ def test_find_thread_logs_a_warning_naming_each_unreadable_thread(
     assert all(vars(r)["branch"] == BRANCH for r in recs)
 
 
-def test_find_thread_scans_at_most_fifty_threads_and_logs_the_count(
+def test_find_thread_shows_at_most_fifty_untitled_threads_and_logs_both_counts(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     stub, client = dispatch(
@@ -464,7 +464,35 @@ def test_find_thread_scans_at_most_fifty_threads_and_logs_the_count(
 
     assert len(stub.calls()) == 1 + 50
     record = lookup_record(caplog.records)
-    assert (vars(record)["count"], vars(record)["branch"]) == (50, BRANCH)
+    assert (vars(record)["count"], vars(record)["scanned"], vars(record)["branch"]) == (
+        60,
+        50,
+        BRANCH,
+    )
+
+
+def test_find_thread_matches_a_numbered_thread_older_than_the_scan_limit(tmp_path: Path) -> None:
+    titles = [f"other {index}" for index in range(60)]
+    titles[55] = "0001 implement · work"
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json(*titles)),
+        Route("thread show mcp:55 *", stdout=show_json(BRANCH)),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:55"
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:55", "--json", "--messages=1"]]
+
+
+def test_find_thread_matches_a_legacy_branch_title_older_than_the_scan_limit(
+    tmp_path: Path,
+) -> None:
+    titles = [f"other {index}" for index in range(60)]
+    titles[57] = f"{BRANCH} discuss"
+    stub, client = dispatch(tmp_path, Route("thread list *", stdout=list_json(*titles)))
+
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:57"
+    assert stub.calls() == [LIST_CALL]
 
 
 def test_find_thread_with_an_unknown_project_is_an_error_not_unavailable(tmp_path: Path) -> None:

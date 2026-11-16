@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 from datetime import datetime, timedelta
 
@@ -15,6 +16,7 @@ from code_factory.models import (
     RunLease,
     TargetConfig,
     Task,
+    UsagePause,
     WatchdogAction,
 )
 from code_factory.pipeline import default_pipeline
@@ -27,6 +29,7 @@ from code_factory.watchdog_checks import (
     UnreadableTask,
     WatchdogSnapshot,
     action_of,
+    alert_for_finding,
     alerts_to_send,
     budget_breach,
     config_invalid_alert,
@@ -43,6 +46,7 @@ from code_factory.watchdog_checks import (
     t3_unreachable,
     task_event_alerts,
     thread_missing,
+    usage_limit_pause,
     wip_over_cap,
 )
 
@@ -778,3 +782,61 @@ def test_daemon_restarted_is_an_alert_and_part_of_run_checks() -> None:
 
     assert len(findings) == 1
     assert action_of(findings[0], CONFIG) is WatchdogAction.ALERT
+
+
+PAUSE_UNTIL = FIXED_NOW + timedelta(minutes=30)
+USAGE_PAUSE = UsagePause(
+    until=PAUSE_UNTIL,
+    hit_at=PAUSE_UNTIL - timedelta(minutes=60),
+    task_id="T-0001",
+    run_id="implement:1",
+)
+
+
+def paused_snapshot(
+    pause: UsagePause | None, until: datetime | None = PAUSE_UNTIL
+) -> WatchdogSnapshot:
+    return dataclasses.replace(snapshot_with(), usage_pause=pause, usage_pause_until=until)
+
+
+def test_usage_limit_pause_alert() -> None:
+    [finding] = usage_limit_pause(paused_snapshot(USAGE_PAUSE))
+
+    assert finding == Finding(
+        check=CheckName.USAGE_LIMIT_PAUSE,
+        task_id=None,
+        observed="paused until 10:30 UTC (task T-0001)",
+        threshold="usage_limit.pause_minutes 60",
+        source="usage_pause.json",
+        key=f"usage_limit_pause:{PAUSE_UNTIL.isoformat()}",
+    )
+    alert = alert_for_finding(finding, {})
+    assert alert.subject == "watchdog: usage_limit_pause"
+    assert alert.key == finding.key
+    assert run_checks(paused_snapshot(USAGE_PAUSE)).count(finding) == 1
+
+
+def test_usage_limit_pause_alert_is_absent_when_expired_or_missing() -> None:
+    assert usage_limit_pause(paused_snapshot(USAGE_PAUSE, until=None)) == []
+    assert usage_limit_pause(paused_snapshot(None, until=None)) == []
+
+
+def test_usage_limit_pause_alert_names_an_unknown_task_for_an_unreadable_record() -> None:
+    [finding] = usage_limit_pause(paused_snapshot(None))
+
+    assert finding.observed == "paused until 10:30 UTC (task ?)"
+
+
+def test_an_extended_usage_limit_pause_is_a_new_alert_key() -> None:
+    later = USAGE_PAUSE.model_copy(update={"until": PAUSE_UNTIL + timedelta(minutes=5)})
+
+    [first] = usage_limit_pause(paused_snapshot(USAGE_PAUSE))
+    [second] = usage_limit_pause(paused_snapshot(later, later.until))
+
+    assert first.key != second.key
+
+
+def test_usage_limit_pause_action_follows_its_config() -> None:
+    [finding] = usage_limit_pause(paused_snapshot(USAGE_PAUSE))
+
+    assert action_of(finding, CONFIG) is WatchdogAction.ALERT

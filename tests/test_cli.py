@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -8,7 +8,7 @@ from fakes import FakeAgentIDE
 
 import code_factory
 from code_factory import cli
-from code_factory.models import FactoryConfig, TargetConfig
+from code_factory.models import FactoryConfig, TargetConfig, UsagePause
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
@@ -402,7 +402,13 @@ def test_status_json_schema_is_stable(tmp_path: Path, capsys: pytest.CaptureFixt
     _, out, _ = run_cli(capsys, *base, "status", "--json")
 
     report = json.loads(out)
-    assert set(report) == {"runner_sha", "last_tick_at", "tasks", "errors"}
+    assert set(report) == {
+        "runner_sha",
+        "last_tick_at",
+        "tasks",
+        "errors",
+        "usage_pause_until",
+    }
     assert set(report["tasks"][0]) == {
         "id",
         "title",
@@ -509,3 +515,60 @@ def test_without_the_customizations_env_the_shipped_gate_note_is_pinned(
     run_cli(capsys, *base, "add", "Add retry cap")
 
     assert TaskStore(store).load_pinned("T-0001").pipeline.gate_note == default_pipeline().gate_note
+
+
+def write_pause(store: Path, until: datetime) -> None:
+    TaskStore(store).write_usage_pause(
+        UsagePause(
+            until=until,
+            hit_at=until - timedelta(minutes=60),
+            task_id="T-0001",
+            run_id="implement:1",
+        )
+    )
+
+
+def test_usage_limit_unpause_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    write_pause(store, datetime.now(UTC) + timedelta(minutes=30))
+
+    first = run_cli(capsys, *base, "unpause")
+    second = run_cli(capsys, *base, "unpause")
+
+    assert first[:2] == (0, "usage pause cleared\n")
+    assert second[:2] == (0, "not paused\n")
+    assert not (store / "usage_pause.json").exists()
+
+
+def test_status_shows_an_active_usage_pause_in_text_and_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    run_cli(capsys, *base, "add", "Paused")
+    until = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=30)
+    write_pause(store, until)
+
+    _, text, _ = run_cli(capsys, *base, "status")
+    _, out, _ = run_cli(capsys, *base, "status", "--json")
+
+    assert text.splitlines()[-1] == f"usage pause until {until.isoformat()}"
+    assert json.loads(out)["usage_pause_until"] == until.isoformat()
+
+
+def test_status_ignores_an_expired_or_absent_usage_pause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    run_cli(capsys, *base, "add", "Not paused")
+
+    _, absent, _ = run_cli(capsys, *base, "status", "--json")
+    write_pause(store, datetime.now(UTC) - timedelta(minutes=1))
+    _, expired, _ = run_cli(capsys, *base, "status", "--json")
+    _, text, _ = run_cli(capsys, *base, "status")
+
+    assert json.loads(absent)["usage_pause_until"] is None
+    assert json.loads(expired)["usage_pause_until"] is None
+    assert "usage pause" not in text

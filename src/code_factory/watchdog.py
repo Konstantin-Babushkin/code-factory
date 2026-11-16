@@ -16,6 +16,7 @@ from code_factory.models import (
     JournalEntry,
     MetadataFailure,
     Task,
+    UsagePause,
     WatchdogAction,
 )
 from code_factory.ports import (
@@ -31,10 +32,13 @@ from code_factory.ports import (
 from code_factory.task_store import (
     DAEMON_RESTARTS_FILE,
     DAY_SPEND_FILE,
+    USAGE_PAUSE_FILE,
     ConfigError,
     LoadedTasks,
     StoreError,
+    UsagePauseUnreadableError,
 )
+from code_factory.usage_pause import active_pause_until
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
@@ -70,6 +74,7 @@ class StoreView(Protocol):
     def read_day_spend(self) -> DaySpend | None: ...
 
     def read_daemon_restarts(self) -> list[DaemonRestart]: ...
+    def read_usage_pause(self) -> UsagePause | None: ...
 
 
 @dataclass(frozen=True)
@@ -245,6 +250,10 @@ class Watchdog:
             metadata_failure=self._metadata_failure(),
             runner_lag=self._runner_lag(config),
             daemon_restarts=self._daemon_restarts(),
+            usage_pause=self._usage_pause(),
+            usage_pause_until=active_pause_until(
+                self._store, config.usage_limit.pause_minutes, now
+            ),
         )
         base = self._with_t3_probes(base, config)
         try:
@@ -355,6 +364,16 @@ class Watchdog:
                 extra={"source": DAEMON_RESTARTS_FILE, "reason": str(error)},
             )
             return []
+
+    def _usage_pause(self) -> UsagePause | None:
+        try:
+            return self._store.read_usage_pause()
+        except UsagePauseUnreadableError as error:
+            logger.exception(
+                "watchdog input unreadable",
+                extra={"source": USAGE_PAUSE_FILE, "reason": str(error)},
+            )
+            return None
 
     def _load_tasks(self) -> LoadedTasks:
         try:

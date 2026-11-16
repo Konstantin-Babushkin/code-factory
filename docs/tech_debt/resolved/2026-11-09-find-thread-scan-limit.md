@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0052 commit "fix(t3): match thread titles across the whole thread list"
 Date: 2026-11-09
 Source: plan 02-03 (T3Client.find_thread, RESEARCH Finding 2)
 Related files:
@@ -27,3 +28,12 @@ Revisit when a target project has more than 50 threads, or when a
 `t3 thread lookup` log line shows `count` 50 with no match. Options: a t3
 archive command in a later version, or Phase 3 storing `thread_id` on the task
 before relying on lookup.
+
+## Resolution
+2026-11-16 (T-0052): the trigger fired (the code-factory project lists 83
+threads). Title matching (task number, legacy branch-first title) now covers
+every listed thread; only the fallback that runs one `thread show` per
+untitled thread stays capped at the newest `FIND_THREAD_SCAN_LIMIT` (50). The
+`t3 thread lookup` log line reports `count` (all listed) and `scanned` (the
+fallback window). Ordering verified: t3 v0.1.9 help says "newest first", and a
+live list is sorted by `updatedAt` descending.

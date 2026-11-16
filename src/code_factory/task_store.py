@@ -25,6 +25,7 @@ from code_factory.models import (
     Pipeline,
     Task,
     ThreadOutboxEntry,
+    UsagePause,
 )
 from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
@@ -34,9 +35,7 @@ PIPELINE_FILE = "pipeline.yaml"
 TEMPLATES_DIR = "templates"
 BRIEF_FILE = "brief.md"
 JOURNAL_FILE = "journal.jsonl"
-SPEC_FILE = "spec.md"
 RUNS_DIR = "runs"
-VERDICT_FILE = "verdict.json"
 LOCK_FILE = ".tick.lock"
 DAEMON_LOCK_FILE = ".daemon.lock"
 ARTIFACTS_DIR = "artifacts"
@@ -50,6 +49,7 @@ DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 DAEMON_RESTARTS_FILE = "daemon_restarts.log"
+USAGE_PAUSE_FILE = "usage_pause.json"
 DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
@@ -109,6 +109,14 @@ class TaskUnreadableError(StoreError):
         self.detail = detail
 
 
+class UsagePauseUnreadableError(StoreError):
+    def __init__(self, path: Path, detail: str, modified_at: datetime) -> None:
+        super().__init__(f"{path}: {detail}")
+        self.path = path
+        self.detail = detail
+        self.modified_at = modified_at
+
+
 @dataclass(frozen=True)
 class TaskLoadError:
     path: Path
@@ -116,10 +124,18 @@ class TaskLoadError:
 
 
 @dataclass(frozen=True)
+class StageArtifact:
+    stage: str
+    name: str
+    text: str | None
+
+
+@dataclass(frozen=True)
 class TaskArtifacts:
     brief: str
-    spec: str | None
-    verdict: str | None
+    stages: tuple[StageArtifact, ...]
+    questions: str | None
+    answers: str | None
 
 
 @dataclass(frozen=True)
@@ -244,16 +260,6 @@ def parse_journal(path: Path, text: str) -> list[JournalEntry]:
         except ValidationError as error:
             raise TaskUnreadableError(path, f"line {number} is not a journal entry") from error
     return entries
-
-
-def read_latest_verdict(runs_dir: Path) -> str | None:
-    if not runs_dir.is_dir():
-        return None
-    for run_dir in sorted(runs_dir.iterdir(), reverse=True):
-        verdict = read_optional_text(run_dir / VERDICT_FILE)
-        if verdict is not None:
-            return verdict
-    return None
 
 
 class TaskStore:
@@ -419,6 +425,9 @@ class TaskStore:
     def read_questions(self, task_id: str) -> str | None:
         return read_optional_text(self._task_dir(task_id) / QUESTIONS_FILE)
 
+    def read_answers(self, task_id: str) -> str | None:
+        return read_optional_text(self._task_dir(task_id) / ANSWERS_FILE)
+
     def append_answers(self, task_id: str, heading: str, text: str) -> None:
         append_block(self._task_dir(task_id) / ANSWERS_FILE, heading, text)
 
@@ -553,6 +562,25 @@ class TaskStore:
             restarts.append(restart)
         return restarts
 
+    def write_usage_pause(self, pause: UsagePause) -> None:
+        write_text_atomic(self.tasks_dir / USAGE_PAUSE_FILE, pause.model_dump_json())
+
+    def read_usage_pause(self) -> UsagePause | None:
+        path = self.tasks_dir / USAGE_PAUSE_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return None
+        try:
+            return UsagePause.model_validate_json(text)
+        except ValidationError as error:
+            modified_at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            raise UsagePauseUnreadableError(
+                path, "not a usage pause record", modified_at
+            ) from error
+
+    def clear_usage_pause(self) -> bool:
+        return self._remove_sentinel(USAGE_PAUSE_FILE)
+
     def debt_skips(self) -> frozenset[str]:
         text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
         if text is None:
@@ -596,12 +624,21 @@ class TaskStore:
     def load_pinned(self, task_id: str) -> PinnedTask:
         return read_pinned_task(self._task_dir(task_id))
 
-    def read_artifacts(self, task_id: str) -> TaskArtifacts:
-        task_dir = self._task_dir(task_id)
+    def read_artifacts(self, task_id: str, pipeline: Pipeline) -> TaskArtifacts:
+        stages = tuple(
+            StageArtifact(
+                stage=stage.name,
+                name=stage.produces.name,
+                text=self.read_artifact(task_id, stage.produces.name),
+            )
+            for stage in pipeline.stages
+            if stage.produces is not None
+        )
         return TaskArtifacts(
-            brief=read_task_file(task_dir / BRIEF_FILE),
-            spec=read_optional_text(task_dir / SPEC_FILE),
-            verdict=read_latest_verdict(task_dir / RUNS_DIR),
+            brief=self.read_brief(task_id),
+            stages=stages,
+            questions=self.read_questions(task_id),
+            answers=self.read_answers(task_id),
         )
 
     def read_all_artifacts(self, task_id: str) -> dict[str, str]:

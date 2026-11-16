@@ -17,6 +17,7 @@ from code_factory.models import (
     ThreadStart,
     ThreadState,
     TokenUsage,
+    UsageLimitHit,
 )
 
 
@@ -190,6 +191,8 @@ class UsageSource(Protocol):
     def usage_for(self, cwd: Path, since: datetime) -> list[TokenUsage]: ...
 
     def usage_since(self, since: datetime) -> list[TokenUsage]: ...
+
+    def limit_hits_for(self, cwd: Path, since: datetime) -> list[UsageLimitHit]: ...
 
 
 class Notifier(Protocol):

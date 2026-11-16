@@ -21,6 +21,7 @@ from code_factory.models import (
     ThreadState,
     ThreadStatus,
     TokenUsage,
+    UsageLimitHit,
 )
 from code_factory.ports import (
     AgentIDEError,
@@ -274,11 +275,15 @@ class FakeUsageSource:
     extra: list[TokenUsage] = field(default_factory=list)
     error: UsageFormatError | None = None
     asked_cwds: list[Path] = field(default_factory=list)
+    hits_by_cwd: dict[Path, list[UsageLimitHit]] = field(default_factory=dict)
 
     def usage_for(self, cwd: Path, since: datetime) -> list[TokenUsage]:
         self._raise_scripted_error()
         self.asked_cwds.append(cwd)
         return [usage for usage in self.by_cwd.get(cwd, []) if usage.at >= since]
+
+    def limit_hits_for(self, cwd: Path, since: datetime) -> list[UsageLimitHit]:
+        return [hit for hit in self.hits_by_cwd.get(cwd, []) if hit.at >= since]
 
     def usage_since(self, since: datetime) -> list[TokenUsage]:
         self._raise_scripted_error()

@@ -26,6 +26,7 @@ from code_factory.lifecycle import (
     StageDone,
     StageNotInPipelineError,
     count_started_runs,
+    UsageLimited,
     crashed_run,
     describe_position,
     ends_run,
@@ -772,6 +773,48 @@ def build_cases() -> list[Case]:
                 run=None,
             )
         )
+    cases.append(
+        case(
+            "implement:running + usage_limited -> implement:queued with the same attempts",
+            at(
+                "implement",
+                S.RUNNING,
+                run=RUN,
+                attempt=2,
+                stage_attempts={"implement": 1},
+                last_error="earlier",
+            ),
+            UsageLimited(RUN.id, BACKOFF_END),
+            "implement",
+            S.QUEUED,
+            run=None,
+            not_before=BACKOFF_END,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + usage_limited adds the run cost",
+            at("implement", S.RUNNING, run=RUN, attempt=1, cost_usd=0.1),
+            UsageLimited(RUN.id, BACKOFF_END, cost_usd=0.2),
+            "implement",
+            S.QUEUED,
+            run=None,
+            not_before=BACKOFF_END,
+            cost_usd=0.3,
+        )
+    )
+    cases.append(
+        case(
+            "implement:running + usage_limited with an unknown run cost keeps the task cost",
+            at("implement", S.RUNNING, run=RUN, attempt=1, cost_usd=0.1),
+            UsageLimited(RUN.id, BACKOFF_END, cost_usd=None),
+            "implement",
+            S.QUEUED,
+            run=None,
+            not_before=BACKOFF_END,
+            cost_usd=0.1,
+        )
+    )
 
     return cases
 
@@ -788,6 +831,7 @@ ONE_OF_EACH: list[Event] = [
     Resume(),
     Cancel(),
     RunFailed(RUN.id, "crash", MAX_ATTEMPTS),
+    UsageLimited(RUN.id, BACKOFF_END),
     SetupFailed("no spec", MAX_ATTEMPTS),
     BudgetExceeded("over budget"),
     PrObserved(PrState.OPEN),
@@ -799,6 +843,7 @@ LEGAL_STATUSES: dict[str, set[Status]] = {
     "stage_done": {S.RUNNING},
     "run_progress": {S.RUNNING},
     "run_failed": {S.RUNNING},
+    "usage_limited": {S.RUNNING},
     "setup_failed": {S.QUEUED},
     "budget_exceeded": {S.QUEUED, S.RUNNING},
     "pr_observed": {S.WAITING},
@@ -1358,6 +1403,31 @@ def test_run_failed_for_another_run_is_illegal() -> None:
         transition(task, RunFailed("implement:9", "stalled", MAX_ATTEMPTS), PIPELINE)
 
 
+def test_usage_limited_for_another_run_is_illegal() -> None:
+    task = at("implement", S.RUNNING, run=RUN, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, UsageLimited("implement:9", BACKOFF_END), PIPELINE)
+
+
+def test_usage_limited_on_a_running_task_without_a_lease_is_illegal() -> None:
+    task = at("implement", S.RUNNING, run=None, attempt=1)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(task, UsageLimited(RUN.id, BACKOFF_END), PIPELINE)
+
+
+def test_a_replayed_usage_limited_is_illegal_and_leaves_attempts_alone() -> None:
+    running = at("implement", S.RUNNING, run=RUN, attempt=1)
+    event = UsageLimited(RUN.id, BACKOFF_END)
+    queued = transition(running, event, PIPELINE)
+
+    with pytest.raises(IllegalTransitionError):
+        transition(queued, event, PIPELINE)
+
+    assert (queued.attempt, queued.stage_attempts) == (1, {})
+
+
 def test_run_failed_on_a_running_task_without_a_lease_is_illegal() -> None:
     task = at("implement", S.RUNNING, run=None, attempt=1)
 
@@ -1586,6 +1656,12 @@ def finished_with(outcome: Outcome) -> StageDone:
             AGENT_STAGE,
             FailureKind.RUN_ERROR,
             id="run-error",
+        ),
+        pytest.param(
+            UsageLimited(run_id="x:1", not_before=BACKOFF_END),
+            AGENT_STAGE,
+            None,
+            id="usage-limited",
         ),
         pytest.param(
             SetupFailed(error="e", max_attempts=3),

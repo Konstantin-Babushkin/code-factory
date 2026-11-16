@@ -48,6 +48,7 @@ from code_factory.task_store import (
     TaskUnreadableError,
 )
 from code_factory.thread_status import session_archive_entry, thread_outbox_entry
+from code_factory.usage_pause import active_pause_until
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ class StatusReport:
     pipelines: dict[str, Pipeline]
     errors: list[TaskLoadError]
     last_tick_at: datetime | None = None
+    usage_pause_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -389,6 +391,12 @@ class Operations:
         logger.info("drain cleared" if was_draining else "drain unchanged")
         return was_draining
 
+    def unpause(self) -> bool:
+        was_paused = self.store.clear_usage_pause()
+        if was_paused:
+            logger.info("usage pause cleared")
+        return was_paused
+
     def hold(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Hold(), "operator hold")
 
@@ -495,22 +503,27 @@ class Operations:
 
     def show(self, task_id: str) -> TaskDetails:
         self.store.load_config()
+        pinned = self.store.load_pinned(task_id)
         return TaskDetails(
-            task=self.store.load_task(task_id),
-            artifacts=self.store.read_artifacts(task_id),
+            task=pinned.task,
+            artifacts=self.store.read_artifacts(task_id, pinned.pipeline),
             journal=self.store.read_journal(task_id),
         )
 
     def status(self, task_id: str | None = None) -> StatusReport:
-        self.store.load_config()
+        config = self.store.load_config()
         loaded = self.store.load_tasks()
         last_tick_at = self._last_tick_at()
+        usage_pause_until = active_pause_until(
+            self.store, config.usage_limit.pause_minutes, self.now()
+        )
         if task_id is None:
             return StatusReport(
                 tasks=loaded.tasks,
                 pipelines=loaded.pipelines,
                 errors=loaded.errors,
                 last_tick_at=last_tick_at,
+                usage_pause_until=usage_pause_until,
             )
         tasks = [task for task in loaded.tasks if task.id == task_id]
         errors = [e for e in loaded.errors if e.path.name.startswith(f"{task_id}-")]
@@ -518,7 +531,11 @@ class Operations:
             raise TaskNotFoundError(task_id)
         pipelines = {task.id: loaded.pipelines[task.id] for task in tasks}
         return StatusReport(
-            tasks=tasks, pipelines=pipelines, errors=errors, last_tick_at=last_tick_at
+            tasks=tasks,
+            pipelines=pipelines,
+            errors=errors,
+            last_tick_at=last_tick_at,
+            usage_pause_until=usage_pause_until,
         )
 
     def _last_tick_at(self) -> datetime | None:
@@ -560,11 +577,8 @@ class Operations:
                 task_id, lifecycle.describe_position(pinned.task.stage, pinned.task.status)
             )
         history = TaskHistory(pinned.task, self.store.read_journal(task_id), pinned.pipeline)
-        artifacts = self.store.read_artifacts(task_id)
-        optional_files = {"spec.md": artifacts.spec, "verdict.json": artifacts.verdict}
         files = {
-            "brief.md": artifacts.brief,
-            **{name: text for name, text in optional_files.items() if text is not None},
+            "brief.md": self.store.read_brief(task_id),
             **{
                 f"{ARTIFACTS_DIR}/{name}.json": text
                 for name, text in self.store.read_all_artifacts(task_id).items()
@@ -658,12 +672,16 @@ class Operations:
         with self.store.tick_lock():
             loaded = self.store.load_tasks()
             is_day_over_budget = self._is_day_over_budget(config)
+            paused_until = active_pause_until(
+                self.store, config.usage_limit.pause_minutes, self.now()
+            )
             decisions = lifecycle.decide_dispatches(
                 loaded.tasks,
                 loaded.pipelines,
                 config,
                 now=self.now(),
                 is_day_over_budget=is_day_over_budget,
+                is_usage_paused=paused_until is not None,
             )
         if loaded.pipelines:
             pinned_names = frozenset(
