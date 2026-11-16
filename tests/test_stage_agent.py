@@ -28,6 +28,7 @@ from code_factory.ports import (
     AgentIDEOutcomeUnknown,
     AgentIDEUnavailable,
     ThreadNotFound,
+    ThreadOnWrongBranch,
 )
 from code_factory.reports import REPORT_FILE, report_command
 from code_factory.stages.agent import AgentExecutor
@@ -232,6 +233,35 @@ def test_start_adopts_the_thread_of_a_branch_taken_race(tmp_path: Path) -> None:
 
     assert fake.started == []
     assert (started.facts.thread_id, started.run.agent_run_id) == ("thread-9", "run-7")
+
+
+def wrong_branch_thread(fake: FakeAgentIDE, thread_id: str) -> None:
+    fake.threads[BRANCH] = thread_id
+    fake.states[thread_id] = deque(
+        [thread_state(thread_id, ThreadStatus.IDLE, branch="cf/unrelated", latest_run_id="run-7")]
+    )
+
+
+def test_start_refuses_to_adopt_a_found_thread_on_another_branch(tmp_path: Path) -> None:
+    fake = FakeAgentIDE()
+    wrong_branch_thread(fake, "thread-9")
+
+    with pytest.raises(ThreadOnWrongBranch, match="cf/unrelated"):
+        AgentExecutor(fake, FakeSourceControl()).start(ctx_of(tmp_path))
+
+    assert fake.started == []
+    assert fake.sent == []
+
+
+def test_start_refuses_to_adopt_a_branch_taken_thread_on_another_branch(tmp_path: Path) -> None:
+    fake = ScriptedIDE(is_blind_to_threads=True)
+    wrong_branch_thread(fake, "thread-9")
+
+    with pytest.raises(ThreadOnWrongBranch, match="cf/unrelated"):
+        AgentExecutor(fake, FakeSourceControl()).start(ctx_of(tmp_path))
+
+    assert fake.started == []
+    assert fake.sent == []
 
 
 def test_start_keeps_a_thread_start_without_a_run_id_for_poll_to_adopt(tmp_path: Path) -> None:

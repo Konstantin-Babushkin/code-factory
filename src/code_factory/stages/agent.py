@@ -21,6 +21,7 @@ from code_factory.ports import (
     SourceControlError,
     ThreadBranchTaken,
     ThreadNotFound,
+    ThreadOnWrongBranch,
 )
 from code_factory.reports import StageReport
 from code_factory.stages.agent_run import (
@@ -153,6 +154,13 @@ class AgentExecutor:
 
     def _adopt_thread(self, ctx: StageContext, thread_id: str) -> Started:
         state = self.ide.show(thread_id)
+        expected = task_branch(ctx.task)
+        if state.branch != expected:
+            logger.warning(
+                "thread on another branch not adopted",
+                extra={**self._log_extra(ctx, thread_id, state.latest_run_id), "branch": expected},
+            )
+            raise ThreadOnWrongBranch(thread_id, state.branch, expected)
         logger.info("thread adopted", extra=self._log_extra(ctx, thread_id, state.latest_run_id))
         run = ctx.run.model_copy(update={"agent_run_id": state.latest_run_id})
         return self._started(ctx, thread_id, run, state)

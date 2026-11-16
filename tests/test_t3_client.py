@@ -308,13 +308,30 @@ def test_find_thread_with_no_threads_is_none_after_one_list_call(tmp_path: Path)
     assert stub.calls() == [LIST_CALL]
 
 
-def test_find_thread_still_finds_a_legacy_branch_first_title(tmp_path: Path) -> None:
+def test_find_thread_still_finds_a_legacy_branch_first_title_on_that_branch(
+    tmp_path: Path,
+) -> None:
     stub, client = dispatch(
-        tmp_path, Route("thread list *", stdout=list_json("operator thread", f"{BRANCH} discuss"))
+        tmp_path,
+        Route("thread list *", stdout=list_json("operator thread", f"{BRANCH} discuss")),
+        Route("thread show mcp:1 *", stdout=show_json(BRANCH)),
     )
 
     assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:1"
-    assert stub.calls() == [LIST_CALL]
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:1", "--json", "--messages=1"]]
+
+
+def test_find_thread_rejects_a_legacy_branch_first_title_whose_thread_is_on_another_branch(
+    tmp_path: Path,
+) -> None:
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json(f"{BRANCH} discuss")),
+        Route("thread show mcp:0 *", stdout=show_json("cf/unrelated")),
+    )
+
+    assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) is None
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:0", "--json", "--messages=1"]]
 
 
 def test_find_thread_matches_task_number_title(tmp_path: Path) -> None:
@@ -489,10 +506,14 @@ def test_find_thread_matches_a_legacy_branch_title_older_than_the_scan_limit(
 ) -> None:
     titles = [f"other {index}" for index in range(60)]
     titles[57] = f"{BRANCH} discuss"
-    stub, client = dispatch(tmp_path, Route("thread list *", stdout=list_json(*titles)))
+    stub, client = dispatch(
+        tmp_path,
+        Route("thread list *", stdout=list_json(*titles)),
+        Route("thread show mcp:57 *", stdout=show_json(BRANCH)),
+    )
 
     assert client.find_thread(CHECKOUT, BRANCH, TASK_ID) == "mcp:57"
-    assert stub.calls() == [LIST_CALL]
+    assert stub.calls() == [LIST_CALL, ["thread", "show", "mcp:57", "--json", "--messages=1"]]
 
 
 def test_find_thread_with_an_unknown_project_is_an_error_not_unavailable(tmp_path: Path) -> None:
@@ -561,14 +582,17 @@ def test_start_thread_keeps_a_dash_leading_worktree_base_as_one_argument(tmp_pat
 
 def test_start_thread_on_a_taken_branch_raises_without_calling_start(tmp_path: Path) -> None:
     stub, client = dispatch(
-        tmp_path, Route("thread list *", stdout=list_json(f"{BRANCH} discuss")), START_ROUTE
+        tmp_path,
+        Route("thread list *", stdout=list_json(f"{BRANCH} discuss")),
+        Route("thread show mcp:0 *", stdout=show_json(BRANCH)),
+        START_ROUTE,
     )
 
     with pytest.raises(ThreadBranchTaken) as caught:
         client.start_thread(CHECKOUT, MESSAGE, spec())
 
     assert (caught.value.branch, caught.value.thread_id) == (BRANCH, "mcp:0")
-    assert [call[1] for call in stub.calls()] == ["list"]
+    assert [call[1] for call in stub.calls()] == ["list", "show"]
 
 
 @pytest.mark.parametrize(

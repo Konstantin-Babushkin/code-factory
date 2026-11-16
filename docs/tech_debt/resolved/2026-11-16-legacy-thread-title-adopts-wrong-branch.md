@@ -2,7 +2,8 @@
 
 Severity: blocker
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "fix(t3): verify the thread branch before adopting a legacy-titled thread"
 Date: 2026-11-16
 Source: code audit of T-0001 through T-0053, operator requested logging before continuing
 Related files:
