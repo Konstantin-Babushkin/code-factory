@@ -230,7 +230,7 @@ def test_a_run_longer_than_its_interval_is_followed_by_one_immediate_run_then_th
     assert wait_seconds(next_after, immediate_start) == 120.0
 
 
-def test_daemon_command_refuses_a_second_daemon_on_the_same_store(
+def test_daemon_command_refuses_a_second_daemon_on_the_same_store_with_exit_3(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path / "store")
@@ -238,7 +238,7 @@ def test_daemon_command_refuses_a_second_daemon_on_the_same_store(
     with store.daemon_lock():
         code, _, err = run_cli(capsys, "--tasks-dir", str(store.tasks_dir), "daemon")
 
-    assert code == 1
+    assert code == 3
     assert "daemon skipped: another daemon holds" in err
     assert str(store.tasks_dir / ".daemon.lock") in err
 

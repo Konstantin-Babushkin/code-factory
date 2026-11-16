@@ -9,6 +9,7 @@ from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
 from code_factory.lifecycle import NeedsHuman, has_run_in_flight, is_finished, needs_human
 from code_factory.models import (
     DEFAULT_MAX_SEND_ATTEMPTS,
+    DaemonRestart,
     DaySpend,
     FactoryConfig,
     JournalEntry,
@@ -26,7 +27,7 @@ from code_factory.ports import (
     ThreadNotFound,
     UnknownCommit,
 )
-from code_factory.task_store import DAY_SPEND_FILE, LoadedTasks, StoreError
+from code_factory.task_store import DAEMON_RESTARTS_FILE, DAY_SPEND_FILE, LoadedTasks, StoreError
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
@@ -59,6 +60,8 @@ class StoreView(Protocol):
     def read_questions(self, task_id: str) -> str | None: ...
 
     def read_day_spend(self) -> DaySpend | None: ...
+
+    def read_daemon_restarts(self) -> list[DaemonRestart]: ...
 
 
 @dataclass(frozen=True)
@@ -192,6 +195,7 @@ class Watchdog:
             free_mb=self._free_mb(config),
             metadata_failure=self._metadata_failure(),
             runner_lag=self._runner_lag(config),
+            daemon_restarts=self._daemon_restarts(),
         )
         base = self._with_t3_probes(base, config)
         try:
@@ -292,6 +296,16 @@ class Watchdog:
                 extra={"source": DAY_SPEND_FILE, "reason": str(error)},
             )
             return None
+
+    def _daemon_restarts(self) -> list[DaemonRestart]:
+        try:
+            return self._store.read_daemon_restarts()
+        except StoreError as error:
+            logger.exception(
+                "watchdog input unreadable",
+                extra={"source": DAEMON_RESTARTS_FILE, "reason": str(error)},
+            )
+            return []
 
     def _load_tasks(self) -> LoadedTasks:
         try:

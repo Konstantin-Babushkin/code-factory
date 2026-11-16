@@ -23,6 +23,7 @@ from code_factory.lifecycle import (
     waiting_at_pr_gate,
 )
 from code_factory.models import (
+    DaemonRestart,
     DaySpend,
     FactoryConfig,
     JournalEntry,
@@ -36,6 +37,8 @@ LAST_TICK_SOURCE = "last_tick_at"
 JOURNAL_SOURCE = "journal.jsonl"
 T3_DETAIL_CHARS = 200
 T3_TOKEN_SOURCE = "t3_mcp_token.json"
+DAEMON_RESTARTS_SOURCE = "daemon_restarts.log"
+DAEMON_RESTART_WINDOW = timedelta(hours=24)
 
 
 class CheckName(StrEnum):
@@ -50,6 +53,7 @@ class CheckName(StrEnum):
     T3_TOKEN = "t3_token"
     DISK_LOW = "disk_low"
     RUNNER_STALE = "runner_stale"
+    DAEMON_RESTARTED = "daemon_restarted"
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ class WatchdogSnapshot:
     free_mb: Mapping[str, int] = field(default_factory=dict)
     metadata_failure: MetadataFailure | None = None
     runner_lag: RunnerLag | None = None
+    daemon_restarts: Sequence[DaemonRestart] = ()
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -337,6 +342,21 @@ def runner_stale(snapshot: WatchdogSnapshot) -> list[Finding]:
     ]
 
 
+def daemon_restarted(snapshot: WatchdogSnapshot) -> list[Finding]:
+    return [
+        Finding(
+            CheckName.DAEMON_RESTARTED,
+            None,
+            f"daemon restarted after exit code {restart.exit_code} at {restart.raw_at}",
+            "any restart",
+            DAEMON_RESTARTS_SOURCE,
+            f"{CheckName.DAEMON_RESTARTED}:{restart.raw_at}",
+        )
+        for restart in snapshot.daemon_restarts
+        if snapshot.now - restart.at <= DAEMON_RESTART_WINDOW
+    ]
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
     tick = tick_silent(snapshot)
     return (
@@ -351,6 +371,7 @@ def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
         + thread_missing(snapshot)
         + disk_low(snapshot)
         + runner_stale(snapshot)
+        + daemon_restarted(snapshot)
     )
 
 
@@ -372,6 +393,7 @@ def action_of(finding: Finding, config: FactoryConfig) -> WatchdogAction:
         CheckName.T3_TOKEN: checks.t3_token.action,
         CheckName.DISK_LOW: checks.disk_low.action,
         CheckName.RUNNER_STALE: checks.runner_stale.action,
+        CheckName.DAEMON_RESTARTED: checks.daemon_restarted.action,
     }
     return actions[finding.check]
 
