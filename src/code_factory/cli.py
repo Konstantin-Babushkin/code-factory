@@ -149,6 +149,8 @@ LOG_FIELDS = (
     "kept_chars",
     "line",
     "path",
+    "transcript",
+    "line_number",
     "job",
     "interval_seconds",
     "worktree",

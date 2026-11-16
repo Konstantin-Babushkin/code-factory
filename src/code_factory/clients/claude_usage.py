@@ -13,6 +13,10 @@ from code_factory.ports import UsageFormatError
 PROJECTS_SUBDIR = (".claude", "projects")
 _API_ERROR_FLAG = "isApiErrorMessage"
 _RATE_LIMIT_ERROR = "rate_limit"
+INVALID_RECORD = "invalid usage record"
+NO_TIMESTAMP = "usage record without timestamp"
+INVALID_LIMIT_RECORD = "invalid limit record"
+NO_LIMIT_TIMESTAMP = "limit record without timestamp"
 
 logger = logging.getLogger(__name__)
 
@@ -82,9 +86,19 @@ class ClaudeUsageReader:
                 path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
             ):
                 try:
-                    record = _parse_line(path, line_number, text)
+                    record = _parse_line(text)
                 except _NotJsonError:
                     skipped += 1
+                    continue
+                except _BadUsageError as error:
+                    logger.warning(
+                        "transcript usage line skipped",
+                        extra={
+                            "transcript": path.name,
+                            "line_number": line_number,
+                            "reason": str(error),
+                        },
+                    )
                     continue
                 if record is None:
                     continue
@@ -105,9 +119,19 @@ class ClaudeUsageReader:
                 path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
             ):
                 try:
-                    record = _parse_limit_hit(path, line_number, text)
+                    record = _parse_limit_hit(text)
                 except _NotJsonError:
                     skipped += 1
+                    continue
+                except _BadUsageError as error:
+                    logger.warning(
+                        "transcript limit line skipped",
+                        extra={
+                            "transcript": path.name,
+                            "line_number": line_number,
+                            "reason": str(error),
+                        },
+                    )
                     continue
                 if record is None or record.cwd != str(cwd) or record.hit.at < since:
                     continue
@@ -129,15 +153,15 @@ def _home_missing() -> UsageFormatError:
     return UsageFormatError("HOME is not set")
 
 
-def _bad_line(path: Path, line_number: int, reason: str) -> UsageFormatError:
-    return UsageFormatError(f"{path.name} line {line_number}: {reason}")
-
-
 class _NotJsonError(Exception):
     pass
 
 
-def _parse_line(path: Path, line_number: int, text: str) -> _Record | None:
+class _BadUsageError(Exception):
+    pass
+
+
+def _parse_line(text: str) -> _Record | None:
     if not text.strip():
         return None
     try:
@@ -152,9 +176,9 @@ def _parse_line(path: Path, line_number: int, text: str) -> _Record | None:
     try:
         line = _Line.model_validate(raw)
     except ValidationError:
-        raise _bad_line(path, line_number, "invalid usage record") from None
+        raise _BadUsageError(INVALID_RECORD) from None
     if line.message is None or line.message.usage is None or line.timestamp is None:
-        raise _bad_line(path, line_number, "usage record without timestamp")
+        raise _BadUsageError(NO_TIMESTAMP) from None
     usage = line.message.usage
     # Claude Code writes zero-usage assistant records (model "<synthetic>") for turns that never
     # reached a model; they cost nothing and have no price.
@@ -180,7 +204,7 @@ def _parse_line(path: Path, line_number: int, text: str) -> _Record | None:
     )
 
 
-def _parse_limit_hit(path: Path, line_number: int, text: str) -> _LimitRecord | None:
+def _parse_limit_hit(text: str) -> _LimitRecord | None:
     if not text.strip():
         return None
     try:
@@ -197,7 +221,7 @@ def _parse_limit_hit(path: Path, line_number: int, text: str) -> _LimitRecord | 
     try:
         line = _LimitLine.model_validate(raw)
     except ValidationError:
-        raise _bad_line(path, line_number, "invalid limit record") from None
+        raise _BadUsageError(INVALID_LIMIT_RECORD) from None
     if line.timestamp is None:
-        raise _bad_line(path, line_number, "limit record without timestamp")
+        raise _BadUsageError(NO_LIMIT_TIMESTAMP)
     return _LimitRecord(cwd=line.cwd, hit=UsageLimitHit(at=line.timestamp))
