@@ -131,6 +131,45 @@ def test_pr_state_surfaces_a_missing_pull_request(tmp_path: Path, checkout: Path
         client_with(stub, checkout).pr_state(CLI_PR_URL)
 
 
+def test_update_pr_body_edits_the_pr_with_the_body_on_stdin(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh")
+
+    client_with(stub, checkout).update_pr_body(CLI_PR_URL, "body text\nline 2\n")
+
+    assert stub.argv() == ["pr", "edit", CLI_PR_URL, "--body-file=-"]
+    assert stub.stdin() == "body text\nline 2\n"
+    assert stub.cwd() == checkout
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["not-a-url", "https://x-access-token:abc@github.com/o/r/pull/1", "--web"],
+)
+def test_update_pr_body_rejects_a_bad_url_before_calling_gh(
+    tmp_path: Path, checkout: Path, bad_url: str
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh")
+
+    with pytest.raises(CodeHostError, match="not a pull request URL"):
+        client_with(stub, checkout).update_pr_body(bad_url, "body")
+
+    assert not stub.script.with_name("gh.argv").exists()
+
+
+def test_update_pr_body_surfaces_a_missing_pull_request(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(
+        tmp_path / "bin",
+        "gh",
+        stderr=fixture_text("err_pr_not_found.txt"),
+        exit_code=1,
+    )
+
+    with pytest.raises(CodeHostError) as raised:
+        client_with(stub, checkout).update_pr_body(CLI_PR_URL, "body")
+
+    assert raised.value.operation == "pr edit"
+
+
 def test_pr_state_reports_a_missing_gh_program(tmp_path: Path, checkout: Path) -> None:
     client = GitHubClient(
         (str(tmp_path / "no-such-gh"),), checkout=checkout, env=stub_env(), timeout_seconds=5
@@ -405,10 +444,15 @@ def state_operation(client: GitHubClient) -> object:
     return client.pr_state(CLI_PR_URL)
 
 
+def update_operation(client: GitHubClient) -> object:
+    client.update_pr_body(CLI_PR_URL, "BODY-MARKER-0001")
+    return None
+
+
 @pytest.mark.parametrize(
     "operation",
-    [create_operation, find_operation, state_operation],
-    ids=["create", "find", "state"],
+    [create_operation, find_operation, state_operation, update_operation],
+    ids=["create", "find", "state", "update_pr_body"],
 )
 def test_gh_failures_never_hold_the_gh_token_or_the_body(
     tmp_path: Path,

@@ -109,6 +109,13 @@ class RacingHost(FakeCodeHost):
         raise PrAlreadyExists(head, self.raced_url)
 
 
+class FailingUpdateHost(FakeCodeHost):
+    def update_pr_body(self, pr_url: str, body: str) -> None:
+        del pr_url, body
+        error = CodeHostError("pr edit", "boom")
+        raise error
+
+
 def test_a_new_branch_is_pushed_and_opens_a_draft_pr_with_the_rendered_body() -> None:
     git_fake, host = FakeSourceControl(), FakeCodeHost()
     hosts = Hosts(host)
@@ -140,6 +147,20 @@ def test_an_open_or_changes_requested_pr_is_reused_with_its_state(state: PrState
     assert started.facts == RunFacts(pr_url=EXISTING_URL, pr_state=state)
 
 
+@pytest.mark.parametrize("state", sorted(REUSABLE_PR_STATES))
+def test_a_reused_pr_gets_update_pr_body_with_the_rendered_body(
+    state: PrState, caplog: pytest.LogCaptureFixture
+) -> None:
+    host = host_with_pr(state)
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+
+    PublishExecutor(FakeSourceControl(), Hosts(host)).start(ctx_of())
+
+    assert host.updated_bodies == [(EXISTING_URL, BODY)]
+    updates = [r for r in caplog.records if r.getMessage() == "pr body updated"]
+    assert [vars(record)["pr_url"] for record in updates] == [EXISTING_URL]
+
+
 @pytest.mark.parametrize("state", [PrState.CLOSED, PrState.MERGED])
 def test_a_finished_pr_for_the_branch_is_not_reused(state: PrState) -> None:
     host = host_with_pr(state)
@@ -157,6 +178,32 @@ def test_a_pr_created_by_a_racing_run_is_used_by_its_url() -> None:
     started = PublishExecutor(FakeSourceControl(), Hosts(host)).start(ctx_of())
 
     assert started.facts == RunFacts(pr_url=EXISTING_URL, pr_state=PrState.OPEN)
+
+
+def test_a_racing_pr_gets_update_pr_body_too() -> None:
+    host = RacingHost(EXISTING_URL, is_found_afterwards=False)
+
+    PublishExecutor(FakeSourceControl(), Hosts(host)).start(ctx_of())
+
+    assert host.updated_bodies == [(EXISTING_URL, BODY)]
+
+
+@pytest.mark.parametrize("state", [None, PrState.CLOSED, PrState.MERGED])
+def test_a_new_pr_skips_update_pr_body(state: PrState | None) -> None:
+    host = FakeCodeHost() if state is None else host_with_pr(state)
+
+    PublishExecutor(FakeSourceControl(), Hosts(host)).start(ctx_of())
+
+    assert host.updated_bodies == []
+
+
+def test_a_failed_update_pr_body_fails_the_start() -> None:
+    host = FailingUpdateHost()
+    host.prs[BRANCH] = PrRef(url=EXISTING_URL)
+    host.states[EXISTING_URL] = deque([PrState.OPEN])
+
+    with pytest.raises(CodeHostError):
+        PublishExecutor(FakeSourceControl(), Hosts(host)).start(ctx_of())
 
 
 def test_a_racing_pr_without_a_url_is_looked_up_again() -> None:

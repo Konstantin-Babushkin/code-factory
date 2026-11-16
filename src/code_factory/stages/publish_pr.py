@@ -91,7 +91,7 @@ class PublishExecutor:
         found = host.find_pr(branch)
         if found is not None and host.pr_state(found.url) in REUSABLE_PR_STATES:
             logger.info("pr reused", extra=_log_extra(ctx, branch, found.url))
-            return found
+            return self._refresh_body(ctx, host, branch, found)
         try:
             created = host.create_draft_pr(
                 base=ctx.task.base_ref,
@@ -104,9 +104,14 @@ class PublishExecutor:
             if raced is None:
                 raise
             logger.info("pr reused", extra=_log_extra(ctx, branch, raced.url))
-            return raced
+            return self._refresh_body(ctx, host, branch, raced)
         logger.info("pr created", extra=_log_extra(ctx, branch, created.url))
         return created
+
+    def _refresh_body(self, ctx: StageContext, host: CodeHost, branch: str, pr: PrRef) -> PrRef:
+        host.update_pr_body(pr.url, ctx.message)
+        logger.info("pr body updated", extra=_log_extra(ctx, branch, pr.url))
+        return pr
 
 
 def _restore_base(ctx: StageContext) -> str | None:

@@ -228,6 +228,7 @@ class FakeCodeHost:
     prs: dict[str, PrRef] = field(default_factory=dict)
     states: dict[str, deque[PrState]] = field(default_factory=dict)
     created: list[CreatedPr] = field(default_factory=list)
+    updated_bodies: list[tuple[str, str]] = field(default_factory=list)
     error: CodeHostError | None = None
     _pr_count: int = 0
 
@@ -253,6 +254,13 @@ class FakeCodeHost:
             error = CodeHostError("pr view", f"unknown pull request {pr_url}")
             raise error
         return queued.popleft() if len(queued) > 1 else queued[0]
+
+    def update_pr_body(self, pr_url: str, body: str) -> None:
+        self._raise_scripted_error()
+        if pr_url not in self.states:
+            error = CodeHostError("pr edit", f"unknown pull request {pr_url}")
+            raise error
+        self.updated_bodies.append((pr_url, body))
 
     def _next_pr(self) -> PrRef:
         self._pr_count += 1

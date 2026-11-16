@@ -401,14 +401,17 @@ def build_host(request: pytest.FixtureRequest, tmp_path: Path) -> HostBuilder:
             if is_head_open
             else Route("pr create *", stdout=gh_fixture("pr_create_ok.txt"))
         )
+        known = ([world.head_pr] if world.head_pr else []) + list(world.other_prs)
         views = [
-            Route(f"pr view {pr.url} *", stdout=gh_fixture(VIEW_FIXTURES[pr.state]))
-            for pr in ([world.head_pr] if world.head_pr else []) + list(world.other_prs)
+            Route(f"pr view {pr.url} *", stdout=gh_fixture(VIEW_FIXTURES[pr.state])) for pr in known
         ]
+        edits = [Route(f"pr edit {pr.url} *") for pr in known]
         routes = [
             Route("pr list *", stdout=json.dumps(listed)),
             create,
             *views,
+            *edits,
+            Route("pr edit *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
             Route("pr view *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
         ]
         stub = make_dispatch_stub(tmp_path / "bin", "gh", routes)
@@ -460,6 +463,27 @@ def test_the_state_of_an_unknown_pr_is_an_error(build_host: HostBuilder) -> None
 
     with pytest.raises(CodeHostError):
         host.pr_state(UNKNOWN_PR_URL)
+
+
+def test_update_pr_body_of_an_open_pr_succeeds(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.update_pr_body(OPEN_PR_URL, "new body")
+
+
+def test_update_pr_body_of_an_unknown_pr_is_an_error(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld())
+
+    with pytest.raises(CodeHostError):
+        host.update_pr_body(UNKNOWN_PR_URL, "b")
+
+
+def test_the_fake_records_update_pr_body_calls() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.update_pr_body(OPEN_PR_URL, "new body")
+
+    assert host.updated_bodies == [(OPEN_PR_URL, "new body")]
 
 
 def test_code_host_fake_implements_the_port_and_records_creations() -> None:
