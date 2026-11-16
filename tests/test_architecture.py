@@ -153,16 +153,27 @@ def stage_id_findings(source: str) -> list[str]:
     return [f"{node.lineno}: {node.value!r}" for node in sorted(hits, key=lambda hit: hit.lineno)]
 
 
-def is_status_enum_access(node: ast.Attribute) -> bool:
+def status_aliases(tree: ast.Module) -> set[str]:
+    names = {"Status"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(
+                alias.asname for alias in node.names if alias.name == "Status" and alias.asname
+            )
+    return names
+
+
+def is_status_enum_access(node: ast.Attribute, names: set[str]) -> bool:
     owner = node.value
     if isinstance(owner, ast.Name):
-        return owner.id == "Status"
+        return owner.id in names
     return isinstance(owner, ast.Attribute) and owner.attr == "Status"
 
 
 def status_findings(source: str) -> list[str]:
     forbidden = status_names()
     tree = ast.parse(source)
+    names = status_aliases(tree)
     skipped = enum_member_values(tree, THREAD_STATUS_ENUM_CLASS)
     findings: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -173,7 +184,7 @@ def status_findings(source: str) -> list[str]:
             and node not in skipped
         ):
             findings.append((node.lineno, repr(node.value)))
-        elif isinstance(node, ast.Attribute) and is_status_enum_access(node):
+        elif isinstance(node, ast.Attribute) and is_status_enum_access(node, names):
             findings.append((node.lineno, f"Status.{node.attr}"))
     return [f"{lineno}: {text}" for lineno, text in sorted(findings)]
 
@@ -225,6 +236,12 @@ def test_status_scan_catches_literals_and_status_members() -> None:
         "3: Status.DONE",
         "4: Status.HELD",
     ]
+
+
+def test_status_scan_flags_an_aliased_status_import() -> None:
+    source = "from code_factory.status import Status as S\nx = S.DONE\n"
+
+    assert status_findings(source) == ["2: Status.DONE"]
 
 
 def test_forbidden_names_cover_every_status_and_default_stage() -> None:

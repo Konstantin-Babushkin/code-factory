@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0053, commits "fix(operations): give a title without ascii letters the slug \"task\"" .. "docs(debt): split phase 1 review design items into their own files"
 Date: 2026-11-09
 Source: phase 1 code review (`.planning/phases/01-lifecycle-rewrite/01-REVIEW.md`); claims are from reading code, not reproduced except where noted in 01-VERIFICATION.md
 Related files:
@@ -15,6 +16,8 @@ Related files:
 - src/code_factory/task_store.py (`write_text_atomic` via `mkstemp`: IN-05)
 
 ## Context
+Resolved in T-0053: WR-03, WR-07 and WR-11 moved to `2026-11-16-wip-cap-blocks-rework.md`, `2026-11-16-pinned-pipeline-revalidation.md` and `2026-11-16-auto-gate-direction.md`; WR-08, IN-01, IN-02, IN-05, IN-06 and IN-07 fixed.
+
 Review findings not covered by their own debt file, re-checked against the code
 on 2026-11-12. Still open:
 

@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRIORITY = 2
 MAX_SLUG_LENGTH = 40
+FALLBACK_SLUG = "task"
 MAX_REPORT_BYTES = 1_000_000
 MAX_COPY_BYTES = 10_000_000
 
@@ -69,6 +70,15 @@ class InvalidTitleError(InvalidInputError):
     def __init__(self, title: str) -> None:
         super().__init__(f"title {title!r} needs at least one letter or digit")
         self.title = title
+
+
+class InvalidInitInputError(InvalidInputError):
+    def __init__(self, error: ValidationError) -> None:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in detail['loc'])}: {detail['msg']}"
+            for detail in error.errors()
+        )
+        super().__init__(f"invalid init input: {problems}")
 
 
 class EmptyNotesError(InvalidInputError):
@@ -172,9 +182,11 @@ class InitResult:
 def slug_from_title(title: str) -> str:
     dashed = NON_SLUG_RUN.sub("-", title.lower()).strip("-")
     slug = dashed[:MAX_SLUG_LENGTH].strip("-")
-    if not slug:
-        raise InvalidTitleError(title)
-    return slug
+    if slug:
+        return slug
+    if any(char.isalnum() for char in title):
+        return FALLBACK_SLUG
+    raise InvalidTitleError(title)
 
 
 def utc_stamp(at: datetime) -> str:
@@ -247,7 +259,13 @@ class Operations:
         self.ide = ide
 
     def init(self, repo_url: str, checkout: Path) -> InitResult:
-        config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+        try:
+            config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+        except ValidationError as error:
+            logger.warning(
+                "init refused: invalid input", extra={"reason": f"{len(error.errors())} problems"}
+            )
+            raise InvalidInitInputError(error) from error
         self.ide.ensure_project(checkout)
         logger.info("agent ide project ensured")
         path = self.store.initialize(config)

@@ -325,8 +325,8 @@ def _advance(task: Task, pipeline: Pipeline) -> Task:
     assert task.stage is not None, "advancing needs a current stage (L22)"
     next_stage = _next_stage_name(pipeline, task.stage)
     if next_stage is None:
-        return _with(task, None, Status.DONE, run=None, not_before=None)
-    return _with(task, next_stage, Status.QUEUED, run=None, not_before=None)
+        return _with(task, None, Status.DONE, run=None, not_before=None, last_error=None)
+    return _with(task, next_stage, Status.QUEUED, run=None, not_before=None, last_error=None)
 
 
 def _dispatch(task: Task, event: Dispatch) -> Task:
