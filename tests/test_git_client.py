@@ -1508,6 +1508,60 @@ def test_restore_paths_surfaces_a_failing_git_step(
         broken.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
 
 
+def test_restore_paths_handles_a_nested_path_present_and_absent_at_base(
+    repos: Repos, client: GitClient
+) -> None:
+    nested = ".planning/STATE.md"
+    (repos.checkout / ".planning").mkdir()
+    commit_file(repos.checkout, repos.env, nested, "base state\n", "docs: state")
+    base = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "reset", "--hard", base)
+    commit_file(repos.worktree, repos.env, nested, "task state\n", "docs: task state")
+    commit_file(repos.worktree, repos.env, ".planning/NEW.md", "task\n", "docs: new")
+
+    client.restore_paths(repos.worktree, base, [nested, ".planning/NEW.md"], RESTORE_MESSAGE)
+
+    assert (repos.worktree / nested).read_text(encoding="utf-8") == "base state\n"
+    assert not (repos.worktree / ".planning/NEW.md").exists()
+
+
+def test_restore_paths_refuses_when_the_base_lookup_fails_and_keeps_the_path(
+    repos: Repos, tmp_path: Path
+) -> None:
+    commit_file(repos.checkout, repos.env, STATE, "base state\n", "docs: state")
+    base = git(repos.checkout, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "reset", "--hard", base)
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+    head = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    script = write_script(
+        tmp_path / "git-lookup-unavailable",
+        'case "$*" in *"cat-file"*|*"ls-tree"*)'
+        ' echo "fatal: object unavailable" >&2; exit 128;; esac\n'
+        'exec git "$@"',
+    )
+    broken = GitClient((str(script),), env=repos.env, timeout_seconds=30)
+
+    with pytest.raises(SourceControlError, match="object unavailable"):
+        broken.restore_paths(repos.worktree, base, [STATE], RESTORE_MESSAGE)
+
+    assert (repos.worktree / STATE).read_text(encoding="utf-8") == "task state\n"
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head
+    assert git(repos.worktree, repos.env, "status", "--porcelain") == ""
+
+
+def test_restore_paths_refuses_a_base_ref_that_does_not_resolve(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, STATE, "task state\n", "docs: task state")
+    head = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    with pytest.raises(SourceControlError):
+        client.restore_paths(repos.worktree, "f" * 40, [STATE], RESTORE_MESSAGE)
+
+    assert (repos.worktree / STATE).read_text(encoding="utf-8") == "task state\n"
+    assert git(repos.worktree, repos.env, "rev-parse", "HEAD") == head
+
+
 def test_two_restored_branches_both_merge_after_main_moves(repos: Repos, client: GitClient) -> None:
     commit_file(repos.checkout, repos.env, STATE, "base state\n", "docs: state")
     base = git(repos.checkout, repos.env, "rev-parse", "HEAD")

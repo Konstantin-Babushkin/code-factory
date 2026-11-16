@@ -595,12 +595,13 @@ class T3Client:
         for item in numbered:
             if self._is_on_branch(item, branch, unreadable):
                 return item.thread_id
-        for item in items:
-            if title_first_word(item.title) == branch:
+        legacy = [item for item in items if title_first_word(item.title) == branch]
+        for item in legacy:
+            if self._is_on_branch(item, branch, unreadable):
                 return item.thread_id
-        numbered_ids = {item.thread_id for item in numbered}
+        checked_ids = {item.thread_id for item in (*numbered, *legacy)}
         for item in items[:FIND_THREAD_SCAN_LIMIT]:
-            if item.thread_id not in numbered_ids and self._is_on_branch(item, branch, unreadable):
+            if item.thread_id not in checked_ids and self._is_on_branch(item, branch, unreadable):
                 return item.thread_id
         if unreadable:
             raise ThreadLookupUncertain(branch, tuple(unreadable))

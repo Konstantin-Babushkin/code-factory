@@ -2082,3 +2082,34 @@ or per-model pauses.
 Reason: while a limit holds, every dispatched run fails for no fault of the task, and a
 typed field avoids guessing at text nobody has seen. Human decision at the T-0045 spec
 gate (2026-11-16).
+
+## L45 — A daemon job runs under a guard that kills everything it started
+
+Answers the 2026-11-16 audit blocker: a timed-out `tick` left forked helpers running while
+the daemon scheduled the next one. Killing the job's process group is not enough, because a
+helper can call `setsid`/`setpgid`, and `run()` children (git, t3) already start in their own
+sessions.
+
+- **What.** `run_attached` starts the job as `python -m code_factory.jobguard -- <argv>` in
+  its own session. The guard sets `PR_SET_CHILD_SUBREAPER`, runs the job, and when the job
+  exits or the guard gets SIGTERM it SIGKILLs and reaps every descendant (found by walking
+  `/proc` by parent pid) until none remain. Escaped and daemonized helpers are reparented to
+  the guard, so they are found.
+- **Timeout and interrupt.** The caller sends the guard SIGTERM, waits up to
+  `GUARD_STOP_GRACE_SECONDS`, then SIGKILLs the group as a backstop. `run_attached` returns
+  or raises only after the guard is gone, so the next job starts on a quiet system.
+- **Why a guard process.** The daemon runs its jobs (tick, watchdog) in concurrent threads of
+  one process. A subreaper in the daemon cannot tell one job's leftovers from the other job's
+  live processes; one guard per job can.
+- **Accepted.** Linux only (`/proc`, `prctl`); one extra interpreter start per job; a job's
+  exit code is the guard's, so a job killed by a signal reports `128 + signal`; a missing
+  program is detected before the guard starts. A helper stuck in uninterruptible sleep can
+  outlast the guard's 5 s sweep, in which case the guard exits 125 and the group backstop runs.
+- **Rollback.** Revert the change; `run_attached` goes back to the direct child plus group kill.
+
+Not chosen: a subreaper in the daemon (breaks concurrent jobs); cgroup v2 per job (needs a
+delegated writable cgroup, not available on the dev host and unverified in the factory
+container); an env-token sweep (misses helpers that clear their environment).
+
+Reason: the daemon must not start a job while the previous one's side effects still run.
+Operator decision (2026-11-16).

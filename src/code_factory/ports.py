@@ -53,6 +53,16 @@ class ThreadBranchTaken(AgentIDEError):
         self.thread_id = thread_id
 
 
+class ThreadOnWrongBranch(AgentIDEError):
+    def __init__(self, thread_id: str, actual: str | None, expected: str) -> None:
+        super().__init__(
+            "adopt thread", f"thread {thread_id} is on branch {actual}, not {expected}"
+        )
+        self.thread_id = thread_id
+        self.actual = actual
+        self.expected = expected
+
+
 class ThreadLookupUncertain(AgentIDEError):
     def __init__(self, branch: str, thread_ids: tuple[str, ...]) -> None:
         super().__init__(

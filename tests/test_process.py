@@ -1,5 +1,7 @@
 import logging
 import os
+import signal
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -443,6 +445,82 @@ def test_run_attached_timeout_kills_the_child_and_raises(tmp_path: Path) -> None
     pid = read_pid(pid_file)
     assert pid is not None
     assert wait_until(lambda: not is_alive(pid))
+
+
+def test_run_attached_timeout_stops_a_forked_helper_before_returning(tmp_path: Path) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"sleep 30 >/dev/null 2>&1 & echo $! > {pid_file}; wait"
+    started = time.monotonic()
+
+    with pytest.raises(ProcessTimeoutError):
+        run_attached(("sh", "-c", script), env=stub_env(), timeout=0.5)
+
+    assert time.monotonic() - started < 5
+    helper_pid = read_pid(pid_file)
+    assert helper_pid is not None
+    assert wait_until(lambda: not is_alive(helper_pid))
+
+
+def test_run_attached_timeout_stops_a_helper_that_left_the_process_group(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"setsid sleep 30 >/dev/null 2>&1 & echo $! > {pid_file}; wait"
+
+    with pytest.raises(ProcessTimeoutError):
+        run_attached(("sh", "-c", script), env=stub_env(), timeout=0.5)
+
+    helper_pid = read_pid(pid_file)
+    assert helper_pid is not None
+    assert not is_alive(helper_pid)
+
+
+def test_run_attached_stops_a_daemonized_helper_when_the_job_exits(tmp_path: Path) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"(setsid sleep 30 >/dev/null 2>&1 & echo $! > {pid_file})"
+
+    code = run_attached(("sh", "-c", script), env=stub_env(), timeout=5)
+
+    helper_pid = read_pid(pid_file)
+    assert code == 0
+    assert helper_pid is not None
+    assert not is_alive(helper_pid)
+
+
+def test_run_attached_timeout_leaves_a_concurrent_job_running(tmp_path: Path) -> None:
+    done = tmp_path / "done"
+    outcome: list[int] = []
+    other = threading.Thread(
+        target=lambda: outcome.append(
+            run_attached(("sh", "-c", f"sleep 2; touch {done}"), env=stub_env(), timeout=10)
+        )
+    )
+    other.start()
+    time.sleep(0.3)
+
+    with pytest.raises(ProcessTimeoutError):
+        run_attached(("sleep", "30"), env=stub_env(), timeout=0.3)
+    other.join(timeout=10)
+
+    assert outcome == [0]
+    assert done.exists()
+
+
+def test_run_attached_interrupt_stops_the_job_and_its_helpers(tmp_path: Path) -> None:
+    pid_file = tmp_path / "helper.pid"
+    script = f"setsid sleep 30 >/dev/null 2>&1 & echo $! > {pid_file}; wait"
+    interrupt = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT))
+    interrupt.start()
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_attached(("sh", "-c", script), env=stub_env(), timeout=10)
+    finally:
+        interrupt.cancel()
+
+    helper_pid = read_pid(pid_file)
+    assert helper_pid is not None
+    assert not is_alive(helper_pid)
 
 
 def test_run_attached_missing_program_raises_start_error(tmp_path: Path) -> None:
