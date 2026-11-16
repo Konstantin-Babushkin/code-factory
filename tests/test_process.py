@@ -284,7 +284,7 @@ def wait_until(condition: Callable[[], bool]) -> bool:
 def is_alive(pid: int) -> bool:
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except FileNotFoundError:
+    except FileNotFoundError, ProcessLookupError:
         return False
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
