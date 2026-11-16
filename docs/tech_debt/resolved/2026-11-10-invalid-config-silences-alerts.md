@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0044 commit "fix(watchdog): alert the saved destination when factory.yaml is invalid"
 Date: 2026-11-10
 Source: plan 04-01 (watchdog alerts)
 Related files:

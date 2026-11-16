@@ -10,7 +10,13 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, NoNotifier
+from code_factory.alerts import (
+    ALERTS_LEDGER_FILE,
+    SAVED_ALERTS_FILE,
+    AlertLedger,
+    NoNotifier,
+    SavedAlerts,
+)
 from code_factory.build_info import installed_runner_sha
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.clients.git import GitClient
@@ -28,7 +34,14 @@ from code_factory.lifecycle import (
     describe_position,
     waiting_gate_kind,
 )
-from code_factory.models import FactoryConfig, JournalEntry, Task
+from code_factory.models import (
+    AlertsConfig,
+    FactoryConfig,
+    JournalEntry,
+    Task,
+    TickConfig,
+    WatchdogConfig,
+)
 from code_factory.operations import (
     DEFAULT_PRIORITY,
     GateDecision,
@@ -53,6 +66,7 @@ from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
 from code_factory.task_store import (
     DASHBOARD_FILE,
+    ConfigError,
     LockHeldError,
     StoreError,
     TaskLoadError,
@@ -75,6 +89,8 @@ UNPRICED_INIT_WARNING = (
     "code-factory: warning: factory.yaml has no prices; "
     "tick refuses until prices are set for every model the agents use"
 )
+logger = logging.getLogger(__name__)
+
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
 EXIT_LOCK_HELD = 3
@@ -128,6 +144,7 @@ LOG_FIELDS = (
     "send_failures",
     "abandoned",
     "undeliverable",
+    "destination_source",
     "original_chars",
     "kept_chars",
     "line",
@@ -530,25 +547,30 @@ def handle_tick_run(tick: Tick) -> int:
 def handle_watchdog(watchdog: Watchdog) -> int:
     report = watchdog.run()
     delivery = report.delivery
+    subject = (
+        "factory.yaml invalid" if report.is_config_invalid else f"{len(report.findings)} findings"
+    )
     print(
-        f"watchdog: {len(report.findings)} findings, {delivery.sent} sent, "
+        f"watchdog: {subject}, {delivery.sent} sent, "
         f"{delivery.already_sent} already sent, {delivery.failed} failed, "
         f"{delivery.abandoned} abandoned, {delivery.undeliverable} undeliverable"
     )
-    return EXIT_OK
+    return EXIT_OPERATION_ERROR if report.is_config_invalid else EXIT_OK
 
 
-def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, str]) -> list[Job]:
+def daemon_jobs(
+    tick: TickConfig, watchdog: WatchdogConfig, tasks_dir: Path, environ: Mapping[str, str]
+) -> list[Job]:
     base_argv = (CLI_PROGRAM, "--tasks-dir", str(tasks_dir.absolute()))
-    tick_every = timedelta(minutes=config.tick.every_minutes)
-    watchdog_every = timedelta(minutes=config.watchdog.check_every_minutes)
+    tick_every = timedelta(minutes=tick.every_minutes)
+    watchdog_every = timedelta(minutes=watchdog.check_every_minutes)
     return [
         Job(
             name="tick",
             argv=(*base_argv, "tick"),
             env=without_alert_token(environ),
             every=tick_every,
-            timeout=timedelta(minutes=config.tick.timeout_minutes),
+            timeout=timedelta(minutes=tick.timeout_minutes),
             first_delay=timedelta(),
         ),
         Job(
@@ -556,7 +578,7 @@ def daemon_jobs(config: FactoryConfig, tasks_dir: Path, environ: Mapping[str, st
             argv=(*base_argv, "watchdog"),
             env=dict(environ),
             every=watchdog_every,
-            timeout=timedelta(minutes=config.tick.timeout_minutes + WATCHDOG_EXTRA_MINUTES),
+            timeout=timedelta(minutes=tick.timeout_minutes + WATCHDOG_EXTRA_MINUTES),
             first_delay=watchdog_every,
         ),
     ]
@@ -572,7 +594,13 @@ def handle_dashboard(tasks_dir: Path, args: argparse.Namespace) -> int:
 
 
 def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
-    jobs = daemon_jobs(store.load_config(), store.tasks_dir, environ)
+    try:
+        config = store.load_config()
+        tick, watchdog = config.tick, config.watchdog
+    except ConfigError as error:
+        logger.exception("daemon config unreadable", extra={"reason": str(error)})
+        tick, watchdog = TickConfig(), WatchdogConfig()
+    jobs = daemon_jobs(tick, watchdog, store.tasks_dir, environ)
     stop = threading.Event()
     try:
         with store.daemon_lock():
@@ -724,11 +752,11 @@ def without_alert_token(environ: Mapping[str, str]) -> dict[str, str]:
 def default_watchdog_collaborators(
     environ: Mapping[str, str], tasks_dir: Path
 ) -> WatchdogCollaborators:
-    def notifier_for(config: FactoryConfig) -> Notifier | NoNotifier:
-        if config.alerts is None:
+    def notifier_for(alerts: AlertsConfig | None) -> Notifier | NoNotifier:
+        if alerts is None:
             return NoNotifier("alerts not configured")
         try:
-            return TelegramClient.from_environ(environ, destination=config.alerts.destination)
+            return TelegramClient.from_environ(environ, destination=alerts.destination)
         except NotifierError as error:
             return NoNotifier(f"telegram unavailable: {error.detail}")
 
@@ -792,6 +820,7 @@ def main(
                     operations.store,
                     watchdog or default_watchdog_collaborators(os.environ, tasks_dir),
                     AlertLedger(tasks_dir / ALERTS_LEDGER_FILE),
+                    SavedAlerts(tasks_dir / SAVED_ALERTS_FILE),
                     operations.now,
                 )
             )

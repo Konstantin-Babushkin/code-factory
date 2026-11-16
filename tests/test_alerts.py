@@ -13,13 +13,16 @@ from code_factory.alerts import (
     ELLIPSIS,
     MAX_DETAIL_CHARS,
     MAX_SUBJECT_CHARS,
+    SAVED_ALERTS_FILE,
     Alert,
     AlertLedger,
     NoNotifier,
+    SavedAlerts,
     clip,
     deliver,
     render_alert,
 )
+from code_factory.models import AlertsConfig
 from code_factory.ports import NotifierError
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
@@ -300,3 +303,76 @@ def test_redaction_is_logged_with_the_key_only(
     [record] = [r for r in caplog.records if r.getMessage() == "alert redacted"]
     assert vars(record)["alert_key"] == "k1"
     assert SECRET not in caplog.text
+
+
+def saved_in(tmp_path: Path) -> SavedAlerts:
+    return SavedAlerts(tmp_path / SAVED_ALERTS_FILE)
+
+
+def test_saved_alerts_round_trip_the_destination(tmp_path: Path) -> None:
+    saved = saved_in(tmp_path)
+
+    assert saved.save(AlertsConfig(destination="chat-1")) is True
+    assert saved.load() == AlertsConfig(destination="chat-1")
+
+
+def test_saving_an_unchanged_destination_leaves_the_file_untouched(tmp_path: Path) -> None:
+    saved = saved_in(tmp_path)
+    saved.save(AlertsConfig(destination="chat-1"))
+    path = tmp_path / SAVED_ALERTS_FILE
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+
+    assert saved.save(AlertsConfig(destination="chat-1")) is False
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_a_changed_destination_is_saved_again(tmp_path: Path) -> None:
+    saved = saved_in(tmp_path)
+    saved.save(AlertsConfig(destination="chat-1"))
+
+    assert saved.save(AlertsConfig(destination="chat-2")) is True
+    assert saved.load() == AlertsConfig(destination="chat-2")
+
+
+def test_a_corrupt_saved_destination_loads_as_none_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / SAVED_ALERTS_FILE).write_text("{not json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        loaded = saved_in(tmp_path).load()
+
+    assert loaded is None
+    [record] = [
+        r for r in caplog.records if r.getMessage() == "saved alerts destination unreadable"
+    ]
+    assert vars(record)["reason"]
+
+
+def test_a_non_utf8_saved_destination_is_replaced_on_save(tmp_path: Path) -> None:
+    (tmp_path / SAVED_ALERTS_FILE).write_bytes(b"\xff\xfe")
+    saved = saved_in(tmp_path)
+
+    assert saved.save(AlertsConfig(destination="chat-1")) is True
+    assert saved.load() == AlertsConfig(destination="chat-1")
+
+
+def test_a_missing_saved_destination_loads_as_none_silently(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        loaded = saved_in(tmp_path).load()
+
+    assert loaded is None
+    assert caplog.records == []
+
+
+def test_clearing_reports_whether_a_file_was_removed(tmp_path: Path) -> None:
+    saved = saved_in(tmp_path)
+
+    assert saved.clear() is False
+
+    saved.save(AlertsConfig(destination="chat-1"))
+
+    assert saved.clear() is True
+    assert not (tmp_path / SAVED_ALERTS_FILE).exists()

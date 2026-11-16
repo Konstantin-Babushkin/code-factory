@@ -446,6 +446,14 @@ def _task_alert(task: Task, kind: NeedsHuman, snapshot: WatchdogSnapshot) -> Ale
     )
 
 
+CONFIG_INVALID_KEY_CHARS = 12
+
+
+def config_invalid_alert(message: str) -> Alert:
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:CONFIG_INVALID_KEY_CHARS]
+    return Alert(key=f"config_invalid:{digest}", subject="factory.yaml invalid", evidence=message)
+
+
 def _unreadable_alert(unreadable: UnreadableTask) -> Alert:
     digest = hashlib.sha256(unreadable.message.encode("utf-8")).hexdigest()[:16]
     return Alert(

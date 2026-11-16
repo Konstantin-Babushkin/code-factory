@@ -64,7 +64,8 @@ def run_daemon(jobs: list[Job]) -> tuple[threading.Event, threading.Thread]:
 def test_daemon_jobs_come_from_factory_config_with_the_token_split(tmp_path: Path) -> None:
     environ = {"PATH": "/bin", "TELEGRAM_BOT_TOKEN": SECRET}
 
-    tick, watchdog = daemon_jobs(default_config(), tmp_path, environ)
+    config = default_config()
+    tick, watchdog = daemon_jobs(config.tick, config.watchdog, tmp_path, environ)
 
     assert tick.name == "tick"
     assert tick.argv == ("code-factory", "--tasks-dir", str(tmp_path.absolute()), "tick")
@@ -84,7 +85,8 @@ def test_tracer_daemon_runs_both_commands_as_subprocesses_with_scoped_tokens(
 ) -> None:
     log = tmp_path / "calls.log"
     environ = install_cli_stub(tmp_path / "bin", log)
-    tick, watchdog = daemon_jobs(default_config(), tmp_path, environ)
+    config = default_config()
+    tick, watchdog = daemon_jobs(config.tick, config.watchdog, tmp_path, environ)
 
     stop, thread = run_daemon([quick(tick), quick(watchdog, first_delay=0.3)])
     try:
@@ -109,7 +111,8 @@ def test_a_timed_out_job_is_logged_and_runs_again_while_the_other_job_keeps_goin
 ) -> None:
     log = tmp_path / "calls.log"
     environ = install_cli_stub(tmp_path / "bin", log, body='[ "$3" = tick ] && exec sleep 30')
-    tick, watchdog = daemon_jobs(default_config(), tmp_path, environ)
+    config = default_config()
+    tick, watchdog = daemon_jobs(config.tick, config.watchdog, tmp_path, environ)
     caplog.set_level(logging.INFO, logger="code_factory")
 
     stop, thread = run_daemon([quick(tick, timeout=0.5), quick(watchdog)])
@@ -243,13 +246,40 @@ def test_daemon_command_refuses_a_second_daemon_on_the_same_store_with_exit_3(
     assert str(store.tasks_dir / ".daemon.lock") in err
 
 
-def test_daemon_command_exits_1_with_the_config_error_when_factory_yaml_is_missing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("breakage", ["missing", "bad_yaml"])
+def test_daemon_with_invalid_config_uses_default_intervals(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    breakage: str,
 ) -> None:
-    (tmp_path / "store").mkdir()
+    store_dir = tmp_path / "store"
+    if breakage == "missing":
+        store_dir.mkdir()
+    else:
+        init_store(store_dir).config_path.write_text("target: [\n", encoding="utf-8")
+    scheduled: list[Job] = []
 
-    code, _, err = run_cli(capsys, "--tasks-dir", str(tmp_path / "store"), "daemon")
+    class Recorder:
+        def __init__(
+            self, jobs: list[Job], now: Callable[[], datetime], stop: threading.Event
+        ) -> None:
+            scheduled.extend(jobs)
+            self.now = now
+            self.stop = stop
 
-    assert code == 1
-    assert "factory.yaml" in err
-    assert "missing" in err
+        def run(self) -> None:
+            return None
+
+    monkeypatch.setattr("code_factory.cli.Daemon", Recorder)
+
+    with caplog.at_level(logging.ERROR):
+        code, _, _ = run_cli(capsys, "--tasks-dir", str(store_dir), "daemon")
+
+    assert code == 0
+    [record] = [r for r in caplog.records if r.getMessage() == "daemon config unreadable"]
+    assert "factory.yaml" in vars(record)["reason"]
+    tick, watchdog = scheduled
+    assert (tick.every, tick.timeout) == (timedelta(minutes=2), timedelta(minutes=30))
+    assert (watchdog.every, watchdog.timeout) == (timedelta(minutes=5), timedelta(minutes=40))

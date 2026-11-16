@@ -24,11 +24,18 @@ from factories import (
 from fakes import FakeAgentIDE, FakeNotifier, FakeRunnerHistory, FakeTickRunner, thread_state
 from stubs import write_script
 
-from code_factory.alerts import ALERTS_LEDGER_FILE, AlertLedger, DeliveryReport, NoNotifier
+from code_factory.alerts import (
+    ALERTS_LEDGER_FILE,
+    SAVED_ALERTS_FILE,
+    AlertLedger,
+    DeliveryReport,
+    NoNotifier,
+    SavedAlerts,
+)
 from code_factory.cli import default_watchdog_collaborators, without_alert_token
 from code_factory.models import (
+    AlertsConfig,
     DaySpend,
-    FactoryConfig,
     JournalEntry,
     LandedCommit,
     MetadataFailure,
@@ -70,6 +77,7 @@ def offline(collaborators: WatchdogCollaborators) -> WatchdogCollaborators:
 def alerting_store(tmp_path: Path) -> TaskStore:
     store = init_store(tmp_path / "tasks")
     set_config_block(store, alerts={"destination": DESTINATION})
+    SavedAlerts(store.tasks_dir / SAVED_ALERTS_FILE).save(AlertsConfig(destination=DESTINATION))
     return store
 
 
@@ -96,6 +104,7 @@ def watchdog_at(
         store,
         watchdog_collaborators(notifier, run_tick, ide, free_disk_mb),
         AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
+        SavedAlerts(store.tasks_dir / SAVED_ALERTS_FILE),
         lambda: now,
     )
 
@@ -282,14 +291,9 @@ def test_a_missing_bot_token_is_undeliverable_not_a_failed_attempt(
 
 
 def test_notifier_for_reports_a_missing_token_as_no_notifier() -> None:
-    config = FactoryConfig.model_validate(
-        {
-            "target": {"repo_url": "https://example.test/r.git"},
-            "alerts": {"destination": DESTINATION},
-        }
+    channel = default_watchdog_collaborators({}, Path("/unused")).notifier_for(
+        AlertsConfig(destination=DESTINATION)
     )
-
-    channel = default_watchdog_collaborators({}, Path("/unused")).notifier_for(config)
 
     assert isinstance(channel, NoNotifier)
     assert channel.reason.startswith("telegram unavailable")
@@ -366,7 +370,11 @@ def test_a_secret_in_questions_md_never_reaches_the_sent_text(tmp_path: Path) ->
     collaborators = watchdog_collaborators(fake, secrets=(token,))
 
     Watchdog(
-        store, collaborators, AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE), lambda: FIXED_NOW
+        store,
+        collaborators,
+        AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
+        SavedAlerts(store.tasks_dir / SAVED_ALERTS_FILE),
+        lambda: FIXED_NOW,
     ).run()
 
     assert fake.sent
@@ -991,7 +999,11 @@ def runner_watchdog(
         notifier, runner_history=history, runner_sha=lambda: RUNNING_SHA
     )
     return Watchdog(
-        store, collaborators, AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE), lambda: FIXED_NOW
+        store,
+        collaborators,
+        AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
+        SavedAlerts(store.tasks_dir / SAVED_ALERTS_FILE),
+        lambda: FIXED_NOW,
     )
 
 
@@ -1044,6 +1056,154 @@ def test_runner_stale_probe_skips_a_sha_outside_the_target_repo(
     assert stale_findings(report) == []
     assert any(r.getMessage() == "runner freshness probe skipped" for r in caplog.records)
     assert not any(r.getMessage() == "runner freshness probe failed" for r in caplog.records)
+
+
+INVALID_YAML = "target: [\n"
+INVALID_SUMMARY = (
+    "watchdog: factory.yaml invalid, 1 sent, 0 already sent, 0 failed, 0 abandoned, 0 undeliverable"
+)
+
+
+def saved_file(store: TaskStore) -> Path:
+    return store.tasks_dir / SAVED_ALERTS_FILE
+
+
+def test_invalid_config_cache_is_saved_from_a_valid_config(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    set_config_block(store, alerts={"destination": DESTINATION})
+    set_last_tick(store, FIXED_NOW)
+
+    with caplog.at_level(logging.INFO):
+        run_at(store, FakeNotifier())
+
+    assert json.loads(saved_file(store).read_text(encoding="utf-8")) == {
+        "destination": DESTINATION,
+        "max_send_attempts": 5,
+    }
+    assert any(r.getMessage() == "alerts destination saved" for r in caplog.records)
+
+
+def test_invalid_config_cache_is_cleared_when_alerts_are_removed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    set_last_tick(store, FIXED_NOW)
+    SavedAlerts(saved_file(store)).save(AlertsConfig(destination=DESTINATION))
+
+    with caplog.at_level(logging.INFO):
+        run_at(store, FakeNotifier())
+
+    assert not saved_file(store).exists()
+    assert any(r.getMessage() == "alerts destination cleared" for r in caplog.records)
+
+
+def test_invalid_config_cache_that_cannot_be_written_is_logged_and_the_run_continues(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    set_config_block(store, alerts={"destination": DESTINATION})
+    saved_file(store).mkdir()
+
+    with caplog.at_level(logging.ERROR):
+        report = run_at(store, FakeNotifier())
+
+    [record] = [r for r in caplog.records if r.getMessage() == "alerts destination not saved"]
+    assert vars(record)["reason"]
+    assert [finding.check.value for finding in report.findings] == ["tick_silent"]
+
+
+def test_invalid_config_alerts_the_saved_destination_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, datetime.now(UTC))
+    fake = FakeNotifier()
+    destinations: list[AlertsConfig | None] = []
+
+    def recorder(alerts: AlertsConfig | None) -> FakeNotifier:
+        destinations.append(alerts)
+        return fake
+
+    collaborators = dataclasses.replace(watchdog_collaborators(fake), notifier_for=recorder)
+    args = ["--tasks-dir", str(store.tasks_dir), "watchdog"]
+    run_cli(capsys, *args, watchdog=collaborators)
+    store.config_path.write_text(INVALID_YAML, encoding="utf-8")
+
+    code, out, _ = run_cli(capsys, *args, watchdog=collaborators)
+
+    assert code == 1
+    assert out.strip() == INVALID_SUMMARY
+    [message] = fake.sent
+    assert "factory.yaml invalid" in message
+    assert "not valid YAML" in message
+    assert destinations[-1] == AlertsConfig(destination=DESTINATION)
+
+    code, out, _ = run_cli(capsys, *args, watchdog=collaborators)
+
+    assert code == 1
+    assert out.strip() == (
+        "watchdog: factory.yaml invalid, 0 sent, 1 already sent, 0 failed, 0 abandoned, "
+        "0 undeliverable"
+    )
+    assert len(fake.sent) == 1
+
+
+def test_invalid_config_with_a_new_error_alerts_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = alerting_store(tmp_path)
+    fake = FakeNotifier()
+    collaborators = watchdog_collaborators(fake)
+    args = ["--tasks-dir", str(store.tasks_dir), "watchdog"]
+    store.config_path.write_text(INVALID_YAML, encoding="utf-8")
+    run_cli(capsys, *args, watchdog=collaborators)
+
+    store.config_path.write_text("target: {}\n", encoding="utf-8")
+    code, out, _ = run_cli(capsys, *args, watchdog=collaborators)
+
+    assert code == 1
+    assert out.strip() == INVALID_SUMMARY
+    assert len(fake.sent) == 2
+    assert fake.sent[0] != fake.sent[1]
+
+
+def test_invalid_config_without_a_saved_destination_is_undeliverable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    store = init_store(tmp_path / "tasks")
+    store.config_path.write_text(INVALID_YAML, encoding="utf-8")
+    fake = FakeNotifier()
+
+    with caplog.at_level(logging.ERROR):
+        code, out, _ = run_cli(
+            capsys,
+            "--tasks-dir",
+            str(store.tasks_dir),
+            "watchdog",
+            watchdog=watchdog_collaborators(fake),
+        )
+
+    assert code == 1
+    assert out.strip().endswith("0 abandoned, 1 undeliverable")
+    assert fake.sent == []
+    [record] = [r for r in caplog.records if r.getMessage() == "watchdog config unreadable"]
+    assert vars(record)["destination_source"] == "none"
+    assert not saved_file(store).exists()
+
+
+def test_invalid_config_runs_no_checks_and_no_tick(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    seeded_running(store, FIXED_NOW)
+    store.config_path.write_text(INVALID_YAML, encoding="utf-8")
+    ticker = FakeTickRunner()
+
+    report = run_at(store, FakeNotifier(), run_tick=ticker)
+
+    assert ticker.calls == []
+    assert report.findings == []
+    assert report.is_config_invalid is True
 
 
 def test_a_daemon_restart_alerts_once_and_old_or_broken_lines_never(tmp_path: Path) -> None:

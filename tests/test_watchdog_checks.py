@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta
 
 import pytest
@@ -28,6 +29,7 @@ from code_factory.watchdog_checks import (
     action_of,
     alerts_to_send,
     budget_breach,
+    config_invalid_alert,
     daemon_restarted,
     disk_low,
     entered_at,
@@ -713,6 +715,16 @@ def test_runner_stale_is_an_alert_and_part_of_run_checks() -> None:
 
     assert len(findings) == 1
     assert action_of(findings[0], CONFIG) is WatchdogAction.ALERT
+
+
+def test_invalid_config_alert_keys_on_the_error_hash() -> None:
+    alert = config_invalid_alert("x")
+
+    assert alert.key == "config_invalid:" + hashlib.sha256(b"x").hexdigest()[:12]
+    assert alert.subject == "factory.yaml invalid"
+    assert alert.evidence == "x"
+    assert alert.task_id is None
+    assert config_invalid_alert("y").key != alert.key
 
 
 def restart_at(at: datetime, exit_code: int = 137) -> DaemonRestart:

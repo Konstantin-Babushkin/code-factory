@@ -5,10 +5,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, deliver
+from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, SavedAlerts, deliver
 from code_factory.lifecycle import NeedsHuman, has_run_in_flight, is_finished, needs_human
 from code_factory.models import (
     DEFAULT_MAX_SEND_ATTEMPTS,
+    AlertsConfig,
     DaemonRestart,
     DaySpend,
     FactoryConfig,
@@ -27,7 +28,13 @@ from code_factory.ports import (
     ThreadNotFound,
     UnknownCommit,
 )
-from code_factory.task_store import DAEMON_RESTARTS_FILE, DAY_SPEND_FILE, LoadedTasks, StoreError
+from code_factory.task_store import (
+    DAEMON_RESTARTS_FILE,
+    DAY_SPEND_FILE,
+    ConfigError,
+    LoadedTasks,
+    StoreError,
+)
 from code_factory.watchdog_checks import (
     LAST_TICK_SOURCE,
     Finding,
@@ -37,6 +44,7 @@ from code_factory.watchdog_checks import (
     WatchdogSnapshot,
     action_of,
     alerts_to_send,
+    config_invalid_alert,
     entered_at,
     needs_tick,
     run_checks,
@@ -76,7 +84,7 @@ class TickRun:
 
 @dataclass(frozen=True)
 class WatchdogCollaborators:
-    notifier_for: Callable[[FactoryConfig], Notifier | NoNotifier]
+    notifier_for: Callable[[AlertsConfig | None], Notifier | NoNotifier]
     run_tick: Callable[[FactoryConfig], TickRun]
     ide: AgentIDE
     free_disk_mb: Callable[[Path], int]
@@ -89,6 +97,7 @@ class WatchdogCollaborators:
 class WatchdogReport:
     findings: list[Finding]
     delivery: DeliveryReport
+    is_config_invalid: bool = False
 
 
 class Watchdog:
@@ -97,15 +106,21 @@ class Watchdog:
         store: StoreView,
         collaborators: WatchdogCollaborators,
         ledger: AlertLedger,
+        saved_alerts: SavedAlerts,
         now: Callable[[], datetime],
     ) -> None:
         self._store = store
         self._collaborators = collaborators
         self._ledger = ledger
+        self._saved_alerts = saved_alerts
         self._now = now
 
     def run(self) -> WatchdogReport:
-        config = self._store.load_config()
+        try:
+            config = self._store.load_config()
+        except ConfigError as error:
+            return self._report_invalid_config(error)
+        self._remember_alerts(config.alerts)
         snapshot, findings = self._check(config)
         has_ticked = needs_tick(findings, config)
         if has_ticked:
@@ -116,7 +131,7 @@ class Watchdog:
         )
         delivery = deliver(
             alerts_to_send(snapshot, findings, has_ticked),
-            self._collaborators.notifier_for(config),
+            self._collaborators.notifier_for(config.alerts),
             self._ledger,
             snapshot.now,
             max_attempts,
@@ -134,6 +149,40 @@ class Watchdog:
             },
         )
         return WatchdogReport(findings, delivery)
+
+    def _remember_alerts(self, alerts: AlertsConfig | None) -> None:
+        try:
+            if alerts is not None:
+                if self._saved_alerts.save(alerts):
+                    logger.info("alerts destination saved")
+            elif self._saved_alerts.clear():
+                logger.info("alerts destination cleared")
+        except OSError as error:
+            logger.exception("alerts destination not saved", extra={"reason": str(error)})
+
+    def _report_invalid_config(self, error: ConfigError) -> WatchdogReport:
+        saved = self._saved_alerts.load()
+        channel = (
+            NoNotifier("no saved alerts destination")
+            if saved is None
+            else self._collaborators.notifier_for(saved)
+        )
+        logger.error(
+            "watchdog config unreadable",
+            extra={
+                "reason": str(error),
+                "destination_source": "none" if saved is None else "saved",
+            },
+        )
+        delivery = deliver(
+            [config_invalid_alert(str(error))],
+            channel,
+            self._ledger,
+            self._now(),
+            DEFAULT_MAX_SEND_ATTEMPTS if saved is None else saved.max_send_attempts,
+            secrets=self._collaborators.secrets,
+        )
+        return WatchdogReport(findings=[], delivery=delivery, is_config_invalid=True)
 
     def _check(self, config: FactoryConfig) -> tuple[WatchdogSnapshot, list[Finding]]:
         snapshot = self._snapshot(config, self._now())
