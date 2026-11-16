@@ -77,6 +77,7 @@ UNPRICED_INIT_WARNING = (
 )
 EXIT_OPERATION_ERROR = 1
 EXIT_USAGE_ERROR = 2
+EXIT_LOCK_HELD = 3
 MINUTES_PER_HOUR = 60
 SHORT_HASH_LENGTH = 12
 LOG_FIELDS = (
@@ -586,7 +587,7 @@ def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
                     signal.signal(number, handler)
     except LockHeldError as error:
         print(f"daemon skipped: another daemon holds {error.lock_path}", file=sys.stderr)
-        return EXIT_OPERATION_ERROR
+        return EXIT_LOCK_HELD
     return EXIT_OK
 
 
