@@ -1,5 +1,6 @@
 import json
 import logging
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from code_factory.models import (
     VerifierConfig,
 )
 from code_factory.pipeline import default_pipeline
-from code_factory.ports import SourceControlError
+from code_factory.ports import SourceControlError, ThreadOnWrongBranch
 from code_factory.reports import REPORT_FILE
 from code_factory.stages.agent import AgentExecutor, session_branch
 from code_factory.stages.agent_run import ERROR_RUN_FAILED, ERROR_THREAD_GONE
@@ -156,6 +157,20 @@ def test_start_adopts_the_verifier_thread_that_already_exists(tmp_path: Path) ->
 
     assert len(rig.ide.started) == 1
     assert again.run.session == first.run.session
+
+
+def test_start_refuses_to_adopt_a_verifier_thread_on_another_branch(tmp_path: Path) -> None:
+    rig = rigging()
+    rig.ide.threads[VERIFIER_BRANCH] = "thread-9"
+    rig.ide.states["thread-9"] = deque(
+        [fakes.thread_state("thread-9", ThreadStatus.IDLE, branch="cf/unrelated")]
+    )
+
+    with pytest.raises(ThreadOnWrongBranch, match="cf/unrelated"):
+        rig.executor().start(ctx_of(tmp_path))
+
+    assert rig.ide.started == []
+    assert rig.ide.sent == []
 
 
 def test_start_adopts_a_thread_created_between_find_and_start(tmp_path: Path) -> None:
