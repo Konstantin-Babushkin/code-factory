@@ -415,14 +415,24 @@ class GitClient:
         return _parse_numstat(result.stdout)
 
     def _restore_one(self, worktree: Path, ref: str, path: str) -> None:
-        exists = self._run("cat-file", worktree, ["cat-file", "-e", f"{ref}:{path}"])
-        if exists.returncode == 0:
+        if self._exists_at_ref(worktree, ref, path):
             args = ["restore", f"--source={ref}", "--staged", "--worktree", "--", path]
         else:
             args = ["rm", "-r", "--quiet", "--ignore-unmatch", "--", path]
         result = self._run(args[0], worktree, ["--literal-pathspecs", *args])
         if result.returncode != 0:
             raise self._failure(args[0], result)
+
+    def _exists_at_ref(self, worktree: Path, ref: str, path: str) -> bool:
+        # cat-file -e exits 128 for an absent path and for a broken object alike
+        listed = self._run(
+            "ls-tree",
+            worktree,
+            ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", ref, "--", path],
+        )
+        if listed.returncode != 0:
+            raise self._failure("ls-tree", listed)
+        return bool(listed.stdout)
 
     def _bound_worktree(self, checkout: Path, worktree: Path, branch: str) -> _Worktree | None:
         result = self._run(LIST_OPERATION, checkout, ["worktree", "list", "--porcelain", "-z"])
