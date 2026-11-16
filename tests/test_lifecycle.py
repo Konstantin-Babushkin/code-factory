@@ -25,6 +25,7 @@ from code_factory.lifecycle import (
     SetupFailed,
     StageDone,
     StageNotInPipelineError,
+    crashed_run,
     describe_position,
     ends_run,
     enters_pr_gate,
@@ -1252,6 +1253,43 @@ def test_run_progress_for_another_run_is_illegal(event_run_id: str, lease: RunLe
 )
 def test_has_run_in_flight(task: Task, expected: bool) -> None:
     assert has_run_in_flight(task) is expected
+
+
+OTHER_DISCUSS_RUN = RunLease(id="discuss:2", run_dir="02-discuss")
+SENT_DISCUSS_RUN = DISCUSS_RUN.model_copy(update={"sent_at": FIXED_NOW})
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        pytest.param(
+            at("discuss", S.RUNNING, run=DISCUSS_RUN), at("discuss", S.QUEUED), None, id="ended"
+        ),
+        pytest.param(at("discuss", S.WAITING), at("discuss", S.WAITING), None, id="at a gate"),
+        pytest.param(
+            at("discuss", S.QUEUED),
+            at("discuss", S.RUNNING, run=DISCUSS_RUN),
+            DISCUSS_RUN,
+            id="dispatched by the step",
+        ),
+        pytest.param(
+            at("discuss", S.RUNNING, run=DISCUSS_RUN),
+            at("discuss", S.RUNNING, run=SENT_DISCUSS_RUN),
+            SENT_DISCUSS_RUN,
+            id="same run with saved progress",
+        ),
+        pytest.param(
+            at("discuss", S.RUNNING, run=DISCUSS_RUN),
+            at("discuss", S.RUNNING, run=OTHER_DISCUSS_RUN),
+            None,
+            id="another run",
+        ),
+    ],
+)
+def test_crashed_run_is_the_live_lease_the_step_held(
+    before: Task, after: Task, expected: RunLease | None
+) -> None:
+    assert crashed_run(before, after) == expected
 
 
 def test_stage_spec_finds_a_stage_by_name_or_raises() -> None:
