@@ -17,6 +17,7 @@ from code_factory.fsutil import fsync_directory, write_bytes_atomic
 from code_factory.fsutil import write_text_atomic as write_text_atomic
 from code_factory.lifecycle import unknown_stages
 from code_factory.models import (
+    DaemonRestart,
     DaySpend,
     FactoryConfig,
     JournalEntry,
@@ -48,6 +49,7 @@ STOP_FILE = "STOP"
 DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
+DAEMON_RESTARTS_FILE = "daemon_restarts.log"
 DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
@@ -58,6 +60,7 @@ logger = logging.getLogger(__name__)
 TASK_DIR_PATTERN = re.compile(r"^(T-(\d+))-")
 TASK_ID_PATTERN = re.compile(r"T-\d{4,}")
 RUN_DIR_PATTERN = re.compile(r"^(\d{2,})-")
+DAEMON_RESTART_PATTERN = re.compile(r"^(\S+) exit=(\d+)$")
 FILE_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 FIXTURE_NAME_PATTERN = re.compile(
     rf"(?:{FILE_NAME_PATTERN.pattern}\.(?:md|json)|{ARTIFACTS_DIR}/{FILE_NAME_PATTERN.pattern}\.json)"
@@ -537,6 +540,25 @@ class TaskStore:
         except ValidationError as error:
             raise TaskUnreadableError(path, "not a day spend record") from error
 
+    def read_daemon_restarts(self) -> list[DaemonRestart]:
+        path = self.tasks_dir / DAEMON_RESTARTS_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return []
+        restarts: list[DaemonRestart] = []
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            restart = parse_daemon_restart(line)
+            if restart is None:
+                logger.warning(
+                    "daemon restart line unreadable",
+                    extra={"path": str(path), "line": line_number},
+                )
+                continue
+            restarts.append(restart)
+        return restarts
+
     def debt_skips(self) -> frozenset[str]:
         text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
         if text is None:
@@ -625,3 +647,16 @@ class TaskStore:
             tasks.append(pinned.task)
             pipelines[pinned.task.id] = pinned.pipeline
         return LoadedTasks(tasks=tasks, pipelines=pipelines, errors=errors)
+
+
+def parse_daemon_restart(line: str) -> DaemonRestart | None:
+    match = DAEMON_RESTART_PATTERN.match(line.strip())
+    if match is None:
+        return None
+    try:
+        at = datetime.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        return None
+    return DaemonRestart(raw_at=match.group(1), at=at, exit_code=int(match.group(2)))

@@ -46,6 +46,7 @@ from code_factory.ports import (
 )
 from code_factory.status import Status
 from code_factory.task_store import (
+    DAEMON_RESTARTS_FILE,
     DAY_SPEND_FILE,
     JOURNAL_FILE,
     LAST_TICK_FILE,
@@ -1043,3 +1044,25 @@ def test_runner_stale_probe_skips_a_sha_outside_the_target_repo(
     assert stale_findings(report) == []
     assert any(r.getMessage() == "runner freshness probe skipped" for r in caplog.records)
     assert not any(r.getMessage() == "runner freshness probe failed" for r in caplog.records)
+
+
+def test_a_daemon_restart_alerts_once_and_old_or_broken_lines_never(tmp_path: Path) -> None:
+    store = alerting_store(tmp_path)
+    set_last_tick(store, FIXED_NOW)
+    recent = (FIXED_NOW - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (FIXED_NOW - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (store.tasks_dir / DAEMON_RESTARTS_FILE).write_text(
+        f"{recent} exit=137\n{old} exit=1\nnot a line\n", encoding="utf-8"
+    )
+    fake = FakeNotifier()
+
+    first = run_at(store, fake)
+    second = run_at(store, fake)
+
+    assert len(fake.sent) == 1
+    assert "daemon_restarted" in fake.sent[0]
+    assert "exit code 137" in fake.sent[0]
+    assert first.delivery.sent == 1
+    assert second.delivery.sent == 0
+    assert second.delivery.already_sent == 1
+    assert [record["key"] for record in ledger_lines(store)] == [f"daemon_restarted:{recent}"]

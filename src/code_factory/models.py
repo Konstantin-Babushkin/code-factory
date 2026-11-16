@@ -335,6 +335,7 @@ class WatchdogChecks(FrozenModel):
     t3_token: AlertCheck = Field(default_factory=AlertCheck)
     disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
     runner_stale: RunnerStaleCheck = Field(default_factory=RunnerStaleCheck)
+    daemon_restarted: AlertCheck = Field(default_factory=AlertCheck)
 
 
 class WatchdogConfig(FrozenModel):
@@ -373,6 +374,12 @@ class FactoryConfig(FrozenModel):
 class DaySpend(FrozenModel):
     day: date
     usd: float = Field(ge=0)
+
+
+class DaemonRestart(FrozenModel):
+    raw_at: str
+    at: datetime
+    exit_code: int
 
 
 class FailureKind(StrEnum):
