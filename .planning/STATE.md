@@ -40,7 +40,7 @@ Old M1 core and old 02-01 client plumbing are shipped on main as baseline (see R
 ## Accumulated Context
 
 ### Decisions
-Last activity: 2026-11-14 - Completed quick task 261113-x7l: T-0030 name worktree path for spec and plan files in discuss/plan prompts
+Last activity: 2026-11-16 - Completed quick task 261116-60c: T-0044 invalid factory.yaml alerts saved destination
 Locked decisions L01-L20 live in `docs/architecture/decision_log.md` (PROJECT.md `<decisions>` block may lag).
 
 - [Roadmap]: M0 (container) shipped pre-roadmap, recorded as Validated
@@ -133,6 +133,7 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-x7l | T-0030: name worktree path .code-factory/$task/spec.md and plan.md in discuss/plan prompts, add render test, resolve debt item | 2026-11-14 | d97cd7e | passed | [261113-x7l-t-0030-name-worktree-path-code-factory-t](./quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/) |
 | 261114-197 | T-0033 name T3 mutating operations once and log their context | 2026-11-14 | 445c868 | Verified | [261114-197-t-0033-name-t3-mutating-operations-once-](./quick/261114-197-t-0033-name-t3-mutating-operations-once-/) |
 | 261114-8x8 | Park Codex verifier: refresh debt card 2026-11-06-codex-verifier-deferred with T-0038 findings | 2026-11-14 | aec09bd | Verified | [261114-8x8-park-codex-verifier-refresh-debt-card-20](./quick/261114-8x8-park-codex-verifier-refresh-debt-card-20/) |
+| 261116-60c | T-0044 invalid factory.yaml alerts saved destination | 2026-11-16 | 4dec256 | Verified | [261116-60c-t-0044-invalid-factory-yaml-alerts-saved](./quick/261116-60c-t-0044-invalid-factory-yaml-alerts-saved/) |
 
 ## Deferred Items
 
