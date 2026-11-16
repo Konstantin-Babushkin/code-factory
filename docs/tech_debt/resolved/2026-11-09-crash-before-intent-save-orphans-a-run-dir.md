@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0051 commit "fix(tick): count PR body runs from the journal, not run dirs"
 Date: 2026-11-09
 Source: plan 03-09 (Tick._prepare ordering)
 Related files:
@@ -19,3 +20,6 @@ Seen again 2026-11-10: 03-REVIEW IN-06: `count_runs` over-counts the run count i
 
 ## Next step
 Revisit if the run count is shown anywhere that matters more than the PR body. Fix options: have `count_runs` count leases from the journal, or delete a run dir without a `report.json` and without a lease at the start of a tick.
+
+## Resolution
+The PR body counts started runs (QUEUED->RUNNING journal entries) via `lifecycle.count_started_runs`; `TaskStore.count_runs` is gone. An orphan dir is still left on disk and the run numbering can still skip a number after such a crash; both are accepted as cosmetic.

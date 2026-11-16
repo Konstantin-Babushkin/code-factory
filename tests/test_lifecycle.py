@@ -25,6 +25,7 @@ from code_factory.lifecycle import (
     SetupFailed,
     StageDone,
     StageNotInPipelineError,
+    count_started_runs,
     UsageLimited,
     crashed_run,
     describe_position,
@@ -1829,3 +1830,44 @@ def test_a_journal_line_naming_a_stage_the_pipeline_lacks_never_enters_the_pr_ga
     assert (
         enters_pr_gate(end(6, "gone", "gone:1", "gone", Status.WAITING), JOURNAL_PIPELINE) is False
     )
+
+
+@pytest.mark.parametrize(
+    ("journal", "expected"),
+    [
+        pytest.param([], 0, id="empty"),
+        pytest.param([created(0, "discuss")], 0, id="created-only"),
+        pytest.param(
+            [
+                created(0, "discuss"),
+                dispatch(1, "discuss", "discuss:1"),
+                end(2, "discuss", "discuss:1", "plan", Status.QUEUED),
+            ],
+            1,
+            id="one-run",
+        ),
+        pytest.param(
+            [
+                created(0, "discuss"),
+                dispatch(1, "discuss", "discuss:1"),
+                end(2, "discuss", "discuss:1", "discuss", Status.QUEUED),
+                dispatch(3, "discuss", "discuss:2"),
+                end(4, "discuss", "discuss:2", "plan", Status.WAITING),
+            ],
+            2,
+            id="retried-run",
+        ),
+        pytest.param(
+            [
+                line(1, "plan", Status.RUNNING, "plan", Status.RUNNING, run_id="plan:1"),
+                line(2, "plan", Status.WAITING, "implement", Status.QUEUED),
+            ],
+            0,
+            id="progress-and-approve",
+        ),
+    ],
+)
+def test_count_started_runs_counts_only_dispatch_entries(
+    journal: list[JournalEntry], expected: int
+) -> None:
+    assert count_started_runs(journal) == expected

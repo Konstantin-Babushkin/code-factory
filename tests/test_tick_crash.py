@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeAgentIDE, FakeCodeHost
+from journals import dispatch
 from tick_harness import (
     PLAN,
     REVIEW_ARTIFACTS,
@@ -24,9 +25,10 @@ from code_factory.models import (
     ThreadStart,
     ThreadStatus,
 )
+from code_factory.pipeline import default_pipeline
 from code_factory.ports import AgentIDEOutcomeUnknown
 from code_factory.status import Status
-from code_factory.task_store import TaskStore
+from code_factory.task_store import JOURNAL_FILE, TaskStore, append_journal_line
 
 STAGE_DONE_FAIL = "stage done fail"
 STAGE_DONE_OK = "stage done ok"
@@ -335,6 +337,31 @@ def test_a_crash_after_the_pr_create_reuses_the_pr_and_opens_only_one(tmp_path: 
     assert task.pr_url == "https://code.example/o/r/pull/1"
     assert (task.status, task.stage) == (Status.WAITING, "human_review")
     assert_quiet(rig)
+
+
+def test_an_orphan_run_dir_from_a_crash_before_the_dispatch_save_is_not_counted_in_the_pr_body(
+    tmp_path: Path,
+) -> None:
+    rig, _, store = crashing_rig(tmp_path)
+    pipeline = default_pipeline()
+    prompts = {**pipeline.prompts, "human_review": "Cost $cost over $attempts runs.\n"}
+    rig.seed(
+        "human_review",
+        artifacts=REVIEW_ARTIFACTS,
+        pipeline=pipeline.model_copy(update={"prompts": prompts}),
+    )
+    store.create_run_dir(TASK_ID, "implement")
+    append_journal_line(rig.task_dir() / JOURNAL_FILE, dispatch(1, "implement", "implement:1"))
+    store.save_crashes["dispatch"] = "before"
+
+    with pytest.raises(SimulatedCrash):
+        rig.tick()
+    assert rig.task().run is None
+    assert rig.exists("runs/02-human_review/prompt.md")
+    rig.tick()
+
+    assert "over 1 runs" in rig.code_host.created[0].body
+    assert "over 1 runs" in rig.read("review.md")
 
 
 def test_two_clean_ticks_in_a_row_with_a_busy_thread_change_no_file(tmp_path: Path) -> None:

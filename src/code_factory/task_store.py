@@ -400,12 +400,6 @@ class TaskStore:
         write_bytes_atomic(target, source.read_bytes())
         return target.resolve()
 
-    def count_runs(self, task_id: str) -> int:
-        runs_dir = self._task_dir(task_id) / RUNS_DIR
-        if not runs_dir.is_dir():
-            return 0
-        return sum(1 for entry in runs_dir.iterdir() if RUN_DIR_PATTERN.match(entry.name))
-
     def write_artifact(self, task_id: str, name: str, report_json: str) -> None:
         target = self._named_file(task_id, ARTIFACTS_DIR, name, ".json")
         write_text_atomic(target, report_json)

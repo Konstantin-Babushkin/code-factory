@@ -611,6 +611,10 @@ def starts_run(entry: JournalEntry) -> bool:
     return entry.from_status is Status.QUEUED and entry.to_status is Status.RUNNING
 
 
+def count_started_runs(journal: Sequence[JournalEntry]) -> int:
+    return sum(1 for entry in journal if starts_run(entry))
+
+
 def ends_run(entry: JournalEntry) -> bool:
     return entry.run_id is not None and entry.to_status not in (Status.RUNNING, Status.HELD)
 

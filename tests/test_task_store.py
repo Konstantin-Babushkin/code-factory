@@ -807,17 +807,6 @@ def test_last_tick_at_that_is_not_a_timestamp_is_unreadable(tmp_path: Path) -> N
         store.read_last_tick_at()
 
 
-def test_count_runs_counts_run_dirs(tmp_path: Path) -> None:
-    store = make_store(tmp_path)
-    task, _ = create_queued(store)
-
-    assert store.count_runs(task.id) == 0
-    store.create_run_dir(task.id, "discuss")
-    store.create_run_dir(task.id, "plan")
-
-    assert store.count_runs(task.id) == 2
-
-
 def test_copy_into_run_copies_bytes_exactly_and_returns_an_absolute_path(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)
