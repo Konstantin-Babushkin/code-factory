@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,7 @@ from code_factory.models import (
     T3Config,
     TargetConfig,
     TokenUsage,
+    UsageLimitHit,
     VerifierConfig,
 )
 from code_factory.usage import (
@@ -96,6 +97,30 @@ def test_reader_for_resolves_registered_missing_and_default() -> None:
     assert composite.reader_for(CLAUDE) is claude
     assert composite.reader_for(CODEX) is None
     assert composite.reader_for(None) is claude
+
+
+def test_limit_hits_for_a_provider_without_a_reader_is_empty() -> None:
+    claude = FakeUsageSource(hits_by_cwd={CWD: [UsageLimitHit(at=SINCE)]})
+    composite = CompositeUsage({CLAUDE: claude}, default_provider=CLAUDE)
+
+    assert composite.limit_hits_for(CODEX, CWD, SINCE) == []
+
+
+def test_limit_hits_for_a_registered_provider_delegates_to_its_reader() -> None:
+    hit = UsageLimitHit(at=SINCE)
+    claude = FakeUsageSource(hits_by_cwd={CWD: [hit]})
+    composite = CompositeUsage({CLAUDE: claude}, default_provider=CLAUDE)
+
+    assert composite.limit_hits_for(CLAUDE, CWD, SINCE) == [hit]
+    assert composite.limit_hits_for(None, CWD, SINCE) == [hit]
+    assert composite.limit_hits_for(CLAUDE, Path("/other"), SINCE) == []
+
+
+def test_fake_limit_hits_drop_hits_before_since() -> None:
+    old = UsageLimitHit(at=SINCE - timedelta(minutes=1))
+    claude = FakeUsageSource(hits_by_cwd={CWD: [old]})
+
+    assert claude.limit_hits_for(CWD, SINCE) == []
 
 
 def test_day_usage_counts_one_reader_registered_under_two_keys_once() -> None:

@@ -126,6 +126,7 @@ source_modules = [
     "code_factory.task_store",
     "code_factory.thread_status",
     "code_factory.usage",
+    "code_factory.usage_pause",
     "code_factory.watchdog",
     "code_factory.watchdog_checks",
 ]

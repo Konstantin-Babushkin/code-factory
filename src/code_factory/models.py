@@ -260,6 +260,10 @@ class BudgetConfig(FrozenModel):
         return self.per_day is not None and spend_usd >= self.per_day
 
 
+class UsageLimitConfig(FrozenModel):
+    pause_minutes: int = Field(default=60, ge=1, le=1440)
+
+
 class ModelPrice(FrozenModel):
     input: float = Field(ge=0)
     output: float = Field(ge=0)
@@ -336,6 +340,7 @@ class WatchdogChecks(FrozenModel):
     disk_low: DiskLowCheck = Field(default_factory=DiskLowCheck)
     runner_stale: RunnerStaleCheck = Field(default_factory=RunnerStaleCheck)
     daemon_restarted: AlertCheck = Field(default_factory=AlertCheck)
+    usage_limit_pause: AlertCheck = Field(default_factory=AlertCheck)
 
 
 class WatchdogConfig(FrozenModel):
@@ -367,6 +372,7 @@ class FactoryConfig(FrozenModel):
     max_attempts_per_stage: int = Field(default=3, ge=1)
     backoff: BackoffConfig = Field(default_factory=BackoffConfig)
     budget_usd: BudgetConfig = Field(default_factory=BudgetConfig)
+    usage_limit: UsageLimitConfig = Field(default_factory=UsageLimitConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
 
@@ -458,6 +464,17 @@ class TokenUsage(FrozenModel):
     output_tokens: int = Field(ge=0)
     cache_write_tokens: int = Field(ge=0)
     cache_read_tokens: int = Field(ge=0)
+
+
+class UsageLimitHit(FrozenModel):
+    at: AwareDatetime
+
+
+class UsagePause(FrozenModel):
+    until: AwareDatetime
+    hit_at: AwareDatetime
+    task_id: str
+    run_id: str
 
 
 class ThreadStart(FrozenModel):

@@ -9,6 +9,8 @@ from code_factory.models import (
     ModelPrice,
     RunLease,
     TokenUsage,
+    UsageLimitHit,
+    UsagePause,
 )
 
 TOKENS_PER_PRICE_UNIT = 1_000_000
@@ -95,3 +97,18 @@ def is_over_task_budget(cost_usd: float, config: FactoryConfig) -> bool:
 
 def is_over_day_budget(spend_usd: float, config: FactoryConfig) -> bool:
     return config.budget_usd.is_day_over(spend_usd)
+
+
+def extended_pause(
+    existing: UsagePause | None, hit: UsageLimitHit, task_id: str, run_id: str, minutes: int
+) -> UsagePause:
+    until = hit.at + timedelta(minutes=minutes)
+    if existing is not None and existing.until >= until:
+        return existing
+    return UsagePause(until=until, hit_at=hit.at, task_id=task_id, run_id=run_id)
+
+
+def pause_until(pause: UsagePause | None, now: datetime) -> datetime | None:
+    if pause is not None and now < pause.until:
+        return pause.until
+    return None

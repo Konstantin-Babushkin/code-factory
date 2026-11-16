@@ -16,6 +16,7 @@ from code_factory.health import (
     UnpricedModelError,
     backoff_end,
     day_start,
+    extended_pause,
     is_over_day_budget,
     is_over_task_budget,
     run_cost_usd,
@@ -37,6 +38,8 @@ from code_factory.models import (
     StageSpec,
     Task,
     ThreadOutboxEntry,
+    UsageLimitHit,
+    UsagePause,
 )
 from code_factory.pipeline import BRIEF
 from code_factory.ports import (
@@ -62,7 +65,7 @@ from code_factory.render import (
     render_pr_body,
     render_stage_message,
 )
-from code_factory.reports import StageReport
+from code_factory.reports import REPORT_FILE, StageReport
 from code_factory.stages.branches import checked_task_branch
 from code_factory.stages.registry import (
     Finished,
@@ -81,9 +84,11 @@ from code_factory.task_store import (
     StoreError,
     TaskLoadError,
     TaskStore,
+    UsagePauseUnreadableError,
 )
 from code_factory.thread_status import session_archive_entry, thread_outbox_entry
 from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
+from code_factory.usage_pause import active_pause_until
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +114,7 @@ REASON_RUN_FAILED = "run failed"
 REASON_CANNOT_START = "stage cannot start"
 REASON_TASK_BUDGET = "task budget reached"
 REASON_STEP_CRASHED = "task step failed"
+REASON_USAGE_LIMIT = "usage limit"
 ERROR_TASK_BUDGET = "task budget {limit:.2f} USD reached"
 HINT_TASK_BUDGET = "a retry fails again until budget_usd.per_task in factory.yaml is raised"
 CHANGES_REQUESTED_FEEDBACK = (
@@ -158,6 +164,7 @@ class CostUnknownError(TickRefusedError):
 class RunUsage:
     cost_usd: float | None
     models: list[str] = field(default_factory=list)
+    limit_hit: UsageLimitHit | None = None
 
 
 def no_usage() -> RunUsage:
@@ -244,7 +251,12 @@ def known_cost(cost_usd: float | None) -> float:
 
 def event_cost(event: lifecycle.Event) -> float | None:
     match event:
-        case lifecycle.StageDone() | lifecycle.RunFailed() | lifecycle.BudgetExceeded():
+        case (
+            lifecycle.StageDone()
+            | lifecycle.RunFailed()
+            | lifecycle.BudgetExceeded()
+            | lifecycle.UsageLimited()
+        ):
             return event.cost_usd
         case _:
             return None
@@ -386,6 +398,11 @@ class Tick:
         if self.store.is_stopped():
             logger.info("dispatch skipped: STOP present")
             return TickReport(decisions=[], applied=applied, errors=loaded.errors)
+        paused_until = active_pause_until(self.store, config.usage_limit.pause_minutes, self.now())
+        if paused_until is not None:
+            logger.info(
+                "dispatch skipped: usage limit pause", extra={"until": paused_until.isoformat()}
+            )
         is_draining = self.store.is_draining()
         if is_draining:
             logger.info("feed skipped: DRAIN present")
@@ -401,6 +418,7 @@ class Tick:
             now=self.now(),
             is_day_over_budget=is_day_over_budget,
             is_draining=is_draining,
+            is_usage_paused=paused_until is not None,
         )
         by_id = {task.id: task for task in loaded.tasks}
         for decision in decisions:
@@ -546,7 +564,9 @@ class Tick:
         workdir = self.executors[stage.kind].workdir(ctx)
         if workdir is None:
             return no_usage()
-        usages = self.usage.usage_for(run_provider(stage, config), workdir, run.sent_at)
+        provider = run_provider(stage, config)
+        limit_hit = self._last_limit_hit(stage, provider, workdir, run.sent_at)
+        usages = self.usage.usage_for(provider, workdir, run.sent_at)
         if isinstance(usages, UsageUnknown):
             logger.warning(
                 "run cost unknown",
@@ -555,8 +575,20 @@ class Tick:
                     "reason": f"no usage reader for provider {usages.provider}",
                 },
             )
-            return RunUsage(cost_usd=None, models=run_models(usages, stage, config))
-        return RunUsage(run_cost_usd(usages, config.prices), run_models(usages, stage, config))
+            return RunUsage(
+                cost_usd=None, models=run_models(usages, stage, config), limit_hit=limit_hit
+            )
+        return RunUsage(
+            run_cost_usd(usages, config.prices), run_models(usages, stage, config), limit_hit
+        )
+
+    def _last_limit_hit(
+        self, stage: StageSpec, provider: str | None, workdir: Path, since: datetime
+    ) -> UsageLimitHit | None:
+        if stage.kind is not StageKind.AGENT:
+            return None
+        hits = self.usage.limit_hits_for(provider, workdir, since)
+        return hits[-1] if hits else None
 
     def _fail_over_budget(
         self, task: Task, pipeline: Pipeline, config: FactoryConfig, usage: RunUsage
@@ -708,6 +740,8 @@ class Tick:
         if run.sent_at is None:
             return self._reattach(task, pipeline, stage, executor, config)
         ctx = StageContext(task, stage, run, run_dir, "", config, self.now())
+        if usage.limit_hit is not None and not (run_dir / REPORT_FILE).is_file():
+            return self._pause_for_limit(ctx, pipeline, executor, usage)
         result = self._attempt(ctx, lambda: executor.poll(ctx))
         match result:
             case Deferred():
@@ -726,6 +760,44 @@ class Tick:
                 return self._apply_failure(ctx, pipeline, error, usage=usage)
             case _:
                 assert_never(result)
+
+    def _pause_for_limit(
+        self, ctx: StageContext, pipeline: Pipeline, executor: StageExecutor, usage: RunUsage
+    ) -> list[AppliedEvent]:
+        hit = usage.limit_hit
+        assert hit is not None, "a limit pause needs a hit"
+        # the pause is written before the task moves, so a crash in between re-detects the hit
+        # and requeues once: the next tick extends to the same end
+        pause = extended_pause(
+            self._existing_pause(),
+            hit,
+            ctx.task.id,
+            ctx.run.id,
+            ctx.config.usage_limit.pause_minutes,
+        )
+        self.store.write_usage_pause(pause)
+        logger.warning(
+            "usage limit hit",
+            extra={
+                **self._log_extra(ctx),
+                "hit_at": hit.at.isoformat(),
+                "until": pause.until.isoformat(),
+            },
+        )
+        self._attempt(ctx, lambda: executor.cancel(ctx))
+        event = lifecycle.UsageLimited(ctx.run.id, not_before=pause.until, cost_usd=usage.cost_usd)
+        new = self._apply(ctx.task, pipeline, event, REASON_USAGE_LIMIT, models=usage.models)
+        return [self._applied(new, event)]
+
+    def _existing_pause(self) -> UsagePause | None:
+        try:
+            return self.store.read_usage_pause()
+        except UsagePauseUnreadableError as error:
+            logger.warning(
+                "usage pause unreadable",
+                extra={"path": str(error.path), "reason": error.detail},
+            )
+            return None
 
     def _reattach(
         self,

@@ -12,8 +12,10 @@ from code_factory.health import (
     backoff_end,
     backoff_seconds,
     day_start,
+    extended_pause,
     is_over_day_budget,
     is_over_task_budget,
+    pause_until,
     run_cost_usd,
     run_health,
 )
@@ -23,6 +25,8 @@ from code_factory.models import (
     ModelPrice,
     RunLease,
     TokenUsage,
+    UsageLimitHit,
+    UsagePause,
 )
 from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
@@ -297,3 +301,63 @@ def test_day_budget_is_over_at_the_limit_not_below_it(spend: float, expected: bo
 
 def test_day_budget_is_never_over_when_no_daily_cap_is_set() -> None:
     assert is_over_day_budget(1_000_000.0, config_with()) is False
+
+
+HIT_AT = FIXED_NOW
+PAUSE_MINUTES = 60
+
+
+def pause_ending(
+    until: datetime, task_id: str = "T-0009", run_id: str = "implement:9"
+) -> UsagePause:
+    return UsagePause(
+        until=until, hit_at=until - timedelta(minutes=60), task_id=task_id, run_id=run_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("existing", "expected_until", "expected_task"),
+    [
+        pytest.param(None, HIT_AT + timedelta(minutes=60), "T-0001", id="no pause yet"),
+        pytest.param(
+            pause_ending(HIT_AT + timedelta(minutes=120)),
+            HIT_AT + timedelta(minutes=120),
+            "T-0009",
+            id="later existing pause is kept",
+        ),
+        pytest.param(
+            pause_ending(HIT_AT + timedelta(minutes=60)),
+            HIT_AT + timedelta(minutes=60),
+            "T-0009",
+            id="equal existing pause is kept",
+        ),
+        pytest.param(
+            pause_ending(HIT_AT + timedelta(minutes=30)),
+            HIT_AT + timedelta(minutes=60),
+            "T-0001",
+            id="earlier existing pause is extended",
+        ),
+    ],
+)
+def test_usage_limit_pause_extends_never_shrinks(
+    existing: UsagePause | None, expected_until: datetime, expected_task: str
+) -> None:
+    pause = extended_pause(existing, UsageLimitHit(at=HIT_AT), "T-0001", "implement:1", 60)
+
+    assert (pause.until, pause.task_id) == (expected_until, expected_task)
+    if existing is None or existing.until < expected_until:
+        assert (pause.hit_at, pause.run_id) == (HIT_AT, "implement:1")
+    else:
+        assert pause is existing
+
+
+def test_pause_until_is_active_strictly_before_the_end() -> None:
+    pause = pause_ending(FIXED_NOW)
+
+    assert pause_until(pause, FIXED_NOW - timedelta(seconds=1)) == FIXED_NOW
+    assert pause_until(pause, FIXED_NOW) is None
+    assert pause_until(pause, FIXED_NOW + timedelta(seconds=1)) is None
+
+
+def test_pause_until_without_a_pause_is_none() -> None:
+    assert pause_until(None, FIXED_NOW) is None

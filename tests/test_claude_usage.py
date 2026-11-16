@@ -9,7 +9,7 @@ import pytest
 
 from code_factory.clients.claude_usage import ClaudeUsageReader
 from code_factory.health import run_cost_usd
-from code_factory.models import TokenUsage
+from code_factory.models import TokenUsage, UsageLimitHit
 from code_factory.ports import UsageFormatError, UsageSource
 
 FIXTURE = Path(__file__).parent / "fixtures" / "claude" / "session_sample.jsonl"
@@ -63,6 +63,30 @@ def zero_usage_line(
             },
         }
     )
+
+
+def api_error_line(error: str, cwd: Path, at: datetime | None) -> str:
+    record: dict[str, object] = {
+        "type": "assistant",
+        "cwd": str(cwd),
+        "isApiErrorMessage": True,
+        "error": error,
+        "apiErrorStatus": 429,
+        "message": {
+            "id": f"err_{error}",
+            "model": "<synthetic>",
+            "role": "assistant",
+            "usage": {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+            },
+        },
+    }
+    if at is not None:
+        record["timestamp"] = at.isoformat()
+    return json.dumps(record)
 
 
 def write_transcript(
@@ -389,3 +413,78 @@ def test_from_environ_reads_projects_under_home(tmp_path: Path) -> None:
 def test_from_environ_without_home_raises() -> None:
     with pytest.raises(UsageFormatError, match="HOME is not set"):
         ClaudeUsageReader.from_environ({})
+
+
+def test_usage_limit_hit_detected_from_typed_record(tmp_path: Path) -> None:
+    at = T0 + timedelta(hours=1)
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [
+            api_error_line("rate_limit", CWD, at),
+            api_error_line("authentication_failed", CWD, at + timedelta(minutes=1)),
+            assistant_line("msg_1", CWD, at + timedelta(minutes=2)),
+        ],
+    )
+    reader = ClaudeUsageReader(tmp_path)
+
+    assert reader.limit_hits_for(CWD, T0) == [UsageLimitHit(at=at)]
+    assert reader.limit_hits_for(OTHER_CWD, T0) == []
+    assert reader.limit_hits_for(CWD, at + timedelta(seconds=1)) == []
+    assert [u.message_id for u in reader.usage_for(CWD, T0)] == ["msg_1"]
+
+
+def test_usage_limit_hits_are_sorted_by_time(tmp_path: Path) -> None:
+    first = T0 + timedelta(minutes=5)
+    second = T0 + timedelta(minutes=9)
+    write_transcript(tmp_path, "p/a.jsonl", [api_error_line("rate_limit", CWD, second)])
+    write_transcript(tmp_path, "p/b.jsonl", [api_error_line("rate_limit", CWD, first)])
+
+    hits = ClaudeUsageReader(tmp_path).limit_hits_for(CWD, T0)
+
+    assert [hit.at for hit in hits] == [first, second]
+
+
+def test_usage_limit_record_without_timestamp_is_skipped_and_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    at = T0 + timedelta(minutes=1)
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [api_error_line("rate_limit", CWD, None), api_error_line("rate_limit", CWD, at)],
+    )
+
+    with caplog.at_level(logging.WARNING):
+        hits = ClaudeUsageReader(tmp_path).limit_hits_for(CWD, T0)
+
+    assert hits == [UsageLimitHit(at=at)]
+    skipped = [r for r in caplog.records if r.getMessage() == "transcript limit line skipped"]
+    assert [(r.__dict__["transcript"], r.__dict__["line_number"]) for r in skipped] == [
+        ("s.jsonl", 1)
+    ]
+    assert skipped[0].__dict__["reason"] == "limit record without timestamp"
+
+
+def test_usage_limit_scan_skips_and_counts_non_json_lines(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    at = T0 + timedelta(minutes=1)
+    write_transcript(
+        tmp_path, "p/s.jsonl", ["{not json", api_error_line("rate_limit", CWD, at), "[1, 2"]
+    )
+
+    with caplog.at_level(logging.WARNING):
+        hits = ClaudeUsageReader(tmp_path).limit_hits_for(CWD, T0)
+
+    assert hits == [UsageLimitHit(at=at)]
+    skipped = [r for r in caplog.records if r.getMessage() == "transcript lines skipped"]
+    assert [r.__dict__["count"] for r in skipped] == [2]
+
+
+def test_api_error_record_without_the_flag_is_not_a_limit_hit(tmp_path: Path) -> None:
+    line = json.loads(api_error_line("rate_limit", CWD, T0 + timedelta(minutes=1)))
+    line["isApiErrorMessage"] = False
+    write_transcript(tmp_path, "p/s.jsonl", [json.dumps(line)])
+
+    assert ClaudeUsageReader(tmp_path).limit_hits_for(CWD, T0) == []

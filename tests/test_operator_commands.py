@@ -1,11 +1,22 @@
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from factories import FIXED_NOW, init_store, make_task, run_cli, seed_task, snapshot_store
+from fakes import FakeAgentIDE
 
-from code_factory.models import FailureKind, JournalEntry, Pipeline, StageKind, StageSpec, Task
+from code_factory.models import (
+    FailureKind,
+    JournalEntry,
+    Pipeline,
+    StageKind,
+    StageSpec,
+    Task,
+    UsagePause,
+)
+from code_factory.operations import Operations
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
@@ -687,3 +698,43 @@ def test_stop_and_start_log_the_estop_decision(
     assert [log["event"] for log in json_log_lines(set_err)] == ["estop set"]
     assert [log["event"] for log in json_log_lines(unchanged_err)] == ["estop unchanged"]
     assert [log["event"] for log in json_log_lines(cleared_err)] == ["estop cleared"]
+
+
+def pause_until(store: TaskStore, until: datetime) -> None:
+    store.write_usage_pause(
+        UsagePause(
+            until=until,
+            hit_at=until - timedelta(minutes=60),
+            task_id="T-0001",
+            run_id="implement:1",
+        )
+    )
+
+
+def test_unpause_clears_the_pause_and_logs_only_when_one_existed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = store_with(tmp_path)
+    pause_until(store, datetime.now(UTC) + timedelta(minutes=30))
+    operations = Operations(store, now=lambda: datetime.now(UTC), ide=FakeAgentIDE())
+
+    with caplog.at_level("INFO"):
+        first = operations.unpause()
+        second = operations.unpause()
+
+    assert (first, second) == (True, False)
+    assert [r.message for r in caplog.records].count("usage pause cleared") == 1
+
+
+def test_dry_run_skips_every_task_while_paused_and_dispatches_once_expired(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.QUEUED))
+    pause_until(store, datetime.now(UTC) + timedelta(minutes=30))
+
+    _, paused, _ = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+    pause_until(store, datetime.now(UTC) - timedelta(minutes=1))
+    _, expired, _ = run_cli(capsys, *base_args(store), "tick", "--dry-run")
+
+    assert paused.strip() == "T-0001  skip  -  usage_limit"
+    assert expired.strip() == "T-0001  dispatch  discuss  slot_free"

@@ -36,10 +36,17 @@ def decide(
     *,
     is_day_over_budget: bool = False,
     is_draining: bool = False,
+    is_usage_paused: bool = False,
 ) -> list[DispatchDecision]:
     pipelines = {t.id: pipeline for t in tasks}
     return decide_dispatches(
-        tasks, pipelines, config or make_config(), FIXED_NOW, is_day_over_budget, is_draining
+        tasks,
+        pipelines,
+        config or make_config(),
+        FIXED_NOW,
+        is_day_over_budget,
+        is_draining,
+        is_usage_paused=is_usage_paused,
     )
 
 
@@ -400,3 +407,32 @@ def test_drain_is_checked_before_the_budgets() -> None:
     assert decide([fresh], TASK_CAPPED, is_day_over_budget=True, is_draining=True)[0].reason is (
         R.DRAINING
     )
+
+
+def test_usage_limit_pause_skips_dispatch() -> None:
+    tasks = [
+        task(1, S.QUEUED),
+        task(2, S.QUEUED, stage="plan", not_before=FIXED_NOW + timedelta(minutes=1)),
+        task(3, S.QUEUED, cost_usd=15.0),
+        task(4, S.QUEUED, thread_id="thread-1"),
+        task(5, S.RUNNING),
+        task(6, S.HELD),
+    ]
+
+    decisions = decide(tasks, TASK_CAPPED, is_usage_paused=True, is_draining=True)
+
+    for number in (1, 2, 3, 4):
+        assert decision_for(decisions, number).reason is R.USAGE_LIMIT
+        assert decision_for(decisions, number).stage is None
+    assert decision_for(decisions, 5).reason is R.RUNNING
+    assert decision_for(decisions, 6).reason is R.HELD
+
+
+def test_usage_limit_pause_is_checked_before_day_budget() -> None:
+    assert decide([task(1, S.QUEUED)], is_usage_paused=True, is_day_over_budget=True)[0].reason is (
+        R.USAGE_LIMIT
+    )
+
+
+def test_without_a_usage_limit_pause_dispatch_is_normal() -> None:
+    assert decide([task(1, S.QUEUED)], is_usage_paused=False)[0].reason is R.SLOT_FREE

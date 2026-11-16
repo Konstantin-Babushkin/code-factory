@@ -25,6 +25,7 @@ from code_factory.models import (
     Pipeline,
     Task,
     ThreadOutboxEntry,
+    UsagePause,
 )
 from code_factory.pipeline import PipelineError, parse_pinned, stage_label
 
@@ -50,6 +51,7 @@ DRAIN_FILE = "DRAIN"
 LAST_TICK_FILE = "last_tick_at"
 DAY_SPEND_FILE = "day_spend.json"
 DAEMON_RESTARTS_FILE = "daemon_restarts.log"
+USAGE_PAUSE_FILE = "usage_pause.json"
 DEBT_SKIPPED_FILE = "debt_skipped.txt"
 PROMPT_FILE = "prompt.md"
 THREAD_OUTBOX_DIR = "thread_outbox"
@@ -107,6 +109,14 @@ class TaskUnreadableError(StoreError):
         super().__init__(f"{path}: {detail}")
         self.path = path
         self.detail = detail
+
+
+class UsagePauseUnreadableError(StoreError):
+    def __init__(self, path: Path, detail: str, modified_at: datetime) -> None:
+        super().__init__(f"{path}: {detail}")
+        self.path = path
+        self.detail = detail
+        self.modified_at = modified_at
 
 
 @dataclass(frozen=True)
@@ -558,6 +568,25 @@ class TaskStore:
                 continue
             restarts.append(restart)
         return restarts
+
+    def write_usage_pause(self, pause: UsagePause) -> None:
+        write_text_atomic(self.tasks_dir / USAGE_PAUSE_FILE, pause.model_dump_json())
+
+    def read_usage_pause(self) -> UsagePause | None:
+        path = self.tasks_dir / USAGE_PAUSE_FILE
+        text = read_optional_text(path)
+        if text is None:
+            return None
+        try:
+            return UsagePause.model_validate_json(text)
+        except ValidationError as error:
+            modified_at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            raise UsagePauseUnreadableError(
+                path, "not a usage pause record", modified_at
+            ) from error
+
+    def clear_usage_pause(self) -> bool:
+        return self._remove_sentinel(USAGE_PAUSE_FILE)
 
     def debt_skips(self) -> frozenset[str]:
         text = read_optional_text(self.tasks_dir / DEBT_SKIPPED_FILE)
