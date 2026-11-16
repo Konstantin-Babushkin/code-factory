@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0047 commit "fix(usage): skip malformed transcript usage lines instead of refusing the tick"
 Date: 2026-11-10
 Source: 03-VERIFICATION gap 2 (missing item 3) and review CR-02 second paragraph; the operator has not decided
 Related files:

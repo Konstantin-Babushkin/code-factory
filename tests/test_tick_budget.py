@@ -566,6 +566,53 @@ def test_a_synthetic_zero_usage_record_in_the_real_reader_lets_the_tick_run_unpr
     assert rig.store.read_journal(TASK_ID)[-1].cost_usd == 0.0
 
 
+def test_a_malformed_foreign_usage_line_does_not_refuse_the_tick(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    running_discuss(rig)
+    recorded_at = fakes.FAKE_NOW.replace(minute=5)
+    projects = tmp_path / "projects"
+    transcript = projects / "foreign" / "session.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            {
+                "type": "assistant",
+                "cwd": "/home/someone/other-project",
+                "message": {
+                    "id": "foreign-1",
+                    "model": "m",
+                    "role": "assistant",
+                    "usage": {
+                        "input_tokens": 5,
+                        "output_tokens": 7,
+                        "cache_creation_input_tokens": 1,
+                        "cache_read_input_tokens": 2,
+                    },
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    os.utime(transcript, (recorded_at.timestamp(), recorded_at.timestamp()))
+    rig.readers = {fakes.CLAUDE_PROVIDER: ClaudeUsageReader(projects)}
+    rig.write_report(SPEC)
+    rig.settle_thread()
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.cost_usd) == (Status.WAITING, 0.0)
+    assert log_records(caplog, "tick refused") == []
+    skipped = log_records(caplog, "transcript usage line skipped")
+    assert {(r.__dict__["transcript"], r.__dict__["line_number"]) for r in skipped} == {
+        ("session.jsonl", 1)
+    }
+
+
 def test_a_tick_writes_the_utc_day_and_the_spend_it_measured(tmp_path: Path) -> None:
     rig = priced_rig(tmp_path)
     rig.seed("discuss", has_thread=False)
