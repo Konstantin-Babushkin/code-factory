@@ -9,13 +9,15 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, Field, ValidationError
 
-from code_factory.models import FrozenModel
+from code_factory.fsutil import write_text_atomic
+from code_factory.models import AlertsConfig, FrozenModel
 from code_factory.ports import Notifier, NotifierError
 from code_factory.redaction import redact
 
 logger = logging.getLogger(__name__)
 
 ALERTS_LEDGER_FILE = "alerts.jsonl"
+SAVED_ALERTS_FILE = "alerts_destination.json"
 MAX_DETAIL_CHARS = 300
 MAX_SUBJECT_CHARS = 200
 MAX_ERROR_CHARS = 300
@@ -145,6 +147,37 @@ class AlertLedger:
                 os.fsync(directory_fd)
             finally:
                 os.close(directory_fd)
+
+
+class SavedAlerts:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def load(self) -> AlertsConfig | None:
+        try:
+            return AlertsConfig.model_validate_json(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeDecodeError, ValidationError) as error:
+            logger.warning("saved alerts destination unreadable", extra={"reason": str(error)})
+            return None
+
+    def save(self, alerts: AlertsConfig) -> bool:
+        text = alerts.model_dump_json()
+        try:
+            if self._path.read_bytes() == text.encode("utf-8"):
+                return False
+        except FileNotFoundError:
+            pass
+        write_text_atomic(self._path, text)
+        return True
+
+    def clear(self) -> bool:
+        try:
+            self._path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
 
 
 def _report_undeliverable(alerts: list[Alert], reason: str, ledger: AlertLedger) -> DeliveryReport:

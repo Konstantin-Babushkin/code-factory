@@ -1932,3 +1932,36 @@ status chips in the URL (more than the operator asked for).
 
 Reason: the operator keeps one bookmarked page open for days and wants only ongoing
 tasks in it. Operator decision (2026-11-14).
+
+## L41 — An invalid factory.yaml alerts the saved destination
+
+`alerts.destination` lives in `factory.yaml`, so a file that failed to load
+stopped tick, watchdog and daemon together and nothing could alert (debt
+`2026-11-10-invalid-config-silences-alerts`).
+
+- **What.** The watchdog keeps `<tasks_dir>/alerts_destination.json` (the
+  `AlertsConfig` fields): written atomically after each valid load when it differs,
+  deleted when a valid config has no `alerts` section. On a `ConfigError` the
+  watchdog runs no checks and no tick, sends one `config_invalid:<12-hex sha256 of
+  the error>` alert to that destination through the same `alerts.jsonl` ledger
+  (so an unchanged error is sent once, a changed one again), logs `watchdog config
+  unreadable` with `destination_source` `saved` or `none`, and exits 1. With no
+  saved destination the alert is logged undeliverable only (HB-01 territory).
+- **Daemon.** A `factory.yaml` that fails to load at start logs `daemon config
+  unreadable` and schedules the default intervals (tick 2 min with a 30 min
+  timeout, watchdog 5 min), so the watchdog keeps running. The daemon still reads
+  the file once, at start.
+- **Amends.** The 04-01..04-04 planner choices "the watchdog's one write is
+  `alerts.jsonl`" (it now also writes `alerts_destination.json`) and "the daemon
+  reads `factory.yaml` once at start, a broken file stops it" (it reads once, a
+  broken file no longer stops it). Tick is unchanged: it still refuses a broken
+  config with exit 1.
+- **Not chosen.** B: read only the `alerts:` subtree of the broken file (fails on a
+  YAML syntax error, the commonest breakage). C: a fallback destination in an
+  env var or secret (operator setup, a second source of truth for the destination).
+- **Residuals.** A store that never saw a valid config has no saved destination. A
+  destination changed in the same edit that breaks the file alerts the old one.
+- **Rollback.** Revert the commit and delete `alerts_destination.json`.
+
+Reason: the operator must hear about a broken `factory.yaml`, the moment it is
+most likely to be misconfigured. Task T-0044.

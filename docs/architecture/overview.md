@@ -62,7 +62,8 @@ Built so far, all under `src/code_factory/`:
   human; no store, client, process or tick.
 - `watchdog`: the `code-factory watchdog` shell. Reads the store through a
   reader-only view, probes t3 and disk, runs `tick` once for a `run_tick`
-  finding, alerts what survived; writes only `alerts.jsonl`.
+  finding, alerts what survived; writes `alerts.jsonl` and `alerts_destination.json`
+  (L41).
 - `scoring`, `stats`: pure derived views over the journal facts and the pinned
   pipeline (run scores, task outcome, per-stage failure rates); `code-factory
   stats` reads them and writes nothing (L28, D-16). `code-factory export <id>`
@@ -71,7 +72,8 @@ Built so far, all under `src/code_factory/`:
 - `debt_feeder`: inside `tick` on an idle conveyor (and while at most `max_waiting_at_first_stage` tasks wait at the first gate, L37), reads the tech-debt backlog at
   the fetched base and creates one `debt` task per backlog path, forever.
 - `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
-  subprocesses on the intervals in `factory.yaml`; imports `process` only.
+  subprocesses on the intervals in `factory.yaml` (a file that fails to load at
+  start falls back to the default intervals, L41); imports `process` only.
 - `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
   task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
   task state); `code-factory dashboard` serves only that file read-only on 7332,
