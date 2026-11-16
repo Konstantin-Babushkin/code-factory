@@ -395,13 +395,19 @@ class T3Client:
             error = self._failure(operation, result)
             raise error
         try:
-            items = _LIST_ADAPTER.validate_json(result.stdout)[:FIND_THREAD_SCAN_LIMIT]
+            items = _LIST_ADAPTER.validate_json(result.stdout)
         except ValueError:
             raise AgentIDEError(operation, "unexpected output shape") from None
         found = self._thread_on_branch(items, branch, task_number(task_id))
         logger.info(
             "t3 thread lookup",
-            extra={"branch": branch, "task_id": task_id, "count": len(items), "thread_id": found},
+            extra={
+                "branch": branch,
+                "task_id": task_id,
+                "count": len(items),
+                "scanned": min(len(items), FIND_THREAD_SCAN_LIMIT),
+                "thread_id": found,
+            },
         )
         return found
 
@@ -593,7 +599,7 @@ class T3Client:
             if title_first_word(item.title) == branch:
                 return item.thread_id
         numbered_ids = {item.thread_id for item in numbered}
-        for item in items:
+        for item in items[:FIND_THREAD_SCAN_LIMIT]:
             if item.thread_id not in numbered_ids and self._is_on_branch(item, branch, unreadable):
                 return item.thread_id
         if unreadable:

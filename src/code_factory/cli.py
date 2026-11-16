@@ -117,6 +117,7 @@ LOG_FIELDS = (
     "pr_url",
     "result",
     "count",
+    "scanned",
     "agent_run_id",
     "outcome",
     "run_dir",
