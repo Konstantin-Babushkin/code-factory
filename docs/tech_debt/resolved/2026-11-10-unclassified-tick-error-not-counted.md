@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0046 commit "fix(tick): count an unclassified step crash on a live run as a run failure"
 Date: 2026-11-10
 Source: residual of plan 03-16 (per-task isolation writes no state)
 Related files:

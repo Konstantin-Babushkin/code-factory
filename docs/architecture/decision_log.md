@@ -856,7 +856,13 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   unexpected exception logs `task step failed` with the task id and a traceback,
   writes no state and leaves the other tasks running. `AssertionError` still
   propagates. The unclassified error therefore repeats every tick (debt
-  `2026-11-10-unclassified-tick-error-not-counted`).
+  `2026-11-10-unclassified-tick-error-not-counted`). Amended 2026-11-16
+  (T-0046): after logging, the handler reloads the task; if it still holds the
+  lease the step held (or the lease the step created), the crash becomes
+  `RunFailed` with backoff, built from the reloaded task so saved progress is
+  kept, and counts toward `max_attempts_per_stage`. With no such lease it is
+  logged only (`task step failure not counted`). A failure to record the crash
+  logs `task step failure not recorded` and the tick continues.
 - **Logs (OBS-02).** Every task line carries stage and attempt; every line
   between a dispatch and its run end carries `run_id`; agent dispatch and finish
   lines carry `thread_id` (the verifier's own thread on a verifier stage);
