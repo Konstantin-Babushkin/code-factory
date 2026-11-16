@@ -1,6 +1,6 @@
 {
  "outcome": "ok",
- "summary": "Commit 1e988ef: pyproject.toml gains [tool.ruff.format] exclude = [\"*.md\"] so ruff format --check . skips markdown fences while .py stays checked; decision log L40 added; debt item moved to resolved/ with Status: resolved and Resolved in. Commit fe586f9: gsd quick-task docs (PLAN/SUMMARY/VERIFICATION, STATE.md row). make verify: 2644 passed, 6 deselected, exit 0; pre-commit hook re-ran it on both commits. Plan-checker passed; verifier passed 6/6.",
+ "summary": "No code change this run, per the operator's answer. The finished work is already on the branch: ccd47d6 adds [tool.ruff.format] exclude = [\"*.md\"] to pyproject.toml, logs the decision as L41 (L40 is the dashboard decision from main) and moves the debt item to resolved/; 893f6db holds the gsd quick-task docs. Re-ran acceptance checks 1-5: rc=0, 1, the exclude line, 1, 2. make verify: 2646 passed, 6 deselected, rc=0.",
  "files_touched": [
   "pyproject.toml",
   "docs/architecture/decision_log.md",
