@@ -50,6 +50,8 @@ REMOTE_BRANCH_GONE_MARKERS = ("remote ref does not exist",)
 REBASE_STATE_DIRS = ("rebase-merge", "rebase-apply")
 UNSUPPORTED_PATH = "unsupported path"
 REPLACEMENT_CHAR = "\ufffd"
+SCRATCH_EXCLUDE = "/.code-factory/"
+RENAME_STATUSES = ("R", "C")
 STAGE_FROM_STDIN = (
     "--literal-pathspecs",
     "add",
@@ -101,6 +103,18 @@ def _parse_paths(nul_separated: str) -> tuple[str, ...]:
         logger.warning("git path not utf-8", extra={"count": len(undecodable)})
         raise _error("diff", f"{UNSUPPORTED_PATH}: {undecodable[0]!r}")
     return names
+
+
+def _parse_status(porcelain_z: str) -> tuple[str, ...]:
+    fields = iter(porcelain_z.split("\0"))
+    paths: set[str] = set()
+    for entry in fields:
+        if not entry:
+            continue
+        paths.add(entry[3:])
+        if entry[0] in RENAME_STATUSES:
+            next(fields, None)  # -z puts the rename source after the new path
+    return _parse_paths("\0".join(sorted(paths)))
 
 
 def _marker_lines(text: str, size: int) -> Counter[str]:
@@ -291,6 +305,35 @@ class GitClient:
             raise self._failure("commit", committed)
         logger.info("leftovers committed")
         return True
+
+    # info/exclude lives in the common git dir, so one line covers every task worktree
+    def exclude_scratch(self, worktree: Path) -> bool:
+        result = self._run(
+            "rev-parse",
+            worktree,
+            ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"],
+        )
+        if result.returncode != 0:
+            raise self._failure("rev-parse", result)
+        exclude = Path(result.stdout.strip())
+        text = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+        if SCRATCH_EXCLUDE in text.splitlines():
+            logger.info("scratch dir already excluded")
+            return False
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        prefix = "" if not text or text.endswith("\n") else "\n"
+        with exclude.open("a", encoding="utf-8") as handle:
+            handle.write(f"{prefix}{SCRATCH_EXCLUDE}\n")
+        logger.info("scratch dir excluded")
+        return True
+
+    def leftover_paths(self, worktree: Path) -> tuple[str, ...]:
+        result = self._run(
+            "status", worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        )
+        if result.returncode != 0:
+            raise self._failure("status", result)
+        return _parse_status(result.stdout)
 
     def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
         self._ref(ref, "restore")

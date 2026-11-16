@@ -115,6 +115,32 @@ def test_a_clean_rebase_finishes_on_the_next_poll_without_any_agent_turn(tmp_pat
     assert ide.sent == []
 
 
+class OrderedSourceControl(FakeSourceControl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    def exclude_scratch(self, worktree: Path) -> bool:
+        self.calls.append("exclude")
+        return super().exclude_scratch(worktree)
+
+    def commit_leftovers(self, worktree: Path, message: str) -> bool:
+        self.calls.append("leftovers")
+        return super().commit_leftovers(worktree, message)
+
+    def fetch_base(self, worktree: Path, base_ref: str) -> str:
+        self.calls.append("fetch")
+        return super().fetch_base(worktree, base_ref)
+
+
+def test_rebase_excludes_scratch_before_committing_leftovers(tmp_path: Path) -> None:
+    git_fake = OrderedSourceControl()
+
+    RebaseExecutor(idle_ide(), git_fake).start(ctx_of(tmp_path, base_sha=None))
+
+    assert git_fake.calls == ["exclude", "leftovers", "fetch"]
+
+
 def test_a_conflict_sends_one_message_naming_the_base_and_the_files(tmp_path: Path) -> None:
     ide = idle_ide()
     executor = RebaseExecutor(ide, conflicting("a.py", "b.py"))

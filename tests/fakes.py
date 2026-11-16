@@ -343,6 +343,8 @@ class FakeSourceControl:
     continued: list[Path] = field(default_factory=list)
     aborted: list[Path] = field(default_factory=list)
     committed: list[tuple[Path, str]] = field(default_factory=list)
+    excluded: list[Path] = field(default_factory=list)
+    leftovers: tuple[str, ...] = ()
     restored: list[tuple[Path, str, tuple[str, ...], str]] = field(default_factory=list)
     restore_changes: bool = True
     pushed: list[tuple[Path, str]] = field(default_factory=list)
@@ -392,6 +394,16 @@ class FakeSourceControl:
         self._raise_scripted_error()
         self.committed.append((worktree, message))
         return True
+
+    def exclude_scratch(self, worktree: Path) -> bool:
+        self._raise_scripted_error()
+        self.excluded.append(worktree)
+        return True
+
+    def leftover_paths(self, worktree: Path) -> tuple[str, ...]:
+        self._raise_scripted_error()
+        del worktree
+        return self.leftovers
 
     def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
         self._raise_scripted_error()

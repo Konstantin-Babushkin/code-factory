@@ -32,7 +32,6 @@ from code_factory.ports import (
 from code_factory.reports import StageReport
 from code_factory.stages.publish_pr import RESTORE_MESSAGE, REUSABLE_PR_STATES, PublishExecutor
 from code_factory.stages.registry import Finished, RunIntent, StageContext, StageSetupError
-from code_factory.stages.worktree import LEFTOVERS_MESSAGE
 from code_factory.status import Status
 
 STAGE = StageSpec(name="publish", kind=StageKind.PUBLISH_PR)
@@ -116,7 +115,8 @@ def test_a_new_branch_is_pushed_and_opens_a_draft_pr_with_the_rendered_body() ->
 
     started = PublishExecutor(git_fake, hosts).start(ctx_of())
 
-    assert git_fake.committed == [(WORKTREE, LEFTOVERS_MESSAGE)]
+    assert git_fake.committed == []
+    assert git_fake.excluded == [WORKTREE]
     assert git_fake.pushed == [(WORKTREE, BRANCH)]
     assert host.created == [CreatedPr("main", BRANCH, TITLE, BODY)]
     assert hosts.checkouts == [CHECKOUT]
@@ -260,9 +260,13 @@ class OrderedSourceControl(FakeSourceControl):
         super().__init__()
         self.calls: list[str] = []
 
-    def commit_leftovers(self, worktree: Path, message: str) -> bool:
+    def exclude_scratch(self, worktree: Path) -> bool:
+        self.calls.append("exclude")
+        return super().exclude_scratch(worktree)
+
+    def leftover_paths(self, worktree: Path) -> tuple[str, ...]:
         self.calls.append("leftovers")
-        return super().commit_leftovers(worktree, message)
+        return super().leftover_paths(worktree)
 
     def restore_paths(self, worktree: Path, ref: str, paths: list[str], message: str) -> bool:
         self.calls.append("restore")
@@ -280,8 +284,40 @@ def test_base_owned_paths_are_restored_to_the_rebased_base_before_the_push() -> 
         ctx_of(base_sha="base-sha-9", base_owned=(STATE_PATH,))
     )
 
-    assert git_fake.calls == ["leftovers", "restore", "push"]
+    assert git_fake.calls == ["exclude", "leftovers", "restore", "push"]
     assert git_fake.restored == [(WORKTREE, "base-sha-9", (STATE_PATH,), RESTORE_MESSAGE)]
+
+
+LEFTOVERS_WARNING = "unverified leftovers left out of publish"
+
+
+def test_publish_leaves_leftovers_uncommitted(caplog: pytest.LogCaptureFixture) -> None:
+    git_fake, host = FakeSourceControl(leftovers=(".env", "notes.txt")), FakeCodeHost()
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        PublishExecutor(git_fake, Hosts(host)).start(ctx_of())
+
+    assert git_fake.committed == []
+    assert git_fake.pushed == [(WORKTREE, BRANCH)]
+    assert host.created == [CreatedPr("main", BRANCH, TITLE, BODY)]
+    warnings = [r for r in caplog.records if r.getMessage() == LEFTOVERS_WARNING]
+    assert [r.__dict__["count"] for r in warnings] == [2]
+    assert not any(".env" in r.getMessage() for r in caplog.records)
+
+
+def test_publish_excludes_scratch_before_reading_leftovers() -> None:
+    git_fake = OrderedSourceControl()
+
+    PublishExecutor(git_fake, Hosts(FakeCodeHost())).start(ctx_of())
+
+    assert git_fake.calls == ["exclude", "leftovers", "push"]
+
+
+def test_publish_without_leftovers_logs_no_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        PublishExecutor(FakeSourceControl(), Hosts(FakeCodeHost())).start(ctx_of())
+
+    assert LEFTOVERS_WARNING not in [r.getMessage() for r in caplog.records]
 
 
 def test_no_base_owned_paths_restores_nothing() -> None:
