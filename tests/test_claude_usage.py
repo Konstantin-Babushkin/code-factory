@@ -118,26 +118,68 @@ def test_fixture_usage_maps_every_token_field(tmp_path: Path) -> None:
 
     usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
 
-    assert usages == [
-        TokenUsage(
-            message_id="msg_0001",
-            model="claude-sonnet-5-5",
-            at=datetime(2026, 11, 9, 10, 0, 5, tzinfo=UTC),
-            input_tokens=3,
-            output_tokens=150,
-            cache_write_tokens=1200,
-            cache_read_tokens=0,
-        ),
-        TokenUsage(
-            message_id="msg_0002",
-            model="claude-sonnet-5-5",
-            at=datetime(2026, 11, 9, 10, 1, 0, tzinfo=UTC),
-            input_tokens=5,
-            output_tokens=320,
-            cache_write_tokens=40,
-            cache_read_tokens=1200,
-        ),
-    ]
+    assert len(usages) == 17
+    assert usages[0] == TokenUsage(
+        message_id="msg_0001",
+        model="claude-opus-5-5",
+        at=datetime(2026, 11, 16, 1, 8, 16, 654000, tzinfo=UTC),
+        input_tokens=2,
+        output_tokens=155,
+        cache_write_tokens=16330,
+        cache_read_tokens=27844,
+    )
+    assert usages[-1] == TokenUsage(
+        message_id="msg_0017",
+        model="claude-opus-5-5",
+        at=datetime(2026, 11, 16, 1, 11, 23, 480000, tzinfo=UTC),
+        input_tokens=2,
+        output_tokens=479,
+        cache_write_tokens=427,
+        cache_read_tokens=63711,
+    )
+
+
+def token_count(counts: dict[str, object], key: str) -> int:
+    value = counts[key]
+    assert isinstance(value, int)
+    return value
+
+
+def cost_state_totals(path: Path) -> dict[str, tuple[int, int, int, int]]:
+    model_usage: object = None
+    for text in path.read_text(encoding="utf-8").splitlines():
+        raw: object = json.loads(text)
+        if isinstance(raw, dict) and raw.get("type") == "cost-state":
+            model_usage = raw["modelUsage"]
+    assert isinstance(model_usage, dict)
+    totals: dict[str, tuple[int, int, int, int]] = {}
+    for model, counts in model_usage.items():
+        assert isinstance(model, str)
+        assert isinstance(counts, dict)
+        totals[model] = (
+            token_count(counts, "inputTokens"),
+            token_count(counts, "outputTokens"),
+            token_count(counts, "cacheCreationInputTokens"),
+            token_count(counts, "cacheReadInputTokens"),
+        )
+    return totals
+
+
+def test_fixture_usage_matches_cost_state_totals(tmp_path: Path) -> None:
+    install_fixture(tmp_path)
+
+    usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+
+    summed: dict[str, tuple[int, int, int, int]] = {}
+    for usage in usages:
+        prior = summed.get(usage.model, (0, 0, 0, 0))
+        summed[usage.model] = (
+            prior[0] + usage.input_tokens,
+            prior[1] + usage.output_tokens,
+            prior[2] + usage.cache_write_tokens,
+            prior[3] + usage.cache_read_tokens,
+        )
+    assert summed == cost_state_totals(FIXTURE)
 
 
 def test_repeated_message_id_yields_one_usage_last_line_wins(tmp_path: Path) -> None:

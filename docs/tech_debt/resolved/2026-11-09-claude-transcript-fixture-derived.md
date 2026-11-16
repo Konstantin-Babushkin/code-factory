@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0050 commit "test(claude-usage): record real transcript fixture and pin to cost-state totals"
 Date: 2026-11-09
 Source: plan 03-05 (Claude usage reader)
 Related files:
@@ -17,3 +18,11 @@ The reader drives the TICK-08 budget. If the real shape differs, usage could be 
 
 ## Next step
 Revisit when the container is up: record real lines (README table lists the command), replace the fixture, and in the SC7 run (03-14) confirm `cost_usd` equals the hand-summed transcript.
+
+## Resolution
+Recorded on 2026-11-16 from a real container transcript via `tests/fixtures/claude/sanitize.py`.
+Both shape assumptions hold on real data: every assistant line has `cwd` and `timestamp`, and
+11 of 17 message ids repeat with identical usage. The deduplicated per-model token sums equal
+Claude Code's own `cost-state` totals (`test_fixture_usage_matches_cost_state_totals`). The
+dollar check (`cost_usd` vs `totalCostUSD`) stays with SC7: Claude Code prices 1h cache writes
+differently from the single `cache_write` price in `factory.yaml`.
