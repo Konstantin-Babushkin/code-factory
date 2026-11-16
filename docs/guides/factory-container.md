@@ -20,6 +20,11 @@ make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
 
+`factory-daemon` restarts `code-factory daemon` when it dies (30 s pause, at most 5
+fast restarts in a row) and the watchdog sends one `daemon_restarted` alert per
+restart. After `factory-daemon: ... giving up` in `make factory.logs`, nothing runs
+tick or the watchdog: fix the cause and run `make factory.daemon` (L41).
+
 ## Personal customizations (all stores)
 
 `customizations/templates/<name>.md` in the repo root (git-ignored) overrides a
