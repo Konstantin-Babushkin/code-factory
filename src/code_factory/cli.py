@@ -269,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
         "drain", help="take no new work: tick finishes started tasks, skips the feed and new tasks"
     )
     commands.add_parser("undrain", help="lift the drain set by code-factory drain")
+    commands.add_parser("unpause", help="lift the usage-limit pause now")
 
     gate = commands.add_parser(
         "gate", help="decide a gate the human answered with the Approve/Reject buttons in T3"
@@ -335,6 +336,9 @@ def status_as_json(report: StatusReport, runner_sha: str | None) -> str:
     payload = {
         "runner_sha": runner_sha,
         "last_tick_at": report.last_tick_at.isoformat() if report.last_tick_at else None,
+        "usage_pause_until": (
+            report.usage_pause_until.isoformat() if report.usage_pause_until else None
+        ),
         "tasks": [
             {
                 "id": task.id,
@@ -376,6 +380,8 @@ def status_as_text(report: StatusReport) -> str:
         f"{error.path.name} load error ({UNREADABLE_TASK_STATUS.value}): {error.message}"
         for error in report.errors
     )
+    if report.usage_pause_until:
+        lines.append(f"usage pause until {report.usage_pause_until.isoformat()}")
     return "\n".join(lines)
 
 
@@ -688,6 +694,11 @@ def handle_undrain(operations: Operations, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def handle_unpause(operations: Operations, _args: argparse.Namespace) -> int:
+    print("usage pause cleared" if operations.unpause() else "not paused")
+    return EXIT_OK
+
+
 def handle_start(operations: Operations, _args: argparse.Namespace) -> int:
     print("started" if operations.start() else "not stopped")
     return EXIT_OK
@@ -725,6 +736,7 @@ HANDLERS: dict[str, Callable[[Operations, argparse.Namespace], int]] = {
     "start": handle_start,
     "drain": handle_drain,
     "undrain": handle_undrain,
+    "unpause": handle_unpause,
     "show": handle_show,
     "tick": handle_tick,
     "report": handle_report,
