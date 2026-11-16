@@ -866,7 +866,7 @@ class Tick:
             task_id=task.id,
             artifacts=artifacts,
             cost_usd=task.cost_usd,
-            runs=self.store.count_runs(task.id),
+            runs=lifecycle.count_started_runs(self.store.read_journal(task.id)),
             consumed=consumed,
             has_gates=any(candidate.on_fail is not None for candidate in pipeline.stages),
             debt_source=task.source,
