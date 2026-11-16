@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -24,6 +25,7 @@ from code_factory.models import (
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
 from code_factory.task_store import (
+    DAEMON_RESTARTS_FILE,
     DAY_SPEND_FILE,
     FIXTURES_DIR,
     PIPELINE_FILE,
@@ -1130,3 +1132,29 @@ def test_debt_skips_are_empty_without_a_file_and_recorded_once(tmp_path: Path) -
 
     assert store.debt_skips() == frozenset({"a.md"})
     assert (store.tasks_dir / "debt_skipped.txt").read_text(encoding="utf-8") == "a.md\n"
+
+
+def test_daemon_restarts_are_empty_when_the_log_is_absent(tmp_path: Path) -> None:
+    assert make_store(tmp_path).read_daemon_restarts() == []
+
+
+def test_daemon_restarts_skip_unreadable_lines_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = make_store(tmp_path)
+    (store.tasks_dir / DAEMON_RESTARTS_FILE).write_text(
+        "2026-11-16T03:00:00Z exit=137\nnot a line\n2026-11-16T03:00:00 exit=1\n"
+        "\n2026-11-16T04:30:00Z exit=1\n",
+        encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        restarts = store.read_daemon_restarts()
+
+    assert [(r.raw_at, r.exit_code) for r in restarts] == [
+        ("2026-11-16T03:00:00Z", 137),
+        ("2026-11-16T04:30:00Z", 1),
+    ]
+    assert restarts[0].at == datetime(2026, 11, 16, 3, tzinfo=UTC)
+    unreadable = [r for r in caplog.records if r.message == "daemon restart line unreadable"]
+    assert [r.__dict__["line"] for r in unreadable] == [2, 3]

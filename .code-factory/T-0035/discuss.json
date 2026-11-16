@@ -1,0 +1,27 @@
+{
+  "outcome": "ok",
+  "reviewer_summary": "Redraws the workflow diagrams so alerts come from the watchdog and the daemon schedules tick and watchdog, matching decision L26.",
+  "goal": "Make docs/architecture/workflow.md match L26: watchdog is the only alert sender, code-factory daemon schedules tick and watchdog; no diagram shows tick sending Telegram or an external scheduler.",
+  "non_goals": [
+    "No change to the state machine (section 2) or operator day (section 6) diagrams.",
+    "No change to v0.md, overview.md, decision log or code.",
+    "No fix of other stale diagram details; file them as debt.",
+    "No Mermaid render tooling."
+  ],
+  "acceptance_checks": [
+    "`grep -niE '^\\s*tick\\b[^:]*->>?\\s*tg\\b' docs/architecture/workflow.md; echo rc=$?` -> expected: only `rc=1` (no line where tick sends to Telegram).",
+    "`grep -ci 'external scheduler' docs/architecture/workflow.md` -> expected: `0`.",
+    "`for r in '^\\s*daemon\\b[^:]*-->\\s*tick\\b' '^\\s*daemon\\b[^:]*-->\\s*wd\\b' '^\\s*wd\\b[^:]*-->\\s*tg\\b'; do sed -n '/^## 1\\./,/^## 2\\./p' docs/architecture/workflow.md | grep -cE \"$r\"; done` -> expected: three numbers, each ≥ 1.",
+    "`sed -n '/^## 4\\./,/^## 5\\./p' docs/architecture/workflow.md | grep -E '^\\s*(participant (Dmn|WD) as|Dmn->>(Tick|WD):|WD->>TG:)'` -> expected: a `participant Dmn as` line containing `daemon`, a `participant WD as` line containing `watchdog`, at least one `Dmn->>Tick:` line, at least one `Dmn->>WD:` line, at least one `WD->>TG:` line.",
+    "`for s in 3 5; do sed -n \"/^## $s\\./,/^## $((s+1))\\./p\" docs/architecture/workflow.md | grep -cE '^\\s*WD->>TG:'; done` -> expected: two numbers, each ≥ 2.",
+    "`grep -cE 'paused until|base is red' docs/architecture/workflow.md` -> expected: `0`.",
+    "`grep -c '^```mermaid' docs/architecture/workflow.md` -> expected: `6`.",
+    "`test ! -e docs/tech_debt/active/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md && grep -c 'resolved/2026-11-10-workflow-diagrams-show-tick-sending-alerts.md' docs/tech_debt/INDEX.md` -> expected: `1` then a number ≥ 1.",
+    "`git diff --name-only main...HEAD` -> expected: only `docs/architecture/workflow.md`, `docs/tech_debt/INDEX.md`, the resolved debt file, and the removed active debt file (plus files under `.code-factory/T-0035/` and any new `docs/tech_debt/active/*.md` debt items filed for out-of-scope staleness).",
+    "`make verify` -> expected: exit 0, pytest summary line shows `passed` and no `failed`."
+  ],
+  "open_questions": [],
+  "ambiguity": 0.1,
+  "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0035-2026-11-10-wo-0fff1ebe585fc99a/.code-factory/T-0035/spec.md",
+  "gate_note": "Итог: на схемах в workflow.md алерты в Telegram шлёт watchdog, а tick и watchdog запускает code-factory daemon (как в L26).\nКак:\n- схема компонентов: новый узел daemon → tick и → watchdog; стрелка алертов от watchdog\n- схемы задачи, тика и сбоев: все Tick→Telegram заменены на Watchdog→Telegram\n- блоки «красная база» и «лимит usage» удалены: этих функций и алертов нет (отложены)\nПроверка: grep не находит tick→Telegram и «external scheduler»; daemon/watchdog на месте; make verify зелёный.\nОткрыто: нет\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0035-2026-11-10-wo-0fff1ebe585fc99a/.code-factory/T-0035/spec.md"
+}

@@ -279,6 +279,15 @@ def has_run_in_flight(task: Task) -> bool:
     return task.status is Status.RUNNING and task.run is not None
 
 
+def crashed_run(before: Task, after: Task) -> RunLease | None:
+    if not has_run_in_flight(after):
+        return None
+    assert after.run is not None, "a run in flight has a lease"
+    if before.run is not None and before.run.id != after.run.id:
+        return None
+    return after.run
+
+
 def _with_cost(task: Task, cost_usd: float | None) -> float:
     if cost_usd is None:
         return task.cost_usd

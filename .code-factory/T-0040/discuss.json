@@ -1,0 +1,25 @@
+{
+ "outcome": "ok",
+ "reviewer_summary": "The code style check stops reformatting Python snippets inside markdown notes, so agent-written docs no longer block unrelated commits.",
+ "goal": "Add [tool.ruff.format] exclude = [\"*.md\"] to pyproject.toml so `ruff format --check .` (make verify) skips markdown code fences; Python files stay checked. Log as L40 and resolve the debt item in the same commit.",
+ "non_goals": [
+  "No change to lint rules, Makefile or .pre-commit-config.yaml.",
+  "No reformatting of existing markdown.",
+  "No force-exclude, no markdown linter.",
+  "No tests: tool config, exercised by the acceptance checks."
+ ],
+ "acceptance_checks": [
+  "mkdir -p .planning/zzprobe docs/zzprobe .code-factory/zzprobe && for d in .planning/zzprobe docs/zzprobe .code-factory/zzprobe; do printf '# t\\n\\n```python\\nx=1\\n```\\n' > $d/p.md; done; uv run ruff format --check . >/dev/null 2>&1; echo rc=$?; rm -r .planning/zzprobe docs/zzprobe .code-factory/zzprobe -> expected: prints `rc=0`",
+  "printf 'x=1\\n' > tests/zz_fmt_probe.py; uv run ruff format --check . 2>&1 | grep -c 'tests/zz_fmt_probe.py'; rm tests/zz_fmt_probe.py -> expected: prints a number >= 1 (Python files still checked)",
+  "grep -A1 -E '^\\[tool\\.ruff\\.format\\]$' pyproject.toml -> expected: second line is `exclude = [\"*.md\"]`",
+  "grep -ciE '^## L40 .*markdown' docs/architecture/decision_log.md -> expected: `1`",
+  "test -f docs/tech_debt/resolved/2026-11-07-ruff-formats-planning-markdown.md && test ! -e docs/tech_debt/active/2026-11-07-ruff-formats-planning-markdown.md && grep -c -E '^(Status: resolved|Resolved in: .+)$' docs/tech_debt/resolved/2026-11-07-ruff-formats-planning-markdown.md -> expected: `2`",
+  "make verify; echo rc=$? -> expected: last line `rc=0` (takes ~7 min)"
+ ],
+ "open_questions": [
+  "Operator may prefer the narrower option at the gate: exclude only .planning (leaves docs/ and .code-factory/ exposed)."
+ ],
+ "ambiguity": 0.15,
+ "spec_file": ".code-factory/T-0040/spec.md",
+ "gate_note": "Итог: `make verify` перестаёт падать из-за неотформатированного Python-кода внутри markdown-файлов (планы, заметки агентов).\nКак:\n- в pyproject.toml ruff format исключает все *.md (не только .planning — docs/ и .code-factory/ тоже пишут агенты)\n- Python-файлы проверяются как раньше; линт не меняется\n- решение записать как L40, долг закрыть в том же коммите\nПроверка: md с кривым ```python в трёх папках — проверка проходит; кривой .py — по-прежнему падает; make verify зелёный.\nОткрыто: альтернатива — исключить только .planning (уже, но docs/ останется уязвим).\nФайл: .code-factory/T-0040/spec.md"
+}

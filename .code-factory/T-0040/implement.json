@@ -1,0 +1,14 @@
+{
+ "outcome": "ok",
+ "summary": "No code change this run, per the operator's answer. The finished work is already on the branch: ccd47d6 adds [tool.ruff.format] exclude = [\"*.md\"] to pyproject.toml, logs the decision as L41 (L40 is the dashboard decision from main) and moves the debt item to resolved/; 893f6db holds the gsd quick-task docs. Re-ran acceptance checks 1-5: rc=0, 1, the exclude line, 1, 2. make verify: 2646 passed, 6 deselected, rc=0.",
+ "files_touched": [
+  "pyproject.toml",
+  "docs/architecture/decision_log.md",
+  "docs/tech_debt/resolved/2026-11-07-ruff-formats-planning-markdown.md",
+  ".planning/STATE.md",
+  ".planning/quick/261114-bms-t-0040-ruff-format-skips-markdown-exclud/261114-bms-PLAN.md",
+  ".planning/quick/261114-bms-t-0040-ruff-format-skips-markdown-exclud/261114-bms-SUMMARY.md",
+  ".planning/quick/261114-bms-t-0040-ruff-format-skips-markdown-exclud/261114-bms-VERIFICATION.md"
+ ],
+ "review_notes": []
+}

@@ -6,6 +6,7 @@ from factories import FIXED_NOW, make_task, resume_for
 
 from code_factory.models import (
     BudgetConfig,
+    DaemonRestart,
     DaySpend,
     FactoryConfig,
     JournalEntry,
@@ -29,6 +30,7 @@ from code_factory.watchdog_checks import (
     alerts_to_send,
     budget_breach,
     config_invalid_alert,
+    daemon_restarted,
     disk_low,
     entered_at,
     needs_tick,
@@ -723,3 +725,56 @@ def test_invalid_config_alert_keys_on_the_error_hash() -> None:
     assert alert.evidence == "x"
     assert alert.task_id is None
     assert config_invalid_alert("y").key != alert.key
+
+
+def restart_at(at: datetime, exit_code: int = 137) -> DaemonRestart:
+    return DaemonRestart(raw_at=at.isoformat(), at=at, exit_code=exit_code)
+
+
+def restarts_snapshot(*restarts: DaemonRestart) -> WatchdogSnapshot:
+    return WatchdogSnapshot(
+        now=FIXED_NOW, config=CONFIG, last_tick_at=FIXED_NOW, daemon_restarts=restarts
+    )
+
+
+@pytest.mark.parametrize(
+    ("hours_ago", "finding_count"),
+    [(-1, 1), (0, 1), (1, 1), (24, 1), (25, 0), (48, 0)],
+)
+def test_daemon_restarted_counts_restarts_of_the_last_24_hours(
+    hours_ago: int, finding_count: int
+) -> None:
+    snapshot = restarts_snapshot(restart_at(FIXED_NOW - timedelta(hours=hours_ago)))
+
+    assert len(daemon_restarted(snapshot)) == finding_count
+
+
+def test_daemon_restarted_has_one_finding_per_restart_keyed_by_its_raw_time() -> None:
+    first = restart_at(FIXED_NOW - timedelta(hours=2), exit_code=1)
+    second = DaemonRestart(
+        raw_at="2026-11-06T11:00:00Z", at=FIXED_NOW - timedelta(hours=1), exit_code=137
+    )
+
+    findings = daemon_restarted(restarts_snapshot(first, second))
+
+    assert [f.key for f in findings] == [
+        f"daemon_restarted:{first.raw_at}",
+        "daemon_restarted:2026-11-06T11:00:00Z",
+    ]
+    assert findings[0].check is CheckName.DAEMON_RESTARTED
+    assert findings[0].task_id is None
+    assert findings[1].observed == ("daemon restarted after exit code 137 at 2026-11-06T11:00:00Z")
+    assert findings[1].source == "daemon_restarts.log"
+
+
+def test_no_daemon_restarts_have_no_finding() -> None:
+    assert daemon_restarted(restarts_snapshot()) == []
+
+
+def test_daemon_restarted_is_an_alert_and_part_of_run_checks() -> None:
+    snapshot = restarts_snapshot(restart_at(FIXED_NOW - timedelta(minutes=5)))
+
+    findings = [f for f in run_checks(snapshot) if f.check is CheckName.DAEMON_RESTARTED]
+
+    assert len(findings) == 1
+    assert action_of(findings[0], CONFIG) is WatchdogAction.ALERT

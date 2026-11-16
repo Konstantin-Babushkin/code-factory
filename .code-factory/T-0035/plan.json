@@ -1,0 +1,14 @@
+{
+  "outcome": "ok",
+  "summary": "Docs-only edit of docs/architecture/workflow.md in four diagram sections (components, happy path, one tick, failure paths): add daemon node/participant as scheduler, add watchdog participant as sole Telegram sender, drop the stale red-base and usage-limit blocks; then resolve the backlog item and run make verify in one commit.",
+  "steps": [
+    "1. §1 flowchart: relabel wd, add daemon node, daemon->tick and daemon->wd edges, wd->tg alerts edge replaces tick->tg (checks 2,3).",
+    "2. §3 happy path: add WD watchdog participant; the two Tick->>TG lines become WD->>TG (check 5).",
+    "3. §4 one tick: external scheduler becomes Dmn code-factory daemon; add WD watchdog; drop Tick->>TG; Dmn->>WD then WD->>TG from store, ledger-deduped (checks 1,4).",
+    "4. §5 failures: add WD; failed/blocked alerts become WD->>TG; delete red-base and usage-limit blocks (checks 1,5,6).",
+    "5. git mv backlog item to resolved/, Status: resolved + Resolved in line, move INDEX row (check 8).",
+    "6. Run checks 1-8, make verify, one docs commit, confirm diff scope (checks 7,9,10)."
+  ],
+  "plan_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0035-2026-11-10-wo-0fff1ebe585fc99a/.code-factory/T-0035/plan.md",
+  "gate_note": "Итог: правим только docs/architecture/workflow.md (4 схемы) и закрываем пункт техдолга.\nКак:\n- схемы компонентов, задачи, тика, сбоев: алерты от watchdog, запускает всё daemon\n- из схемы сбоев убираем блоки «красная база» и «лимит usage»\n- пункт долга → resolved/, строка в INDEX, один коммит\nПроверка: 10 проверок спеки (grep по схемам, git diff только эти файлы) + make verify зелёный.\nОткрыто: нет\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0035-2026-11-10-wo-0fff1ebe585fc99a/.code-factory/T-0035/plan.md"
+}
