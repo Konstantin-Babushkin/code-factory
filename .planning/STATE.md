@@ -133,7 +133,6 @@ Open design gaps (Phase 1 gaps closed by L16):
 | 261113-x7l | T-0030: name worktree path .code-factory/$task/spec.md and plan.md in discuss/plan prompts, add render test, resolve debt item | 2026-11-14 | d97cd7e | passed | [261113-x7l-t-0030-name-worktree-path-code-factory-t](./quick/261113-x7l-t-0030-name-worktree-path-code-factory-t/) |
 | 261114-197 | T-0033 name T3 mutating operations once and log their context | 2026-11-14 | 445c868 | Verified | [261114-197-t-0033-name-t3-mutating-operations-once-](./quick/261114-197-t-0033-name-t3-mutating-operations-once-/) |
 | 261114-8x8 | Park Codex verifier: refresh debt card 2026-11-06-codex-verifier-deferred with T-0038 findings | 2026-11-14 | aec09bd | Verified | [261114-8x8-park-codex-verifier-refresh-debt-card-20](./quick/261114-8x8-park-codex-verifier-refresh-debt-card-20/) |
-| 261113-ehn | T-0029 move L18 rule checks into pipeline_rules | 2026-11-13 | 82b8da1 | Verified | [261113-ehn-t-0029-move-l18-rule-checks-into-pipelin](./quick/261113-ehn-t-0029-move-l18-rule-checks-into-pipelin/) |
 
 ## Deferred Items
 
