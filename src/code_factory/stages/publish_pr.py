@@ -14,7 +14,6 @@ from code_factory.stages.registry import (
     StageSetupError,
     Started,
 )
-from code_factory.stages.worktree import commit_leftovers_safely
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,8 @@ class PublishExecutor:
 
     def start(self, ctx: StageContext) -> Started:
         worktree, branch, checkout = self._targets(ctx)
-        commit_leftovers_safely(self.source_control, worktree)
+        self.source_control.exclude_scratch(worktree)
+        self._warn_on_leftovers(ctx, worktree)
         self._restore_base_owned(ctx, worktree)
         self.source_control.push(worktree, branch)
         logger.info("branch pushed for review", extra=_log_extra(ctx, branch, None))
@@ -65,6 +65,15 @@ class PublishExecutor:
         if checkout is None:
             raise StageSetupError(ctx.stage.name, "target.checkout is not set; run init --checkout")
         return worktree, checked_task_branch(ctx.task, branch), checkout
+
+    def _warn_on_leftovers(self, ctx: StageContext, worktree: Path) -> None:
+        # uncommitted files here were never checked; publish pushes only what the checks saw
+        leftovers = self.source_control.leftover_paths(worktree)
+        if leftovers:
+            logger.warning(
+                "unverified leftovers left out of publish",
+                extra={**_log_extra(ctx, ctx.task.branch, None), "count": len(leftovers)},
+            )
 
     def _restore_base_owned(self, ctx: StageContext, worktree: Path) -> None:
         # parallel task PRs all edit these files; keeping them at base keeps each PR mergeable (L39)

@@ -13,6 +13,7 @@ from stubs import make_stub, stub_env, write_script
 
 from code_factory.clients.git import (
     PROGRAM,
+    SCRATCH_EXCLUDE,
     GitClient,
     _has_unexplained_markers,
     _marker_lines,
@@ -656,6 +657,68 @@ def test_commit_leftovers_surfaces_a_failing_git_step(
 
     with pytest.raises(SourceControlError, match=f"cannot {subcommand}"):
         broken.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+
+def test_exclude_scratch_adds_the_line_once(repos: Repos, client: GitClient) -> None:
+    exclude = repos.checkout / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("# keep me", encoding="utf-8")
+
+    first = client.exclude_scratch(repos.worktree)
+    second = client.exclude_scratch(repos.worktree)
+
+    assert (first, second) == (True, False)
+    assert exclude.read_text(encoding="utf-8").splitlines() == ["# keep me", SCRATCH_EXCLUDE]
+
+
+def test_exclude_scratch_surfaces_a_failing_rev_parse(repos: Repos, tmp_path: Path) -> None:
+    broken = failing_git(repos.env, tmp_path, "rev-parse")
+
+    with pytest.raises(SourceControlError, match="cannot rev-parse"):
+        broken.exclude_scratch(repos.worktree)
+
+
+def test_commit_leftovers_skips_the_scratch_dir(repos: Repos, client: GitClient) -> None:
+    spec = repos.worktree / ".code-factory" / "T-1" / "spec.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("spec\n", encoding="utf-8")
+    (repos.worktree / "notes.txt").write_text("notes\n", encoding="utf-8")
+
+    client.exclude_scratch(repos.worktree)
+    client.commit_leftovers(repos.worktree, "chore(cf): stage leftovers")
+
+    assert git(repos.worktree, repos.env, "show", "--name-only", "--format=", "HEAD") == "notes.txt"
+    assert spec.is_file()
+
+
+def test_leftover_paths_lists_untracked_and_modified_but_not_scratch(
+    repos: Repos, client: GitClient
+) -> None:
+    client.exclude_scratch(repos.worktree)
+    plan = repos.worktree / ".code-factory" / "T-1" / "plan.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("plan\n", encoding="utf-8")
+    (repos.worktree / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repos.worktree / "a.txt").write_text("changed\n", encoding="utf-8")
+
+    assert client.leftover_paths(repos.worktree) == (".env", "a.txt")
+
+
+def test_leftover_paths_of_a_clean_worktree_is_empty(repos: Repos, client: GitClient) -> None:
+    assert client.leftover_paths(repos.worktree) == ()
+
+
+def test_leftover_paths_reports_a_rename_by_its_new_path(repos: Repos, client: GitClient) -> None:
+    git(repos.worktree, repos.env, "mv", "a.txt", "b.txt")
+
+    assert client.leftover_paths(repos.worktree) == ("b.txt",)
+
+
+def test_leftover_paths_surfaces_a_failing_status(repos: Repos, tmp_path: Path) -> None:
+    broken = failing_git(repos.env, tmp_path, "status")
+
+    with pytest.raises(SourceControlError, match="cannot status"):
+        broken.leftover_paths(repos.worktree)
 
 
 def remote_branches(repos: Repos) -> str:
