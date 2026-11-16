@@ -55,7 +55,9 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 PROGRAM = ("t3",)
 CHILD_ENV_KEYS = ("PATH", "HOME")
 UNAVAILABLE_MARKERS = ("No running T3 Code server", "Could not reach the T3 Code server")
-MUTATING_OPERATIONS = frozenset({"thread start", "thread send"})
+THREAD_START = "thread start"
+THREAD_SEND = "thread send"
+MUTATING_OPERATIONS = frozenset({THREAD_START, THREAD_SEND})
 ALREADY_EXISTS_MARKER = "ProjectAlreadyExistsError"
 THREAD_GONE_MARKERS = ("is no longer available", "was not found")
 UNKNOWN_STATUS_CLIP = 40
@@ -404,7 +406,7 @@ class T3Client:
         return found
 
     def start_thread(self, checkout: Path, message: str, spec: ThreadSpec) -> ThreadStart:
-        operation = "thread start"
+        operation = THREAD_START
         existing = self.find_thread(checkout, spec.branch, spec.task_id)
         if existing is not None:
             logger.info(
@@ -423,7 +425,9 @@ class T3Client:
         ]
         if spec.agent is not None:
             args += [f"--provider={spec.agent.provider}", f"--model={spec.agent.model}"]
-        result = self._run(operation, [*args, "--json"], stdin_text=message)
+        result = self._run(
+            operation, [*args, "--json"], stdin_text=message, context={"branch": spec.branch}
+        )
         if result.returncode != 0:
             error = self._failure(operation, result)
             raise error
@@ -438,9 +442,12 @@ class T3Client:
         return ThreadStart(thread_id=reply.thread_id, run_id=reply.run_id)
 
     def send(self, thread_id: str, message: str) -> SendReceipt:
-        operation = "thread send"
+        operation = THREAD_SEND
         result = self._run(
-            operation, ["thread", "send", thread_id, "-", "--json"], stdin_text=message
+            operation,
+            ["thread", "send", thread_id, "-", "--json"],
+            stdin_text=message,
+            context={"thread_id": thread_id},
         )
         if result.returncode != 0:
             error = self._failure(operation, result, thread_id)
@@ -936,7 +943,11 @@ class T3Client:
             self._token_file.unlink(missing_ok=True)
 
     def _run(
-        self, operation: str, args: Sequence[str], stdin_text: str | None = None
+        self,
+        operation: str,
+        args: Sequence[str],
+        stdin_text: str | None = None,
+        context: Mapping[str, str] | None = None,
     ) -> ProcessResult:
         try:
             return run(
@@ -947,14 +958,16 @@ class T3Client:
                 stdin_text=stdin_text,
             )
         except ProcessTimeoutError as error:
-            raise self._timeout_failure(operation, error) from None
+            raise self._timeout_failure(operation, error, context) from None
         except ProcessError as error:
             raise AgentIDEUnavailable(operation, str(error)) from None
 
-    def _timeout_failure(self, operation: str, error: ProcessTimeoutError) -> AgentIDEError:
+    def _timeout_failure(
+        self, operation: str, error: ProcessTimeoutError, context: Mapping[str, str] | None
+    ) -> AgentIDEError:
         if operation not in MUTATING_OPERATIONS:
             return AgentIDEUnavailable(operation, str(error))
-        logger.warning("t3 call outcome unknown", extra={"result": operation})
+        logger.warning("t3 call outcome unknown", extra={"result": operation, **(context or {})})
         return AgentIDEOutcomeUnknown(operation, str(error))
 
     def _failure(
