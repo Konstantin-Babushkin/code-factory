@@ -15,7 +15,16 @@ from factories import (
     without_last_tick,
 )
 
-from code_factory.models import DaySpend, Task, TaskKind
+from code_factory.models import (
+    DaySpend,
+    Pipeline,
+    ProducesSpec,
+    StageKind,
+    StageSpec,
+    Task,
+    TaskKind,
+)
+from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
 from code_factory.task_store import DAY_SPEND_FILE, TaskStore
 
@@ -85,27 +94,65 @@ def test_show_prints_record_brief_and_journal(
         assert line in out
 
 
-def test_show_includes_spec_and_latest_verdict_when_present(
+def test_show_lists_each_pipeline_artifact_then_questions_and_answers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = store_with(tmp_path, make_task(S.WAITING, stage="human_review"))
     code, out, _ = run_cli(capsys, *base_args(store), "show", "T-0001")
     assert code == 0
-    assert "spec: none" in out
-    assert "verdict: none" in out
+    headers = [line for line in out.splitlines() if line.startswith("artifact ")]
+    assert headers == [
+        f"artifact {stage.produces.name} ({stage.name}): none"
+        for stage in default_pipeline().stages
+        if stage.produces is not None
+    ]
+    assert "questions: none" in out.splitlines()
+    assert "answers: none" in out.splitlines()
 
-    task_dir = task_dir_of(store, "T-0001")
-    (task_dir / "spec.md").write_text(SPEC, encoding="utf-8")
-    run_dir = task_dir / "runs" / "01-verify"
-    run_dir.mkdir(parents=True)
-    (run_dir / "verdict.json").write_text(VERDICT, encoding="utf-8")
+    store.write_artifact("T-0001", "spec", SPEC)
+    store.write_artifact("T-0001", "verdict", VERDICT)
+    store.write_questions("T-0001", "Which database?")
+    store.append_answers("T-0001", "## Answers", "SQLite")
 
     code, out, _ = run_cli(capsys, *base_args(store), "show", "T-0001")
 
     assert code == 0
-    assert SPEC in out
-    assert VERDICT in out
+    assert f"artifact spec (discuss):\n{SPEC}" in out
+    assert f"artifact verdict (ai_review):\n{VERDICT}" in out
+    assert "artifact plan (plan): none" in out
+    assert "questions:\nWhich database?" in out
+    assert "answers:\n\n## Answers\n\nSQLite" in out
     assert "spec: none" not in out
+    assert "verdict: none" not in out
+
+
+def test_show_follows_a_renamed_artifact_of_the_pinned_pipeline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sketch = StageSpec(
+        name="sketch",
+        kind=StageKind.AGENT,
+        prompt="discuss.md",
+        produces=ProducesSpec(name="design_note"),
+    )
+    store = init_store(tmp_path / "store")
+    seed_task(
+        store,
+        make_task(S.QUEUED, stage="sketch"),
+        brief=BRIEF,
+        pipeline=Pipeline(stages=[sketch], prompts={"sketch": "x"}),
+    )
+    store.write_artifact("T-0001", "design_note", SPEC)
+
+    code, out, _ = run_cli(capsys, *base_args(store), "show", "T-0001")
+
+    assert code == 0
+    assert [line for line in out.splitlines() if line.startswith("artifact ")] == [
+        "artifact design_note (sketch):"
+    ]
+    assert SPEC in out
+    assert "spec:" not in out
+    assert "verdict:" not in out
 
 
 def test_show_unknown_id_exits_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
