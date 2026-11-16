@@ -2,8 +2,9 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
 Date: 2026-11-09
+Resolved in: T-0027 commit "refactor(budget): keep the over-budget comparison on BudgetConfig"
 Source: plan 03-02 (budget skips in `decide_dispatches`, predicates in `health`)
 Related files:
 - src/code_factory/lifecycle.py (`_pause_reason`: `task.cost_usd >= config.budget_usd.per_task`)
