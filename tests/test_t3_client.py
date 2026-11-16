@@ -664,10 +664,14 @@ def hanging_client(tmp_path: Path, hung_call: str) -> T3Client:
 
 
 @pytest.mark.parametrize(
-    ("operation", "attempt"),
+    ("operation", "attempt", "context"),
     [
-        ("thread start", lambda client: client.start_thread(CHECKOUT, MESSAGE, spec())),
-        ("thread send", lambda client: client.send(THREAD_ID, MESSAGE)),
+        (
+            "thread start",
+            lambda client: client.start_thread(CHECKOUT, MESSAGE, spec()),
+            {"branch": BRANCH},
+        ),
+        ("thread send", lambda client: client.send(THREAD_ID, MESSAGE), {"thread_id": THREAD_ID}),
     ],
     ids=["thread-start", "thread-send"],
 )
@@ -676,6 +680,7 @@ def test_a_timeout_on_a_mutating_call_is_outcome_unknown(
     caplog: pytest.LogCaptureFixture,
     operation: str,
     attempt: Callable[[T3Client], object],
+    context: dict[str, str],
 ) -> None:
     client = hanging_client(tmp_path, operation)
 
@@ -687,6 +692,8 @@ def test_a_timeout_on_a_mutating_call_is_outcome_unknown(
     unknown = [r for r in caplog.records if r.getMessage() == "t3 call outcome unknown"]
     assert len(unknown) == 1
     assert vars(unknown[0])["result"] == operation
+    for key, value in context.items():
+        assert vars(unknown[0])[key] == value
     assert_secret_absent(MESSAGE, records=caplog.records)
 
 

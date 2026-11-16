@@ -1,0 +1,13 @@
+{"outcome":"ok","reviewer_summary":"Name the two mutating T3 operations once so the timeout check can't drift, and log the branch or thread id when an outcome is unknown.",
+"goal":"In clients/t3.py define THREAD_START/THREAD_SEND constants used by both MUTATING_OPERATIONS and the start_thread/send methods; add branch (start) or thread_id (send) to the 't3 call outcome unknown' warning; extend the test; resolve the debt item.",
+"non_goals":["No enum for all T3 operations","No change to error types, retries or tick behavior","No rename of the 'result' log key"],
+"acceptance_checks":[
+"grep -c '\"thread start\"' src/code_factory/clients/t3.py; grep -c '\"thread send\"' src/code_factory/clients/t3.py -> expected: 1 then 1",
+"grep -cE 'operation = \"thread (start|send)\"' src/code_factory/clients/t3.py -> expected: 0",
+"uv run python -c 'from code_factory.clients import t3; assert t3.MUTATING_OPERATIONS == {t3.THREAD_START, t3.THREAD_SEND}; print(t3.THREAD_START + \"|\" + t3.THREAD_SEND)' -> expected: thread start|thread send",
+"bash .code-factory/T-0033/probe_outcome_unknown.sh 2>/dev/null | grep -c -x -e 'thread start | thread start | cf/T-0001-probe | None' -e 'thread send | thread send | None | thr-probe' -> expected: 2",
+"uv run pytest tests/test_t3_client.py -k outcome_unknown -q -> expected: last line contains '2 passed', and the test asserts branch/thread_id on the warning record",
+"test -f docs/tech_debt/resolved/2026-11-09-t3-operation-names-are-free-text.md && test ! -e docs/tech_debt/active/2026-11-09-t3-operation-names-are-free-text.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-09-t3-operation-names-are-free-text.md -> expected: 1",
+"make verify -> expected: exit 0"],
+"open_questions":[],"ambiguity":0.1,"spec_file":"/home/factory/.t3/worktrees/code-factory/cf-T-0033-2026-11-09-t3-66a171faa2513c1a/.code-factory/T-0033/spec.md",
+"gate_note":"Итог: имена «thread start»/«thread send» задаются один раз константами; предупреждение «outcome unknown» пишет ветку или id треда.\nКак: константы THREAD_START/THREAD_SEND в t3.py используются и в MUTATING_OPERATIONS, и в методах; в лог добавляется branch (start) или thread_id (send); долг переносится в resolved.\nПроверка: grep на литералы, скрипт-проба с зависающим t3 видит branch/thread_id в логе, make verify зелёный.\nОткрыто: нет\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0033-2026-11-09-t3-66a171faa2513c1a/.code-factory/T-0033/spec.md"}
