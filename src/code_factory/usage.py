@@ -3,7 +3,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from code_factory.models import FactoryConfig, StageKind, StageSpec, TokenUsage
+from code_factory.models import (
+    FactoryConfig,
+    StageKind,
+    StageSpec,
+    TokenUsage,
+    UsageLimitHit,
+)
 from code_factory.ports import UsageSource
 
 
@@ -37,6 +43,12 @@ class CompositeUsage:
         if reader is None:
             return UsageUnknown(provider=provider or self.default_provider)
         return reader.usage_for(cwd, since)
+
+    def limit_hits_for(
+        self, provider: str | None, cwd: Path, since: datetime
+    ) -> list[UsageLimitHit]:
+        reader = self.reader_for(provider)
+        return [] if reader is None else reader.limit_hits_for(cwd, since)
 
     def usage_since(self, since: datetime) -> list[TokenUsage]:
         distinct = {id(reader): reader for reader in self.readers.values()}

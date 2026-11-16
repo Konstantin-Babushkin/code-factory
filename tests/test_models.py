@@ -287,6 +287,25 @@ def test_config_accepts_number_bounds_at_the_edge() -> None:
     assert (config.budget_usd.per_task, config.budget_usd.per_day) == (0.01, 0.01)
 
 
+def test_usage_limit_pause_minutes_defaults_to_60() -> None:
+    config = FactoryConfig.model_validate(config_data_with())
+
+    assert config.usage_limit.pause_minutes == 60
+
+
+@pytest.mark.parametrize("minutes", [0, 1441])
+def test_usage_limit_pause_minutes_outside_1_to_1440_is_rejected(minutes: int) -> None:
+    with pytest.raises(ValidationError):
+        FactoryConfig.model_validate(config_data_with(usage_limit={"pause_minutes": minutes}))
+
+
+@pytest.mark.parametrize("minutes", [1, 90, 1440])
+def test_usage_limit_pause_minutes_inside_1_to_1440_is_accepted(minutes: int) -> None:
+    config = FactoryConfig.model_validate(config_data_with(usage_limit={"pause_minutes": minutes}))
+
+    assert config.usage_limit.pause_minutes == minutes
+
+
 def test_config_accepts_explicit_null_budgets() -> None:
     config = FactoryConfig.model_validate(
         config_data_with(budget_usd={"per_task": None, "per_day": None})
@@ -732,6 +751,7 @@ def test_config_without_a_watchdog_block_gets_the_l19_defaults() -> None:
         checks.wip_over_cap,
         checks.budget_breach,
         checks.t3_unreachable,
+        checks.usage_limit_pause,
     ):
         assert alert_only.action is WatchdogAction.ALERT
     assert (checks.disk_low.min_free_mb, checks.disk_low.action) == (1024, WatchdogAction.ALERT)
