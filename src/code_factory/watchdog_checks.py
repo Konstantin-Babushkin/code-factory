@@ -1,7 +1,7 @@
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from code_factory.alerts import Alert
@@ -30,6 +30,7 @@ from code_factory.models import (
     MetadataFailure,
     Pipeline,
     Task,
+    UsagePause,
     WatchdogAction,
 )
 
@@ -39,6 +40,7 @@ T3_DETAIL_CHARS = 200
 T3_TOKEN_SOURCE = "t3_mcp_token.json"
 DAEMON_RESTARTS_SOURCE = "daemon_restarts.log"
 DAEMON_RESTART_WINDOW = timedelta(hours=24)
+USAGE_PAUSE_SOURCE = "usage_pause.json"
 
 
 class CheckName(StrEnum):
@@ -54,6 +56,7 @@ class CheckName(StrEnum):
     DISK_LOW = "disk_low"
     RUNNER_STALE = "runner_stale"
     DAEMON_RESTARTED = "daemon_restarted"
+    USAGE_LIMIT_PAUSE = "usage_limit_pause"
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,8 @@ class WatchdogSnapshot:
     metadata_failure: MetadataFailure | None = None
     runner_lag: RunnerLag | None = None
     daemon_restarts: Sequence[DaemonRestart] = ()
+    usage_pause: UsagePause | None = None
+    usage_pause_until: datetime | None = None
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -357,6 +362,23 @@ def daemon_restarted(snapshot: WatchdogSnapshot) -> list[Finding]:
     ]
 
 
+def usage_limit_pause(snapshot: WatchdogSnapshot) -> list[Finding]:
+    if snapshot.usage_pause_until is None:
+        return []
+    until = snapshot.usage_pause_until.astimezone(UTC)
+    task = snapshot.usage_pause.task_id if snapshot.usage_pause else "?"
+    return [
+        Finding(
+            CheckName.USAGE_LIMIT_PAUSE,
+            None,
+            f"paused until {until.strftime('%H:%M')} UTC (task {task})",
+            f"usage_limit.pause_minutes {snapshot.config.usage_limit.pause_minutes}",
+            USAGE_PAUSE_SOURCE,
+            f"{CheckName.USAGE_LIMIT_PAUSE}:{until.isoformat()}",
+        )
+    ]
+
+
 def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
     tick = tick_silent(snapshot)
     return (
@@ -372,6 +394,7 @@ def run_checks(snapshot: WatchdogSnapshot) -> list[Finding]:
         + disk_low(snapshot)
         + runner_stale(snapshot)
         + daemon_restarted(snapshot)
+        + usage_limit_pause(snapshot)
     )
 
 
@@ -394,6 +417,7 @@ def action_of(finding: Finding, config: FactoryConfig) -> WatchdogAction:
         CheckName.DISK_LOW: checks.disk_low.action,
         CheckName.RUNNER_STALE: checks.runner_stale.action,
         CheckName.DAEMON_RESTARTED: checks.daemon_restarted.action,
+        CheckName.USAGE_LIMIT_PAUSE: checks.usage_limit_pause.action,
     }
     return actions[finding.check]
 

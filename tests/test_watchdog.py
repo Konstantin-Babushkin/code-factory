@@ -44,6 +44,7 @@ from code_factory.models import (
     Task,
     ThreadState,
     ThreadStatus,
+    UsagePause,
 )
 from code_factory.ports import (
     AgentIDEError,
@@ -58,6 +59,7 @@ from code_factory.task_store import (
     JOURNAL_FILE,
     LAST_TICK_FILE,
     TASK_FILE,
+    USAGE_PAUSE_FILE,
     TaskStore,
 )
 from code_factory.watchdog import TickRun, Watchdog, WatchdogCollaborators, WatchdogReport
@@ -739,6 +741,57 @@ def test_a_malformed_day_spend_file_is_logged_and_skips_the_day_check(
     assert report.findings == []
     [unreadable] = [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
     assert vars(unreadable)["source"] == DAY_SPEND_FILE
+
+
+def test_an_active_usage_pause_file_drives_the_usage_limit_pause_alert(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    until = FIXED_NOW + timedelta(minutes=30)
+    store.write_usage_pause(
+        UsagePause(
+            until=until,
+            hit_at=until - timedelta(minutes=60),
+            task_id="T-0001",
+            run_id="implement:1",
+        )
+    )
+    fake = FakeNotifier()
+
+    first = run_at(store, fake)
+    second = run_at(store, fake)
+
+    [finding] = first.findings
+    assert finding.check.value == "usage_limit_pause"
+    assert finding.key == f"usage_limit_pause:{until.isoformat()}"
+    assert "task T-0001" in finding.observed
+    assert len(fake.sent) == 1
+    assert second.delivery.already_sent == 1
+
+
+def test_an_expired_usage_pause_file_gives_no_finding(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    until = FIXED_NOW - timedelta(minutes=1)
+    store.write_usage_pause(
+        UsagePause(
+            until=until, hit_at=until - timedelta(minutes=60), task_id="T-0001", run_id="a:1"
+        )
+    )
+
+    assert run_at(store, FakeNotifier()).findings == []
+
+
+def test_an_unreadable_usage_pause_file_still_alerts_with_an_unknown_task(
+    tmp_path: Path,
+) -> None:
+    store = fresh_store(tmp_path)
+    path = store.tasks_dir / USAGE_PAUSE_FILE
+    path.write_text("{broken", encoding="utf-8")
+    modified = (FIXED_NOW - timedelta(minutes=10)).timestamp()
+    os.utime(path, (modified, modified))
+
+    [finding] = run_at(store, FakeNotifier()).findings
+
+    assert finding.check.value == "usage_limit_pause"
+    assert finding.observed == "paused until 10:50 UTC (task ?)"
 
 
 THREAD = "thread-7"
