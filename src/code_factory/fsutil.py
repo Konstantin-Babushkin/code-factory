@@ -1,5 +1,6 @@
 import os
-import tempfile
+import secrets
+import stat
 from pathlib import Path
 
 
@@ -12,10 +13,12 @@ def fsync_directory(directory: Path) -> None:
 
 
 def write_bytes_atomic(target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
+    tmp = target.parent / f".{target.name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     try:
         with os.fdopen(fd, "wb") as handle:
+            if target.exists():
+                os.fchmod(handle.fileno(), stat.S_IMODE(target.stat().st_mode))
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
