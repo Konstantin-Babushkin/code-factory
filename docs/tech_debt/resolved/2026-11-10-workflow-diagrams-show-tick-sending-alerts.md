@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0035 commit "docs(architecture): workflow diagrams send alerts from the watchdog, scheduled by the daemon"
 Date: 2026-11-10
 Source: plan 04-05 doc pass (L26)
 
