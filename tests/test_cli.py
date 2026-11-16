@@ -320,6 +320,23 @@ def test_slug_rules(
         assert task_dirs(store) == [f"T-0001-{expected_slug}"]
 
 
+def test_init_with_empty_target_is_one_error_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+
+    code, _, err = run_cli(
+        capsys, "--tasks-dir", str(store), "init", "--target", "", "--checkout", CHECKOUT
+    )
+
+    error_lines = [line for line in err.splitlines() if line.startswith("code-factory: ")]
+    assert code == 1
+    assert len(error_lines) == 1
+    assert error_lines[0].startswith("code-factory: invalid init input: repo_url")
+    assert "Traceback" not in err
+    assert not (store / "factory.yaml").exists()
+
+
 def test_add_without_init_fails_loudly(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     store = tmp_path / "store"
 

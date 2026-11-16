@@ -72,6 +72,15 @@ class InvalidTitleError(InvalidInputError):
         self.title = title
 
 
+class InvalidInitInputError(InvalidInputError):
+    def __init__(self, error: ValidationError) -> None:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in detail['loc'])}: {detail['msg']}"
+            for detail in error.errors()
+        )
+        super().__init__(f"invalid init input: {problems}")
+
+
 class EmptyNotesError(InvalidInputError):
     def __init__(self) -> None:
         super().__init__("reject needs non-empty --notes")
@@ -250,7 +259,13 @@ class Operations:
         self.ide = ide
 
     def init(self, repo_url: str, checkout: Path) -> InitResult:
-        config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+        try:
+            config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+        except ValidationError as error:
+            logger.warning(
+                "init refused: invalid input", extra={"reason": f"{len(error.errors())} problems"}
+            )
+            raise InvalidInitInputError(error) from error
         self.ide.ensure_project(checkout)
         logger.info("agent ide project ensured")
         path = self.store.initialize(config)
