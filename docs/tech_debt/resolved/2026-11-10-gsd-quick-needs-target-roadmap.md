@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: wontfix
+Closed: 2026-11-16, operator: a target without .planning/ROADMAP.md is rare and the skip shows in the agent summary; no non-Claude implementer is planned
 Date: 2026-11-10
 Source: SC7 smoke run 2026-11-10 (03-UAT.md test 4); the implementer's own ai_review summary
 Related files:
