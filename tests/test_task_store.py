@@ -17,6 +17,7 @@ from code_factory.models import (
     JournalEntry,
     Organize,
     Pipeline,
+    ProducesSpec,
     StageKind,
     StageSpec,
     Task,
@@ -34,6 +35,7 @@ from code_factory.task_store import (
     InvalidFileNameError,
     LockHeldError,
     PinnedTask,
+    StageArtifact,
     StoreError,
     TaskArtifacts,
     TaskNotFoundError,
@@ -423,7 +425,7 @@ def test_load_task_rejects_path_like_id(tmp_path: Path, task_id: str) -> None:
     with pytest.raises(TaskNotFoundError):
         store.read_journal(task_id)
     with pytest.raises(TaskNotFoundError):
-        store.read_artifacts(task_id)
+        store.read_brief(task_id)
 
 
 def test_load_task_malformed_raises_unreadable(tmp_path: Path) -> None:
@@ -450,27 +452,62 @@ def test_read_journal_returns_entries_in_order(tmp_path: Path) -> None:
     assert [entry.reason for entry in journal] == ["created", "dispatch"]
 
 
-def test_read_artifacts_brief_only(tmp_path: Path) -> None:
+def test_read_artifacts_lists_every_produced_artifact_in_pipeline_order(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     task, _ = create_queued(store)
 
-    artifacts = store.read_artifacts(task.id)
+    artifacts = store.read_artifacts(task.id, default_pipeline())
 
-    assert artifacts == TaskArtifacts(brief="# brief\n", spec=None, verdict=None)
+    assert artifacts.brief == "# brief\n"
+    assert [(a.stage, a.name, a.text) for a in artifacts.stages] == [
+        (stage.name, stage.produces.name, None)
+        for stage in default_pipeline().stages
+        if stage.produces is not None
+    ]
+    assert (artifacts.questions, artifacts.answers) == (None, None)
 
 
-def test_read_artifacts_reads_spec_and_latest_verdict(tmp_path: Path) -> None:
+def test_read_artifacts_returns_written_texts_questions_and_answers(tmp_path: Path) -> None:
     store = make_store(tmp_path)
-    task, task_dir = create_queued(store)
-    (task_dir / "spec.md").write_text("the spec\n", encoding="utf-8")
-    for run_name, verdict in [("01-verify", "old"), ("02-verify", "new")]:
-        (task_dir / "runs" / run_name).mkdir(parents=True)
-        (task_dir / "runs" / run_name / "verdict.json").write_text(verdict, encoding="utf-8")
-    (task_dir / "runs" / "03-implement").mkdir()
+    task, _ = create_queued(store)
+    store.write_artifact(task.id, "spec", '{"goal": "x"}')
+    store.write_artifact(task.id, "verdict", '{"goal_met": true}')
+    store.write_questions(task.id, "which database?")
+    store.append_answers(task.id, "## Answers", "sqlite")
 
-    artifacts = store.read_artifacts(task.id)
+    artifacts = store.read_artifacts(task.id, default_pipeline())
 
-    assert artifacts == TaskArtifacts(brief="# brief\n", spec="the spec\n", verdict="new")
+    texts = {a.name: a.text for a in artifacts.stages}
+    assert texts["spec"] == '{"goal": "x"}'
+    assert texts["verdict"] == '{"goal_met": true}'
+    assert texts["plan"] is None
+    assert artifacts.questions == "which database?"
+    assert artifacts.answers == "\n## Answers\n\nsqlite\n"
+
+
+def test_read_artifacts_follows_a_renamed_artifact_of_an_override_pipeline(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+    sketch = StageSpec(
+        name="sketch",
+        kind=StageKind.AGENT,
+        prompt="discuss.md",
+        produces=ProducesSpec(name="design_note"),
+    )
+    pipeline = Pipeline(stages=[sketch], prompts={"sketch": "x"})
+    task, _ = create_queued(store, pipeline)
+    store.write_artifact(task.id, "design_note", '{"goal": "x"}')
+    store.write_artifact(task.id, "spec", '{"goal": "stray"}')
+
+    artifacts = store.read_artifacts(task.id, pipeline)
+
+    assert artifacts == TaskArtifacts(
+        brief="# brief\n",
+        stages=(StageArtifact(stage="sketch", name="design_note", text='{"goal": "x"}'),),
+        questions=None,
+        answers=None,
+    )
 
 
 def test_load_config_missing_file_points_at_init(tmp_path: Path) -> None:
@@ -846,6 +883,17 @@ def test_read_questions_returns_the_written_text_or_none(tmp_path: Path) -> None
     store.write_questions(task.id, "which database?")
 
     assert store.read_questions(task.id) == "which database?"
+
+
+def test_read_answers_returns_the_appended_text_or_none(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task, _ = create_queued(store)
+
+    assert store.read_answers(task.id) is None
+
+    store.append_answers(task.id, "## Answers", "sqlite")
+
+    assert store.read_answers(task.id) == "\n## Answers\n\nsqlite\n"
 
 
 def test_day_spend_roundtrips_and_is_none_when_absent(tmp_path: Path) -> None:

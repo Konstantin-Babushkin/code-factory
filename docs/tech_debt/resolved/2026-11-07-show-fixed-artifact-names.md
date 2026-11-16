@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0049, commit "fix(show): list the pinned pipeline's artifacts, questions and answers"
 Date: 2026-11-09
 Source: Phase 1 planning
 Related files:

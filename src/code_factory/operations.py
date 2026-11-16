@@ -495,9 +495,10 @@ class Operations:
 
     def show(self, task_id: str) -> TaskDetails:
         self.store.load_config()
+        pinned = self.store.load_pinned(task_id)
         return TaskDetails(
-            task=self.store.load_task(task_id),
-            artifacts=self.store.read_artifacts(task_id),
+            task=pinned.task,
+            artifacts=self.store.read_artifacts(task_id, pinned.pipeline),
             journal=self.store.read_journal(task_id),
         )
 
@@ -560,11 +561,8 @@ class Operations:
                 task_id, lifecycle.describe_position(pinned.task.stage, pinned.task.status)
             )
         history = TaskHistory(pinned.task, self.store.read_journal(task_id), pinned.pipeline)
-        artifacts = self.store.read_artifacts(task_id)
-        optional_files = {"spec.md": artifacts.spec, "verdict.json": artifacts.verdict}
         files = {
-            "brief.md": artifacts.brief,
-            **{name: text for name, text in optional_files.items() if text is not None},
+            "brief.md": self.store.read_brief(task_id),
             **{
                 f"{ARTIFACTS_DIR}/{name}.json": text
                 for name, text in self.store.read_all_artifacts(task_id).items()

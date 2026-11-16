@@ -37,12 +37,8 @@ def seed_finished(store: TaskStore, status: Status = Status.DONE, task_id: str =
     ]
     for entry in entries:
         store.save_transition(final, entry)
-    task_dir = next(store.tasks_dir.glob(f"{task_id}-*"))
-    (task_dir / "spec.md").write_text("the spec\n", encoding="utf-8")
     store.write_artifact(task_id, "spec", '{"goal": "x"}')
     store.write_artifact(task_id, "verdict", '{"goal_met": true}')
-    run_dir = store.create_run_dir(task_id, "ai_review")
-    store.write_run_file(task_id, run_dir, "verdict.json", '{"goal_met": true}')
     return final
 
 
@@ -63,7 +59,7 @@ def without_fixtures(files: dict[str, bytes]) -> dict[str, bytes]:
     return {name: body for name, body in files.items() if not name.startswith(f"{FIXTURES_DIR}/")}
 
 
-def test_a_done_task_exports_its_brief_spec_verdict_artifacts_and_fixture_json(
+def test_a_done_task_exports_its_brief_artifacts_and_fixture_json(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = init_store(tmp_path)
@@ -80,12 +76,8 @@ def test_a_done_task_exports_its_brief_spec_verdict_artifacts_and_fixture_json(
         "artifacts/verdict.json",
         "brief.md",
         "fixture.json",
-        "spec.md",
-        "verdict.json",
     ]
     assert files["brief.md"] == b"# brief\n"
-    assert files["spec.md"] == b"the spec\n"
-    assert files["verdict.json"] == b'{"goal_met": true}'
     assert files["artifacts/spec.json"] == b'{"goal": "x"}'
     fixture = json.loads(files["fixture.json"])
     assert (fixture["task_id"], fixture["base_sha"], fixture["pr_url"]) == (

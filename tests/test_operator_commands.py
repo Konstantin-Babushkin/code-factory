@@ -97,7 +97,7 @@ def test_reject_keeps_the_stage_and_appends_notes(
     assert out.strip() == "T-0001: plan:waiting -> plan:queued"
     rejected = store.load_task("T-0001")
     assert (rejected.stage, rejected.status) == ("plan", S.QUEUED)
-    brief = store.read_artifacts("T-0001").brief
+    brief = store.read_brief("T-0001")
     assert re.search(r"\n## Reject notes \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\n\n", brief)
     assert brief.endswith(f"\n\n{NOTES}\n")
     [entry] = new_journal(store, "T-0001")
@@ -486,7 +486,7 @@ def test_reject_notes_become_feedback_for_the_rerun_stage(
     feedback = store.read_feedback("T-0001", "implement")
     assert feedback.startswith("Operator reject notes:")
     assert NOTES in feedback
-    assert store.read_artifacts("T-0001").brief.endswith(f"\n\n{NOTES}\n")
+    assert store.read_brief("T-0001").endswith(f"\n\n{NOTES}\n")
 
 
 def test_refused_reject_writes_no_feedback(

@@ -227,7 +227,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("task_id")
 
-    show = commands.add_parser("show", help="print a task: record, brief, spec, verdict, journal")
+    show = commands.add_parser(
+        "show", help="print a task: record, brief, artifacts, questions, journal"
+    )
     show.add_argument("task_id")
 
     tick = commands.add_parser("tick", help="decide what to dispatch")
@@ -495,8 +497,12 @@ def show_as_text(details: TaskDetails) -> str:
     parts = [
         "\n".join(f"{key}: {format_field(value)}" for key, value in record.items()),
         section("brief", details.artifacts.brief),
-        section("spec", details.artifacts.spec),
-        section("verdict", details.artifacts.verdict),
+        *(
+            section(f"artifact {artifact.name} ({artifact.stage})", artifact.text)
+            for artifact in details.artifacts.stages
+        ),
+        section("questions", details.artifacts.questions),
+        section("answers", details.artifacts.answers),
         "journal:\n" + "\n".join(journal),
     ]
     return "\n\n".join(parts)
