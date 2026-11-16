@@ -100,10 +100,13 @@ def test_source_control_records_commit_push_and_clean_up() -> None:
     git = FakeSourceControl()
 
     git.commit_leftovers(WORKTREE, "wip")
+    git.exclude_scratch(WORKTREE)
     git.push(WORKTREE, "cf/T-0001")
     git.clean_up(CHECKOUT, WORKTREE, "cf/T-0001")
 
     assert git.committed == [(WORKTREE, "wip")]
+    assert git.excluded == [WORKTREE]
+    assert FakeSourceControl(leftovers=("x",)).leftover_paths(WORKTREE) == ("x",)
     assert git.pushed == [(WORKTREE, "cf/T-0001")]
     assert git.cleaned == [(CHECKOUT, WORKTREE, "cf/T-0001")]
 

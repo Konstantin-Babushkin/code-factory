@@ -856,7 +856,13 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   unexpected exception logs `task step failed` with the task id and a traceback,
   writes no state and leaves the other tasks running. `AssertionError` still
   propagates. The unclassified error therefore repeats every tick (debt
-  `2026-11-10-unclassified-tick-error-not-counted`).
+  `2026-11-10-unclassified-tick-error-not-counted`). Amended 2026-11-16
+  (T-0046): after logging, the handler reloads the task; if it still holds the
+  lease the step held (or the lease the step created), the crash becomes
+  `RunFailed` with backoff, built from the reloaded task so saved progress is
+  kept, and counts toward `max_attempts_per_stage`. With no such lease it is
+  logged only (`task step failure not counted`). A failure to record the crash
+  logs `task step failure not recorded` and the tick continues.
 - **Logs (OBS-02).** Every task line carries stage and attempt; every line
   between a dispatch and its run end carries `run_id`; agent dispatch and finish
   lines carry `thread_id` (the verifier's own thread on a verifier stage);
@@ -1933,7 +1939,45 @@ status chips in the URL (more than the operator asked for).
 Reason: the operator keeps one bookmarked page open for days and wants only ongoing
 tasks in it. Operator decision (2026-11-14).
 
-## L41 — ruff format skips markdown
+## L41 — A supervisor restarts a dead daemon and the watchdog reports each restart
+
+The daemon ran as a bare background child of the entrypoint. When it died, tick and
+the watchdog stopped together, nothing alerted, and `restart: unless-stopped` did not
+fire because `t3 serve` kept the container up (debt `2026-11-10-daemon-death-undetected`).
+
+- **Supervisor.** `infra/factory/start-daemon.sh` (`factory-daemon`) runs
+  `code-factory daemon` as a child in a loop. Exit 0 (clean stop) and exit 3 (another
+  daemon holds the lock) end the loop without a restart; so does SIGTERM/SIGINT to the
+  supervisor, which forwards SIGTERM to the daemon. Any other exit, including a signal
+  death, restarts after `FACTORY_DAEMON_RESTART_DELAY_SECONDS` (default 30). At most
+  `FACTORY_DAEMON_MAX_RESTARTS` (default 5) consecutive restarts; a run that lasted
+  `FACTORY_DAEMON_STABLE_SECONDS` (default 600) resets the count. Past the bound the
+  supervisor logs `giving up` and exits 1.
+- **Exit code 3.** `code-factory daemon` returns 3 (`EXIT_LOCK_HELD`) when
+  `.daemon.lock` is held, so a second `make factory.daemon` stops at once instead of
+  looping. No other command changes its codes.
+- **Restart log.** Each restart appends `<UTC %Y-%m-%dT%H:%M:%SZ> exit=<code>` to
+  `<tasks_dir>/daemon_restarts.log`. Written by the supervisor; no task state.
+- **Watchdog check `daemon_restarted`.** One finding per log line from the last 24
+  hours, keyed `daemon_restarted:<timestamp as written>`, so the ledger sends one
+  alert per restart and a wiped ledger does not replay old history. Unparseable lines
+  are skipped with a warning. Config `watchdog.checks.daemon_restarted` (`action: alert`).
+  The restarted daemon's first watchdog run is one interval after start, so the alert
+  lands within `check_every_minutes` plus the restart delay.
+
+Amends L26 D-13 (the entrypoint still starts `factory-daemon &`; it is now supervised).
+
+Not chosen: the container exits when the daemon dies so `restart: unless-stopped`
+restarts it (kills `t3 serve` and every running agent turn on each crash); an HB-01
+host heartbeat now (the host has no Telegram token, L27, and needs a host install).
+
+Residual: a supervisor that gave up, or died itself, is still silent; debt
+`2026-11-16-daemon-supervisor-gave-up-silent` (next step HB-01).
+
+Reason: smallest change that brings the conveyor back and tells the operator,
+without touching `t3 serve`. Operator decision (T-0043 discuss gate, 2026-11-16).
+
+## L42 — ruff format skips markdown
 
 `ruff format` (0.17) also formats ```` ```python ```` fences in `*.md`. Agents
 write markdown mid-phase (`.planning/` PATTERNS/SUMMARY, `docs/`, `.code-factory/`

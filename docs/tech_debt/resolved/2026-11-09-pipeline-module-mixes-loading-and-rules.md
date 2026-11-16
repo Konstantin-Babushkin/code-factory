@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0029 commit "refactor(pipeline): move the L18 rule checks into pipeline_rules"
 Date: 2026-11-09
 Source: plan 01-03, which kept the rules in pipeline.py as the plan specified
 Related files:

@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: T-0041 commit "fix(publish): push only the verified head and git-exclude .code-factory scratch"
 Date: 2026-11-10
 Source: Phase 3 code review 03-REVIEW.md WR-06, left unfixed by the operator in the gap closure
 Related files:

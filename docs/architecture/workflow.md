@@ -20,7 +20,8 @@ flowchart LR
 
     subgraph box["factory container (L10) — laptop now, dedicated box later"]
         t3["t3 serve"]
-        wd["code watchdog<br/>(external scheduler, L19)"]
+        wd["code watchdog<br/>(only alert sender, L19, L26)"]
+        daemon["code-factory daemon<br/>(schedules tick + watchdog, L26)"]
         tick["code-factory tick<br/>(deterministic, L07)"]
         cli["code-factory CLI<br/>add / approve / reject / answer / report"]
         store[("task store<br/>/factory/tasks (L13)<br/>task.yaml = runner only (L03)")]
@@ -32,7 +33,10 @@ flowchart LR
     end
 
     desk <-- "saved environment" --> t3
-    wd -- "every N min" --> tick
+    daemon -- "every tick.every_minutes" --> tick
+    daemon -- "every check_every_minutes" --> wd
+    wd -- "reads state" --> store
+    wd -. "run_tick action" .-> tick
     tick -- "t3 thread start/send/show" --> t3
     t3 --> agent
     agent --> verifier
@@ -43,7 +47,7 @@ flowchart LR
     tick -- "verify, rebase, push" --> wt
     tick -- "push branch, open PR, poll state" --> pr
     pr --- repo
-    tick -- "alerts (L11)" --> tg
+    wd -- "alerts (L11, L26)" --> tg
 ```
 
 ## 2. Task state machine
@@ -101,6 +105,7 @@ sequenceDiagram
     participant Ver as Verifier
     participant Git as worktree / git
     participant GH as GitHub
+    participant WD as watchdog
     participant TG as Telegram
 
     Op->>CLI: add "title" --brief brief.md
@@ -112,7 +117,7 @@ sequenceDiagram
     Ag->>CLI: report T-0007 discuss --file spec.json
     CLI-->>Ag: valid
     Tick->>Tick: discuss running → discuss waiting
-    Tick->>TG: "T-0007 waiting at the discuss gate"
+    WD->>TG: "T-0007 waiting at the discuss gate"
 
     Op->>CLI: show T-0007 (reads spec)
     Op->>CLI: approve T-0007
@@ -139,7 +144,7 @@ sequenceDiagram
     CLI-->>Ag: valid (all_passed)
 
     Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, acceptance report, cost)
-    Tick->>TG: "T-0007 ready for review" + PR link
+    WD->>TG: "T-0007 ready for review" + PR link
 
     Op->>GH: review + merge
     Tick->>GH: poll PR state → merged
@@ -152,18 +157,19 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant WD as external scheduler
+    participant Dmn as code-factory daemon
     participant Tick as tick
     participant Store as task store
     participant T3 as t3 CLI
     participant GH as GitHub
+    participant WD as watchdog
     participant TG as Telegram
 
-    WD->>Tick: code-factory tick
+    Dmn->>Tick: code-factory tick (every tick.every_minutes)
     alt STOP file present
-        Tick-->>WD: skipped (ESTOP)
+        Tick-->>Dmn: skipped (ESTOP)
     else lock held by another tick
-        Tick-->>WD: skipped (overlap)
+        Tick-->>Dmn: skipped (overlap)
     else normal
         Tick->>Store: load factory.yaml + all task.yaml
         loop each task with a run lease
@@ -191,11 +197,14 @@ sequenceDiagram
             Tick->>T3: thread start (first stage) / send(stage prompt)
             Tick->>Store: write lease
         end
-        Tick->>TG: new alerts (deduped by task + (stage, status))
-        Tick->>Store: last_tick_at
+        Tick->>Store: last_tick_at, day_spend.json
     end
-    WD->>Tick: code-factory watchdog (L19: checks, then runbook action)
-    WD->>TG: alert with evidence (stuck, tick silent)
+    Dmn->>WD: code-factory watchdog (every check_every_minutes, L19 checks, then runbook)
+    WD->>Store: read task.yaml, last_tick_at, day_spend.json
+    opt run_stalled finding
+        WD->>Tick: run_tick action
+    end
+    WD->>TG: alerts from store state, deduped by alerts.jsonl (L26 D-03)
 ```
 
 ## 5. Failure paths
@@ -207,6 +216,7 @@ sequenceDiagram
     participant Tick as tick
     participant T3 as T3 thread
     participant Ag as Agent
+    participant WD as watchdog
     participant TG as Telegram
 
     Note over Tick,Ag: run_checks, ai_review or acceptance_run fails (on_fail: implement)
@@ -216,24 +226,15 @@ sequenceDiagram
 
     Note over Tick,Ag: failure count reaches max_attempts_per_stage (L22)
     Tick->>Tick: → failed at that stage, last_error set
-    Tick->>TG: "T-0007 failed: <last_error>"
+    WD->>TG: "T-0007 failed: <last_error>"
     Op->>Tick: code-factory retry T-0007 (or cancel)
 
     Note over Tick,Ag: agent needs a decision
     Ag->>T3: asks question (thread waits)
     Tick->>T3: show → waiting for answer
-    Tick->>TG: "T-0007 blocked: <question>"
+    WD->>TG: "T-0007 blocked: <question>"
     Op->>Tick: code-factory answer T-0007 --file answers.md
     Tick->>T3: send(answers)
-
-    Note over Tick,Ag: red base before implement
-    Tick->>Tick: verify_command on base sha is red
-    Tick->>TG: "base is red, implement blocked"
-
-    Note over Tick,Ag: usage limit hit
-    T3-->>Tick: usage-limit text in output
-    Tick->>Tick: global pause until reset (no attempt consumed)
-    Tick->>TG: "paused until HH:MM"
 ```
 
 ## 6. Operator day

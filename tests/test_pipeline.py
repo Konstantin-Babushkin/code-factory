@@ -750,7 +750,7 @@ def test_pr_body_missing_from_a_pinned_publish_stage_is_a_load_error() -> None:
 def test_pr_body_that_is_not_found_anywhere_is_a_load_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("code_factory.pipeline.PR_BODY_TEMPLATE", "gone.md")
+    monkeypatch.setattr("code_factory.pipeline_rules.PR_BODY_TEMPLATE", "gone.md")
 
     with pytest.raises(PipelineError, match=r"gone\.md not found in templates/ or shipped prompts"):
         default_pipeline()

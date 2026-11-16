@@ -108,6 +108,7 @@ REASON_THREAD_APPROVE = "thread approve"
 REASON_RUN_FAILED = "run failed"
 REASON_CANNOT_START = "stage cannot start"
 REASON_TASK_BUDGET = "task budget reached"
+REASON_STEP_CRASHED = "task step failed"
 ERROR_TASK_BUDGET = "task budget {limit:.2f} USD reached"
 HINT_TASK_BUDGET = "a retry fails again until budget_usd.per_task in factory.yaml is raised"
 CHANGES_REQUESTED_FEEDBACK = (
@@ -368,12 +369,17 @@ class Tick:
                 applied.extend(
                     self._isolated(
                         task,
+                        pipeline,
+                        config,
                         "reconcile",
                         partial(self._reconcile, task, pipeline, config, run_usage),
                     )
                 )
         loaded = self.store.load_tasks()
-        gated = [*self._check_publish_gates(loaded, config), *self._check_thread_gates(loaded)]
+        gated = [
+            *self._check_publish_gates(loaded, config),
+            *self._check_thread_gates(loaded, config),
+        ]
         applied.extend(gated)
         if gated:
             loaded = self.store.load_tasks()
@@ -413,6 +419,8 @@ class Tick:
             applied.extend(
                 self._isolated(
                     task,
+                    loaded.pipelines[task.id],
+                    config,
                     "dispatch",
                     partial(
                         self._act_on_decision, task, loaded.pipelines[task.id], config, decision
@@ -442,25 +450,73 @@ class Tick:
         return []
 
     def _isolated(
-        self, task: Task, step: str, call: Callable[[], list[AppliedEvent]]
+        self,
+        task: Task,
+        pipeline: Pipeline,
+        config: FactoryConfig,
+        step: str,
+        call: Callable[[], list[AppliedEvent]],
     ) -> list[AppliedEvent]:
         try:
             return call()
         except AssertionError:
             raise
         except Exception as error:
-            # no state is written: the error class is unknown and a transition built from the
-            # pre-step snapshot could overwrite progress already saved
+            reason = f"{step}: {type(error).__name__}: {error}"
             logger.exception(
                 "task step failed",
                 extra={
                     "task_id": task.id,
                     "stage": task.stage,
                     "attempt": task.attempt,
-                    "reason": f"{step}: {type(error).__name__}: {error}",
+                    "reason": reason,
+                },
+            )
+            return self._record_crash(task, pipeline, config, reason)
+
+    def _record_crash(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, reason: str
+    ) -> list[AppliedEvent]:
+        try:
+            return self._fail_crashed_run(task, pipeline, config, reason)
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "task step failure not recorded",
+                extra={
+                    "task_id": task.id,
+                    "stage": task.stage,
+                    "attempt": task.attempt,
+                    "reason": f"{type(error).__name__}: {error}",
                 },
             )
             return []
+
+    def _fail_crashed_run(
+        self, task: Task, pipeline: Pipeline, config: FactoryConfig, reason: str
+    ) -> list[AppliedEvent]:
+        # the transition is built from the reloaded task, so progress the step already saved
+        # is kept; the pre-step snapshot could be stale
+        fresh = self.store.load_task(task.id)
+        lease = lifecycle.crashed_run(task, fresh)
+        if lease is None:
+            logger.info(
+                "task step failure not counted",
+                extra={
+                    "task_id": task.id,
+                    "stage": fresh.stage,
+                    "attempt": fresh.attempt,
+                    "reason": "no live run of this step",
+                },
+            )
+            return []
+        assert fresh.stage is not None, "a running task always has a stage (L22)"
+        stage = lifecycle.stage_spec(pipeline, fresh.stage)
+        run_dir = self.store.run_dir_path(fresh.id, lease.run_dir)
+        ctx = StageContext(fresh, stage, lease, run_dir, "", config, self.now())
+        error = redact(reason, self.secrets)
+        return self._apply_failure(ctx, pipeline, error, REASON_STEP_CRASHED)
 
     def _spend_snapshot(self, loaded: LoadedTasks, config: FactoryConfig) -> SpendSnapshot:
         try:
@@ -539,7 +595,11 @@ class Tick:
             if lifecycle.waiting_at_pr_gate(task, pipeline):
                 applied.extend(
                     self._isolated(
-                        task, "pr gate", partial(self._check_publish_gate, task, pipeline, config)
+                        task,
+                        pipeline,
+                        config,
+                        "pr gate",
+                        partial(self._check_publish_gate, task, pipeline, config),
                     )
                 )
         return applied
@@ -580,14 +640,18 @@ class Tick:
         committed = self._commit(task, after, event, pr_reason(event), pipeline)
         return [self._applied(committed, event)]
 
-    def _check_thread_gates(self, loaded: LoadedTasks) -> list[AppliedEvent]:
+    def _check_thread_gates(self, loaded: LoadedTasks, config: FactoryConfig) -> list[AppliedEvent]:
         applied: list[AppliedEvent] = []
         for task in loaded.tasks:
             pipeline = loaded.pipelines[task.id]
             if lifecycle.waiting_at_thread_gate(task, pipeline):
                 applied.extend(
                     self._isolated(
-                        task, "thread gate", partial(self._check_thread_gate, task, pipeline)
+                        task,
+                        pipeline,
+                        config,
+                        "thread gate",
+                        partial(self._check_thread_gate, task, pipeline),
                     )
                 )
         return applied

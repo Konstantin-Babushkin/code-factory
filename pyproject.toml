@@ -33,7 +33,7 @@ dev = [
 [tool.ruff]
 target-version = "py314"
 line-length = 100
-extend-exclude = [".claude/worktrees"]
+extend-exclude = [".claude/worktrees", ".code-factory"]
 
 [tool.ruff.format]
 exclude = ["*.md"]
@@ -116,6 +116,7 @@ source_modules = [
     "code_factory.fsutil",
     "code_factory.health",
     "code_factory.pipeline",
+    "code_factory.pipeline_rules",
     "code_factory.ports",
     "code_factory.redaction",
     "code_factory.render",
@@ -170,6 +171,7 @@ source_modules = [
     "code_factory.debt_feeder",
     "code_factory.health",
     "code_factory.pipeline",
+    "code_factory.pipeline_rules",
     "code_factory.ports",
     "code_factory.render",
     "code_factory.reports",
@@ -195,6 +197,24 @@ forbidden_modules = [
     "code_factory.process",
     "code_factory.tick",
     "code_factory.stages",
+]
+
+[[tool.importlinter.contracts]]
+name = "pipeline_rules imports only models and reports (L18)"
+type = "forbidden"
+source_modules = ["code_factory.pipeline_rules"]
+forbidden_modules = [
+    "code_factory.pipeline",
+    "code_factory.task_store",
+    "code_factory.lifecycle",
+    "code_factory.tick",
+    "code_factory.stages",
+    "code_factory.operations",
+    "code_factory.cli",
+    "code_factory.clients",
+    "code_factory.process",
+    "code_factory.render",
+    "code_factory.health",
 ]
 
 [[tool.importlinter.contracts]]
