@@ -79,6 +79,13 @@ class RunFailed:
 
 
 @dataclass(frozen=True, slots=True)
+class UsageLimited:
+    run_id: str
+    not_before: datetime
+    cost_usd: float | None = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class SetupFailed:
     error: str
     max_attempts: int
@@ -137,6 +144,7 @@ type Event = (
     | StageDone
     | RunProgress
     | RunFailed
+    | UsageLimited
     | SetupFailed
     | BudgetExceeded
     | PrObserved
@@ -176,6 +184,7 @@ def failure_kind(event: Event, stage: StageSpec | None) -> FailureKind | None:
             StageDone()
             | Dispatch()
             | RunProgress()
+            | UsageLimited()
             | PrObserved()
             | Approve()
             | Hold()
@@ -444,6 +453,19 @@ def _run_failed(task: Task, event: RunFailed) -> Task:
     )
 
 
+def _usage_limited(task: Task, event: UsageLimited) -> Task:
+    if not _is_live_run(task, event.run_id):
+        _illegal(task, event)
+    return _with(
+        task,
+        task.stage,
+        Status.QUEUED,
+        run=None,
+        not_before=event.not_before,
+        cost_usd=_with_cost(task, event.cost_usd),
+    )
+
+
 def _setup_failed(task: Task, event: SetupFailed) -> Task:
     if task.status is not Status.QUEUED:
         _illegal(task, event)
@@ -549,6 +571,8 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             return _run_progress(task, event)
         case RunFailed():
             return _run_failed(task, event)
+        case UsageLimited():
+            return _usage_limited(task, event)
         case SetupFailed():
             return _setup_failed(task, event)
         case BudgetExceeded():
@@ -687,6 +711,7 @@ class DecisionReason(StrEnum):
     TASK_BUDGET = "task_budget"
     DAILY_BUDGET = "daily_budget"
     DRAINING = "draining"
+    USAGE_LIMIT = "usage_limit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +746,10 @@ def _drain_reason(task: Task, is_draining: bool) -> DecisionReason | None:
     return None
 
 
+def _usage_reason(is_usage_paused: bool) -> DecisionReason | None:
+    return DecisionReason.USAGE_LIMIT if is_usage_paused else None
+
+
 def _pause_reason(
     task: Task, config: FactoryConfig, now: datetime, is_day_over_budget: bool
 ) -> DecisionReason | None:
@@ -740,6 +769,7 @@ def decide_dispatches(
     now: datetime,
     is_day_over_budget: bool = False,
     is_draining: bool = False,
+    is_usage_paused: bool = False,
 ) -> list[DispatchDecision]:
     running_by_stage: dict[str, int] = {}
     for running in tasks:
@@ -757,7 +787,8 @@ def decide_dispatches(
         assert candidate.stage is not None, "a queued task always has a stage (L22)"
         stage = candidate.stage
         reason = (
-            _drain_reason(candidate, is_draining)
+            _usage_reason(is_usage_paused)
+            or _drain_reason(candidate, is_draining)
             or _pause_reason(candidate, config, now, is_day_over_budget)
             or _slot_reason(
                 config,
