@@ -295,6 +295,9 @@ def test_ids_are_max_plus_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         pytest.param("a" * 39 + " bcd", "a" * 39, id="trailing dash trimmed after cut"),
         pytest.param("Ünïcode café", "n-code-caf", id="non-ascii becomes dash"),
         pytest.param("!!!", None, id="no letter or digit is refused"),
+        pytest.param("   ", None, id="only spaces is refused"),
+        pytest.param("Исправить баг", "task", id="no ascii letter falls back to task"),  # noqa: RUF001
+        pytest.param("Баг 42", "42", id="ascii digits kept from mixed title"),
     ],
 )
 def test_slug_rules(

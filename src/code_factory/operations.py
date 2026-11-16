@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRIORITY = 2
 MAX_SLUG_LENGTH = 40
+FALLBACK_SLUG = "task"
 MAX_REPORT_BYTES = 1_000_000
 MAX_COPY_BYTES = 10_000_000
 
@@ -172,9 +173,11 @@ class InitResult:
 def slug_from_title(title: str) -> str:
     dashed = NON_SLUG_RUN.sub("-", title.lower()).strip("-")
     slug = dashed[:MAX_SLUG_LENGTH].strip("-")
-    if not slug:
-        raise InvalidTitleError(title)
-    return slug
+    if slug:
+        return slug
+    if any(char.isalnum() for char in title):
+        return FALLBACK_SLUG
+    raise InvalidTitleError(title)
 
 
 def utc_stamp(at: datetime) -> str:
