@@ -775,7 +775,8 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   cwd (`usage_for`, the executor's `workdir`) or not (`usage_since`),
   deduplicated by `message.id` with the last line winning, subagent transcripts
   included. The reader keeps ids, model, timestamp and counts only. A usage line
-  that does not validate raises `UsageFormatError` (file and line, no content);
+  that does not validate or has no timestamp is skipped and logged as one
+  `transcript usage line skipped` warning with file and line, no content;
   half-written non-JSON lines are skipped and counted in one warning. Tick reads
   usage once per tick before any write; an unpriced model or unreadable usage
   refuses the tick and leaves the store byte-identical. Because the day figure
@@ -790,9 +791,10 @@ L08, L18 (ROADMAP SC1 wording), L22, L23.
   never refuse the tick; a record with any real count is still priced and an
   unpriced model with real tokens still refuses. Amended 2026-11-10 (plan 03-18,
   L25): usage is read per agent provider; the "token source is the Claude
-  transcripts" sentence now describes one provider's reader. A malformed foreign
-  transcript line still refuses the tick (debt
-  `2026-11-10-foreign-transcript-line-refuses-tick`).
+  transcripts" sentence now describes one provider's reader.
+  Amended 2026-11-16 (T-0047): a malformed usage line, foreign or own, is
+  skipped and logged instead of refusing the tick; an own-session line is then
+  not charged (accepted under-count).
 - **Budget rules.** `per_task` compares `>=` the task's cost plus in-flight
   cost: a queued task fails without dispatch; a running one is cancelled before
   its poll result is read, even if the run just finished, and fails with
@@ -1013,8 +1015,8 @@ Consequences:
 - `implement.md` is Claude-only (`/gsd-quick`); filed as debt
   `2026-11-10-implement-prompt-claude-only`, trigger: first non-Claude
   implementer.
-- A malformed foreign transcript line still refuses the tick; the operator has
-  not decided (debt `2026-11-10-foreign-transcript-line-refuses-tick`).
+- A malformed transcript usage line is skipped and logged, not refused (T-0047,
+  amends L24 D-13).
 
 Reason: the smallest mechanism that stops pricing another provider's run with
 Claude's records and keeps the unknown visible in the log and journal, without

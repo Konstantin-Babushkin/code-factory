@@ -241,7 +241,13 @@ def test_non_json_line_is_skipped_and_counted(
     assert skipped[0].__dict__["count"] == 2
 
 
-def test_unparseable_usage_raises_with_file_and_line_but_no_content(tmp_path: Path) -> None:
+def skip_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.getMessage() == "transcript usage line skipped"]
+
+
+def test_unparseable_usage_is_skipped_and_logged_with_file_and_line_but_no_content(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     write_transcript(
         tmp_path,
         "p/session-7.jsonl",
@@ -251,34 +257,64 @@ def test_unparseable_usage_raises_with_file_and_line_but_no_content(tmp_path: Pa
         ],
     )
 
-    with pytest.raises(UsageFormatError) as raised:
-        ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
+    with caplog.at_level(logging.WARNING):
+        usages = ClaudeUsageReader(tmp_path).usage_for(CWD, T0)
 
-    text = str(raised.value)
-    assert "session-7.jsonl" in text
-    assert "line 2" in text
-    assert "many" not in text
-    assert "msg_2" not in text
+    assert [u.message_id for u in usages] == ["msg_1"]
+    records = skip_records(caplog)
+    assert len(records) == 1
+    extras = records[0].__dict__
+    assert extras["transcript"] == "session-7.jsonl"
+    assert extras["line_number"] == 2
+    assert extras["reason"] == "invalid usage record"
+    for content in ("many", "msg_2"):
+        assert content not in records[0].getMessage()
+        assert content not in str(extras)
 
 
-def test_negative_token_count_raises(tmp_path: Path) -> None:
+def test_negative_token_count_is_skipped(tmp_path: Path) -> None:
     write_transcript(
         tmp_path,
         "p/s.jsonl",
         [assistant_line("msg_1", CWD, T0 + timedelta(seconds=1), output_tokens=-5)],
     )
 
-    with pytest.raises(UsageFormatError):
-        ClaudeUsageReader(tmp_path).usage_since(T0)
+    assert ClaudeUsageReader(tmp_path).usage_since(T0) == []
 
 
-def test_assistant_usage_without_timestamp_raises(tmp_path: Path) -> None:
+def test_assistant_usage_without_timestamp_is_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     line = json.loads(assistant_line("msg_1", CWD, T0))
     del line["timestamp"]
-    write_transcript(tmp_path, "p/s.jsonl", [json.dumps(line)])
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [json.dumps(line), assistant_line("msg_2", CWD, T0 + timedelta(seconds=2))],
+    )
 
-    with pytest.raises(UsageFormatError):
-        ClaudeUsageReader(tmp_path).usage_since(T0)
+    with caplog.at_level(logging.WARNING):
+        usages = ClaudeUsageReader(tmp_path).usage_since(T0)
+
+    assert [u.message_id for u in usages] == ["msg_2"]
+    records = skip_records(caplog)
+    assert len(records) == 1
+    assert records[0].__dict__["line_number"] == 1
+    assert records[0].__dict__["reason"] == "usage record without timestamp"
+
+
+def test_partial_usage_object_is_skipped(tmp_path: Path) -> None:
+    line = json.loads(assistant_line("msg_1", CWD, T0 + timedelta(seconds=1)))
+    line["message"]["usage"] = {"input_tokens": 1}
+    write_transcript(
+        tmp_path,
+        "p/s.jsonl",
+        [json.dumps(line), assistant_line("msg_2", CWD, T0 + timedelta(seconds=2))],
+    )
+
+    usages = ClaudeUsageReader(tmp_path).usage_since(T0)
+
+    assert [u.message_id for u in usages] == ["msg_2"]
 
 
 def test_synthetic_zero_usage_record_is_dropped_and_cost_is_zero(tmp_path: Path) -> None:
