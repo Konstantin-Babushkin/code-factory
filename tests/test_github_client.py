@@ -168,7 +168,7 @@ def test_pr_state_error_never_holds_the_gh_token(
 
 
 HEAD = "cf/T-0001"
-CREATED_URL = "https://github.com/o/r/pull/7"
+CREATED_URL = "https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/4"
 GH_TOKEN_VALUE = "SECRET-GH-0002"
 
 

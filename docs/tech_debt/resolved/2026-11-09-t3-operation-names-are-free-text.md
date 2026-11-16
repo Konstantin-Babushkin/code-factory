@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: commit "refactor(t3): name mutating operations once and log their context" (T-0033)
 Date: 2026-11-09
 Source: plan 03-09 (closing the outcome-unknown consumer debt)
 Related files:

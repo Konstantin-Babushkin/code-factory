@@ -345,7 +345,7 @@ PROXY_VARIABLES = (
     "all_proxy",
     "ALL_PROXY",
 )
-OPEN_PR_URL = "https://github.com/o/r/pull/7"
+OPEN_PR_URL = "https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/4"
 CLOSED_PR_URL = "https://github.com/o/r/pull/6"
 UNKNOWN_PR_URL = "https://github.com/o/r/pull/99"
 VIEW_FIXTURES = {

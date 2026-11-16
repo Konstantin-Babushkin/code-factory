@@ -1,0 +1,26 @@
+{
+ "outcome": "ok",
+ "reviewer_summary": "Adds a live check against a throwaway GitHub repo to confirm how pull request creation really behaves, and swaps guessed test data for recorded data.",
+ "goal": "Prove gh probes 2 and 4 and the closed-PR case live through GitHubClient on the throwaway repo code-factory-smoke, record the two derived gh fixtures from real output, and resolve the debt item.",
+ "non_goals": [
+  "No new GitHubClient methods; close PRs with raw gh in the test",
+  "No Makefile or make verify changes",
+  "No Telegram/t3/tick smoke re-run",
+  "No docker exec wrapping (already inside the factory container)",
+  "No publish-stage logic change"
+ ],
+ "acceptance_checks": [
+  "`env -u CF_SMOKE_TARGET_REPO uv run pytest -m smoke tests/test_smoke_gh.py -rs 2>&1 | grep -E 'CF_SMOKE_TARGET_REPO not set|[0-9]+ (skipped|passed|failed)'` -> expected: a `SKIPPED` line containing `CF_SMOKE_TARGET_REPO not set` and a summary containing `1 skipped`, with no `passed` or `failed` count.",
+  "`out=$(mktemp); CF_SMOKE_TARGET_REPO=https://github.com/Konstantin-Babushkin/code-factory-smoke.git uv run pytest -m smoke tests/test_smoke_gh.py -rP >\"$out\" 2>&1; echo \"exit=$?\"; grep -E '^SMOKE PROBE gh_' \"$out\" | cut -d' ' -f3` -> expected: `exit=0`, then exactly these four lines in this order: `gh_pr_create`, `gh_pr_exists`, `gh_closed_pr_does_not_block`, `gh_pr_list_newest_first`.",
+  "After check 2: `git ls-remote --heads https://github.com/Konstantin-Babushkin/code-factory-smoke.git | grep -c 'refs/heads/cf-smoke-gh-'; gh pr list --repo Konstantin-Babushkin/code-factory-smoke --state open --json headRefName --jq '[.[] | select(.headRefName | startswith(\"cf-smoke-gh-\"))] | length'` -> expected: two lines, `0` and `0` (smoke cleaned up its branch and PRs).",
+  "`grep -E '^\\| (err_pr_exists|pr_create_ok)\\.txt \\|' tests/fixtures/gh/README.md | grep -c '| recorded'` -> expected: `2`.",
+  "`grep -E '^\\| err_pr_exists\\.txt \\|' tests/fixtures/gh/README.md | grep -Eo 'exit [0-9]+'` -> expected: one line `exit <n>` with a number.",
+  "`grep -c 'already exists' tests/fixtures/gh/err_pr_exists.txt; grep -Ec '^https://github\\.com/Konstantin-Babushkin/code-factory-smoke/pull/[0-9]+$' tests/fixtures/gh/pr_create_ok.txt` -> expected: two lines, each `1` (recorded text mentions the existing PR; create output is one real smoke-repo URL).",
+  "`test -f docs/tech_debt/resolved/2026-11-06-gh-telegram-live-smoke-deferred.md && test ! -e docs/tech_debt/active/2026-11-06-gh-telegram-live-smoke-deferred.md && grep -c '^Status: resolved' docs/tech_debt/resolved/2026-11-06-gh-telegram-live-smoke-deferred.md` -> expected: `1`.",
+  "`make verify 2>&1 | tail -3` -> expected: make exits 0; the pytest result line shows `passed` and no `failed` or `error` (smoke tests stay deselected)."
+ ],
+ "open_questions": [],
+ "ambiguity": 0.2,
+ "spec_file": "/home/factory/.t3/worktrees/code-factory/cf-T-0039-2026-11-06-gh-18a53a9ae22a4800/.code-factory/T-0039/spec.md",
+ "gate_note": "Итог: появится ручной live-смоук gh: черновой PR на тестовом репо code-factory-smoke, повторный create, закрытие, новый PR, затем уборка. Два «derived» фикстура gh заменятся записанными, долг закроется.\nКак: один новый тест tests/test_smoke_gh.py (пропускается без CF_SMOKE_TARGET_REPO); клиент gh не меняется, если живой прогон его не опровергнет.\nКак: проверяем код выхода «PR already exists», что закрытый PR не мешает новому и что find_pr отдаёт самый новый.\nПроверка: смоук проходит вживую с 4 строками SMOKE PROBE, после него нет веток и открытых PR cf-smoke-gh-*, make verify зелёный.\nОткрыто: implement и acceptance реально открывают и закрывают PR на публичном code-factory-smoke через gh-логин контейнера; Telegram (проба 7) заново не гоняем.\nФайл: /home/factory/.t3/worktrees/code-factory/cf-T-0039-2026-11-06-gh-18a53a9ae22a4800/.code-factory/T-0039/spec.md"
+}
