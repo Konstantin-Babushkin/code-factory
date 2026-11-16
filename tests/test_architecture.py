@@ -238,6 +238,78 @@ def test_status_scan_still_flags_task_statuses_next_to_thread_status() -> None:
     assert status_findings(source) == ["4: 'blocked'", "5: 'failed'", "6: Status.QUEUED"]
 
 
+VENDOR_FLAGS_AND_URLS = frozenset(
+    {
+        "--body-file",
+        "--state=all",
+        "--force-with-lease",
+        "--pathspec-from-file",
+        "api.telegram.org",
+        "sendMessage",
+    }
+)
+
+
+def client_aliases() -> frozenset[str]:
+    aliases: set[str] = set()
+    for path in sorted((PACKAGE_DIR / "clients").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "alias"
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                aliases.add(node.value.value)
+    return frozenset(aliases)
+
+
+def vendor_literals() -> frozenset[str]:
+    return client_aliases() | VENDOR_FLAGS_AND_URLS
+
+
+def vendor_literal_findings(source: str) -> list[str]:
+    forbidden = vendor_literals()
+    hits = sorted(
+        (node.lineno, literal)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for literal in forbidden
+        if literal in node.value
+    )
+    return [f"{lineno}: {literal!r}" for lineno, literal in hits]
+
+
+def test_no_module_outside_clients_names_a_vendor_literal() -> None:
+    findings = scan_package(set(), vendor_literal_findings)
+
+    assert findings == [], "\n".join(findings)
+
+
+def test_vendor_scan_catches_keys_flags_and_urls_in_any_string() -> None:
+    source = (
+        'x = "threadId"\n'
+        'y = "read reviewDecision now"\n'
+        'z = f"--body-file={x}"\n'
+        'u = "https://api.telegram.org/x"\n'
+        'w = "--json"\n'
+    )
+
+    assert vendor_literal_findings(source) == [
+        "1: 'threadId'",
+        "2: 'reviewDecision'",
+        "3: '--body-file'",
+        "4: 'api.telegram.org'",
+    ]
+
+
+def test_vendor_literals_cover_every_client_alias() -> None:
+    aliases = client_aliases()
+
+    assert {"threadId", "reviewDecision", "pendingRequestCount"} <= aliases
+    assert aliases <= vendor_literals()
+
+
 SOURCE_CONTROL_METHODS = {
     "fetch_base",
     "list_files_at_ref",
