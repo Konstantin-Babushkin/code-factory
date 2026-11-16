@@ -180,7 +180,7 @@ def test_resume_status_invariant_rejects(status: Status, resume_status: Status |
 def test_resume_status_error_message_names_both_values() -> None:
     error = ResumeStatusError(Status.HELD, None)
 
-    assert str(error) == "invalid resume_status None for status held (L16 D-04)"
+    assert str(error) == "invalid resume_status None for status held"
 
 
 @pytest.mark.parametrize(
@@ -211,7 +211,7 @@ def test_active_task_without_a_stage_is_rejected(status: Status) -> None:
 def test_stage_presence_error_message_names_both_values() -> None:
     error = StagePresenceError("discuss", Status.DONE)
 
-    assert str(error) == "stage discuss is invalid for status done (L22)"
+    assert str(error) == "stage discuss is invalid for status done"
 
 
 def test_minimal_config_gets_v0_defaults() -> None:

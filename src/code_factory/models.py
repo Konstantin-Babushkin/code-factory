@@ -161,12 +161,12 @@ class RunFacts(FrozenModel):
 
 class ResumeStatusError(ValueError):
     def __init__(self, status: Status, resume_status: Status | None) -> None:
-        super().__init__(f"invalid resume_status {resume_status} for status {status} (L16 D-04)")
+        super().__init__(f"invalid resume_status {resume_status} for status {status}")
 
 
 class StagePresenceError(ValueError):
     def __init__(self, stage: str | None, status: Status) -> None:
-        super().__init__(f"stage {stage} is invalid for status {status} (L22)")
+        super().__init__(f"stage {stage} is invalid for status {status}")
 
 
 LEGACY_NULL_TASK_KEYS = ("verified_base_sha",)
