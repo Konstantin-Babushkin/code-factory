@@ -1112,6 +1112,27 @@ def test_stage_done_ok_on_the_last_gate_free_stage_finishes() -> None:
     assert (result.stage, result.status, result.run) == (None, S.DONE, None)
 
 
+@pytest.mark.parametrize(
+    ("stage", "expected_stage", "expected_status"),
+    [
+        pytest.param("build", "ship", S.QUEUED, id="next stage"),
+        pytest.param("ship", None, S.DONE, id="done"),
+    ],
+)
+def test_advance_clears_last_error(
+    stage: str, expected_stage: str | None, expected_status: Status
+) -> None:
+    pipeline = make_pipeline(
+        StageSpec(name="build", kind=StageKind.COMMAND),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR),
+    )
+
+    result = transition(at(stage, S.RUNNING, run=RUN, last_error="tests red"), done(), pipeline)
+
+    assert (result.stage, result.status) == (expected_stage, expected_status)
+    assert result.last_error is None
+
+
 def advance_until(task: Task, pipeline: Pipeline, stage: str, status: Status) -> Task:
     for _ in range(100):
         if (task.stage, task.status) == (stage, status):
