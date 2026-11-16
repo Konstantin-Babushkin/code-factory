@@ -1976,3 +1976,24 @@ Residual: a supervisor that gave up, or died itself, is still silent; debt
 
 Reason: smallest change that brings the conveyor back and tells the operator,
 without touching `t3 serve`. Operator decision (T-0043 discuss gate, 2026-11-16).
+
+## L42 — ruff format skips markdown
+
+`ruff format` (0.17) also formats ```` ```python ```` fences in `*.md`. Agents
+write markdown mid-phase (`.planning/` PATTERNS/SUMMARY, `docs/`, `.code-factory/`
+specs and plans), so an unformatted excerpt failed `make verify` and the pre-commit
+hook blocked commits that touched no code.
+
+- **What.** `[tool.ruff.format] exclude = ["*.md"]` in `pyproject.toml`. Format
+  only: `ruff check` already skips markdown. `*.py` is formatted and checked as before.
+- **Explicit paths still format.** No `force-exclude`, so `uv run ruff format x.md`
+  still rewrites a file on request; `make verify`/`make fmt` pass `.` and the
+  pre-commit `ruff-format` hook takes only Python files.
+- **Rollback.** Delete the table.
+
+Not chosen: excluding only `.planning` (leaves `docs/` and `.code-factory/` with the
+same blocker); keeping fence formatting and making executors run `ruff format` on
+markdown (rewrites quoted excerpts, one more step agents forget).
+
+Reason: prose excerpts are not code; a style gate on them blocked unrelated commits.
+Operator decision (2026-11-14).

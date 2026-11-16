@@ -35,6 +35,9 @@ target-version = "py314"
 line-length = 100
 extend-exclude = [".claude/worktrees", ".code-factory"]
 
+[tool.ruff.format]
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = [
   "E", "F", "W",
