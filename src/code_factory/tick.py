@@ -32,6 +32,7 @@ from code_factory.models import (
     Organize,
     Outcome,
     Pipeline,
+    PrState,
     RunFacts,
     RunLease,
     StageKind,
@@ -89,6 +90,7 @@ from code_factory.task_store import (
 from code_factory.thread_status import session_archive_entry, thread_outbox_entry
 from code_factory.usage import CompositeUsage, UsageUnknown, run_models, run_provider
 from code_factory.usage_pause import active_pause_until
+from code_factory.yolo import FailChecks, MergeNow, WaitForChecks, decide_merge
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +122,7 @@ HINT_TASK_BUDGET = "a retry fails again until budget_usd.per_task in factory.yam
 CHANGES_REQUESTED_FEEDBACK = (
     "Reviewer requested changes on {pr_url}; read the review comments with gh and address them"
 )
+CHECKS_FAILED_FEEDBACK = "Checks failed on {pr_url}: {names}; fix them and re-run the checks"
 
 
 @dataclass(frozen=True)
@@ -276,6 +279,8 @@ def pr_reason(event: lifecycle.Event) -> str:
             return "pr closed"
         case lifecycle.Reject():
             return "pr changes requested"
+        case lifecycle.ChecksFailed():
+            return "pr checks failed"
         case _:
             return "pr observed"
 
@@ -653,24 +658,72 @@ class Tick:
             )
             return []
         try:
-            state = self.code_host_for(checkout).pr_state(pr_url)
+            host = self.code_host_for(checkout)
+            state = host.pr_state(pr_url)
+            event = lifecycle.pr_event(task, state)
+            if event is None and config.yolo and state is PrState.OPEN:
+                event = self._settle_open_pr(task, config, host, extra)
         except CodeHostError as error:
             logger.warning("pr state unavailable", extra={**extra, "reason": str(error)})
             return []
-        event = lifecycle.pr_event(task, state)
         if event is None:
             return []
-        logger.info("pr state changed", extra={**extra, "pr_state": state.value})
+        if not isinstance(event, lifecycle.ChecksFailed):
+            logger.info("pr state changed", extra={**extra, "pr_state": state.value})
         after = lifecycle.transition(task, event, pipeline)
-        if isinstance(event, lifecycle.Reject):
-            assert after.stage is not None, "a rejected task is queued at a stage"
-            feedback = CHANGES_REQUESTED_FEEDBACK.format(pr_url=pr_url)
-            self.store.write_feedback(task.id, after.stage, feedback)
+        is_requeued = isinstance(event, lifecycle.Reject | lifecycle.ChecksFailed) and not (
+            lifecycle.is_failed(after)
+        )
+        if is_requeued:
+            assert after.stage is not None, "a requeued task is queued at a stage"
+            self._write_pr_feedback(task, after.stage, event, pr_url)
         is_final_merge = isinstance(event, lifecycle.Approve) and lifecycle.is_finished(after)
         if is_final_merge and not self._clean_up(task, checkout):
             return []
         committed = self._commit(task, after, event, pr_reason(event), pipeline)
         return [self._applied(committed, event)]
+
+    def _settle_open_pr(
+        self,
+        task: Task,
+        config: FactoryConfig,
+        host: CodeHost,
+        extra: Mapping[str, object],
+    ) -> lifecycle.ChecksFailed | None:
+        assert task.stage is not None, "a task at the pr gate has a stage"
+        assert task.pr_url is not None, "a task at the pr gate has a pr url"
+        since = lifecycle.waiting_since(self.store.read_journal(task.id), task.stage)
+        waited = timedelta(0) if since is None else self.now() - since
+        decision = decide_merge(host.pr_checks(task.pr_url), waited)
+        match decision:
+            case MergeNow():
+                host.merge_pr(task.pr_url)
+                logger.info("yolo merge", extra=extra)
+                return None
+            case WaitForChecks():
+                logger.debug("yolo waits for checks", extra=extra)
+                return None
+            case FailChecks(names=names):
+                feedback = CHECKS_FAILED_FEEDBACK.format(pr_url=task.pr_url, names=", ".join(names))
+                logger.warning("yolo checks failed", extra={**extra, "reason": feedback})
+                return lifecycle.ChecksFailed(
+                    error=feedback, max_attempts=config.max_attempts_per_stage
+                )
+            case _:
+                assert_never(decision)
+
+    def _write_pr_feedback(
+        self, task: Task, stage: str, event: lifecycle.Event, pr_url: str
+    ) -> None:
+        match event:
+            case lifecycle.Reject():
+                self.store.write_feedback(
+                    task.id, stage, CHANGES_REQUESTED_FEEDBACK.format(pr_url=pr_url)
+                )
+            case lifecycle.ChecksFailed(error=error):
+                self.store.write_feedback(task.id, stage, error)
+            case _:
+                return
 
     def _check_thread_gates(self, loaded: LoadedTasks, config: FactoryConfig) -> list[AppliedEvent]:
         applied: list[AppliedEvent] = []
