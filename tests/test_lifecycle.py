@@ -10,6 +10,7 @@ from code_factory.lifecycle import (
     Approve,
     BudgetExceeded,
     Cancel,
+    ChecksFailed,
     Dispatch,
     Event,
     Hold,
@@ -827,6 +828,7 @@ ONE_OF_EACH: list[Event] = [
     RunProgress(RUN.id, RUN, RunFacts()),
     Approve(),
     Reject(),
+    ChecksFailed("ci red", MAX_ATTEMPTS),
     Hold(),
     Resume(),
     Cancel(),
@@ -849,6 +851,7 @@ LEGAL_STATUSES: dict[str, set[Status]] = {
     "pr_observed": {S.WAITING},
     "approve": {S.WAITING},
     "reject": {S.WAITING},
+    "checks_failed": {S.WAITING},
     "hold": {S.QUEUED, S.RUNNING, S.WAITING, S.FAILED},
     "resume": {S.HELD},
     "answer": {S.BLOCKED},
@@ -987,6 +990,46 @@ def test_reject_goes_to_the_stage_on_reject_of_a_custom_pipeline() -> None:
     result = transition(at("ship", S.WAITING), Reject(), custom)
 
     assert (result.stage, result.status) == ("polish", S.QUEUED)
+
+
+def test_checks_failed_queues_the_on_reject_stage_and_counts_an_attempt() -> None:
+    waiting = at("human_review", S.WAITING, pr_state=PrState.OPEN)
+
+    result = transition(waiting, ChecksFailed("ci: lint", MAX_ATTEMPTS), PIPELINE)
+
+    assert (result.stage, result.status) == ("implement", S.QUEUED)
+    assert result.stage_attempts == {"human_review": 1}
+    assert result.last_error == "ci: lint"
+
+
+def test_checks_failed_counts_on_top_of_earlier_failures() -> None:
+    waiting = at("human_review", S.WAITING, stage_attempts={"human_review": 1, "ai_review": 2})
+
+    result = transition(waiting, ChecksFailed("ci: lint", MAX_ATTEMPTS), PIPELINE)
+
+    assert result.stage_attempts == {"human_review": 2, "ai_review": 2}
+    assert result.status is S.QUEUED
+
+
+def test_checks_failed_at_the_attempt_cap_fails_the_task() -> None:
+    waiting = at(
+        "human_review",
+        S.WAITING,
+        stage_attempts={"human_review": MAX_ATTEMPTS - 1},
+        not_before=BACKOFF_END,
+    )
+
+    result = transition(waiting, ChecksFailed("ci: lint", MAX_ATTEMPTS), PIPELINE)
+
+    assert (result.stage, result.status) == ("human_review", S.FAILED)
+    assert result.stage_attempts == {"human_review": MAX_ATTEMPTS}
+    assert result.last_error == "ci: lint"
+    assert (result.run, result.not_before) == (None, None)
+
+
+def test_checks_failed_when_not_waiting_is_illegal() -> None:
+    with pytest.raises(IllegalTransitionError):
+        transition(at("human_review", S.QUEUED), ChecksFailed("ci: lint", MAX_ATTEMPTS), PIPELINE)
 
 
 def test_initial_position_is_the_first_stage_queued() -> None:
@@ -1699,6 +1742,12 @@ def finished_with(outcome: Outcome) -> StageDone:
             None,
             FailureKind.HUMAN_REJECTED,
             id="pr-changes-requested",
+        ),
+        pytest.param(
+            ChecksFailed(error="e", max_attempts=3),
+            None,
+            FailureKind.CHECKS_FAILED,
+            id="pr-checks-failed",
         ),
         pytest.param(Approve(), AGENT_STAGE, None, id="approve"),
         pytest.param(Cancel(), AGENT_STAGE, None, id="cancel"),

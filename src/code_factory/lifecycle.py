@@ -115,6 +115,12 @@ class Reject:
 
 
 @dataclass(frozen=True, slots=True)
+class ChecksFailed:
+    error: str
+    max_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
 class Hold:
     pass
 
@@ -150,6 +156,7 @@ type Event = (
     | PrObserved
     | Approve
     | Reject
+    | ChecksFailed
     | Hold
     | Resume
     | Answer
@@ -180,6 +187,8 @@ def failure_kind(event: Event, stage: StageSpec | None) -> FailureKind | None:
             return FailureKind.BUDGET_EXCEEDED
         case Reject():
             return FailureKind.HUMAN_REJECTED
+        case ChecksFailed():
+            return FailureKind.CHECKS_FAILED
         case (
             StageDone()
             | Dispatch()
@@ -522,6 +531,28 @@ def _reject(task: Task, event: Reject, pipeline: Pipeline) -> Task:
     return _with(task, _stage(pipeline, stage).on_reject or stage, Status.QUEUED, **recorded)
 
 
+def _checks_failed(task: Task, event: ChecksFailed, pipeline: Pipeline) -> Task:
+    stage = _waiting_stage(task, event)
+    failures = _count_failure(task)
+    if failures[stage] >= event.max_attempts:
+        return _with(
+            task,
+            stage,
+            Status.FAILED,
+            run=None,
+            stage_attempts=failures,
+            last_error=event.error,
+            not_before=None,
+        )
+    return _with(
+        task,
+        _stage(pipeline, stage).on_reject or stage,
+        Status.QUEUED,
+        stage_attempts=failures,
+        last_error=event.error,
+    )
+
+
 def _hold(task: Task, event: Hold) -> Task:
     if task.status not in HOLDABLE_STATUSES:
         _illegal(task, event)
@@ -583,6 +614,8 @@ def transition(task: Task, event: Event, pipeline: Pipeline) -> Task:
             return _approve(task, event, pipeline)
         case Reject():
             return _reject(task, event, pipeline)
+        case ChecksFailed():
+            return _checks_failed(task, event, pipeline)
         case Hold():
             return _hold(task, event)
         case Resume():

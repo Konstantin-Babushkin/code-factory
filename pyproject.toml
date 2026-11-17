@@ -129,6 +129,7 @@ source_modules = [
     "code_factory.usage_pause",
     "code_factory.watchdog",
     "code_factory.watchdog_checks",
+    "code_factory.yolo",
 ]
 forbidden_modules = [
     "subprocess",
