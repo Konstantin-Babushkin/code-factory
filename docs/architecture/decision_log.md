@@ -2113,3 +2113,32 @@ container); an env-token sweep (misses helpers that clear their environment).
 
 Reason: the daemon must not start a job while the previous one's side effects still run.
 Operator decision (2026-11-16).
+
+## L46 — One container per project, from the same repo
+
+An operator who works on several projects runs one factory container per project,
+each with its own secrets, volumes, network, host ports and container name.
+
+- **What.** `infra/factory/instance.override.yml` is layered over `compose.yaml`
+  with `-p <name>` and the instance's own `.env` (`instances/<name>/`, git-ignored;
+  template in `instances/example/`). Container `factory-<name>`; host ports,
+  project name and the project's credentials file (`project.env`, mounted read-only
+  at `/run/project.env`) all come from that `.env`. The override also sets the
+  top-level `name`, so a forgotten `-p` cannot land on another instance's volumes.
+  With no instance files, `compose.yaml` renders exactly as before.
+- **Why no runner change.** A daemon serves exactly one store
+  (`CODE_FACTORY_TASKS_DIR`), its locks live in that store, and the dashboard port
+  is the container's own 7332; separate volumes make every instance independent.
+- **Secrets.** Verified (compose v2.24.7 and v5.7.1, `up` against a fake Engine
+  API, empty shell environment): `secrets: environment:` takes its value from
+  `--env-file`, so the three secrets stay as in L27. An exported shell variable of
+  the same name wins over `.env`; the instance README says to unset them.
+- **Not chosen.** Per-project unix users or file permissions inside one container
+  (agents share a uid, L10 residual); `file:` secret sources (not needed).
+- **Residuals.** `make factory.*` and `update.sh` drive the default container
+  `factory` only (L31). Instances share the image `code-factory/factory:dev` and
+  the read-only `customizations/` mount (L14).
+- **Rollback.** Delete the override and `instances/`; the default setup is untouched.
+
+Reason: operator decision (2026-11-17); isolation by container boundary is the
+smallest mechanism that keeps one project's secrets away from another.

@@ -25,6 +25,12 @@ fast restarts in a row) and the watchdog sends one `daemon_restarted` alert per
 restart. After `factory-daemon: ... giving up` in `make factory.logs`, nothing runs
 tick or the watchdog: fix the cause and run `make factory.daemon` (L41).
 
+## Several projects (one container each)
+
+Run a separate container per project with `infra/factory/instance.override.yml`
+(L46); steps in `instances/example/README.md`. `make factory.*` and `update.sh`
+keep driving the default container `factory`.
+
 ## Personal customizations (all stores)
 
 `customizations/templates/<name>.md` in the repo root (git-ignored) overrides a

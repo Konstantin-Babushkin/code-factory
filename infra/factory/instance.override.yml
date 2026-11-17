@@ -1,0 +1,21 @@
+# One factory container per project (L46). Layered over compose.yaml; every value comes from the
+# instance .env. See instances/example/README.md.
+
+# A forgotten `-p` must not land on the default instance's volumes and network.
+name: ${INSTANCE_NAME:?set INSTANCE_NAME in the instance .env}
+
+services:
+  factory:
+    container_name: factory-${INSTANCE_NAME}
+    # `!override`: a plain list would be appended to the 7331/7332 mappings of compose.yaml.
+    ports: !override
+      - "127.0.0.1:${INSTANCE_T3_PORT:?set INSTANCE_T3_PORT in the instance .env}:7331"
+      - "127.0.0.1:${INSTANCE_DASHBOARD_PORT:?set INSTANCE_DASHBOARD_PORT in the instance .env}:7332"
+    volumes:
+      # Relative to this file's folder. A missing file must fail `up`, not become a directory.
+      - type: bind
+        source: ../../instances/${INSTANCE_NAME}/project.env
+        target: /run/project.env
+        read_only: true
+        bind:
+          create_host_path: false
