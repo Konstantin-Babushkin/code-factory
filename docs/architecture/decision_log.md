@@ -2107,6 +2107,12 @@ sessions.
   program is detected before the guard starts. A helper stuck in uninterruptible sleep can
   outlast the guard's 5 s sweep, in which case the guard exits 125 and the group backstop runs.
 - **Rollback.** Revert the change; `run_attached` goes back to the direct child plus group kill.
+- **Amended 2026-11-17.** The guard sweeps only when the job is stopped (timeout, SIGTERM,
+  interrupt), not when the job exits on its own. The command stage (L24, pid file
+  re-attach) starts its `sh` wrapper detached so it outlives a tick; the clean-exit sweep killed
+  it within a second and the stage hung until its stall timeout. Accepted: a helper that a
+  cleanly exiting job leaves behind now survives; the timeout path, which L45 was written for,
+  still kills everything. Operator decision (2026-11-17), option "sweep on stop only".
 
 Not chosen: a subreaper in the daemon (breaks concurrent jobs); cgroup v2 per job (needs a
 delegated writable cgroup, not available on the dev host and unverified in the factory

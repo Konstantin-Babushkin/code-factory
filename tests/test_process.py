@@ -475,7 +475,9 @@ def test_run_attached_timeout_stops_a_helper_that_left_the_process_group(
     assert not is_alive(helper_pid)
 
 
-def test_run_attached_stops_a_daemonized_helper_when_the_job_exits(tmp_path: Path) -> None:
+def test_run_attached_leaves_a_detached_helper_running_when_the_job_exits_cleanly(
+    tmp_path: Path,
+) -> None:
     pid_file = tmp_path / "helper.pid"
     script = f"(setsid sleep 30 >/dev/null 2>&1 & echo $! > {pid_file})"
 
@@ -484,7 +486,10 @@ def test_run_attached_stops_a_daemonized_helper_when_the_job_exits(tmp_path: Pat
     helper_pid = read_pid(pid_file)
     assert code == 0
     assert helper_pid is not None
-    assert not is_alive(helper_pid)
+    try:
+        assert is_alive(helper_pid)
+    finally:
+        os.kill(helper_pid, signal.SIGKILL)
 
 
 def test_run_attached_timeout_leaves_a_concurrent_job_running(tmp_path: Path) -> None:

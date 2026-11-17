@@ -1,6 +1,7 @@
 # Started by run_attached as `python -m code_factory.jobguard -- <argv>` (L45). As a child
 # subreaper this process adopts every descendant of the job, including helpers that left
-# its process group or session, so it can kill them all when the job ends or is stopped.
+# its process group or session, so it can kill them all when the job is stopped or fails. A job
+# that exits on its own keeps its descendants: command stages detach on purpose to outlive a tick.
 
 import ctypes
 import logging
@@ -99,14 +100,17 @@ def run_guarded(argv: Sequence[str]) -> int:
     _become_child_subreaper()
     signal.signal(signal.SIGTERM, _raise_stop)
     exit_code = EXIT_TERMINATED
+    is_job_finished = False
     try:
         job = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL)
         exit_code = _exit_code_of(job.wait())
+        is_job_finished = True
     except _Stop:
         pass
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        _kill_every_descendant()
+        if not is_job_finished:
+            _kill_every_descendant()
     return exit_code
 
 
