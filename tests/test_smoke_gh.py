@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from pathlib import Path
@@ -55,6 +56,11 @@ def raw_create(checkout: Path, head: str) -> ProcessResult:
         cwd=checkout,
         stdin_text=BODY,
     )
+
+
+def is_draft(checkout: Path, url: str) -> bool:
+    viewed = must("gh", "pr", "view", url, "--json=isDraft", cwd=checkout)
+    return bool(json.loads(viewed.stdout)["isDraft"])
 
 
 def escaped(text: str) -> str:
@@ -146,7 +152,7 @@ def test_gh_draft_pr_lifecycle_against_target_repo(tmp_path: Path) -> None:
         clean_up(checkout, head)
 
 
-def test_gh_pr_checks_ready_and_squash_merge_against_target_repo(tmp_path: Path) -> None:
+def test_gh_pr_checks_mark_ready_and_squash_merge_against_target_repo(tmp_path: Path) -> None:
     repo = target_repo()
     checkout = tmp_path / "repo"
     must("git", "clone", "--quiet", repo, str(checkout), cwd=tmp_path)
@@ -169,14 +175,14 @@ def test_gh_pr_checks_ready_and_squash_merge_against_target_repo(tmp_path: Path)
         assert "no checks reported" in checks.stderr
         assert client.pr_checks(url) == []
 
-        first_ready = sh("gh", "pr", "ready", url, cwd=checkout)
-        second_ready = sh("gh", "pr", "ready", url, cwd=checkout)
-        print(
-            f"SMOKE PROBE gh_pr_ready first_exit={first_ready.returncode} "
-            f"second_exit={second_ready.returncode} second_stderr={escaped(second_ready.stderr)}"
-        )
-        assert first_ready.returncode == 0, first_ready.stderr.strip()
-        assert second_ready.returncode == 0, second_ready.stderr.strip()
+        assert is_draft(checkout, url)
+
+        client.mark_ready(url)
+        assert not is_draft(checkout, url)
+
+        client.mark_ready(url)
+        assert not is_draft(checkout, url)
+        print("SMOKE PROBE gh_mark_ready draft_and_ready ok")
 
         client.merge_pr(url)
         assert client.pr_state(url) == PrState.MERGED

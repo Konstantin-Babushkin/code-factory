@@ -231,6 +231,7 @@ class FakeCodeHost:
     created: list[CreatedPr] = field(default_factory=list)
     updated_bodies: list[tuple[str, str]] = field(default_factory=list)
     checks: dict[str, list[PrCheck]] = field(default_factory=dict)
+    readied: list[str] = field(default_factory=list)
     merged: list[str] = field(default_factory=list)
     error: CodeHostError | None = None
     _pr_count: int = 0
@@ -271,6 +272,13 @@ class FakeCodeHost:
             error = CodeHostError("pr checks", f"unknown pull request {pr_url}")
             raise error
         return list(self.checks.get(pr_url, []))
+
+    def mark_ready(self, pr_url: str) -> None:
+        self._raise_scripted_error()
+        if pr_url not in self.states:
+            error = CodeHostError("pr ready", f"unknown pull request {pr_url}")
+            raise error
+        self.readied.append(pr_url)
 
     def merge_pr(self, pr_url: str) -> None:
         self._raise_scripted_error()

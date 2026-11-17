@@ -671,10 +671,9 @@ class Tick:
         if not isinstance(event, lifecycle.ChecksFailed):
             logger.info("pr state changed", extra={**extra, "pr_state": state.value})
         after = lifecycle.transition(task, event, pipeline)
-        is_requeued = isinstance(event, lifecycle.Reject | lifecycle.ChecksFailed) and not (
-            lifecycle.is_failed(after)
-        )
-        if is_requeued:
+        if isinstance(event, lifecycle.Reject | lifecycle.ChecksFailed) and not lifecycle.is_failed(
+            after
+        ):
             assert after.stage is not None, "a requeued task is queued at a stage"
             self._write_pr_feedback(task, after.stage, event, pr_url)
         is_final_merge = isinstance(event, lifecycle.Approve) and lifecycle.is_finished(after)
@@ -692,8 +691,15 @@ class Tick:
     ) -> lifecycle.ChecksFailed | None:
         assert task.stage is not None, "a task at the pr gate has a stage"
         assert task.pr_url is not None, "a task at the pr gate has a pr url"
+        host.mark_ready(task.pr_url)
         since = lifecycle.waiting_since(self.store.read_journal(task.id), task.stage)
-        waited = timedelta(0) if since is None else self.now() - since
+        if since is None:
+            logger.warning(
+                "yolo settle time unknown", extra={**extra, "reason": "no waiting entry in journal"}
+            )
+            waited = timedelta(0)
+        else:
+            waited = self.now() - since
         decision = decide_merge(host.pr_checks(task.pr_url), waited)
         match decision:
             case MergeNow():
@@ -717,7 +723,11 @@ class Tick:
                 assert_never(decision)
 
     def _write_pr_feedback(
-        self, task: Task, stage: str, event: lifecycle.Event, pr_url: str
+        self,
+        task: Task,
+        stage: str,
+        event: lifecycle.Reject | lifecycle.ChecksFailed,
+        pr_url: str,
     ) -> None:
         match event:
             case lifecycle.Reject():
@@ -727,7 +737,7 @@ class Tick:
             case lifecycle.ChecksFailed(error=error):
                 self.store.write_feedback(task.id, stage, error)
             case _:
-                return
+                assert_never(event)
 
     def _check_thread_gates(self, loaded: LoadedTasks, config: FactoryConfig) -> list[AppliedEvent]:
         applied: list[AppliedEvent] = []

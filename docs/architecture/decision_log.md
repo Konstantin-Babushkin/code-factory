@@ -2170,36 +2170,43 @@ and lets the runner merge the PR. One flag per project; no per-task switch.
   buttons in the thread.
 - **Merge.** The `publish_pr` stage still opens the draft PR and waits at it. On
   each tick, for a task waiting at the PR with state `open` while the live config
-  has `yolo: true`, the runner reads the PR's checks through the GitHub client
-  (new `pr_checks`, typed result) and decides with a pure function
+  has `yolo: true`, the runner first marks the PR ready (new `mark_ready`: reads
+  the draft flag with `gh pr view --json=isDraft` and runs `gh pr ready` only for
+  a draft, so CI that gates on non-draft starts early and `pr ready` idempotence
+  is not relied on), then reads the PR's checks through the GitHub client (new
+  `pr_checks`, typed result) and decides with a pure function
   (`yolo.decide_merge`):
-  - all checks passed (or skipped) -> mark ready and squash-merge (new `merge_pr`:
-    `gh pr ready` + `gh pr merge --squash`, no `--delete-branch`: `clean_up` owns
-    branch removal, D-11);
-  - zero checks reported and the task has waited at the PR for less than 5
-    minutes -> wait (checks register after the push, and `publish_pr` already
-    records `pr_state: open`, so "seen on an earlier tick" is not a usable grace);
-    zero checks after 5 minutes -> merge;
   - any check failed or cancelled -> new lifecycle event `ChecksFailed`: counts one
     failure on the publish stage (like a stage `fail`, L22) and queues `on_reject`
     (default `implement`) with the failing check names as feedback; at
     `max_attempts_per_stage` the task is `failed` and the watchdog alerts. A plain
-    `Reject` does not count attempts, so reusing it would loop forever;
-  - any check pending -> wait.
+    `Reject` does not count attempts, so reusing it would loop forever. This holds
+    whatever the waited time;
+  - else any check pending -> wait;
+  - else the task has waited at the PR for less than the settle time (5 minutes,
+    `yolo.SETTLE_TIME`) -> wait (external CI may post its status after a fast
+    workflow already passed, and `publish_pr` already records `pr_state: open`,
+    so "seen on an earlier tick" is not a usable grace);
+  - else -> squash-merge (new `merge_pr`: `gh pr merge --squash`, no
+    `--delete-branch`: `clean_up` owns branch removal, D-11). This covers all
+    passed, passed plus skipped, no checks and only skipped alike once the settle
+    time is over. Skipped checks (gh bucket `skipping`, `CheckState.SKIPPED`) and
+    absent checks are not evidence of a pass.
   The merged PR then flows through the existing `pr_event` -> `Approve` ->
-  `clean_up` path (D-11); no second merge path. A `CodeHostError` leaves the task
-  alone and retries next tick, as today. Merging reads the live config, so
-  removing `yolo: true` stops merging at once; gates are pinned per task at
-  creation, so tasks created before the flag was turned on keep their human gates
-  until they reach the PR.
-- **Floor.** The task reaches `publish_pr` only after `run_checks`, `ai_review`
-  and `acceptance_run` passed. YOLO never skips those.
+  `clean_up` path (D-11); no second merge path. A `CodeHostError` from
+  `mark_ready`, `pr_checks` or `pr_state` leaves the task alone and retries next
+  tick, as today. Merging reads the live config, so removing `yolo: true` stops
+  merging at once; gates are pinned per task at creation, so tasks created before
+  the flag was turned on keep their human gates until they reach the PR.
+- **Floor.** In the default pipeline the task reaches `publish_pr` only after
+  `run_checks`, `ai_review` and `acceptance_run` passed. YOLO never skips those
+  there; a hand-written `lifecycle:` override owns its own floor.
 - **Not chosen.** Per-task `--yolo` flag (operator wants per-project). A
   hand-written `lifecycle:` override with `merge: auto` (no hidden rewrite, but
   every YOLO project copies the default pipeline and drifts). Merging on failing
   or pending checks.
-- **Residuals.** A repo with no CI merges 5 minutes after the PR opens on verifier
-  verdict alone. A stage that ends `needs_human` or `questions` still goes to
+- **Residuals.** A repo with no CI (or with only skipped checks) merges once the 5 minute
+  settle time at the PR is over, on verifier verdict alone. A stage that ends `needs_human` or `questions` still goes to
   `blocked` and waits for the operator. A human reviewer's "changes requested" still rejects (existing
   `pr_event`). Reverting a merged PR is an operator action, never automatic. A
   merge the host refuses (e.g. branch protection) logs `yolo merge failed` every

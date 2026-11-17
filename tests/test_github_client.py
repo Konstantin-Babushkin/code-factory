@@ -460,6 +460,11 @@ def merge_operation(client: GitHubClient) -> object:
     return None
 
 
+def mark_ready_operation(client: GitHubClient) -> object:
+    client.mark_ready(CLI_PR_URL)
+    return None
+
+
 @pytest.mark.parametrize(
     "operation",
     [
@@ -469,8 +474,9 @@ def merge_operation(client: GitHubClient) -> object:
         update_operation,
         checks_operation,
         merge_operation,
+        mark_ready_operation,
     ],
-    ids=["create", "find", "state", "update_pr_body", "pr_checks", "merge_pr"],
+    ids=["create", "find", "state", "update_pr_body", "pr_checks", "merge_pr", "mark_ready"],
 )
 def test_gh_failures_never_hold_the_gh_token_or_the_body(
     tmp_path: Path,
@@ -510,7 +516,7 @@ def checks_json(bucket: str) -> str:
     ("bucket", "expected"),
     [
         ("pass", CheckState.PASSED),
-        ("skipping", CheckState.PASSED),
+        ("skipping", CheckState.SKIPPED),
         ("fail", CheckState.FAILED),
         ("cancel", CheckState.FAILED),
         ("pending", CheckState.PENDING),
@@ -544,7 +550,11 @@ def test_pr_checks_reads_a_recorded_run_with_one_failure(tmp_path: Path, checkou
 
     failed = [check.name for check in checks if check.state == CheckState.FAILED]
     assert failed == ["build (windows-latest)"]
-    assert {check.state for check in checks} == {CheckState.PASSED, CheckState.FAILED}
+    assert {check.state for check in checks} == {
+        CheckState.PASSED,
+        CheckState.SKIPPED,
+        CheckState.FAILED,
+    }
 
 
 @pytest.mark.parametrize("exit_code", [1, 8])
@@ -631,7 +641,97 @@ def merge_stub(tmp_path: Path, routes: list[Route] | None = None) -> DispatchStu
     return make_dispatch_stub(tmp_path / "bin", "gh", routes or [Route("pr *")])
 
 
-def test_merge_pr_marks_ready_then_squash_merges(
+def is_draft_json(is_draft: bool) -> str:
+    return json.dumps({"isDraft": is_draft})
+
+
+def test_mark_ready_readies_a_draft_pr(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = merge_stub(
+        tmp_path, [Route("pr view *", stdout=is_draft_json(True)), Route("pr ready *")]
+    )
+    caplog.set_level(logging.INFO)
+
+    client_with(stub, checkout).mark_ready(CLI_PR_URL)
+
+    assert stub.calls() == [
+        ["pr", "view", CLI_PR_URL, "--json=isDraft"],
+        ["pr", "ready", CLI_PR_URL],
+    ]
+    readied = [r for r in caplog.records if r.getMessage() == "pull request marked ready"]
+    assert len(readied) == 1
+    assert vars(readied[0])["pr_url"] == CLI_PR_URL
+
+
+def test_mark_ready_leaves_an_already_ready_pr_alone(tmp_path: Path, checkout: Path) -> None:
+    stub = merge_stub(
+        tmp_path, [Route("pr view *", stdout=is_draft_json(False)), Route("pr ready *")]
+    )
+
+    client_with(stub, checkout).mark_ready(CLI_PR_URL)
+
+    assert stub.calls() == [["pr", "view", CLI_PR_URL, "--json=isDraft"]]
+
+
+def test_mark_ready_does_not_ready_when_the_view_fails(tmp_path: Path, checkout: Path) -> None:
+    stub = merge_stub(
+        tmp_path, [Route("pr view *", stderr="boom", exit_code=1), Route("pr ready *")]
+    )
+
+    with pytest.raises(CodeHostError, match="boom") as raised:
+        client_with(stub, checkout).mark_ready(CLI_PR_URL)
+
+    assert raised.value.operation == "pr view"
+    assert stub.calls() == [["pr", "view", CLI_PR_URL, "--json=isDraft"]]
+
+
+def test_mark_ready_rejects_an_unexpected_view_shape(tmp_path: Path, checkout: Path) -> None:
+    stub = merge_stub(tmp_path, [Route("pr view *", stdout="<html>"), Route("pr ready *")])
+
+    with pytest.raises(CodeHostError, match="unexpected output shape"):
+        client_with(stub, checkout).mark_ready(CLI_PR_URL)
+
+    assert stub.calls() == [["pr", "view", CLI_PR_URL, "--json=isDraft"]]
+
+
+def test_mark_ready_failure_is_a_code_host_error_and_redacts_secrets(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = merge_stub(
+        tmp_path,
+        [
+            Route("pr view *", stdout=is_draft_json(True)),
+            Route("pr ready *", stderr="not allowed SECRET-GH-0003", exit_code=1),
+        ],
+    )
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(CodeHostError) as raised:
+        client_with(stub, checkout, secrets=("SECRET-GH-0003",)).mark_ready(CLI_PR_URL)
+
+    assert raised.value.operation == "pr ready"
+    assert "***" in str(raised.value)
+    assert_secret_absent("SECRET-GH-0003", texts=[str(raised.value)], records=caplog.records)
+    assert not [r for r in caplog.records if r.getMessage() == "pull request marked ready"]
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["not-a-url", "https://x-access-token:abc@github.com/o/r/pull/1", "--web"],
+)
+def test_mark_ready_rejects_a_bad_url_before_calling_gh(
+    tmp_path: Path, checkout: Path, bad_url: str
+) -> None:
+    stub = merge_stub(tmp_path)
+
+    with pytest.raises(CodeHostError, match="not a pull request URL"):
+        client_with(stub, checkout).mark_ready(bad_url)
+
+    assert stub.calls() == []
+
+
+def test_merge_pr_squash_merges_without_touching_the_draft_flag(
     tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     stub = merge_stub(tmp_path)
@@ -639,25 +739,10 @@ def test_merge_pr_marks_ready_then_squash_merges(
 
     client_with(stub, checkout).merge_pr(CLI_PR_URL)
 
-    assert stub.calls() == [
-        ["pr", "ready", CLI_PR_URL],
-        ["pr", "merge", CLI_PR_URL, "--squash"],
-    ]
+    assert stub.calls() == [["pr", "merge", CLI_PR_URL, "--squash"]]
     merged = [r for r in caplog.records if r.getMessage() == "pull request merged"]
     assert len(merged) == 1
     assert vars(merged[0])["pr_url"] == CLI_PR_URL
-
-
-def test_merge_pr_does_not_merge_when_ready_fails(tmp_path: Path, checkout: Path) -> None:
-    stub = merge_stub(
-        tmp_path, [Route("pr ready *", stderr="boom", exit_code=1), Route("pr merge *")]
-    )
-
-    with pytest.raises(CodeHostError, match="boom") as raised:
-        client_with(stub, checkout).merge_pr(CLI_PR_URL)
-
-    assert raised.value.operation == "pr ready"
-    assert stub.calls() == [["pr", "ready", CLI_PR_URL]]
 
 
 def test_merge_pr_failure_is_a_code_host_error_and_redacts_secrets(

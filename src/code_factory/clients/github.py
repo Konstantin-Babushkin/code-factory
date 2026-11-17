@@ -33,7 +33,7 @@ CHECKS_JSON_EXIT_CODES = (0, 1, CHECKS_PENDING_EXIT_CODE)
 UNKNOWN_STATE_CLIP = 40
 CHECK_STATES = {
     "pass": CheckState.PASSED,
-    "skipping": CheckState.PASSED,
+    "skipping": CheckState.SKIPPED,
     "fail": CheckState.FAILED,
     "cancel": CheckState.FAILED,
     "pending": CheckState.PENDING,
@@ -47,6 +47,10 @@ class _VendorModel(BaseModel):
 class _PrView(_VendorModel):
     state: str
     review_decision: str | None = Field(default=None, alias="reviewDecision")
+
+
+class _PrDraftView(_VendorModel):
+    is_draft: bool = Field(alias="isDraft")
 
 
 class _PrListItem(_VendorModel):
@@ -211,18 +215,35 @@ class GitHubClient:
         logger.info("pull request checks read", extra={"pr_url": pr_url, "count": len(checks)})
         return checks
 
-    def merge_pr(self, pr_url: str) -> None:
+    def mark_ready(self, pr_url: str) -> None:
+        view_operation = "pr view"
         if PR_URL.fullmatch(pr_url) is None:
-            error = CodeHostError("pr merge", "not a pull request URL")
+            raise CodeHostError(view_operation, "not a pull request URL")
+        viewed = self._run(view_operation, ["pr", "view", pr_url, "--json=isDraft"])
+        if viewed.returncode != 0:
+            error = self._failure(view_operation, viewed)
             raise error
-        for operation, args in (
-            ("pr ready", ["pr", "ready", pr_url]),
-            ("pr merge", ["pr", "merge", pr_url, "--squash"]),
-        ):
-            result = self._run(operation, args)
-            if result.returncode != 0:
-                error = self._failure(operation, result)
-                raise error
+        try:
+            is_draft = _PrDraftView.model_validate_json(viewed.stdout).is_draft
+        except ValueError:
+            raise CodeHostError(view_operation, "unexpected output shape") from None
+        if not is_draft:
+            return
+        ready_operation = "pr ready"
+        readied = self._run(ready_operation, ["pr", "ready", pr_url])
+        if readied.returncode != 0:
+            error = self._failure(ready_operation, readied)
+            raise error
+        logger.info("pull request marked ready", extra={"pr_url": pr_url})
+
+    def merge_pr(self, pr_url: str) -> None:
+        operation = "pr merge"
+        if PR_URL.fullmatch(pr_url) is None:
+            raise CodeHostError(operation, "not a pull request URL")
+        result = self._run(operation, ["pr", "merge", pr_url, "--squash"])
+        if result.returncode != 0:
+            error = self._failure(operation, result)
+            raise error
         logger.info("pull request merged", extra={"pr_url": pr_url})
 
     def _run(

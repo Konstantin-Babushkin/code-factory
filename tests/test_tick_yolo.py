@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 
@@ -13,12 +14,32 @@ from code_factory.pipeline import resolve_pipeline
 from code_factory.ports import CodeHostError
 from code_factory.status import Status
 from code_factory.tick import CHECKS_FAILED_FEEDBACK
-from code_factory.yolo import NO_CHECKS_GRACE
+from code_factory.yolo import SETTLE_TIME
 
 GREEN = PrCheck(name="build", state=CheckState.PASSED)
 RED = PrCheck(name="unit", state=CheckState.FAILED)
 RED_TOO = PrCheck(name="lint", state=CheckState.FAILED)
 PENDING = PrCheck(name="e2e", state=CheckState.PENDING)
+SKIPPED = PrCheck(name="docs", state=CheckState.SKIPPED)
+
+
+class ReadyRefused(FakeCodeHost):
+    def mark_ready(self, pr_url: str) -> None:
+        error = CodeHostError("pr ready", f"{pr_url}: marking ready is not permitted")
+        raise error
+
+
+@dataclass
+class OrderRecordingHost(FakeCodeHost):
+    calls: list[str] = field(default_factory=list)
+
+    def mark_ready(self, pr_url: str) -> None:
+        self.calls.append("mark_ready")
+        super().mark_ready(pr_url)
+
+    def pr_checks(self, pr_url: str) -> list[PrCheck]:
+        self.calls.append("pr_checks")
+        return super().pr_checks(pr_url)
 
 
 class MergesThenReportsAnError(FakeCodeHost):
@@ -42,10 +63,15 @@ class ChecksUnreadable(FakeCodeHost):
 
 def yolo_rig_waiting_at_open_pr(tmp_path: Path, *checks: PrCheck) -> Rig:
     rig = rig_for(tmp_path)
+    rig.clock.current = FIXED_NOW
     rig.configure(yolo=True)
     waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
     rig.code_host.checks[PR_URL] = list(checks)
     return rig
+
+
+def settle(rig: Rig) -> None:
+    rig.clock.current = FIXED_NOW + SETTLE_TIME
 
 
 def test_the_checks_failed_note_names_the_pr_and_the_failing_checks() -> None:
@@ -58,6 +84,7 @@ def test_yolo_merges_an_open_pr_whose_checks_passed(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = yolo_rig_waiting_at_open_pr(tmp_path, GREEN)
+    settle(rig)
     before = rig.snapshot()
 
     with caplog.at_level(logging.INFO):
@@ -87,24 +114,105 @@ def test_yolo_waits_while_checks_are_pending(tmp_path: Path) -> None:
     assert rig.snapshot() == before
 
 
-def test_yolo_waits_for_checks_to_register_within_the_grace(tmp_path: Path) -> None:
-    rig = yolo_rig_waiting_at_open_pr(tmp_path)
-    rig.clock.current = FIXED_NOW + NO_CHECKS_GRACE - timedelta(seconds=1)
+def test_yolo_does_not_merge_a_green_pr_before_the_settle_time_and_merges_after(
+    tmp_path: Path,
+) -> None:
+    rig = yolo_rig_waiting_at_open_pr(tmp_path, GREEN)
+    rig.clock.current = FIXED_NOW + SETTLE_TIME - timedelta(seconds=1)
 
     rig.tick()
 
     assert rig.code_host.merged == []
 
-
-def test_yolo_merges_a_pr_without_checks_after_the_grace(tmp_path: Path) -> None:
-    rig = yolo_rig_waiting_at_open_pr(tmp_path)
-    rig.clock.current = FIXED_NOW + NO_CHECKS_GRACE - timedelta(seconds=1)
+    rig.clock.advance(seconds=1)
     rig.tick()
+
+    assert rig.code_host.merged == [PR_URL]
+
+
+def test_yolo_merges_a_pr_without_checks_only_after_the_settle_time(tmp_path: Path) -> None:
+    rig = yolo_rig_waiting_at_open_pr(tmp_path)
+    rig.clock.current = FIXED_NOW + SETTLE_TIME - timedelta(seconds=1)
+    rig.tick()
+
+    assert rig.code_host.merged == []
 
     rig.clock.advance(seconds=1)
     rig.tick()
 
     assert rig.code_host.merged == [PR_URL]
+
+
+def test_yolo_does_not_count_skipped_checks_as_evidence_before_the_settle_time(
+    tmp_path: Path,
+) -> None:
+    rig = yolo_rig_waiting_at_open_pr(tmp_path, SKIPPED)
+
+    rig.tick()
+
+    assert rig.code_host.merged == []
+
+    settle(rig)
+    rig.tick()
+
+    assert rig.code_host.merged == [PR_URL]
+
+
+def test_yolo_marks_the_pr_ready_on_every_tick_before_it_reads_checks(tmp_path: Path) -> None:
+    rig = rig_for(tmp_path)
+    rig.code_host = OrderRecordingHost()
+    rig.configure(yolo=True)
+    waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
+    rig.code_host.checks[PR_URL] = [PENDING]
+
+    rig.tick()
+    rig.tick()
+
+    assert rig.code_host.calls == ["mark_ready", "pr_checks", "mark_ready", "pr_checks"]
+    assert rig.code_host.readied == [PR_URL, PR_URL]
+    assert rig.code_host.merged == []
+
+
+def test_a_ready_error_leaves_the_task_alone_and_logs_the_state_as_unavailable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.code_host = ReadyRefused()
+    rig.configure(yolo=True)
+    waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
+    rig.code_host.checks[PR_URL] = [GREEN]
+    settle(rig)
+    before = rig.snapshot()
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    assert rig.snapshot() == before
+    assert rig.code_host.merged == []
+    assert records_named(caplog, "yolo merge failed") == []
+    (warning,) = records_named(caplog, "pr state unavailable")
+    assert "not permitted" in getattr(warning, "reason", "")
+
+
+def test_a_task_with_no_waiting_entry_in_the_journal_is_treated_as_just_arrived(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = yolo_rig_waiting_at_open_pr(tmp_path, GREEN)
+    settle(rig)
+    (rig.task_dir() / "journal.jsonl").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    assert rig.code_host.merged == []
+    (warning,) = records_named(caplog, "yolo settle time unknown")
+    assert getattr(warning, "reason", "") == "no waiting entry in journal"
+    assert (
+        getattr(warning, "task_id", ""),
+        getattr(warning, "stage", ""),
+        getattr(warning, "attempt", None),
+        getattr(warning, "pr_url", ""),
+    ) == (TASK_ID, "human_review", rig.task().attempt, PR_URL)
 
 
 def test_yolo_red_checks_send_the_task_back_to_implement_with_the_failing_names(
@@ -171,6 +279,7 @@ def test_a_replayed_merge_leaves_the_task_alone(
     rig.configure(yolo=True)
     waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
     rig.code_host.checks[PR_URL] = [GREEN]
+    settle(rig)
     before = rig.snapshot()
 
     with caplog.at_level(logging.WARNING):
@@ -208,6 +317,7 @@ def test_a_refused_merge_leaves_the_task_waiting_and_logs_the_merge_failure(
     rig.configure(yolo=True)
     waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
     rig.code_host.checks[PR_URL] = [GREEN]
+    settle(rig)
     before = rig.snapshot()
 
     with caplog.at_level(logging.WARNING):

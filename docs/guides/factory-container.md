@@ -8,7 +8,10 @@ Agents and worktrees live only inside it.
 Files under `infra/factory/secrets/` (gitignored, mode 600):
 
 - `gh_token` — fine-grained GitHub token, only the target repos, Contents +
-  Pull requests read/write.
+  Pull requests read/write. YOLO (L47) also needs the token to read check runs
+  and commit statuses and to merge; the exact fine-grained permission names are
+  unverified, so run the smoke test (`make smoke`, `tests/test_smoke_gh.py`)
+  with the real token before enabling `yolo: true`.
 - `claude_token` — output of `claude setup-token` (subscription OAuth token,
   valid ~1 year).
 

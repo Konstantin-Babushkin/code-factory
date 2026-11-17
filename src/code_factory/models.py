@@ -57,6 +57,7 @@ class CheckState(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
     PENDING = "pending"
+    SKIPPED = "skipped"
 
 
 class PrCheck(FrozenModel):

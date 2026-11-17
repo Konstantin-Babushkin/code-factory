@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from code_factory.models import CheckState, PrCheck
 
-NO_CHECKS_GRACE = timedelta(minutes=5)
+SETTLE_TIME = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,6 @@ def decide_merge(checks: Sequence[PrCheck], waited: timedelta) -> MergeDecision:
         return FailChecks(names=failed)
     if any(check.state is CheckState.PENDING for check in checks):
         return WaitForChecks()
-    if not checks and waited < NO_CHECKS_GRACE:
+    if waited < SETTLE_TIME:
         return WaitForChecks()
     return MergeNow()

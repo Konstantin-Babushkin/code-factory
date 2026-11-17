@@ -412,14 +412,18 @@ def build_host(request: pytest.FixtureRequest, tmp_path: Path) -> HostBuilder:
             route
             for pr in known
             if pr.state == PrState.OPEN
-            for route in (Route(f"pr ready {pr.url}"), Route(f"pr merge {pr.url} *"))
+            for route in (
+                Route(f"pr view {pr.url} --json=isDraft", stdout='{"isDraft":true}'),
+                Route(f"pr ready {pr.url}"),
+                Route(f"pr merge {pr.url} *"),
+            )
         ]
         routes = [
             Route("pr list *", stdout=json.dumps(listed)),
             create,
+            *merges,
             *views,
             *edits,
-            *merges,
             Route("pr ready *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
             Route("pr merge *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
             Route("pr edit *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
@@ -487,6 +491,39 @@ def test_update_pr_body_of_an_unknown_pr_is_an_error(build_host: HostBuilder) ->
 
     with pytest.raises(CodeHostError):
         host.update_pr_body(UNKNOWN_PR_URL, "b")
+
+
+def test_marking_an_open_pr_ready_succeeds(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.mark_ready(OPEN_PR_URL)
+
+
+def test_marking_an_unknown_pr_ready_raises_code_host_error(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld())
+
+    with pytest.raises(CodeHostError):
+        host.mark_ready(UNKNOWN_PR_URL)
+
+
+def test_the_fake_records_each_ready_call() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.mark_ready(OPEN_PR_URL)
+    host.mark_ready(OPEN_PR_URL)
+
+    assert host.readied == [OPEN_PR_URL, OPEN_PR_URL]
+
+
+def test_the_fake_scripted_error_hits_the_next_ready_call_once() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+    host.error = CodeHostError("pr ready", "boom")
+
+    with pytest.raises(CodeHostError):
+        host.mark_ready(OPEN_PR_URL)
+    host.mark_ready(OPEN_PR_URL)
+
+    assert host.readied == [OPEN_PR_URL]
 
 
 def test_merging_an_open_pr_succeeds(build_host: HostBuilder) -> None:
