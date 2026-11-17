@@ -92,6 +92,13 @@ stall with backoff (each failed run counts toward `stage_attempts`, L22);
 `hold` and `cancel` are accepted from every status where they apply (v0 §6
 table); the first `running` of a task creates its thread and worktree.
 
+With `yolo: true` (L47) no stage before `publish_pr` stops at a human gate, so
+those stages go `running -> queued` on `ok`. The task waits at the PR as usual,
+but the `waiting -> queued` edge is taken by the runner, not an operator: a green
+PR is squash-merged and the merged `pr_event` approves the stage, while red
+checks raise `ChecksFailed`, which counts one attempt and requeues `implement`
+(or `failed` at `max_attempts_per_stage`).
+
 ## 3. One task, end to end (happy path)
 
 ```mermaid

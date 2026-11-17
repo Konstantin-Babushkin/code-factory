@@ -2162,10 +2162,11 @@ Some projects can be developed without human review. `yolo: true` in a project's
 `factory.yaml` (default `false`) removes every human decision from the pipeline
 and lets the runner merge the PR. One flag per project; no per-task switch.
 
-- **Gates.** The loader treats every agent stage with `gate: human` or `gate: auto`
-  as `gate: none` and drops its `on_reject` and `gate_field` (L18 rejects a `none`
-  gate that has either). `lifecycle dump` prints the effective gates, so
-  nothing is hidden. No human gate means no `gate.md` note and no Approve/Reject
+- **Gates.** The loader treats every stage except `publish_pr` with `gate: human`
+  or `gate: auto` as `gate: none` and drops its `on_reject` and `gate_field` (L18
+  rejects a `none` gate that has either). `lifecycle check` prints each stage with
+  its effective gate (`name` for none, `name(gate)` otherwise), so nothing is
+  hidden. No human gate means no `gate.md` note and no Approve/Reject
   buttons in the thread.
 - **Merge.** The `publish_pr` stage still opens the draft PR and waits at it. On
   each tick, for a task waiting at the PR with state `open` while the live config
@@ -2200,7 +2201,11 @@ and lets the runner merge the PR. One flag per project; no per-task switch.
 - **Residuals.** A repo with no CI merges 5 minutes after the PR opens on verifier
   verdict alone. A stage that ends `needs_human` or `questions` still goes to
   `blocked` and waits for the operator. A human reviewer's "changes requested" still rejects (existing
-  `pr_event`). Reverting a merged PR is an operator action, never automatic.
+  `pr_event`). Reverting a merged PR is an operator action, never automatic. A
+  merge the host refuses (e.g. branch protection) logs `yolo merge failed` every
+  tick and the task stays waiting with no attempt cap; only the watchdog's at-gate
+  alert makes it visible. Under YOLO every PR waiting on CI alerts as needs-human
+  (debt: `docs/tech_debt/active/2026-11-17-yolo-waiting-pr-alerts-as-needs-human.md`).
 - **Amends.** L12 ("code-factory never merges") holds for every project without
   `yolo: true`; L04 default human gates apply unless `yolo: true`. I03's merge
   exception is separate and not promoted.

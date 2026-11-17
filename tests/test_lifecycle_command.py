@@ -11,6 +11,10 @@ from code_factory.task_store import TaskStore
 DEFAULT_NAMES = (
     "discuss, plan, implement, rebase, run_checks, ai_review, acceptance_run, human_review"
 )
+DEFAULT_GATED_NAMES = (
+    "discuss(human), plan(human), implement, rebase, run_checks, ai_review, acceptance_run, "
+    "human_review(human)"
+)
 
 
 def write_override(store: TaskStore, lifecycle: object) -> None:
@@ -82,7 +86,23 @@ def test_check_reports_default_when_no_override(
     code, out, _ = check(capsys, tmp_path)
 
     assert code == 0
-    assert f"pipeline ok (default): {DEFAULT_NAMES}" in out.splitlines()
+    assert f"pipeline ok (default): {DEFAULT_GATED_NAMES}" in out.splitlines()
+
+
+def test_check_shows_no_gate_on_discuss_and_plan_under_yolo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    config: dict[str, object] = yaml.safe_load(store.config_path.read_text(encoding="utf-8"))
+    config["yolo"] = True
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    code, out, _ = check(capsys, tmp_path)
+
+    names = out.splitlines()[0].removeprefix("pipeline ok (default): ").split(", ")
+    assert code == 0
+    assert names[:2] == ["discuss", "plan"]
+    assert names[-1] == "human_review(human)"
 
 
 def test_check_override_fully_replaces_default(
@@ -101,7 +121,7 @@ def test_check_override_fully_replaces_default(
     code, out, _ = check(capsys, tmp_path)
 
     assert code == 0
-    assert "pipeline ok (override): build, ship" in out.splitlines()
+    assert "pipeline ok (override): build, ship(human)" in out.splitlines()
     assert "discuss" not in out
     assert "ai_review" not in out
 
@@ -156,7 +176,7 @@ def test_dump_output_pasted_as_override_passes_check(
     code, out, _ = check(capsys, tmp_path)
 
     assert code == 0
-    assert f"pipeline ok (override): {DEFAULT_NAMES}" in out.splitlines()
+    assert f"pipeline ok (override): {DEFAULT_GATED_NAMES}" in out.splitlines()
 
 
 def write_think_and_ship(store: TaskStore, root: Path, gate_field: str) -> None:
@@ -200,7 +220,7 @@ def test_check_accepts_auto_gate_field_a_schema_declares(
     code, out, _ = check(capsys, tmp_path)
 
     assert code == 0
-    assert "pipeline ok (override): think, ship" in out.splitlines()
+    assert "pipeline ok (override): think(auto), ship(human)" in out.splitlines()
 
 
 def test_check_reports_every_problem_of_the_override(
@@ -243,7 +263,8 @@ def test_check_rejects_config_stage_key_naming_no_stage(
 
 
 CRITERION_FOUR_NAMES = (
-    "discuss, plan, implement, rebase, run_checks, import_contracts, ai_review, human_review"
+    "discuss(human), plan(human), implement, rebase, run_checks, import_contracts, ai_review, "
+    "human_review(human)"
 )
 
 

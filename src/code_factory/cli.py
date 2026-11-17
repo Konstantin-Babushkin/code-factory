@@ -37,7 +37,9 @@ from code_factory.lifecycle import (
 from code_factory.models import (
     AlertsConfig,
     FactoryConfig,
+    GateMode,
     JournalEntry,
+    StageSpec,
     Task,
     TickConfig,
     WatchdogConfig,
@@ -719,10 +721,14 @@ def handle_report(operations: Operations, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def stage_label(stage: StageSpec) -> str:
+    return stage.name if stage.gate is GateMode.NONE else f"{stage.name}({stage.gate.value})"
+
+
 def handle_lifecycle_check(operations: Operations, _args: argparse.Namespace) -> int:
     check = operations.check_pipeline()
     source = "override" if check.is_override else "default"
-    names = ", ".join(stage.name for stage in check.pipeline.stages)
+    names = ", ".join(stage_label(stage) for stage in check.pipeline.stages)
     print(f"pipeline ok ({source}): {names}")
     return EXIT_OK
 
