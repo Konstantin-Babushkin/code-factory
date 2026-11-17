@@ -697,7 +697,11 @@ class Tick:
         decision = decide_merge(host.pr_checks(task.pr_url), waited)
         match decision:
             case MergeNow():
-                host.merge_pr(task.pr_url)
+                try:
+                    host.merge_pr(task.pr_url)
+                except CodeHostError as error:
+                    logger.warning("yolo merge failed", extra={**extra, "reason": str(error)})
+                    return None
                 logger.info("yolo merge", extra=extra)
                 return None
             case WaitForChecks():

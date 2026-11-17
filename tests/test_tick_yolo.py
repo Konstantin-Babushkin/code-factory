@@ -28,6 +28,18 @@ class MergesThenReportsAnError(FakeCodeHost):
         raise error
 
 
+class MergeRefused(FakeCodeHost):
+    def merge_pr(self, pr_url: str) -> None:
+        error = CodeHostError("pr merge", f"{pr_url}: an approving review is required")
+        raise error
+
+
+class ChecksUnreadable(FakeCodeHost):
+    def pr_checks(self, pr_url: str) -> list[PrCheck]:
+        error = CodeHostError("pr checks", f"{pr_url}: checks endpoint is down")
+        raise error
+
+
 def yolo_rig_waiting_at_open_pr(tmp_path: Path, *checks: PrCheck) -> Rig:
     rig = rig_for(tmp_path)
     rig.configure(yolo=True)
@@ -165,7 +177,7 @@ def test_a_replayed_merge_leaves_the_task_alone(
         rig.tick()
 
     assert rig.snapshot() == before
-    (warning,) = records_named(caplog, "pr state unavailable")
+    (warning,) = records_named(caplog, "yolo merge failed")
     assert "connection dropped" in getattr(warning, "reason", "")
 
     rig.tick()
@@ -186,3 +198,47 @@ def test_human_changes_requested_still_rejects_under_yolo(tmp_path: Path) -> Non
     assert (task.status, task.stage) == (Status.QUEUED, "implement")
     assert journal_reasons(rig)[-2:] == ["pr changes requested", "stage cannot start"]
     assert rig.code_host.merged == []
+
+
+def test_a_refused_merge_leaves_the_task_waiting_and_logs_the_merge_failure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.code_host = MergeRefused()
+    rig.configure(yolo=True)
+    waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
+    rig.code_host.checks[PR_URL] = [GREEN]
+    before = rig.snapshot()
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    assert rig.snapshot() == before
+    assert len(rig.store.read_journal(TASK_ID)) == 1
+    assert records_named(caplog, "pr state unavailable") == []
+    (warning,) = records_named(caplog, "yolo merge failed")
+    assert "approving review is required" in getattr(warning, "reason", "")
+    assert (
+        getattr(warning, "task_id", ""),
+        getattr(warning, "stage", ""),
+        getattr(warning, "attempt", None),
+        getattr(warning, "pr_url", ""),
+    ) == (TASK_ID, "human_review", rig.task().attempt, PR_URL)
+
+
+def test_a_checks_read_error_leaves_the_task_alone_and_logs_the_state_as_unavailable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = rig_for(tmp_path)
+    rig.code_host = ChecksUnreadable()
+    rig.configure(yolo=True)
+    waiting_at_review(rig, PrState.OPEN, pr_state=PrState.OPEN)
+    before = rig.snapshot()
+
+    with caplog.at_level(logging.WARNING):
+        rig.tick()
+
+    assert rig.snapshot() == before
+    assert records_named(caplog, "yolo merge failed") == []
+    (warning,) = records_named(caplog, "pr state unavailable")
+    assert "checks endpoint is down" in getattr(warning, "reason", "")
