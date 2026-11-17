@@ -2213,6 +2213,15 @@ and lets the runner merge the PR. One flag per project; no per-task switch.
   tick and the task stays waiting with no attempt cap; only the watchdog's at-gate
   alert makes it visible. Under YOLO every PR waiting on CI alerts as needs-human
   (debt: `docs/tech_debt/active/2026-11-17-yolo-waiting-pr-alerts-as-needs-human.md`).
+  The head commit is not pinned (`gh pr merge --match-head-commit` is not used): a
+  human push to the task branch in the seconds between reading checks and merging
+  would land unchecked; by design only the runner pushes that branch. The debt
+  feeder plus YOLO is a closed loop with no human in it (agents file debt, the
+  feeder turns it into tasks, YOLO merges them), bounded only by
+  `budget_usd.per_day` and the WIP cap; the operator keeps or removes the
+  `debt_feeder` section. A token that cannot read checks or statuses looks like "no
+  checks" and merges after the settle time: UNVERIFIED, run the smoke test with the
+  real token before enabling `yolo: true`.
 - **Amends.** L12 ("code-factory never merges") holds for every project without
   `yolo: true`; L04 default human gates apply unless `yolo: true`. I03's merge
   exception is separate and not promoted.
