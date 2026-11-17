@@ -7,7 +7,7 @@ import pytest
 
 from code_factory.clients.github import PR_URL, GitHubClient
 from code_factory.models import PrRef, PrState
-from code_factory.ports import CodeHostError, PrAlreadyExists
+from code_factory.ports import PrAlreadyExists
 from code_factory.process import ProcessResult, run
 
 pytestmark = pytest.mark.smoke
@@ -191,8 +191,8 @@ def test_gh_pr_checks_mark_ready_and_squash_merge_against_target_repo(tmp_path: 
         print(
             f"SMOKE PROBE gh_pr_merge_merged exit={again.returncode} stderr={escaped(again.stderr)}"
         )
-        assert again.returncode != 0
-        with pytest.raises(CodeHostError):
-            client.merge_pr(url)
+        assert again.returncode == 0
+        assert "already merged" in again.stderr
+        client.merge_pr(url)
     finally:
         clean_up(checkout, head)
