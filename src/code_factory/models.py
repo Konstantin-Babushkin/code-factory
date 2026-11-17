@@ -53,6 +53,17 @@ class PrState(StrEnum):
     CHANGES_REQUESTED = "changes_requested"
 
 
+class CheckState(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    PENDING = "pending"
+
+
+class PrCheck(FrozenModel):
+    name: str
+    state: CheckState
+
+
 class FieldType(StrEnum):
     STR = "str"
     INT = "int"

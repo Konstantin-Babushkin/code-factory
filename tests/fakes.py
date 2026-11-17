@@ -13,6 +13,7 @@ from code_factory.models import (
     LandedCommit,
     MetadataFailure,
     Organize,
+    PrCheck,
     PrRef,
     PrState,
     SendReceipt,
@@ -229,6 +230,8 @@ class FakeCodeHost:
     states: dict[str, deque[PrState]] = field(default_factory=dict)
     created: list[CreatedPr] = field(default_factory=list)
     updated_bodies: list[tuple[str, str]] = field(default_factory=list)
+    checks: dict[str, list[PrCheck]] = field(default_factory=dict)
+    merged: list[str] = field(default_factory=list)
     error: CodeHostError | None = None
     _pr_count: int = 0
 
@@ -261,6 +264,21 @@ class FakeCodeHost:
             error = CodeHostError("pr edit", f"unknown pull request {pr_url}")
             raise error
         self.updated_bodies.append((pr_url, body))
+
+    def pr_checks(self, pr_url: str) -> list[PrCheck]:
+        self._raise_scripted_error()
+        if pr_url not in self.states:
+            error = CodeHostError("pr checks", f"unknown pull request {pr_url}")
+            raise error
+        return list(self.checks.get(pr_url, []))
+
+    def merge_pr(self, pr_url: str) -> None:
+        self._raise_scripted_error()
+        if self._current_state(pr_url) != PrState.OPEN:
+            error = CodeHostError("pr merge", f"pull request {pr_url} is not open")
+            raise error
+        self.merged.append(pr_url)
+        self.states[pr_url] = deque([PrState.MERGED])
 
     def _next_pr(self) -> PrRef:
         self._pr_count += 1

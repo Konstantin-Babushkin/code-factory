@@ -51,6 +51,7 @@ NAME_EXEMPT_DIRS = {"clients"}
 STATUS_EXEMPT_FILES = {"status.py", "lifecycle.py"}
 KIND_ENUM_CLASS = "StageKind"
 THREAD_STATUS_ENUM_CLASS = "ThreadStatus"
+CHECK_STATE_ENUM_CLASS = "CheckState"
 
 
 def imported_modules(source: str) -> set[str]:
@@ -174,7 +175,9 @@ def status_findings(source: str) -> list[str]:
     forbidden = status_names()
     tree = ast.parse(source)
     names = status_aliases(tree)
-    skipped = enum_member_values(tree, THREAD_STATUS_ENUM_CLASS)
+    skipped = enum_member_values(tree, THREAD_STATUS_ENUM_CLASS) | enum_member_values(
+        tree, CHECK_STATE_ENUM_CLASS
+    )
     findings: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if (

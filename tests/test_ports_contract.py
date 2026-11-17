@@ -28,9 +28,11 @@ from code_factory.clients.github import GitHubClient
 from code_factory.clients.t3 import T3Client
 from code_factory.clients.telegram import TelegramClient
 from code_factory.models import (
+    CheckState,
     Clean,
     Conflict,
     Organize,
+    PrCheck,
     PrRef,
     PrState,
     ThreadSpec,
@@ -406,11 +408,20 @@ def build_host(request: pytest.FixtureRequest, tmp_path: Path) -> HostBuilder:
             Route(f"pr view {pr.url} *", stdout=gh_fixture(VIEW_FIXTURES[pr.state])) for pr in known
         ]
         edits = [Route(f"pr edit {pr.url} *") for pr in known]
+        merges = [
+            route
+            for pr in known
+            if pr.state == PrState.OPEN
+            for route in (Route(f"pr ready {pr.url}"), Route(f"pr merge {pr.url} *"))
+        ]
         routes = [
             Route("pr list *", stdout=json.dumps(listed)),
             create,
             *views,
             *edits,
+            *merges,
+            Route("pr ready *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
+            Route("pr merge *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
             Route("pr edit *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
             Route("pr view *", stderr=gh_fixture("err_pr_not_found.txt"), exit_code=1),
         ]
@@ -476,6 +487,62 @@ def test_update_pr_body_of_an_unknown_pr_is_an_error(build_host: HostBuilder) ->
 
     with pytest.raises(CodeHostError):
         host.update_pr_body(UNKNOWN_PR_URL, "b")
+
+
+def test_merging_an_open_pr_succeeds(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.merge_pr(OPEN_PR_URL)
+
+
+def test_merging_an_unknown_pr_raises_code_host_error(build_host: HostBuilder) -> None:
+    host = build_host(HostWorld())
+
+    with pytest.raises(CodeHostError):
+        host.merge_pr(UNKNOWN_PR_URL)
+
+
+def test_the_fake_merge_marks_the_pr_merged_and_records_it() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+
+    host.merge_pr(OPEN_PR_URL)
+
+    assert host.merged == [OPEN_PR_URL]
+    assert host.pr_state(OPEN_PR_URL) == PrState.MERGED
+
+
+@pytest.mark.parametrize("state", [PrState.MERGED, PrState.CLOSED])
+def test_the_fake_refuses_to_merge_a_pr_that_is_not_open(state: PrState) -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, state)))
+
+    with pytest.raises(CodeHostError):
+        host.merge_pr(OPEN_PR_URL)
+
+    assert host.merged == []
+
+
+def test_the_fake_returns_scripted_checks_and_errors_on_an_unknown_pr() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+    scripted = [PrCheck(name="ci", state=CheckState.PASSED)]
+    host.checks[OPEN_PR_URL] = scripted
+
+    assert host.pr_checks(OPEN_PR_URL) == scripted
+    with pytest.raises(CodeHostError):
+        host.pr_checks(UNKNOWN_PR_URL)
+
+
+def test_the_fake_scripted_error_hits_the_next_checks_or_merge_call_once() -> None:
+    host = fake_host(HostWorld(head_pr=KnownPr(OPEN_PR_URL, PrState.OPEN)))
+    host.error = CodeHostError("pr checks", "boom")
+
+    with pytest.raises(CodeHostError):
+        host.pr_checks(OPEN_PR_URL)
+    host.error = CodeHostError("pr merge", "boom")
+    with pytest.raises(CodeHostError):
+        host.merge_pr(OPEN_PR_URL)
+    host.merge_pr(OPEN_PR_URL)
+
+    assert host.merged == [OPEN_PR_URL]
 
 
 def test_the_fake_records_update_pr_body_calls() -> None:

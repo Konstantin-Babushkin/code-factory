@@ -16,3 +16,10 @@ command can be run (see docs/tech_debt/active).
 | pr_list_empty.json | recorded 2026-11-09 (02-RESEARCH) | `gh pr list --repo cli/cli --head=no-such-branch-xyz --state=all --json=url` |
 | err_pr_exists.txt | recorded 2026-11-14 (T-0039 smoke) | `gh pr create --draft --base=main --head=cf-smoke-gh-117579dd --title=... --body-file=-` on Konstantin-Babushkin/code-factory-smoke, run a second time (stderr, exit 1) |
 | pr_create_ok.txt | recorded 2026-11-14 (T-0039 smoke) | `gh pr create --draft --base=main --head=cf-smoke-gh-117579dd --title=... --body-file=-` on Konstantin-Babushkin/code-factory-smoke (stdout) |
+| pr_checks_all_pass.json | recorded 2026-11-17 (L47 task 2) | `gh pr checks https://github.com/cli/cli/pull/14846 --json=name,bucket` (stdout, exit 0) |
+| pr_checks_one_failed.json | recorded 2026-11-17 (L47 task 2) | `gh pr checks https://github.com/cli/cli/pull/14926 --json=name,bucket` (stdout, exit 0 although one check failed) |
+| err_no_checks.txt | recorded 2026-11-17 (L47 task 2) | `gh pr checks https://github.com/cli/cli/pull/1 --json=name,bucket` (stderr, exit 1, empty stdout) |
+
+No pending-run fixture: no public PR had a pending check when recorded. The
+pending and exit-8 cases in `test_github_client.py` use stub JSON built from the
+documented `bucket` values and exit code, not recorded output.

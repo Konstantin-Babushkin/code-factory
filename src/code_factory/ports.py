@@ -10,6 +10,7 @@ from code_factory.models import (
     LandedCommit,
     MetadataFailure,
     Organize,
+    PrCheck,
     PrRef,
     PrState,
     SendReceipt,
@@ -158,6 +159,10 @@ class CodeHost(Protocol):
     def pr_state(self, pr_url: str) -> PrState: ...
 
     def update_pr_body(self, pr_url: str, body: str) -> None: ...
+
+    def pr_checks(self, pr_url: str) -> list[PrCheck]: ...
+
+    def merge_pr(self, pr_url: str) -> None: ...
 
 
 class SourceControl(Protocol):

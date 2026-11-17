@@ -6,7 +6,7 @@ import pytest
 
 from code_factory.clients.github import PR_URL, GitHubClient
 from code_factory.models import PrRef, PrState
-from code_factory.ports import PrAlreadyExists
+from code_factory.ports import CodeHostError, PrAlreadyExists
 from code_factory.process import ProcessResult, run
 
 pytestmark = pytest.mark.smoke
@@ -142,5 +142,51 @@ def test_gh_draft_pr_lifecycle_against_target_repo(tmp_path: Path) -> None:
 
         assert client.find_pr(head) == PrRef(url=url_b)
         print("SMOKE PROBE gh_pr_list_newest_first ok")
+    finally:
+        clean_up(checkout, head)
+
+
+def test_gh_pr_checks_ready_and_squash_merge_against_target_repo(tmp_path: Path) -> None:
+    repo = target_repo()
+    checkout = tmp_path / "repo"
+    must("git", "clone", "--quiet", repo, str(checkout), cwd=tmp_path)
+    head = f"{BRANCH_PREFIX}{uuid.uuid4().hex[:8]}"
+    make_branch(checkout, head)
+    try:
+        must(
+            "git", "push", "--quiet", "origin", f"refs/heads/{head}:refs/heads/{head}", cwd=checkout
+        )
+        client = GitHubClient.from_environ(os.environ, checkout=checkout)
+        url = client.create_draft_pr(base=BASE, head=head, title=f"{head} smoke", body=BODY).url
+
+        checks = sh("gh", "pr", "checks", url, "--json=name,bucket", cwd=checkout)
+        print(
+            f"SMOKE PROBE gh_pr_checks exit={checks.returncode} "
+            f"stdout={escaped(checks.stdout)} stderr={escaped(checks.stderr)}"
+        )
+        assert checks.returncode == 1
+        assert not checks.stdout.strip()
+        assert "no checks reported" in checks.stderr
+        assert client.pr_checks(url) == []
+
+        first_ready = sh("gh", "pr", "ready", url, cwd=checkout)
+        second_ready = sh("gh", "pr", "ready", url, cwd=checkout)
+        print(
+            f"SMOKE PROBE gh_pr_ready first_exit={first_ready.returncode} "
+            f"second_exit={second_ready.returncode} second_stderr={escaped(second_ready.stderr)}"
+        )
+        assert first_ready.returncode == 0, first_ready.stderr.strip()
+        assert second_ready.returncode == 0, second_ready.stderr.strip()
+
+        client.merge_pr(url)
+        assert client.pr_state(url) == PrState.MERGED
+
+        again = sh("gh", "pr", "merge", url, "--squash", cwd=checkout)
+        print(
+            f"SMOKE PROBE gh_pr_merge_merged exit={again.returncode} stderr={escaped(again.stderr)}"
+        )
+        assert again.returncode != 0
+        with pytest.raises(CodeHostError):
+            client.merge_pr(url)
     finally:
         clean_up(checkout, head)

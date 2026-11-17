@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 from redaction import assert_secret_absent
-from stubs import Stub, make_stub, stub_env, write_script
+from stubs import DispatchStub, Route, Stub, make_dispatch_stub, make_stub, stub_env, write_script
 
 from code_factory.clients.github import GitHubClient
-from code_factory.models import PrRef, PrState
+from code_factory.models import CheckState, PrCheck, PrRef, PrState
 from code_factory.ports import CodeHost, CodeHostError, PrAlreadyExists
 
 GH_FIXTURES = Path(__file__).parent / "fixtures" / "gh"
@@ -20,7 +20,9 @@ def fixture_text(name: str) -> str:
     return (GH_FIXTURES / name).read_text(encoding="utf-8")
 
 
-def client_with(stub: Stub, checkout: Path, secrets: tuple[str, ...] = ()) -> GitHubClient:
+def client_with(
+    stub: Stub | DispatchStub, checkout: Path, secrets: tuple[str, ...] = ()
+) -> GitHubClient:
     return GitHubClient(
         (str(stub.script),),
         checkout=checkout,
@@ -449,10 +451,26 @@ def update_operation(client: GitHubClient) -> object:
     return None
 
 
+def checks_operation(client: GitHubClient) -> object:
+    return client.pr_checks(CLI_PR_URL)
+
+
+def merge_operation(client: GitHubClient) -> object:
+    client.merge_pr(CLI_PR_URL)
+    return None
+
+
 @pytest.mark.parametrize(
     "operation",
-    [create_operation, find_operation, state_operation, update_operation],
-    ids=["create", "find", "state", "update_pr_body"],
+    [
+        create_operation,
+        find_operation,
+        state_operation,
+        update_operation,
+        checks_operation,
+        merge_operation,
+    ],
+    ids=["create", "find", "state", "update_pr_body", "pr_checks", "merge_pr"],
 )
 def test_gh_failures_never_hold_the_gh_token_or_the_body(
     tmp_path: Path,
@@ -482,3 +500,194 @@ def test_github_client_is_a_code_host(tmp_path: Path, checkout: Path) -> None:
     host: CodeHost = client_with(stub, checkout)
 
     assert host.find_pr(HEAD) is None
+
+
+def checks_json(bucket: str) -> str:
+    return json.dumps([{"name": "ci / build", "bucket": bucket}])
+
+
+@pytest.mark.parametrize(
+    ("bucket", "expected"),
+    [
+        ("pass", CheckState.PASSED),
+        ("skipping", CheckState.PASSED),
+        ("fail", CheckState.FAILED),
+        ("cancel", CheckState.FAILED),
+        ("pending", CheckState.PENDING),
+    ],
+)
+def test_pr_checks_maps_buckets(
+    tmp_path: Path, checkout: Path, bucket: str, expected: CheckState
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=checks_json(bucket))
+
+    checks = client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    assert checks == [PrCheck(name="ci / build", state=expected)]
+    assert stub.argv() == ["pr", "checks", CLI_PR_URL, "--json=name,bucket"]
+    assert stub.cwd() == checkout.resolve()
+
+
+def test_pr_checks_reads_a_recorded_all_pass_run(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_checks_all_pass.json"))
+
+    checks = client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    assert len(checks) == 6
+    assert {check.state for check in checks} == {CheckState.PASSED}
+
+
+def test_pr_checks_reads_a_recorded_run_with_one_failure(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=fixture_text("pr_checks_one_failed.json"))
+
+    checks = client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    failed = [check.name for check in checks if check.state == CheckState.FAILED]
+    assert failed == ["build (windows-latest)"]
+    assert {check.state for check in checks} == {CheckState.PASSED, CheckState.FAILED}
+
+
+@pytest.mark.parametrize("exit_code", [1, 8])
+def test_pr_checks_exit_codes_that_carry_json_are_not_errors(
+    tmp_path: Path, checkout: Path, exit_code: int
+) -> None:
+    stub = make_stub(
+        tmp_path / "bin",
+        "gh",
+        stdout=checks_json("pending" if exit_code == 8 else "fail"),
+        exit_code=exit_code,
+    )
+
+    checks = client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    expected = CheckState.PENDING if exit_code == 8 else CheckState.FAILED
+    assert checks == [PrCheck(name="ci / build", state=expected)]
+
+
+def test_pr_checks_exit_8_with_pending_json_is_not_an_error(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=checks_json("pending"), exit_code=8)
+
+    assert client_with(stub, checkout).pr_checks(CLI_PR_URL) == [
+        PrCheck(name="ci / build", state=CheckState.PENDING)
+    ]
+
+
+def test_pr_checks_with_no_checks_reported_is_an_empty_list(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr=fixture_text("err_no_checks.txt"), exit_code=1)
+
+    assert client_with(stub, checkout).pr_checks(CLI_PR_URL) == []
+
+
+def test_pr_checks_other_exit_1_without_json_is_a_code_host_error(
+    tmp_path: Path, checkout: Path
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stderr="HTTP 502: bad gateway", exit_code=1)
+
+    with pytest.raises(CodeHostError, match="bad gateway") as raised:
+        client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    assert raised.value.operation == "pr checks"
+
+
+def test_pr_checks_unknown_exit_code_is_a_code_host_error(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=checks_json("pass"), exit_code=4)
+
+    with pytest.raises(CodeHostError) as raised:
+        client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+    assert raised.value.operation == "pr checks"
+
+
+def test_pr_checks_unknown_bucket_is_a_code_host_error(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=checks_json("mystery"))
+
+    with pytest.raises(CodeHostError, match="unknown check bucket mystery"):
+        client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+
+def test_pr_checks_rejects_an_unexpected_output_shape(tmp_path: Path, checkout: Path) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout="<html>")
+
+    with pytest.raises(CodeHostError, match="unexpected output shape"):
+        client_with(stub, checkout).pr_checks(CLI_PR_URL)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["not-a-url", "https://x-access-token:abc@github.com/o/r/pull/1", "--web"],
+)
+def test_pr_checks_rejects_a_bad_url_before_calling_gh(
+    tmp_path: Path, checkout: Path, bad_url: str
+) -> None:
+    stub = make_stub(tmp_path / "bin", "gh", stdout=checks_json("pass"))
+
+    with pytest.raises(CodeHostError, match="not a pull request URL"):
+        client_with(stub, checkout).pr_checks(bad_url)
+
+    assert not stub.script.with_name("gh.argv").exists()
+
+
+def merge_stub(tmp_path: Path, routes: list[Route] | None = None) -> DispatchStub:
+    return make_dispatch_stub(tmp_path / "bin", "gh", routes or [Route("pr *")])
+
+
+def test_merge_pr_marks_ready_then_squash_merges(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = merge_stub(tmp_path)
+    caplog.set_level(logging.INFO)
+
+    client_with(stub, checkout).merge_pr(CLI_PR_URL)
+
+    assert stub.calls() == [
+        ["pr", "ready", CLI_PR_URL],
+        ["pr", "merge", CLI_PR_URL, "--squash"],
+    ]
+    merged = [r for r in caplog.records if r.getMessage() == "pull request merged"]
+    assert len(merged) == 1
+    assert vars(merged[0])["pr_url"] == CLI_PR_URL
+
+
+def test_merge_pr_does_not_merge_when_ready_fails(tmp_path: Path, checkout: Path) -> None:
+    stub = merge_stub(
+        tmp_path, [Route("pr ready *", stderr="boom", exit_code=1), Route("pr merge *")]
+    )
+
+    with pytest.raises(CodeHostError, match="boom") as raised:
+        client_with(stub, checkout).merge_pr(CLI_PR_URL)
+
+    assert raised.value.operation == "pr ready"
+    assert stub.calls() == [["pr", "ready", CLI_PR_URL]]
+
+
+def test_merge_pr_failure_is_a_code_host_error_and_redacts_secrets(
+    tmp_path: Path, checkout: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stub = merge_stub(
+        tmp_path,
+        [Route("pr merge *", stderr="merge blocked SECRET-GH-0002", exit_code=1), Route("pr *")],
+    )
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(CodeHostError) as raised:
+        client_with(stub, checkout, secrets=("SECRET-GH-0002",)).merge_pr(CLI_PR_URL)
+
+    assert raised.value.operation == "pr merge"
+    assert "***" in str(raised.value)
+    assert_secret_absent("SECRET-GH-0002", texts=[str(raised.value)], records=caplog.records)
+    assert not [r for r in caplog.records if r.getMessage() == "pull request merged"]
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["not-a-url", "https://x-access-token:abc@github.com/o/r/pull/1", "--web"],
+)
+def test_merge_pr_rejects_a_bad_url_before_calling_gh(
+    tmp_path: Path, checkout: Path, bad_url: str
+) -> None:
+    stub = merge_stub(tmp_path)
+
+    with pytest.raises(CodeHostError, match="not a pull request URL"):
+        client_with(stub, checkout).merge_pr(bad_url)
+
+    assert stub.calls() == []

@@ -6,7 +6,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from code_factory.models import PrRef, PrState
+from code_factory.models import CheckState, PrCheck, PrRef, PrState
 from code_factory.ports import CodeHostError, PrAlreadyExists
 from code_factory.process import (
     ProcessError,
@@ -27,7 +27,17 @@ PR_URL_PATTERN = r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\
 PR_URL = re.compile(rf"^{PR_URL_PATTERN}$")
 PR_URL_IN_TEXT = re.compile(PR_URL_PATTERN)
 ALREADY_EXISTS_MARKER = "already exists"
+NO_CHECKS_MARKER = "no checks reported"
+CHECKS_PENDING_EXIT_CODE = 8
+CHECKS_JSON_EXIT_CODES = (0, 1, CHECKS_PENDING_EXIT_CODE)
 UNKNOWN_STATE_CLIP = 40
+CHECK_STATES = {
+    "pass": CheckState.PASSED,
+    "skipping": CheckState.PASSED,
+    "fail": CheckState.FAILED,
+    "cancel": CheckState.FAILED,
+    "pending": CheckState.PENDING,
+}
 
 
 class _VendorModel(BaseModel):
@@ -44,6 +54,14 @@ class _PrListItem(_VendorModel):
 
 
 _LIST_ADAPTER = TypeAdapter(list[_PrListItem])
+
+
+class _CheckRow(_VendorModel):
+    name: str
+    bucket: str
+
+
+_CHECKS_ADAPTER = TypeAdapter(list[_CheckRow])
 
 
 def _pr_state(state: str, review_decision: str | None) -> PrState | None:
@@ -164,6 +182,48 @@ class GitHubClient:
             error = self._failure(operation, result)
             raise error
         logger.info("pull request body updated", extra={"pr_url": pr_url})
+
+    def pr_checks(self, pr_url: str) -> list[PrCheck]:
+        operation = "pr checks"
+        if PR_URL.fullmatch(pr_url) is None:
+            raise CodeHostError(operation, "not a pull request URL")
+        result = self._run(operation, ["pr", "checks", pr_url, "--json=name,bucket"])
+        has_json = bool(result.stdout.strip())
+        if result.returncode == 1 and not has_json and NO_CHECKS_MARKER in result.stderr:
+            logger.info("pull request has no checks", extra={"pr_url": pr_url})
+            return []
+        if result.returncode not in CHECKS_JSON_EXIT_CODES or (
+            result.returncode == 1 and not has_json
+        ):
+            error = self._failure(operation, result)
+            raise error
+        try:
+            rows = _CHECKS_ADAPTER.validate_json(result.stdout)
+        except ValueError:
+            raise CodeHostError(operation, "unexpected output shape") from None
+        checks: list[PrCheck] = []
+        for row in rows:
+            state = CHECK_STATES.get(row.bucket)
+            if state is None:
+                clipped = redact(row.bucket, self._secrets)[:UNKNOWN_STATE_CLIP]
+                raise CodeHostError(operation, f"unknown check bucket {clipped}")
+            checks.append(PrCheck(name=row.name, state=state))
+        logger.info("pull request checks read", extra={"pr_url": pr_url, "count": len(checks)})
+        return checks
+
+    def merge_pr(self, pr_url: str) -> None:
+        if PR_URL.fullmatch(pr_url) is None:
+            error = CodeHostError("pr merge", "not a pull request URL")
+            raise error
+        for operation, args in (
+            ("pr ready", ["pr", "ready", pr_url]),
+            ("pr merge", ["pr", "merge", pr_url, "--squash"]),
+        ):
+            result = self._run(operation, args)
+            if result.returncode != 0:
+                error = self._failure(operation, result)
+                raise error
+        logger.info("pull request merged", extra={"pr_url": pr_url})
 
     def _run(
         self, operation: str, args: Sequence[str], stdin_text: str | None = None
