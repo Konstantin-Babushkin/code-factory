@@ -48,7 +48,7 @@ DAEMON_IMPORT_ALLOWLIST = {
 }
 PACKAGE_DIR = Path(lifecycle.__file__).parent
 NAME_EXEMPT_DIRS = {"clients"}
-STATUS_EXEMPT_FILES = {"status.py", "lifecycle.py", "yolo.py"}
+STATUS_EXEMPT_FILES = {"status.py", "lifecycle.py"}
 KIND_ENUM_CLASS = "StageKind"
 THREAD_STATUS_ENUM_CLASS = "ThreadStatus"
 CHECK_STATE_ENUM_CLASS = "CheckState"

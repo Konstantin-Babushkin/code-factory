@@ -715,6 +715,15 @@ def gate_window_start(journal: Sequence[JournalEntry], stage: str) -> datetime |
     return starts[-1] if starts else None
 
 
+def waiting_since(journal: Sequence[JournalEntry], stage: str) -> datetime | None:
+    starts = [
+        entry.at
+        for entry in journal
+        if entry.to_stage == stage and entry.to_status is Status.WAITING
+    ]
+    return starts[-1] if starts else None
+
+
 def clicked_gate_label(questions: Sequence[AnsweredQuestion], since: datetime) -> str | None:
     offered = {GATE_APPROVE_LABEL, GATE_REJECT_LABEL}
     decisions = [

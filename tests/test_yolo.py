@@ -1,11 +1,8 @@
 from datetime import timedelta
 
 import pytest
-from factories import FIXED_NOW
-from journals import created, dispatch, end, line
 
-from code_factory.models import CheckState, JournalEntry, PrCheck
-from code_factory.status import Status
+from code_factory.models import CheckState, PrCheck
 from code_factory.yolo import (
     NO_CHECKS_GRACE,
     FailChecks,
@@ -13,7 +10,6 @@ from code_factory.yolo import (
     MergeNow,
     WaitForChecks,
     decide_merge,
-    waiting_since,
 )
 
 PASSED = CheckState.PASSED
@@ -72,25 +68,3 @@ def test_decide_merge(reported: list[PrCheck], waited: timedelta, expected: Merg
 
 def test_no_checks_grace_is_five_minutes() -> None:
     assert timedelta(minutes=5) == NO_CHECKS_GRACE
-
-
-def waiting_journal() -> list[JournalEntry]:
-    return [
-        created(0, "discuss"),
-        dispatch(1, "human_review", "human_review:1"),
-        end(2, "human_review", "human_review:1", "human_review", Status.WAITING),
-        line(3, "human_review", Status.WAITING, "implement", Status.QUEUED, reason="reject"),
-        dispatch(4, "human_review", "human_review:2"),
-        end(5, "human_review", "human_review:2", "human_review", Status.WAITING),
-        line(6, "human_review", Status.WAITING, "human_review", Status.WAITING, reason="pr"),
-    ]
-
-
-def test_waiting_since_is_the_last_time_the_stage_started_waiting() -> None:
-    since = waiting_since(waiting_journal(), "human_review")
-
-    assert since == FIXED_NOW + timedelta(minutes=6)
-
-
-def test_waiting_since_is_none_when_the_stage_never_waited() -> None:
-    assert waiting_since(waiting_journal(), "ai_review") is None

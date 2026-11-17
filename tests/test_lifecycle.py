@@ -49,6 +49,7 @@ from code_factory.lifecycle import (
     unknown_stages,
     waiting_at_pr_gate,
     waiting_gate_kind,
+    waiting_since,
 )
 from code_factory.models import (
     FailureKind,
@@ -1941,3 +1942,25 @@ def test_count_started_runs_counts_only_dispatch_entries(
     journal: list[JournalEntry], expected: int
 ) -> None:
     assert count_started_runs(journal) == expected
+
+
+def waiting_journal() -> list[JournalEntry]:
+    return [
+        created(0, "discuss"),
+        dispatch(1, "human_review", "human_review:1"),
+        end(2, "human_review", "human_review:1", "human_review", Status.WAITING),
+        line(3, "human_review", Status.WAITING, "implement", Status.QUEUED, reason="reject"),
+        dispatch(4, "human_review", "human_review:2"),
+        end(5, "human_review", "human_review:2", "human_review", Status.WAITING),
+        line(6, "human_review", Status.WAITING, "human_review", Status.WAITING, reason="pr"),
+    ]
+
+
+def test_waiting_since_is_the_last_time_the_stage_started_waiting() -> None:
+    since = waiting_since(waiting_journal(), "human_review")
+
+    assert since == FIXED_NOW + timedelta(minutes=6)
+
+
+def test_waiting_since_is_none_when_the_stage_never_waited() -> None:
+    assert waiting_since(waiting_journal(), "ai_review") is None

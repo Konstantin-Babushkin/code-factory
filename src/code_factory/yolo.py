@@ -1,9 +1,8 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from code_factory.models import CheckState, JournalEntry, PrCheck
-from code_factory.status import Status
+from code_factory.models import CheckState, PrCheck
 
 NO_CHECKS_GRACE = timedelta(minutes=5)
 
@@ -35,12 +34,3 @@ def decide_merge(checks: Sequence[PrCheck], waited: timedelta) -> MergeDecision:
     if not checks and waited < NO_CHECKS_GRACE:
         return WaitForChecks()
     return MergeNow()
-
-
-def waiting_since(journal: Sequence[JournalEntry], stage: str) -> datetime | None:
-    starts = [
-        entry.at
-        for entry in journal
-        if entry.to_stage == stage and entry.to_status is Status.WAITING
-    ]
-    return starts[-1] if starts else None
