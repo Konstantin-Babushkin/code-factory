@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from factories import make_config
 
 from code_factory.models import (
     FactoryConfig,
@@ -18,8 +19,10 @@ from code_factory.models import (
 )
 from code_factory.pipeline import (
     PipelineError,
+    build_pipeline,
     check_pipeline,
     default_pipeline,
+    default_stages,
     parse_pinned,
     read_prompt,
     resolve_pipeline,
@@ -867,3 +870,45 @@ def test_a_verifier_stage_must_produce_a_required_bool_goal_met(
 
     [verifier_problem] = [p for p in problems if "goal_met" in p.message]
     assert verifier_problem.stage == "think"
+
+
+def stage_named(pipeline: Pipeline, name: str) -> StageSpec:
+    return next(stage for stage in pipeline.stages if stage.name == name)
+
+
+def test_yolo_removes_the_discuss_and_plan_gates_and_keeps_the_pr_gate() -> None:
+    pipeline = resolve_pipeline(make_config(yolo=True), ())
+
+    for name in ("discuss", "plan"):
+        assert stage_named(pipeline, name).gate is GateMode.NONE
+        assert stage_named(pipeline, name).on_reject is None
+    review = stage_named(pipeline, "human_review")
+    assert review.kind is StageKind.PUBLISH_PR
+    assert review.gate is GateMode.HUMAN
+    assert review.on_reject == "implement"
+    assert pipeline.gate_note == ""
+
+
+def test_yolo_also_removes_auto_gates() -> None:
+    stages = [
+        agent(
+            "think",
+            produces=idea_of(FieldType.FLOAT),
+            consumes=["brief"],
+            gate=GateMode.AUTO,
+            gate_field="score",
+        ).model_copy(update={"prompt": "discuss.md"}),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR, consumes=["idea"]),
+    ]
+    config = make_config(yolo=True).model_copy(update={"lifecycle": stages})
+
+    pipeline = resolve_pipeline(config, ())
+
+    think = stage_named(pipeline, "think")
+    assert think.gate is GateMode.NONE
+    assert think.gate_field is None
+    assert check_pipeline(pipeline) == []
+
+
+def test_without_yolo_the_pipeline_is_unchanged() -> None:
+    assert resolve_pipeline(make_config(), ()) == build_pipeline(default_stages(), ())

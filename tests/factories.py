@@ -83,6 +83,7 @@ def make_config(
     wip_review_cap: int = 5,
     stage_caps: dict[str, int] | None = None,
     max_attempts_per_stage: int = 3,
+    yolo: bool = False,
 ) -> FactoryConfig:
     return FactoryConfig(
         target=TargetConfig(repo_url="git@github.com:o/r.git"),
@@ -90,6 +91,7 @@ def make_config(
         wip_review_cap=wip_review_cap,
         stage_caps=stage_caps or {},
         max_attempts_per_stage=max_attempts_per_stage,
+        yolo=yolo,
     )
 
 

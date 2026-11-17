@@ -362,6 +362,7 @@ class FactoryConfig(FrozenModel):
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     tick: TickConfig = Field(default_factory=TickConfig)
     stats: StatsConfig = Field(default_factory=StatsConfig)
+    yolo: bool = False
     gsd_version: str | None = None
     auto_gate_max_ambiguity: float = Field(default=0.2, ge=0, le=1)
     wip_review_cap: int = Field(default=5, ge=5, le=10)

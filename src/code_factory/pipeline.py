@@ -138,8 +138,18 @@ def unknown_config_stage_keys(
     ]
 
 
+def without_human_gates(stages: list[StageSpec]) -> list[StageSpec]:
+    return [
+        stage.model_copy(update={"gate": GateMode.NONE, "gate_field": None, "on_reject": None})
+        if stage.kind is not StageKind.PUBLISH_PR and stage.gate in (GateMode.HUMAN, GateMode.AUTO)
+        else stage
+        for stage in stages
+    ]
+
+
 def resolve_pipeline(config: FactoryConfig, template_dirs: Sequence[Path]) -> Pipeline:
-    pipeline = build_pipeline(config.lifecycle or default_stages(), template_dirs)
+    stages = config.lifecycle or default_stages()
+    pipeline = build_pipeline(without_human_gates(stages) if config.yolo else stages, template_dirs)
     problems = unknown_config_stage_keys(config, frozenset(s.name for s in pipeline.stages))
     if problems:
         raise PipelineError(problems)
