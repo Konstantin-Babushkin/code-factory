@@ -69,9 +69,9 @@ instance.guard:
 
 RUNNER_ARCHIVE := infra/factory/runner/code-factory.tar
 
-factory.build: ## make factory.build REF=<commit> : bake the runner at that commit into the image (L28)
-	@test -n "$(REF)" || { echo "REF= required: make factory.build REF=<commit>"; exit 1; }
-	@sha=$$(git rev-parse --verify --quiet "$(REF)^{commit}") || { echo "REF $(REF) is not a commit"; exit 1; }; \
+factory.build: ## make factory.build [REF=<commit>] : bake the runner at that commit (default HEAD) into the image (L28)
+	@sha=$$(git rev-parse --verify --quiet "$(or $(REF),HEAD)^{commit}") || { echo "REF $(or $(REF),HEAD) is not a commit"; exit 1; }; \
+	echo "factory.build: runner at $$sha ($(or $(REF),HEAD))"; \
 	mkdir -p "$$(dirname "$(RUNNER_ARCHIVE)")" && \
 	git archive --format=tar -o "$(RUNNER_ARCHIVE)" "$$sha" && \
 	CODE_FACTORY_REF=$$sha $(FACTORY_COMPOSE) build

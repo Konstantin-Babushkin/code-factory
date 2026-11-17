@@ -48,12 +48,15 @@ def head_sha() -> str:
     return result.stdout.strip()
 
 
-def test_factory_build_without_ref_exits_nonzero_and_says_ref_is_required(tmp_path: Path) -> None:
-    result, record, _ = make_factory_build(tmp_path)
+@pytest.mark.parametrize("arguments", [(), ("REF=",)])
+def test_factory_build_without_a_ref_builds_head(
+    tmp_path: Path, arguments: tuple[str, ...]
+) -> None:
+    result, record, archive = make_factory_build(tmp_path, *arguments)
 
-    assert result.returncode != 0
-    assert "REF= required" in result.stdout + result.stderr
-    assert not record.exists()
+    assert result.returncode == 0, result.stderr
+    assert record.read_text(encoding="utf-8").splitlines() == [f"{head_sha()} build"]
+    assert archive.exists()
 
 
 def test_factory_build_with_a_ref_that_is_not_a_commit_never_calls_compose(tmp_path: Path) -> None:

@@ -15,7 +15,7 @@ Files under `infra/factory/secrets/` (gitignored, mode 600):
 ## Run
 
 ```
-make factory.build REF=$(git rev-parse origin/main)   # the image does not build without REF
+make factory.build   # runner = HEAD of this checkout; REF=<commit> picks another
 make factory.up        # refuses to start without both secrets
 make factory.logs
 ```

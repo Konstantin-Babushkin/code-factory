@@ -1235,7 +1235,8 @@ Pinned runner (D-01..D-03):
   `infra/factory/runner/code-factory.tar`, passes `ARG CODE_FACTORY_REF`, and the
   Dockerfile builds a wheel from the archive and installs it with
   `uv tool install --constraints` against the archived `uv.lock`. The build fails
-  on an empty ref, on an archive whose `runner_sha.txt` is not the ref, and on a
+  on an empty ref (the Makefile defaults `REF` to `HEAD`, 2026-11-17, operator; the
+  archive is still of a commit, never the working tree), on an archive whose `runner_sha.txt` is not the ref, and on a
   wheel that does not carry it. The ref is also the image label
   `org.opencontainers.image.revision`. Options considered: bake into the image
   (chosen), a venv on the `factory-data` volume, a second clone at the sha.

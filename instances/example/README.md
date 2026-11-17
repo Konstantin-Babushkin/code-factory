@@ -23,7 +23,7 @@ From the repo root:
 4. Fill in `project.env` with the project's own credentials. It is mounted
    read-only at `/run/project.env` in this container only. The project reads it
    through its own flag, for example `--env-file /run/project.env`.
-5. Build the image once if it is not there yet (`make factory.build REF=<commit>`
+5. Build the image once if it is not there yet (`make factory.build`
    from the repo root). Instances share the image `code-factory/factory:dev`.
 6. Start it, from the repo root:
 
