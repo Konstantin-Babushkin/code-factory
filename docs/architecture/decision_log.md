@@ -2126,6 +2126,12 @@ each with its own secrets, volumes, network, host ports and container name.
   at `/run/project.env`) all come from that `.env`. The override also sets the
   top-level `name`, so a forgotten `-p` cannot land on another instance's volumes.
   With no instance files, `compose.yaml` renders exactly as before.
+- **Commands.** The `factory.*` Makefile targets take `INSTANCE=<name>`, read from the
+  command line only (an exported `INSTANCE` is ignored, so it cannot redirect the
+  default container). `--env-file` is an absolute
+  path, and the four token and store variables are unset (`env -u`) for the call. A guard refuses an empty
+  or malformed name, a missing `instances/<name>/.env`, or an `INSTANCE_NAME` that
+  differs from the folder.
 - **Why no runner change.** A daemon serves exactly one store
   (`CODE_FACTORY_TASKS_DIR`), its locks live in that store, and the dashboard port
   is the container's own 7332; separate volumes make every instance independent.
@@ -2135,8 +2141,8 @@ each with its own secrets, volumes, network, host ports and container name.
   the same name wins over `.env`; the instance README says to unset them.
 - **Not chosen.** Per-project unix users or file permissions inside one container
   (agents share a uid, L10 residual); `file:` secret sources (not needed).
-- **Residuals.** `make factory.*` and `update.sh` drive the default container
-  `factory` only (L31). Instances share the image `code-factory/factory:dev` and
+- **Residuals.** `update.sh` drives the default container `factory` only (L31).
+  Instances share the image `code-factory/factory:dev` and
   the read-only `customizations/` mount (L14).
 - **Rollback.** Delete the override and `instances/`; the default setup is untouched.
 

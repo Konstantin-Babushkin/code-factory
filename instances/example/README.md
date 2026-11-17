@@ -25,16 +25,25 @@ From the repo root:
    through its own flag, for example `--env-file /run/project.env`.
 5. Build the image once if it is not there yet (`make factory.build REF=<commit>`
    from the repo root). Instances share the image `code-factory/factory:dev`.
-6. Start it, from this folder:
+6. Start it, from the repo root:
+
+```
+make factory.up INSTANCE=<name>
+```
+
+Every `factory.*` target takes `INSTANCE=<name>` (command line only): `factory.up`,
+`factory.down` (keeps the volumes), `factory.logs`, `factory.shell`, `factory.pair`,
+`factory.codex-login`, `factory.daemon`. Editing `.env` or `project.env`, or building a
+new image, needs a recreate (`up -d` alone does not remount secrets, L27): run
+`make factory.down INSTANCE=<name>` then `make factory.up INSTANCE=<name>`. Without `INSTANCE=`, the targets drive the default
+container `factory` as before. `INSTANCE=` is refused if empty, not lowercase
+alnum/`_`/`-`, if `instances/<name>/.env` is missing, or if its `INSTANCE_NAME` differs.
+
+What `make` runs, from `instances/<name>/`:
 
 ```
 docker compose -p <name> --env-file .env -f ../../infra/factory/compose.yaml -f ../../infra/factory/instance.override.yml up -d
 ```
-
-`docker compose` with the same `-p`, `--env-file` and `-f` flags also runs
-`logs -f`, `exec factory ...`, `down` and `up -d --force-recreate` for this
-instance. Editing `.env` needs `--force-recreate`; `up -d` alone does not
-remount secrets (L27).
 
 ## Secrets
 
@@ -44,7 +53,8 @@ remount secrets (L27).
   shell export is needed.
 - Compose lets a variable **exported in your shell** win over `.env`. A stray
   `FACTORY_GH_TOKEN` from another project would silently go into this instance.
-  Run in a clean shell, or unset them for the call:
+  `make ... INSTANCE=<name>` unsets them for the call. For a hand-typed `docker compose`,
+  run in a clean shell or unset them:
 
 ```
 env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FACTORY_TASKS_DIR \
@@ -55,5 +65,4 @@ env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FA
   and the network belong to the project name, so no instance sees another's
   store, sessions or secrets. The read-only `customizations/` mount is shared by
   design (L14); it holds no secrets.
-- `make factory.*` and `infra/factory/update.sh` drive the default container
-  `factory` only.
+- `infra/factory/update.sh` drives the default container `factory` only.

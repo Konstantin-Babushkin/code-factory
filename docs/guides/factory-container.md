@@ -28,8 +28,9 @@ tick or the watchdog: fix the cause and run `make factory.daemon` (L41).
 ## Several projects (one container each)
 
 Run a separate container per project with `infra/factory/instance.override.yml`
-(L46); steps in `instances/example/README.md`. `make factory.*` and `update.sh`
-keep driving the default container `factory`.
+(L46); steps in `instances/example/README.md`. Every `make factory.*` target takes
+`INSTANCE=<name>`, for example `make factory.up INSTANCE=<name>`. Without it they and
+`update.sh` drive the default container `factory`.
 
 ## Personal customizations (all stores)
 

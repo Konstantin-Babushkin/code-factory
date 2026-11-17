@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update debt.list ideas.list
+.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update instance.guard debt.list ideas.list
 
 install:
 	uv sync
@@ -48,7 +48,24 @@ ideas.list: ## list ideas; the directory is the index (L35)
 
 # --- Factory container (L10) ---
 
+# INSTANCE=<name> (command line only, so an exported INSTANCE cannot redirect the default container)
+# points every factory.* target at instances/<name>/ (L46). Shell-exported tokens beat the instance's
+# own env file in compose, so they are unset for the call.
+CF_INSTANCE := $(if $(filter command line,$(origin INSTANCE)),$(INSTANCE))
+ifeq ($(CF_INSTANCE),)
+ENV_FILE := .env
 FACTORY_COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f infra/factory/compose.yaml
+else
+ENV_FILE := instances/$(CF_INSTANCE)/.env
+FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FACTORY_TASKS_DIR docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml
+endif
+
+instance.guard:
+	@test "$(origin INSTANCE)" != "command line" || test -n "$(INSTANCE)" || { echo "INSTANCE= is empty"; exit 1; }
+	@test -z "$(CF_INSTANCE)" || { \
+	  echo "$(CF_INSTANCE)" | grep -qE '^[a-z0-9][a-z0-9_-]*$$' || { echo "Bad INSTANCE (lowercase alnum/_/- only)"; exit 1; }; \
+	  test -f "$(ENV_FILE)" || { echo "$(ENV_FILE) is missing: copy instances/example (see its README)"; exit 1; }; \
+	  grep -qx "INSTANCE_NAME=$(CF_INSTANCE)" "$(ENV_FILE)" || { echo "INSTANCE_NAME in $(ENV_FILE) must be $(CF_INSTANCE)"; exit 1; }; }
 
 RUNNER_ARCHIVE := infra/factory/runner/code-factory.tar
 
@@ -59,33 +76,33 @@ factory.build: ## make factory.build REF=<commit> : bake the runner at that comm
 	git archive --format=tar -o "$(RUNNER_ARCHIVE)" "$$sha" && \
 	CODE_FACTORY_REF=$$sha $(FACTORY_COMPOSE) build
 
-factory.up:
-	@set -a; . ./.env 2>/dev/null; set +a; \
-	  test -n "$$FACTORY_GH_TOKEN" || { echo "FACTORY_GH_TOKEN is not set in .env"; exit 1; }; \
-	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in .env (claude setup-token)"; exit 1; }; \
-	  test -n "$$CODE_FACTORY_TASKS_DIR" || { echo "CODE_FACTORY_TASKS_DIR is not set in .env; without it the daemon does not start"; exit 1; }
+factory.up: instance.guard
+	@set -a; . ./$(ENV_FILE) 2>/dev/null; set +a; \
+	  test -n "$$FACTORY_GH_TOKEN" || { echo "FACTORY_GH_TOKEN is not set in $(ENV_FILE)"; exit 1; }; \
+	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in $(ENV_FILE) (claude setup-token)"; exit 1; }; \
+	  test -n "$$CODE_FACTORY_TASKS_DIR" || { echo "CODE_FACTORY_TASKS_DIR is not set in $(ENV_FILE); without it the daemon does not start"; exit 1; }
 	@mkdir -p customizations/templates
 	$(FACTORY_COMPOSE) up -d
 
-factory.down:
+factory.down: instance.guard
 	$(FACTORY_COMPOSE) down
 
-factory.logs:
+factory.logs: instance.guard
 	$(FACTORY_COMPOSE) logs -f factory
 
-factory.shell:
+factory.shell: instance.guard
 	$(FACTORY_COMPOSE) exec factory bash
 
-factory.pair: ## one-time pairing code for linking the container into host T3
+factory.pair: instance.guard ## one-time pairing code for linking the container into host T3
 	$(FACTORY_COMPOSE) exec factory t3 pair --ttl 10m --label host-desktop
 
-factory.codex-login: ## one-time ChatGPT device login for Codex inside the container
+factory.codex-login: instance.guard ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
 
 factory.update: ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
 	@infra/factory/update.sh
 
-factory.daemon: ## start the scheduler by hand; logs go to docker logs factory
+factory.daemon: instance.guard ## start the scheduler by hand; logs go to docker logs factory
 	$(FACTORY_COMPOSE) exec -d factory sh -c 'exec factory-daemon >/proc/1/fd/1 2>/proc/1/fd/2'
 
 # --- Worktrees: isolated, parallel agent work ---
