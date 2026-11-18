@@ -11,7 +11,13 @@ from code_factory.manager import (
     ManagerVerdict,
     VerdictKind,
 )
-from code_factory.manager_store import GlobalSoulMissingError, ManagerRun, ManagerStore
+from code_factory.manager_store import (
+    DecisionLogCorruptError,
+    GlobalSoulMissingError,
+    ManagerFileUnreadableError,
+    ManagerRun,
+    ManagerStore,
+)
 from code_factory.models import ManagerMode
 from code_factory.task_store import StoreError
 
@@ -163,3 +169,40 @@ def test_desk_thread_round_trips(tmp_path: Path) -> None:
     store.write_desk_thread("desk-thread-1")
 
     assert store.read_desk_thread() == "desk-thread-1"
+
+
+def test_well_formed_json_of_the_wrong_shape_in_decision_log_raises(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.manager_dir.mkdir(parents=True)
+    store.decisions_path.write_text('{"kind": "decision"}\n', encoding="utf-8")
+
+    with pytest.raises(DecisionLogCorruptError, match="line 1"):
+        store.read_records()
+
+
+def test_corrupt_run_file_raises(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    run_dir = store.run_dir(DECISION_ID)
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(ManagerFileUnreadableError):
+        store.read_run(DECISION_ID)
+
+
+def test_corrupt_desk_file_raises(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.manager_dir.mkdir(parents=True)
+    (store.manager_dir / "desk.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ManagerFileUnreadableError):
+        store.read_desk_thread()
+
+
+def test_non_utf8_verdict_file_reads_as_none(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    run_dir = store.run_dir(DECISION_ID)
+    run_dir.mkdir(parents=True)
+    (run_dir / "verdict.json").write_bytes(b"\xff\xfe\x00")
+
+    assert store.read_verdict(DECISION_ID) is None

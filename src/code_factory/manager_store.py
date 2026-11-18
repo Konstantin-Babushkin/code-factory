@@ -121,7 +121,7 @@ class ManagerStore:
             return None
         try:
             return ManagerVerdict.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValidationError:
+        except ValidationError, UnicodeDecodeError:
             return None
 
     def read_global_soul(self) -> str:
