@@ -67,9 +67,10 @@ def report_contract(task_id: str, stage: str) -> str:
 
 def gate_contract(task_id: str, stage: str, note: str, asks_human: bool = True) -> str:
     shape = f" Write it in this shape:\n\n{note.strip()}\n\n" if note.strip() else "\n\n"
+    decider = "A human" if asks_human else "The reviewer"
     note_paragraph = (
         "## Gate note\n\n"
-        "A human decides this stage from a short note alone; they have not read your file. "
+        f"{decider} decides this stage from a short note alone; they have not read your file. "
         f"Put the note in the report's `{GATE_NOTE_FIELD}` field: what will change and how "
         f"it is checked. The report command refuses an ok report without it.{shape}"
     )
@@ -81,6 +82,12 @@ MANAGER_GATE_STEPS = (
     "## After you report\n\n"
     "The task goes to the manager next. Ask nobody and post nothing as a question. "
     "End your turn once the report command succeeds.\n"
+)
+NO_ASKING_STEPS = (
+    "## Questions\n\n"
+    "Never use the AskUserQuestion tool and never wait for a person. If you cannot go on "
+    "without an answer, finish by reporting outcome `questions` with the question text in "
+    "the report's `questions` field.\n"
 )
 
 
@@ -124,7 +131,9 @@ def render_stage_message(
     is_gated = stage.gate is GateMode.HUMAN
     contract = gate_contract(inputs.task_id, stage.name, gate_note, asks_human)
     gate = f"{contract}\n" if is_gated else ""
-    return f"{body}\n\n{gate}{report_contract(inputs.task_id, stage.name)}"
+    # Autonomous answers arrive as a requeue, never inside the thread: an open ask would block it.
+    no_asking = "" if asks_human else f"{NO_ASKING_STEPS}\n"
+    return f"{body}\n\n{gate}{no_asking}{report_contract(inputs.task_id, stage.name)}"
 
 
 SUMMARY_LIMIT = 160

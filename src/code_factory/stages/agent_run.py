@@ -123,6 +123,10 @@ def is_settled(state: ThreadState) -> bool:
     return state.status in (ThreadStatus.IDLE, ThreadStatus.WAITING_FOR_ANSWER)
 
 
+def has_open_request(state: ThreadState) -> bool:
+    return state.status is ThreadStatus.WAITING_FOR_ANSWER
+
+
 def read_report(run_dir: Path, stage: StageSpec) -> StageReport | None:
     path = run_dir / REPORT_FILE
     if not path.is_file():

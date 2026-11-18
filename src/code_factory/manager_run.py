@@ -68,7 +68,7 @@ from code_factory.render import (
     reject_note_blocks,
 )
 from code_factory.reports import report_model_for
-from code_factory.stages.agent_run import TurnState, is_settled, turn_state
+from code_factory.stages.agent_run import TurnState, has_open_request, is_settled, turn_state
 from code_factory.stages.branches import checked_session_branch
 from code_factory.task_store import (
     LockHeldError,
@@ -104,6 +104,7 @@ TRANSIENT_START_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown, ThreadLoo
 RETRIED_START_ERRORS = (*TRANSIENT_START_ERRORS, StoreError)
 MISSING_START_INPUT = "{missing} is not set"
 SOUL_CHANGED_REASON = "soul changed since the shadow verdict"
+OPEN_QUESTION_REASON = "an open question in the agent thread; answer it there"
 MAX_INLINED_FILE_CHARS = 20_000
 INLINED_FILE_SUFFIX = "_text"
 TRUNCATED_MARK = "[truncated at {limit} chars]"
@@ -163,6 +164,10 @@ class ApplyOutcome(StrEnum):
     NOT_APPLIED = "not_applied"
     REFUSED = "refused"
     LOCKED = "locked"
+    THREAD_UNREADABLE = "thread_unreadable"
+
+
+RETRIED_APPLY_OUTCOMES = frozenset({ApplyOutcome.LOCKED, ApplyOutcome.THREAD_UNREADABLE})
 
 
 class PollStepKind(StrEnum):
@@ -216,6 +221,12 @@ def is_applicable(work: DecisionContext, verdict: ManagerVerdict) -> bool:
         and work.mode is ManagerMode.AUTONOMOUS
         and verdict.verdict is not VerdictKind.ESCALATE
     )
+
+
+def open_question_escalation(settled: SettledVerdict) -> SettledVerdict:
+    said = settled.verdict
+    reason = f"{OPEN_QUESTION_REASON}; manager said {said.verdict}: {said.reason}"
+    return replace(settled, verdict=escalation(reason), forced_reason=OPEN_QUESTION_REASON)
 
 
 def is_start_exhausted(attempts: int) -> bool:
@@ -750,11 +761,40 @@ class ManagerRunner:
             settled = replace(settled, forced_reason=moved_on(settled.forced_reason))
         outcome = ApplyOutcome.NOT_APPLIED
         if is_applicable(work, settled.verdict):
-            outcome = self._apply(work, settled.verdict)
-        if outcome is ApplyOutcome.LOCKED:
+            settled, outcome = self._apply_unless_asked(work, settled)
+        if outcome in RETRIED_APPLY_OUTCOMES:
             return False
         self._append_decision(work, settled, is_applied=outcome is ApplyOutcome.APPLIED)
         return True
+
+    def _apply_unless_asked(
+        self, work: DecisionContext, settled: SettledVerdict
+    ) -> tuple[SettledVerdict, ApplyOutcome]:
+        extra = {**_log_extra(work), "thread_id": work.task.thread_id}
+        try:
+            is_asking = self._is_agent_asking(work.task)
+        except AgentIDEError as error:
+            logger.warning(
+                "manager apply deferred: agent thread unreadable",
+                extra={**extra, "reason": type(error).__name__},
+            )
+            return settled, ApplyOutcome.THREAD_UNREADABLE
+        if is_asking:
+            logger.warning(
+                "manager apply refused: open question in the agent thread",
+                extra={**extra, "verdict": settled.verdict.verdict.value},
+            )
+            return open_question_escalation(settled), ApplyOutcome.NOT_APPLIED
+        return settled, self._apply(work, settled.verdict)
+
+    def _is_agent_asking(self, task: Task) -> bool:
+        if task.thread_id is None:
+            return False
+        try:
+            state = self.ide.show(task.thread_id)
+        except ThreadNotFound:
+            return False
+        return has_open_request(state)
 
     def _apply(self, work: DecisionContext, verdict: ManagerVerdict) -> ApplyOutcome:
         extra = {**_log_extra(work), "verdict": verdict.verdict.value}

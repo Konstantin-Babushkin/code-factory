@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from factories import FIXED_NOW, make_task
 from fakes import thread_state
-from tick_harness import BRANCH, SPEC, TASK_ID, Rig, rig_for
+from tick_harness import BRANCH, SPEC, TASK_ID, THREAD, Rig, rig_for
 
 from code_factory import lifecycle
 from code_factory.manager import (
@@ -1430,3 +1430,120 @@ def test_corrupt_start_file_escalates_instead_of_looping(tmp_path: Path) -> None
     m.rig.ide.error = AgentIDEUnavailable("thread list", "t3 down")
     m.advance()
     assert len(m.decisions()) == 1
+
+
+OPEN_QUESTION = "an open question in the agent thread; answer it there"
+
+
+def agent_thread_asks(m: ManagerRig) -> None:
+    m.rig.ide.states[THREAD] = deque(
+        [thread_state(THREAD, ThreadStatus.WAITING_FOR_ANSWER, branch=BRANCH)]
+    )
+
+
+def test_open_question_in_the_agent_thread_escalates_instead_of_approving(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    agent_thread_asks(m)
+    journal_before = m.journal()
+
+    decision_id = m.decide(approve())
+
+    (decision,) = m.decisions()
+    assert decision.decision_id == decision_id
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason == OPEN_QUESTION
+    assert decision.is_applied is False
+    assert m.journal() == journal_before
+    assert m.rig.task().status is Status.WAITING
+
+
+def test_open_question_in_the_agent_thread_escalates_instead_of_answering(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    blocked_at(m, "implement", Outcome.QUESTIONS)
+    agent_thread_asks(m)
+    decision_id = m.decision_id("implement")
+    journal_before = m.journal()
+
+    m.advance()
+    m.finish_with(decision_id, answer())
+    m.advance()
+    m.advance()
+
+    (decision,) = m.decisions()
+    assert (decision.verdict.verdict, decision.forced_reason) == (
+        VerdictKind.ESCALATE,
+        OPEN_QUESTION,
+    )
+    assert m.journal() == journal_before
+    assert m.rig.store.read_answers(TASK_ID) is None
+
+
+def test_open_question_check_is_skipped_for_a_task_without_a_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    seeded = m.rig.seed(
+        "implement", status=Status.WAITING, has_thread=False, changes={"branch": BRANCH}
+    )
+    blocked = seeded.model_copy(update={"status": Status.BLOCKED, "resume_status": Status.QUEUED})
+    m.rig.store.save_transition(
+        blocked, dispatch_entry("implement", Status.BLOCKED, Outcome.QUESTIONS)
+    )
+    m.rig.store.write_questions(TASK_ID, QUESTIONS)
+    decision_id = m.decision_id("implement")
+
+    m.advance()
+    m.finish_with(decision_id, answer())
+    m.advance()
+
+    assert m.journal()[-1].reason == "manager answer"
+    (decision,) = m.decisions()
+    assert decision.is_applied is True
+
+
+def test_unreadable_agent_thread_records_nothing_and_applies_on_the_next_advance(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+    m.set_mode(ManagerMode.AUTONOMOUS)
+    journal_before = m.journal()
+
+    m.rig.ide.error = AgentIDEUnavailable("thread show", "t3 down")
+    report = m.advance()
+
+    assert report.skipped == [decision_id]
+    assert len(m.decisions()) == 1
+    assert m.journal() == journal_before
+
+    m.advance()
+
+    assert m.rig.task().stage == "plan"
+    assert [(d.mode, d.is_applied) for d in m.decisions()] == [
+        (ManagerMode.SHADOW, False),
+        (ManagerMode.AUTONOMOUS, True),
+    ]
+
+
+def test_flip_to_autonomous_with_the_gate_question_open_escalates_once(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+    agent_thread_asks(m)
+    m.set_mode(ManagerMode.AUTONOMOUS)
+    journal_before = m.journal()
+
+    m.advance()
+    m.advance()
+
+    assert [(d.decision_id, d.mode, d.verdict.verdict) for d in m.decisions()] == [
+        (decision_id, ManagerMode.SHADOW, VerdictKind.APPROVE),
+        (decision_id, ManagerMode.AUTONOMOUS, VerdictKind.ESCALATE),
+    ]
+    assert m.decisions()[-1].forced_reason == OPEN_QUESTION
+    assert m.journal() == journal_before
+    assert len(m.rig.ide.started) == 1

@@ -28,7 +28,8 @@ def test_dispatching_a_gated_stage_in_autonomous_mode_sends_no_button_question(
 ) -> None:
     message = dispatched_message(yolo_rig(tmp_path, ManagerMode.AUTONOMOUS))
 
-    assert "AskUserQuestion" not in message
+    assert "Ask with the AskUserQuestion tool" not in message
+    assert "Never use the AskUserQuestion tool and never wait for a person" in message
     assert '"Approve discuss?"' not in message
     assert "`gate_note`" in message
     assert "End your turn once the report command succeeds" in message

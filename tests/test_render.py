@@ -175,7 +175,9 @@ def test_gate_contract_for_the_manager_keeps_the_note_and_drops_the_question() -
     note_paragraph = gate_contract("T-0001", "write", "Done: <one line>\n").split(
         "## After you report"
     )[0]
-    assert contract.startswith(note_paragraph)
+    reviewer_note = note_paragraph.replace("A human decides", "The reviewer decides")
+    assert contract.startswith(reviewer_note)
+    assert "A human decides" not in contract
     assert "Put the note in the report's `gate_note` field" in contract
     assert "The report command refuses an ok report without it" in contract
     assert "AskUserQuestion" not in contract
@@ -190,9 +192,38 @@ def test_a_gated_stage_message_for_the_manager_has_no_button_question() -> None:
 
     message = render_stage_message(gated, "Do it.", inputs(brief="b"), asks_human=False)
 
-    assert "AskUserQuestion" not in message
+    assert "Ask with the AskUserQuestion tool" not in message
+    assert '"Approve"' not in message
     assert "`gate_note`" in message
     assert message.endswith(CONTRACT)
+
+
+NO_ASKING = "Never use the AskUserQuestion tool and never wait for a person."
+
+
+def test_an_autonomous_stage_message_without_a_gate_forbids_asking_before_the_report() -> None:
+    message = render_stage_message(STAGE, "Do it.", inputs(brief="b"), asks_human=False)
+
+    assert NO_ASKING in message
+    assert "finish by reporting outcome `questions` with the question text in the report" in message
+    assert message.index(NO_ASKING) < message.index(CONTRACT)
+    assert message.endswith(CONTRACT)
+
+
+def test_an_autonomous_gated_stage_message_forbids_asking_too() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    message = render_stage_message(gated, "Do it.", inputs(brief="b"), asks_human=False)
+
+    assert message.count(NO_ASKING) == 1
+    assert message.endswith(CONTRACT)
+
+
+def test_default_and_shadow_stage_messages_carry_no_asking_paragraph() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    assert render_stage_message(STAGE, "Do it.", inputs(brief="b")) == f"Do it.\n\n{CONTRACT}"
+    assert NO_ASKING not in render_stage_message(gated, "Do it.", inputs(brief="b"))
 
 
 def test_the_gate_note_shape_is_shown_when_the_pipeline_has_one() -> None:
