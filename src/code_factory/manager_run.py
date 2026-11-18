@@ -8,12 +8,14 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from code_factory import lifecycle
+from code_factory.health import day_start, is_over_day_budget
 from code_factory.manager import (
     PRECEDENT_LIMIT,
     Action,
     Candidate,
     CandidateKind,
     DecisionRecord,
+    Hold,
     HumanOutcomeRecord,
     ManagerRecord,
     ManagerVerdict,
@@ -22,6 +24,7 @@ from code_factory.manager import (
     applied_turns,
     assemble_soul,
     find_candidate,
+    hold_for,
     next_action,
     settle_verdict,
 )
@@ -62,6 +65,7 @@ from code_factory.reports import report_model_for
 from code_factory.stages.agent_run import TurnState, is_settled, turn_state
 from code_factory.stages.branches import checked_session_branch
 from code_factory.task_store import LockHeldError, StoreError, TaskStore, TaskUnreadableError
+from code_factory.usage_pause import active_pause_until
 
 logger = logging.getLogger(__name__)
 
@@ -293,14 +297,38 @@ class ManagerRunner:
         report = ManagerReport()
         if config.manager is None:
             return report
+        hold = self._hold(config)
+        if hold is Hold.STOPPED:
+            logger.info("manager stopped", extra={"reason": "STOP present"})
+            return report
         soul = self._soul()
         self._record_human_outcomes()
         for decision_id in self.manager_store.list_run_ids():
             self._sweep_isolated(decision_id, config, soul, report)
         loaded = self.store.load_tasks()
         for task in loaded.tasks:
-            self._advance_isolated(task, loaded.pipelines[task.id], config, soul, report)
+            self._advance_isolated(task, loaded.pipelines[task.id], config, soul, hold, report)
         return report
+
+    def _hold(self, config: FactoryConfig) -> Hold:
+        is_stopped = self.store.is_stopped()
+        pause_end = active_pause_until(self.store, config.usage_limit.pause_minutes, self.now())
+        is_day_over_budget = is_over_day_budget(self._day_spend_usd(), config)
+        hold = hold_for(is_stopped, pause_end is not None, is_day_over_budget)
+        if hold is Hold.NEW_RUNS_PAUSED:
+            reason = "usage limit pause" if pause_end is not None else "daily budget reached"
+            logger.info("manager new runs skipped", extra={"reason": reason})
+        return hold
+
+    def _day_spend_usd(self) -> float:
+        try:
+            spend = self.store.read_day_spend()
+        except TaskUnreadableError as error:
+            logger.warning("day spend unreadable", extra={"reason": error.detail})
+            return 0.0
+        if spend is None or spend.day != day_start(self.now()).date():
+            return 0.0
+        return spend.usd
 
     def _soul(self) -> Soul:
         global_soul = self.manager_store.read_global_soul()
@@ -313,11 +341,12 @@ class ManagerRunner:
         pipeline: Pipeline,
         config: FactoryConfig,
         soul: Soul,
+        hold: Hold,
         report: ManagerReport,
     ) -> None:
         # One broken task must not stop the manager deciding the others.
         try:
-            self._advance_task(task, pipeline, config, soul, report)
+            self._advance_task(task, pipeline, config, soul, hold, report)
         except AssertionError:
             raise
         except Exception as error:
@@ -378,6 +407,7 @@ class ManagerRunner:
         pipeline: Pipeline,
         config: FactoryConfig,
         soul: Soul,
+        hold: Hold,
         report: ManagerReport,
     ) -> None:
         assert config.manager is not None, "advance returns early without a manager section"
@@ -392,11 +422,13 @@ class ManagerRunner:
             case Action.APPLY_STORED:
                 self._apply_stored(work, records, report)
             case Action.RUN:
-                self._run(work, report)
+                self._run(work, hold, report)
 
-    def _run(self, work: DecisionContext, report: ManagerReport) -> None:
+    def _run(self, work: DecisionContext, hold: Hold, report: ManagerReport) -> None:
         if work.candidate.kind is CandidateKind.NEEDS_HUMAN:
             self._escalate_now(work, NEEDS_HUMAN_REASON, report)
+            return
+        if hold is Hold.NEW_RUNS_PAUSED:
             return
         if self.manager_store.read_run(work.candidate.decision_id) is None:
             self._start(work, report)

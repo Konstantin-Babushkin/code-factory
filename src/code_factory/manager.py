@@ -180,6 +180,20 @@ def applied_turns(records: Sequence[ManagerRecord], task_id: str, stage: str) ->
     )
 
 
+class Hold(StrEnum):
+    NONE = "none"
+    STOPPED = "stopped"
+    NEW_RUNS_PAUSED = "new_runs_paused"
+
+
+def hold_for(is_stopped: bool, is_usage_paused: bool, is_day_over_budget: bool) -> Hold:
+    if is_stopped:
+        return Hold.STOPPED
+    if is_usage_paused or is_day_over_budget:
+        return Hold.NEW_RUNS_PAUSED
+    return Hold.NONE
+
+
 class Action(StrEnum):
     NONE = "none"
     RUN = "run"

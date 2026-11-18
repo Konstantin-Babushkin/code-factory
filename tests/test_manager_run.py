@@ -2,7 +2,7 @@ import json
 import logging
 from collections import deque
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -27,12 +27,15 @@ from code_factory.manager_run import (
 )
 from code_factory.manager_store import GlobalSoulMissingError, ManagerRun, ManagerStore
 from code_factory.models import (
+    BudgetConfig,
+    DaySpend,
     JournalEntry,
     ManagerConfig,
     ManagerMode,
     Outcome,
     TargetConfig,
     ThreadStatus,
+    UsagePause,
     VerifierConfig,
 )
 from code_factory.operations import Actor, Operations, StateChange
@@ -984,3 +987,146 @@ def test_spec_file_that_cannot_be_inlined_leaves_a_note(tmp_path: Path, case: st
     assert NOT_INLINED in message
     assert SECRET not in message
     assert m.decisions() == []
+
+
+def pause_usage(m: ManagerRig) -> None:
+    m.rig.store.write_usage_pause(
+        UsagePause(
+            until=FIXED_NOW + timedelta(minutes=30),
+            hit_at=FIXED_NOW - timedelta(minutes=30),
+            task_id=TASK_ID,
+            run_id="implement:1",
+        )
+    )
+
+
+def exhaust_day_budget(m: ManagerRig, spend_day: date) -> None:
+    m.rig.configure(budget_usd=BudgetConfig(per_day=5.0))
+    m.rig.store.write_day_spend(DaySpend(day=spend_day, usd=6.0))
+
+
+def test_stop_present_starts_polls_and_applies_nothing(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    journal_before = m.journal()
+    m.rig.store.request_stop()
+
+    report = m.advance()
+
+    assert report == ManagerReport()
+    assert m.journal() == journal_before
+    assert m.decisions() == []
+    run = m.manager_store.read_run(decision_id)
+    assert run is not None
+    assert run.is_released is False
+
+
+def test_stop_present_starts_no_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.rig.store.request_stop()
+
+    report = m.advance()
+
+    assert report == ManagerReport()
+    assert m.rig.ide.started == []
+    assert m.manager_store.read_run(m.decision_id()) is None
+
+
+def test_stop_logs_the_reason_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.rig.store.request_stop()
+
+    with caplog.at_level(logging.INFO):
+        m.advance()
+
+    stopped = [r for r in caplog.records if r.getMessage() == "manager stopped"]
+    assert [getattr(r, "reason", None) for r in stopped] == ["STOP present"]
+
+
+def test_usage_pause_starts_no_new_thread_but_applies_a_written_verdict(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    pause_usage(m)
+
+    m.advance()
+
+    assert m.rig.task().stage == "plan"
+    (decision,) = m.decisions()
+    assert decision.is_applied is True
+
+
+def test_usage_pause_starts_no_new_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    pause_usage(m)
+
+    report = m.advance()
+
+    assert report.started == []
+    assert m.rig.ide.started == []
+    assert m.manager_store.read_run(m.decision_id()) is None
+
+
+def test_exhausted_day_budget_starts_no_new_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    exhaust_day_budget(m, FIXED_NOW.date())
+
+    report = m.advance()
+
+    assert report.started == []
+    assert m.rig.ide.started == []
+
+
+def test_exhausted_day_budget_still_applies_a_written_verdict(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    exhaust_day_budget(m, FIXED_NOW.date())
+
+    m.advance()
+
+    assert m.rig.task().stage == "plan"
+
+
+def test_a_held_manager_still_escalates_a_needs_human_block(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    blocked_at(m, "implement", Outcome.NEEDS_HUMAN)
+    pause_usage(m)
+
+    m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+
+
+def test_stale_day_spend_from_yesterday_does_not_hold(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    exhaust_day_budget(m, FIXED_NOW.date() - timedelta(days=1))
+
+    report = m.advance()
+
+    assert report.started == [m.decision_id()]
+
+
+def test_clearing_stop_resumes_the_manager(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.rig.store.request_stop()
+    assert m.advance().started == []
+
+    m.rig.store.clear_stop()
+    report = m.advance()
+
+    assert report.started == [m.decision_id()]

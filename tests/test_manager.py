@@ -13,6 +13,7 @@ from code_factory.manager import (
     Candidate,
     CandidateKind,
     DecisionRecord,
+    Hold,
     HumanOutcomeRecord,
     ManagerRecord,
     ManagerVerdict,
@@ -21,6 +22,7 @@ from code_factory.manager import (
     applied_turns,
     assemble_soul,
     find_candidate,
+    hold_for,
     is_autonomous,
     is_awaiting_manager,
     next_action,
@@ -545,3 +547,22 @@ def test_is_autonomous_table(manager: ManagerConfig | None, expected: bool) -> N
     )
 
     assert is_autonomous(config) is expected
+
+
+@pytest.mark.parametrize(
+    ("is_stopped", "is_usage_paused", "is_day_over_budget", "expected"),
+    [
+        pytest.param(False, False, False, Hold.NONE, id="nothing holds"),
+        pytest.param(True, False, False, Hold.STOPPED, id="stop"),
+        pytest.param(False, True, False, Hold.NEW_RUNS_PAUSED, id="usage pause"),
+        pytest.param(False, False, True, Hold.NEW_RUNS_PAUSED, id="day budget"),
+        pytest.param(False, True, True, Hold.NEW_RUNS_PAUSED, id="pause and budget"),
+        pytest.param(True, True, True, Hold.STOPPED, id="stop wins over pause and budget"),
+        pytest.param(True, True, False, Hold.STOPPED, id="stop wins over pause"),
+        pytest.param(True, False, True, Hold.STOPPED, id="stop wins over budget"),
+    ],
+)
+def test_hold_for(
+    is_stopped: bool, is_usage_paused: bool, is_day_over_budget: bool, expected: Hold
+) -> None:
+    assert hold_for(is_stopped, is_usage_paused, is_day_over_budget) is expected
