@@ -46,6 +46,14 @@ $precedents
    - `escalate`: a human decides; say in `reason` why you could not.
 7. Give `reason` as one plain sentence a human can check against the cited clauses.
 
+## Judging a spec at a gate
+
+When the gate candidate is a spec, also check its `e2e_tests` and `e2e_waiver`. The spec
+must either declare e2e tests that cover its acceptance checks, or carry a waiver whose
+reason is credible: a rename with no behavior change is credible, "no time" is not. A
+missing or weak declaration is a reason to `reject`, with `reject_notes` naming the gap.
+Never approve it.
+
 ## Artifact
 
 Write a JSON file with this shape. Put it outside the repository, for example a temp

@@ -557,6 +557,16 @@ def test_the_shipped_decision_prompt_demands_cited_clauses_and_no_guessing() -> 
     assert "code-factory manager verdict t-0001-plan-4 --file" in message
 
 
+def test_the_shipped_decision_prompt_judges_the_e2e_declaration_of_a_spec_gate() -> None:
+    template = read_prompt("manager_decide.md", ())
+
+    assert template is not None
+    message = " ".join(manager_prompt(template, manager_inputs(CandidateKind.GATE)).split())
+    assert "check its `e2e_tests` and `e2e_waiver`" in message
+    assert "waiver whose reason is credible" in message
+    assert "is a reason to `reject`, with `reject_notes` naming the gap" in message
+
+
 def test_the_shipped_desk_prompt_renders_with_its_paths() -> None:
     template = read_prompt("desk.md", ())
 
