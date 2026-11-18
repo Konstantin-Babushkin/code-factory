@@ -58,29 +58,17 @@ def test_desk_thread_is_started_with_the_shipped_soul_starter(tmp_path: Path) ->
     assert starter.strip() in started.message
 
 
-def desk_message(m: ManagerRig, ide: FakeAgentIDE) -> str:
-    ensure_desk_thread(m.rig.store.load_config(), m.manager_store, ide, m.rig.store.tasks_dir)
-    (started,) = ide.started
-    return " ".join(started.message.split())
-
-
-def test_desk_prompt_tells_a_desk_with_a_global_soul_to_read_it(tmp_path: Path) -> None:
-    m, ide = desk_setup(tmp_path)
-
-    message = desk_message(m, ide)
-
-    assert str(tmp_path / "customizations" / "soul.md") in message
-    assert "A global soul exists" in message
-    assert "No global soul exists" not in message
-
-
-def test_desk_prompt_tells_a_desk_without_a_global_soul_to_interview(tmp_path: Path) -> None:
+def test_desk_prompt_checks_the_global_soul_at_runtime_even_when_none_exists_yet(
+    tmp_path: Path,
+) -> None:
     m = manager_rig(tmp_path, has_soul=False)
 
-    message = desk_message(m, m.rig.ide)
+    ensure_desk_thread(m.rig.store.load_config(), m.manager_store, m.rig.ide, tmp_path)
 
-    assert str(tmp_path / "customizations" / "soul.md") in message
-    assert "No global soul exists" in message
+    (started,) = m.rig.ide.started
+    message = " ".join(started.message.split())
+    assert f'test -f "{tmp_path / "customizations" / "soul.md"}"' in message
+    assert "exists yet" not in message
 
 
 def test_desk_prompt_without_a_customizations_dir_says_so(tmp_path: Path) -> None:
@@ -91,6 +79,21 @@ def test_desk_prompt_without_a_customizations_dir_says_so(tmp_path: Path) -> Non
 
     (started,) = ide.started
     assert "customizations directory is not configured" in " ".join(started.message.split())
+
+
+def test_desk_prompt_renders_relative_dirs_as_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, ide = desk_setup(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    store = ManagerStore(Path("tasks"), Path("customizations"))
+
+    ensure_desk_thread(m.rig.store.load_config(), store, ide, Path("tasks"))
+
+    (started,) = ide.started
+    assert f'--tasks-dir "{tmp_path / "tasks"}"' in started.message
+    assert f'test -f "{tmp_path / "customizations" / "soul.md"}"' in started.message
+    assert '--tasks-dir "tasks"' not in started.message
 
 
 def test_ensure_desk_thread_needs_a_checkout(tmp_path: Path) -> None:

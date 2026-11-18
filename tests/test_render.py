@@ -620,11 +620,8 @@ GLOBAL_SOUL = Path("/custom/soul.md")
 def desk_inputs(
     starter: str = "starter",
     global_soul_path: Path | None = GLOBAL_SOUL,
-    has_global_soul: bool = True,
 ) -> DeskPromptInputs:
-    return DeskPromptInputs(
-        Path("/tasks"), Path("/tasks/soul.md"), starter, global_soul_path, has_global_soul
-    )
+    return DeskPromptInputs(Path("/tasks"), Path("/tasks/soul.md"), starter, global_soul_path)
 
 
 def shipped_desk_prompt(inputs: DeskPromptInputs) -> str:
@@ -633,39 +630,30 @@ def shipped_desk_prompt(inputs: DeskPromptInputs) -> str:
     return desk_prompt(template, inputs)
 
 
-def test_desk_prompt_commands_carry_tasks_dir() -> None:
+def test_desk_prompt_commands_carry_a_quoted_tasks_dir() -> None:
     message = shipped_desk_prompt(desk_inputs())
 
-    commands = [line for line in message.splitlines() if line.startswith("code-factory ")]
-    assert commands
-    assert all("--tasks-dir /tasks " in line for line in commands)
+    assert message.count("code-factory ") == message.count('code-factory --tasks-dir "/tasks" ')
+    assert message.count("code-factory ") > 0
 
 
-def test_desk_prompt_names_the_global_soul_path_and_says_it_exists() -> None:
+def test_desk_prompt_tells_the_desk_to_check_the_global_soul_at_runtime() -> None:
     message = " ".join(shipped_desk_prompt(desk_inputs()).split())
 
-    assert "/custom/soul.md" in message
-    assert "A global soul exists" in message
+    assert 'test -f "/custom/soul.md"' in message
     assert "offer to refine it" in message
-    assert "run the soul interview" not in message
-
-
-def test_desk_prompt_says_no_global_soul_and_starts_the_interview() -> None:
-    message = " ".join(shipped_desk_prompt(desk_inputs(has_global_soul=False)).split())
-
-    assert "/custom/soul.md" in message
-    assert "No global soul exists" in message
     assert "run the soul interview" in message
-    assert "offer to refine it" not in message
+    assert "exists yet" not in message
+    assert "A global soul exists" not in message
 
 
-def test_desk_prompt_without_a_customizations_dir_says_so() -> None:
-    message = " ".join(
-        shipped_desk_prompt(desk_inputs(global_soul_path=None, has_global_soul=False)).split()
-    )
+def test_desk_prompt_without_a_customizations_dir_says_so_and_asks_the_human() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs(global_soul_path=None)).split())
 
     assert "customizations directory is not configured" in message
-    assert "No global soul exists" in message
+    assert "ask the human where the global soul file lives" in message
+    assert "test -f" not in message
+    assert "exists yet" not in message
 
 
 def test_the_shipped_desk_prompt_renders_with_its_paths() -> None:
@@ -771,9 +759,7 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
 def test_desk_prompt_names_store_and_soul_paths() -> None:
     message = desk_prompt(
         "store=$tasks_dir soul=$soul_path log=$decisions_path",
-        DeskPromptInputs(
-            Path("/data/tasks"), Path("/data/tasks/manager/soul.md"), "starter", None, False
-        ),
+        DeskPromptInputs(Path("/data/tasks"), Path("/data/tasks/manager/soul.md"), "starter", None),
     )
 
     assert "store=/data/tasks" in message

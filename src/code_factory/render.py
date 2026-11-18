@@ -347,38 +347,33 @@ class DeskPromptInputs:
     soul_path: Path
     soul_starter: str
     global_soul_path: Path | None
-    has_global_soul: bool
 
 
 GLOBAL_SOUL_UNCONFIGURED = (
-    "The global soul file cannot be located: the customizations directory is not configured."
-)
-GLOBAL_SOUL_EXISTS = (
-    "A global soul exists: read it before anything else and offer to refine it with the human."
-)
-GLOBAL_SOUL_ABSENT = (
-    "No global soul exists yet: run the soul interview from the soul starter below."
+    "The customizations directory is not configured, so the global soul file cannot be "
+    "located: ask the human where the global soul file lives, then read it and offer to "
+    "refine it. If the human says there is none, run the soul interview from the soul "
+    "starter below."
 )
 
 
-def _global_soul_lines(inputs: DeskPromptInputs) -> tuple[str, str]:
-    where = (
-        GLOBAL_SOUL_UNCONFIGURED
-        if inputs.global_soul_path is None
-        else f"Global soul (read only): {inputs.global_soul_path}"
+def _global_soul_instruction(global_soul_path: Path | None) -> str:
+    if global_soul_path is None:
+        return GLOBAL_SOUL_UNCONFIGURED
+    return (
+        f"Global soul (read only): {global_soul_path}\n\n"
+        f'At the start of every conversation run `test -f "{global_soul_path}"`. If it '
+        "exists, read it and offer to refine it with the human. If it does not, run the "
+        "soul interview from the soul starter below."
     )
-    state = GLOBAL_SOUL_EXISTS if inputs.has_global_soul else GLOBAL_SOUL_ABSENT
-    return where, state
 
 
 def desk_prompt(template: str, inputs: DeskPromptInputs) -> str:
-    global_soul_where, global_soul_state = _global_soul_lines(inputs)
     values = {
         "tasks_dir": str(inputs.tasks_dir),
         "soul_path": str(inputs.soul_path),
         "decisions_path": str(inputs.tasks_dir / MANAGER_DIR / DECISIONS_FILE),
-        "global_soul_where": global_soul_where,
-        "global_soul_state": global_soul_state,
+        "global_soul": _global_soul_instruction(inputs.global_soul_path),
         "soul_starter": _fenced(inputs.soul_starter),
     }
     return Template(template).substitute(values).rstrip("\n") + "\n"

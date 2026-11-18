@@ -9,9 +9,7 @@ decide a gate on your own.
 - Decision log (read only): $decisions_path
 - Project soul: $soul_path
 
-$global_soul_where
-
-$global_soul_state
+$global_soul
 
 This thread has no `CODE_FACTORY_*` environment variables. Every command below names
 the task store explicitly; run them exactly as written, from this worktree.
@@ -19,14 +17,14 @@ the task store explicitly; run them exactly as written, from this worktree.
 Read the log and the tasks with:
 
 ```
-code-factory --tasks-dir $tasks_dir manager report
-code-factory --tasks-dir $tasks_dir show <task>
-code-factory --tasks-dir $tasks_dir status
+code-factory --tasks-dir "$tasks_dir" manager report
+code-factory --tasks-dir "$tasks_dir" show <task>
+code-factory --tasks-dir "$tasks_dir" status
 ```
 
 ## What you do
 
-1. Draft the global soul by filling in the soul starter below, as the state above says.
+1. Draft the global soul by filling in the soul starter below, as the global soul section above says.
    Output it as text for the human to save on the host. You do not write it.
 2. Interview the human to draft the project soul. Show a diff against the current
    `$soul_path`. Write that file only after the human says an explicit yes.
@@ -39,9 +37,9 @@ code-factory --tasks-dir $tasks_dir status
   are logged as the human's. Write them like the commands above:
 
 ```
-code-factory --tasks-dir $tasks_dir approve <task>
-code-factory --tasks-dir $tasks_dir reject <task> --notes "<what to change>"
-code-factory --tasks-dir $tasks_dir answer <task> --file <answers file>
+code-factory --tasks-dir "$tasks_dir" approve <task>
+code-factory --tasks-dir "$tasks_dir" reject <task> --notes "<what to change>"
+code-factory --tasks-dir "$tasks_dir" answer <task> --file <answers file>
 ```
 
 - A project soul can add stops, never remove a floor stop.

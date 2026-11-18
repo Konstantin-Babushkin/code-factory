@@ -168,11 +168,6 @@ class ManagerStore:
             return None
         return self.customizations_dir / SOUL_FILE
 
-    @property
-    def has_global_soul(self) -> bool:
-        path = self.global_soul_path
-        return path is not None and path.is_file()
-
     def read_global_soul(self) -> str:
         path = self.global_soul_path
         if path is None:

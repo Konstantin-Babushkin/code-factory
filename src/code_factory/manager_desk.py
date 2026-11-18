@@ -45,14 +45,15 @@ def _start_desk_thread(
     checkout: Path,
     tasks_dir: Path,
 ) -> str:
+    absolute_tasks_dir = tasks_dir.absolute()
+    global_soul_path = manager_store.global_soul_path
     message = desk_prompt(
         shipped_prompt(DESK_PROMPT, ()),
         DeskPromptInputs(
-            tasks_dir=tasks_dir,
-            soul_path=tasks_dir / SOUL_FILE,
+            tasks_dir=absolute_tasks_dir,
+            soul_path=absolute_tasks_dir / SOUL_FILE,
             soul_starter=shipped_prompt(SOUL_STARTER_PROMPT, ()),
-            global_soul_path=manager_store.global_soul_path,
-            has_global_soul=manager_store.has_global_soul,
+            global_soul_path=None if global_soul_path is None else global_soul_path.absolute(),
         ),
     )
     spec = ThreadSpec(
