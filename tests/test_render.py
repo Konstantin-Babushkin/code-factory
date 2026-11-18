@@ -124,6 +124,51 @@ def test_gate_contract_defaults_to_asking_the_human() -> None:
     )
 
 
+# The gate text as of b6c0c47, before the autonomous variant: default and shadow must not drift.
+OLD_GATE_NOTE_HEAD = (
+    "## Gate note\n"
+    "\n"
+    "A human decides this stage from a short note alone; they have not read your file. "
+    "Put the note in the report's `gate_note` field: what will change and how it is "
+    "checked. The report command refuses an ok report without it."
+)
+
+OLD_AFTER_REPORT = (
+    "## After you report\n"
+    "\n"
+    "The task then waits for a human decision. Do not wait for the human to write first. "
+    "Right after the report command succeeds:\n"
+    "\n"
+    "1. Post the `gate_note` text, word for word, as a chat message.\n"
+    "2. Ask with the AskUserQuestion tool: one question whose text is the same note, then "
+    'a blank line, then "Approve write?". The human does not see your thinking, so the '
+    'note must be in the question itself. Give exactly two options, "Approve" and '
+    '"Reject". Wait for the click; never decide for them.\n'
+    "3. Approve: end your turn. The runner reads the click and moves the task on.\n"
+    "4. Reject: ask what to change, wait for the answer, then run `code-factory gate "
+    'T-0001 reject --notes "<what to change, in plain words>"`. The command checks the '
+    "click and refuses without one.\n"
+    "\n"
+    "If the human's answer reaches you as a plain message instead of a button result, the "
+    "click may still have been recorded. Do not ask again yet. Run `code-factory gate "
+    "T-0001 approve` or `reject`, as they answered. The command reads the click from the "
+    'thread. Success: follow step 3 or 4. "not waiting at a gate": the runner already '
+    "applied the click, so end your turn. Refused for no button click: answer the human, "
+    "then ask with the buttons again.\n"
+)
+
+OLD_GATE_NOTE_SHAPE = " Write it in this shape:\n\nChange: <what>\nCheck: <how>\n\n"
+
+
+def test_the_default_gate_contract_text_is_unchanged() -> None:
+    without_note = OLD_GATE_NOTE_HEAD + "\n\n" + OLD_AFTER_REPORT
+    with_note = OLD_GATE_NOTE_HEAD + OLD_GATE_NOTE_SHAPE + OLD_AFTER_REPORT
+
+    assert gate_contract("T-0001", "write", "") == without_note
+    assert gate_contract("T-0001", "write", "", asks_human=True) == without_note
+    assert gate_contract("T-0001", "write", "Change: <what>\nCheck: <how>") == with_note
+
+
 def test_gate_contract_for_the_manager_keeps_the_note_and_drops_the_question() -> None:
     contract = gate_contract("T-0001", "write", "Done: <one line>\n", asks_human=False)
 

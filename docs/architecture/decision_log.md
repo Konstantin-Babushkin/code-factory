@@ -2319,7 +2319,13 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
 - **Gates.** Manager gates reuse `GateMode.HUMAN`: with `manager` configured the
   YOLO rewrite keeps the human gate and its `on_reject` on agent stages and strips
   the rest as before. That is also the rollback path. A manager `reject` keeps the
-  default `on_reject` and never respecs.
+  default `on_reject` and never respecs. In `autonomous` mode the gated stage prompt
+  keeps the gate note but no longer tells the agent to ask the human with buttons: it
+  ends its turn after the report (`gate_contract(..., asks_human=False)`), because the
+  manager approves through `Operations` and a pending button question would block the
+  next stage's turn. A task the manager escalates is resolved by the human with
+  `code-factory approve`/`reject` or through the desk. `shadow` and plain YOLO render
+  the old text byte for byte (test `test_the_default_gate_contract_text_is_unchanged`).
 - **One decision.** A candidate is a task waiting at an agent gate, or blocked on
   `questions` (`JournalEntry` now carries `event`, a string, and `outcome`, an enum). A fresh session
   thread on the manager's provider and model, on its own branch off the task
@@ -2345,13 +2351,25 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
   headings (`## Manager reject notes`, `## Manager answers`) and are never
   precedents: guidance changes only through a human-approved soul diff.
 - **Shadow.** Shadow logs the verdict and applies nothing; the human resolves the
-  gate as today and the runner records the outcome. `manager report` prints per-verdict
-  agreement (approvals the human approved, rejects the human rejected), escalations
-  followed by a human approve or reject on their own line, and the count still waiting.
+  gate as today and the runner records the outcome: the first human approve or reject at
+  or after the decision's journal position, so a hold and resume in between do not lose
+  it. `manager report` prints per-verdict agreement (approvals the human approved,
+  rejects the human rejected), escalations followed by a human approve or reject on
+  their own line, the count still waiting, and a `closed` line for decisions whose task
+  ended (or vanished) with no human approve or reject.
+- **Holds.** `manager run` does nothing under `STOP`. Under a usage-limit pause or an
+  exhausted `budget_usd.per_day` it starts no new thread and sends no nudge, while
+  written verdicts are still applied. The day spend is the file `tick` writes, so it
+  can be one tick stale.
 - **Desk.** `code-factory manager desk` creates one persistent thread (task id
   `T-0000`, title `0000 manager desk`, branch `cf/manager-desk`) and stores its id.
   The human talks to it: why a decision was made, what is escalated, drafting the
-  global soul (as text) and the project soul (after a diff). It needs
+  global soul (as text) and the project soul (after a diff). The thread has no
+  `CODE_FACTORY_*` environment, so its prompt carries an absolute `--tasks-dir` on
+  every command and the global soul path, and tells it to run `test -f` on that path at
+  the start of every conversation (the prompt is built once, the soul may appear
+  later). Manager session threads are titled with the stage and candidate kind, so the
+  discuss and plan decisions of one task differ. It needs
   `target.checkout`; without it the command fails with `DeskCheckoutMissingError`.
 - **Alerts.** The watchdog holds needs-human alerts for a task whose autonomous
   manager decision is awaited, for at most `MANAGER_GRACE` (30 minutes) from entering
@@ -2375,6 +2393,15 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
     the sweep records a decision after the apply.
   - A worktree whose removal failed once is marked released and not retried.
   - The decision prompt is not stage-aware: the e2e guidance shows at plan gates too.
+  - Costs: per-task `cost_usd` and `stats` exclude manager and desk sessions (their
+    usage is read per working directory). The day spend `tick` reads (`usage_since`,
+    all Claude transcripts since midnight UTC) very likely includes them, so
+    `budget_usd.per_day` also bounds the manager; UNVERIFIED for Codex usage.
+  - Switch to `autonomous` only when no task waits at a gate: a gate already waiting in
+    `shadow` keeps its pending button question, and the question blocks the next
+    stage's turn.
+  - A non-UTF-8 or unreadable `soul.md` fails `manager run` with a typed error naming
+    the path; an unreadable `start.json` forces an escalation instead of retrying.
   - Soul text goes into the prompt raw; it is the authority, from files the operator
     controls.
   - `manager_run` and `manager_desk` sit outside the ARCH-02/03 no-subprocess
@@ -2396,12 +2423,19 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
     prompt from the runner's copy in the task store, capped at 20 000 characters; a
     path outside the task directory or an unreadable file becomes a note and the
     manager is told to escalate.
-  - UNVERIFIED, run once by a human with the real `t3` before trusting it:
-    - [ ] UNVERIFIED: `code-factory manager desk` creates a thread (title rule `0000 manager desk`).
-    - [ ] UNVERIFIED: the desk agent can read the task store and run `code-factory` from its worktree.
-    - [ ] UNVERIFIED: a shadow decision on a real discuss gate appears in `manager report`.
-    - [ ] UNVERIFIED: the manager thread can read the inlined spec text at a real discuss gate.
-    - [ ] UNVERIFIED: the daemon job `manager` starts with the global soul mounted read-only.
+  - Spike 2026-11-18 (throwaway repo, real T3 desktop app, one task, `shadow` only):
+    PASSED: desk creation; desk access to the task store and `code-factory`; a shadow
+    decision on a real discuss gate (the prompt held the full spec text, the verdict
+    command worked, `manager report` showed `approved 1 of 1` after a CLI approve); the
+    daemon started `manager`, `tick` and `watchdog` and stopped cleanly on SIGINT.
+    Desk access needed a wrapper that sets the environment; the desk prompt now carries
+    `--tasks-dir`, but decision threads still need `code-factory` on the agent PATH and
+    `CODE_FACTORY_TASKS_DIR`. Findings that are not the feature are filed as debt.
+  - Still UNVERIFIED, run once by a human with the real `t3`:
+    - [ ] UNVERIFIED: the global soul mounted read-only into the `manager` daemon job.
+    - [ ] UNVERIFIED: a second `manager desk` call finds and reuses the thread.
+    - [ ] UNVERIFIED: an `autonomous` run end to end after the fixes (the spike ran `shadow`).
+    - [ ] UNVERIFIED: a manager on a Codex model.
 - **Amends.** L47 ("removes every human decision") holds only without a `manager`
   section: with one, discuss and plan are decided by the manager, and the runner still
   merges. L04 (human gates by default) is amended for YOLO projects with a manager;
