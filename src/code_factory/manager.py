@@ -179,7 +179,7 @@ def next_action(
         return Action.RUN
     if stored.is_applied or stored.verdict.verdict is VerdictKind.ESCALATE:
         return Action.NONE
-    if stored.mode is ManagerMode.SHADOW and mode is ManagerMode.AUTONOMOUS:
+    if mode is ManagerMode.AUTONOMOUS:
         return Action.APPLY_STORED
     return Action.NONE
 

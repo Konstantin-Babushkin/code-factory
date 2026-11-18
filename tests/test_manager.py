@@ -275,14 +275,20 @@ def test_applied_turns_counts_applied_reject_and_answer_for_that_stage_only() ->
         ([decision(ESCALATE, mode=ManagerMode.AUTONOMOUS)], ManagerMode.AUTONOMOUS, Action.NONE),
         ([decision(APPROVE)], ManagerMode.AUTONOMOUS, Action.APPLY_STORED),
         ([decision(APPROVE)], ManagerMode.SHADOW, Action.NONE),
+        (
+            [decision(APPROVE, mode=ManagerMode.AUTONOMOUS)],
+            ManagerMode.AUTONOMOUS,
+            Action.APPLY_STORED,
+        ),
         ([decision(APPROVE, decision_id="T-0001-discuss-3")], ManagerMode.SHADOW, Action.RUN),
     ],
     ids=[
         "no decision runs the manager",
-        "an applied decision is done",
-        "an escalate decision is done",
+        "an applied autonomous decision is done",
+        "an unapplied autonomous escalate decision is done",
         "a stored shadow decision is applied once the mode is autonomous",
         "a stored shadow decision stays stored in shadow mode",
+        "an autonomous decision recorded but not applied is replayed",
         "a decision for an earlier journal state does not count",
     ],
 )
