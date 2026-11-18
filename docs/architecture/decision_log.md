@@ -2321,7 +2321,7 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
   the rest as before. That is also the rollback path. A manager `reject` keeps the
   default `on_reject` and never respecs.
 - **One decision.** A candidate is a task waiting at an agent gate, or blocked on
-  `questions` (the journal now carries typed `event` and `outcome`). A fresh session
+  `questions` (`JournalEntry` now carries `event`, a string, and `outcome`, an enum). A fresh session
   thread on the manager's provider and model, on its own branch off the task
   branch (verifier style), reads the task and writes a verdict through
   `code-factory manager verdict`: `approve | reject | answer | escalate`, a reason,
@@ -2348,7 +2348,8 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
 - **Desk.** `code-factory manager desk` creates one persistent thread (task id
   `T-0000`, title `0000 manager desk`, branch `cf/manager-desk`) and stores its id.
   The human talks to it: why a decision was made, what is escalated, drafting the
-  global soul (as text) and the project soul (after a diff).
+  global soul (as text) and the project soul (after a diff). It needs
+  `target.checkout`; without it the command fails with `DeskCheckoutMissingError`.
 - **Alerts.** The watchdog holds needs-human alerts for a task whose autonomous
   manager decision is awaited, for at most `MANAGER_GRACE` (30 minutes) from entering
   the state. After an `escalate` record, or in shadow mode, the task alerts as a
@@ -2375,6 +2376,9 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
     controls.
   - `manager_run` and `manager_desk` sit outside the ARCH-02/03 no-subprocess
     contracts (debt: `docs/tech_debt/active/2026-11-18-manager-run-outside-arch-02.md`).
+  - A task's pipeline is pinned at creation (L21), so a task created under plain YOLO
+    before `manager:` was added has no discuss or plan gate and the manager never sees
+    it; only tasks created after the section is added get manager gates.
   - `manager run` finds the global soul through `CODE_FACTORY_CUSTOMIZATIONS_DIR`;
     unset means no manager.
   - The watchdog holds needs-human alerts for at most 30 minutes while an autonomous

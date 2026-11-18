@@ -57,7 +57,7 @@ proven, only measured.
   existing `approve` / `reject` / `answer` operations (project invariant).
 - Lifecycle and manager rules are pure functions with table tests; I/O sits behind
   intent-named boundaries. New pure modules go in the ARCH-02 list.
-- Every manager run is replay-safe: a crash and re-run of `tick` must not start a
+- Every manager run is replay-safe: a crash and re-run of the manager job must not start a
   second decision or apply one twice.
 - Agent CLI flags and output shapes stop at `clients/t3.py`.
 - Decision log lives in the task store, outside the target repo (L13).

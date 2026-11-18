@@ -131,8 +131,8 @@ sequenceDiagram
         Mgr->>Store: append decision record
     else shadow
         Mgr->>Store: append decision record only, task keeps waiting
-        Note over Store: the human decides later; manager run records the human_outcome
-    else escalate
+        Note over Store: the human decides later, and manager run records the human_outcome
+    else autonomous, escalate
         Mgr->>Store: append decision record, nothing applied
         WD->>TG: "T-0007 needs a human" (the manager grace no longer holds the alert)
     end

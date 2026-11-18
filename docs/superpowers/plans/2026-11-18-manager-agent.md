@@ -13,7 +13,7 @@
 **Deviations from the spec** (found while reading the code; Task 10 amends the spec):
 - Not a tick hook. `Operations._steer` takes `tick_lock()` (non-blocking flock, non-reentrant) and tick holds it for the whole run, so a manager inside tick would deadlock. A separate daemon job is the lock-correct place and leaves the 1445-line `tick.py` alone.
 - Manager gates reuse `GateMode.HUMAN` (no new gate mode). With `manager` configured, the YOLO rewrite keeps `HUMAN` gates (and `on_reject`) on agent stages; that is what makes rollback automatic.
-- "Config load fails without the global soul" becomes "`manager run` and `manager desk` fail loudly": config does not know the customizations dir (env).
+- "Config load fails without the global soul" becomes "`manager run` fails loudly": config does not know the customizations dir (env).
 - `JournalEntry` gains typed `event` and `outcome` fields; the runner needs them to tell `questions` from `needs_human` and approve from reject.
 
 ## Global Constraints
@@ -21,7 +21,7 @@
 - Gate: `make verify` (ruff, format, mypy strict, import-linter, markers, pytest). State the command and the result line. Never claim done without it.
 - No `Any`, no `dict[str, Any]`, no docstrings or comments except a non-obvious why. Positive boolean names.
 - No stage-id or status string literals outside `status.py` / `lifecycle.py` (AST guard in `tests/test_architecture.py`): use `Status.X`, `StageKind`, `GateMode`.
-- `manager.py` and `manager_store.py` and `manager_run.py` make no subprocess or network calls: add all three to the ARCH-02 list in `pyproject.toml`. `lifecycle.py` imports nothing new.
+- `manager.py` and `manager_store.py` make no subprocess or network calls: add both to the ARCH-02 list in `pyproject.toml` (`manager_run` cannot be listed, see the debt file). `lifecycle.py` imports nothing new.
 - Constants, not config knobs: `MAX_MANAGER_TURNS_PER_STAGE = 3`, `PRECEDENT_LIMIT = 10`, `MANAGER_GRACE = timedelta(minutes=30)`.
 - Manager model must differ from `t3` provider/model (same rule as the verifier).
 - Decision log, run records, desk id live in the task store under `manager/` (L13). Only the runner writes them.
