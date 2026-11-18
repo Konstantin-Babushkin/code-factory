@@ -656,6 +656,32 @@ def enters_waiting(entry: JournalEntry) -> bool:
     return entry.to_status is Status.WAITING
 
 
+def visit_start(journal: Sequence[JournalEntry], stage: str, status: Status) -> int | None:
+    for index in range(len(journal) - 1, -1, -1):
+        if _starts_visit(journal[index], stage, status):
+            return index + 1
+    return None
+
+
+def _starts_visit(entry: JournalEntry, stage: str, status: Status) -> bool:
+    # A resume from a hold returns to the visit the hold paused; it does not start a new one.
+    is_same_position = entry.from_stage == stage and entry.from_status is status
+    return (
+        entry.to_stage == stage
+        and entry.to_status is status
+        and entry.from_status is not Status.HELD
+        and not is_same_position
+    )
+
+
+def stays_at_gate(entry: JournalEntry, stage: str) -> bool:
+    return (
+        entry.from_stage == stage
+        and entry.to_stage == stage
+        and entry.to_status in (Status.WAITING, Status.HELD)
+    )
+
+
 def is_final_entry(entry: JournalEntry) -> bool:
     return entry.to_status in FINISHED_STATUSES
 

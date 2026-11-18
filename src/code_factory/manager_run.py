@@ -237,17 +237,18 @@ def was_at_gate(journal: Sequence[JournalEntry], journal_len: int) -> bool:
     return 0 < journal_len <= len(journal) and lifecycle.enters_waiting(journal[journal_len - 1])
 
 
-def human_outcome(journal: Sequence[JournalEntry], journal_len: int) -> VerdictKind | None:
-    # Only a gate decision can get an approve or reject; a later gate's click is not a question's.
+def human_outcome(
+    journal: Sequence[JournalEntry], journal_len: int, stage: str
+) -> VerdictKind | None:
+    # Only a gate decision can get an approve or reject, and only within its own gate visit.
     if not was_at_gate(journal, journal_len):
         return None
     for entry in journal[journal_len:]:
         outcome = HUMAN_OUTCOMES.get(entry.event or "")
-        if outcome is None:
-            continue
-        if entry.reason.startswith(f"{Actor.MANAGER.value} "):
+        if outcome is not None and entry.from_stage == stage:
+            return None if entry.reason.startswith(f"{Actor.MANAGER.value} ") else outcome
+        if not lifecycle.stays_at_gate(entry, stage):
             return None
-        return outcome
     return None
 
 
@@ -261,9 +262,9 @@ TASK_FINISHED_REASON = "task {status}"
 
 
 def decision_resolution(
-    journal: Sequence[JournalEntry], journal_len: int, task: Task
+    journal: Sequence[JournalEntry], journal_len: int, stage: str, task: Task
 ) -> VerdictKind | Closure | None:
-    outcome = human_outcome(journal, journal_len)
+    outcome = human_outcome(journal, journal_len, stage)
     if outcome is not None:
         return outcome
     if lifecycle.is_finished(task):
@@ -876,7 +877,7 @@ class ManagerRunner:
         except TaskNotFoundError:
             self._append_closed(record, TASK_GONE)
             return
-        resolution = decision_resolution(journal, record.journal_len, task)
+        resolution = decision_resolution(journal, record.journal_len, record.stage, task)
         if isinstance(resolution, VerdictKind):
             self._append_outcome(record, resolution)
         elif isinstance(resolution, Closure):

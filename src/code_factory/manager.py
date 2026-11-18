@@ -123,7 +123,9 @@ def find_candidate(
     kind = _candidate_kind(task, pipeline, journal)
     if kind is None:
         return None
-    return Candidate(task_id=task.id, stage=task.stage, kind=kind, journal_len=len(journal))
+    start = lifecycle.visit_start(journal, task.stage, task.status)
+    journal_len = len(journal) if start is None else start
+    return Candidate(task_id=task.id, stage=task.stage, kind=kind, journal_len=journal_len)
 
 
 def _candidate_kind(
@@ -253,6 +255,9 @@ class AgreementReport(FrozenModel):
     escalated_then_rejected: int
     undecided_by_human: int
     closed: int
+    applied_approved: int
+    applied_rejected: int
+    applied_answered: int
 
 
 def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
@@ -279,6 +284,7 @@ def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
     approved = [human for proposed, human in decided if proposed is VerdictKind.APPROVE]
     rejected = [human for proposed, human in decided if proposed is VerdictKind.REJECT]
     escalated = [human for proposed, human in decided if proposed is VerdictKind.ESCALATE]
+    applied = list(_applied_verdicts(records).values())
     return AgreementReport(
         approved_total=len(approved),
         approved_agreed=approved.count(VerdictKind.APPROVE),
@@ -288,7 +294,18 @@ def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
         escalated_then_rejected=escalated.count(VerdictKind.REJECT),
         undecided_by_human=len(pairs) - len(decided),
         closed=len(shadow) - len(counted),
+        applied_approved=applied.count(VerdictKind.APPROVE),
+        applied_rejected=applied.count(VerdictKind.REJECT),
+        applied_answered=applied.count(VerdictKind.ANSWER),
     )
+
+
+def _applied_verdicts(records: Sequence[ManagerRecord]) -> dict[str, VerdictKind]:
+    return {
+        record.decision_id: record.verdict.verdict
+        for record in _decisions(records)
+        if record.is_applied
+    }
 
 
 def is_awaiting_manager(

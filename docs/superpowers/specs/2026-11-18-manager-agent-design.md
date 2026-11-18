@@ -108,7 +108,8 @@ automatic promotion from shadow to autonomous: the human flips `mode` after read
    a tick hook, because `Operations` takes the non-blocking tick lock and tick holds
    it, so a manager inside tick would deadlock. The job finds a task waiting at a
    manager-resolved gate, or blocked on `questions`, with no decision logged for it
-   (decision id from task, stage and journal length). It starts a fresh
+   (decision id from task, stage and the journal entry that started the visit; a
+   resume from a hold keeps the visit and so the id). It starts a fresh
    manager thread on the manager's provider and model, as a session thread the
    way the verifier does (own branch off the task branch, so spec and plan files
    are readable).

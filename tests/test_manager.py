@@ -165,15 +165,66 @@ def test_find_candidate_blocked_uses_the_last_journal_outcome() -> None:
     assert found.kind is CandidateKind.NEEDS_HUMAN
 
 
-def test_decision_id_changes_when_the_journal_grows() -> None:
-    task = waiting_task("discuss")
-    short = find_candidate(task, PIPELINE, [journal_entry(None)])
-    longer = find_candidate(task, PIPELINE, [journal_entry(None), journal_entry(None)])
+def move(
+    from_status: Status, to_status: Status, outcome: Outcome | None = None, stage: str = "discuss"
+) -> JournalEntry:
+    return JournalEntry(
+        at=FIXED_NOW,
+        from_stage=stage,
+        from_status=from_status,
+        to_stage=stage,
+        to_status=to_status,
+        reason="test",
+        outcome=outcome,
+    )
 
-    assert short is not None
-    assert longer is not None
-    assert short.decision_id == "T-0001-discuss-1"
-    assert short.decision_id != longer.decision_id
+
+START = move(Status.QUEUED, Status.RUNNING)
+AT_GATE = move(Status.RUNNING, Status.WAITING)
+HOLD = move(Status.WAITING, Status.HELD)
+RESUME = move(Status.HELD, Status.WAITING)
+REJECTED = move(Status.WAITING, Status.QUEUED)
+IMPLEMENT_START = move(Status.QUEUED, Status.RUNNING, stage="implement")
+ASKED = move(Status.RUNNING, Status.BLOCKED, Outcome.QUESTIONS, stage="implement")
+ANSWERED = move(Status.BLOCKED, Status.QUEUED, stage="implement")
+
+
+@pytest.mark.parametrize(
+    ("task", "journal", "expected"),
+    [
+        (waiting_task("discuss"), [START, AT_GATE], "T-0001-discuss-2"),
+        (waiting_task("discuss"), [START, AT_GATE, HOLD, RESUME], "T-0001-discuss-2"),
+        (
+            waiting_task("discuss"),
+            [START, AT_GATE, HOLD, RESUME, HOLD, RESUME],
+            "T-0001-discuss-2",
+        ),
+        (waiting_task("discuss"), [START, AT_GATE, REJECTED, START, AT_GATE], "T-0001-discuss-5"),
+        (blocked_task(), [IMPLEMENT_START, ASKED], "T-0001-implement-2"),
+        (
+            blocked_task(),
+            [IMPLEMENT_START, ASKED, ANSWERED, IMPLEMENT_START, ASKED],
+            "T-0001-implement-5",
+        ),
+        (waiting_task("discuss"), [journal_entry(None), journal_entry(None)], "T-0001-discuss-2"),
+    ],
+    ids=[
+        "a gate visit is keyed on the entry that entered it",
+        "a hold and resume returns to the same visit",
+        "repeated holds and resumes keep the same visit",
+        "a reject and a new report is a new visit",
+        "a questions block is keyed on the entry that blocked",
+        "a block after an answer is a new visit",
+        "a journal without the entering entry falls back to its length",
+    ],
+)
+def test_find_candidate_keys_the_decision_on_the_visit(
+    task: Task, journal: Sequence[JournalEntry], expected: str
+) -> None:
+    found = find_candidate(task, PIPELINE, journal)
+
+    assert found is not None
+    assert found.decision_id == expected
 
 
 def test_reject_without_notes_raises() -> None:
@@ -341,6 +392,9 @@ def test_agreement_counts_approve_then_human_approve_as_agreed() -> None:
         escalated_then_rejected=0,
         undecided_by_human=0,
         closed=0,
+        applied_approved=0,
+        applied_rejected=0,
+        applied_answered=0,
     )
 
 
@@ -368,6 +422,9 @@ def test_agreement_counts_escalate_then_human_approve_only_on_its_own_line() -> 
         escalated_then_rejected=0,
         undecided_by_human=0,
         closed=0,
+        applied_approved=0,
+        applied_rejected=0,
+        applied_answered=0,
     )
 
 
@@ -383,7 +440,7 @@ def test_agreement_counts_a_decision_with_no_human_outcome_as_undecided() -> Non
     assert (report.approved_total, report.undecided_by_human) == (0, 1)
 
 
-def test_agreement_ignores_non_shadow_decisions() -> None:
+def test_agreement_keeps_autonomous_decisions_off_the_shadow_lines() -> None:
     records: list[ManagerRecord] = [
         decision(APPROVE, mode=ManagerMode.AUTONOMOUS, is_applied=True),
         human_outcome(VerdictKind.REJECT),
@@ -398,6 +455,9 @@ def test_agreement_ignores_non_shadow_decisions() -> None:
         escalated_then_rejected=0,
         undecided_by_human=0,
         closed=0,
+        applied_approved=1,
+        applied_rejected=0,
+        applied_answered=0,
     )
 
 
@@ -442,6 +502,48 @@ def test_agreement_counts_each_shadow_decision_once(
         report.rejected_agreed,
         report.undecided_by_human,
     ) == expected
+
+
+def applied(verdict: ManagerVerdict, decision_id: str) -> DecisionRecord:
+    return decision(verdict, mode=ManagerMode.AUTONOMOUS, is_applied=True, decision_id=decision_id)
+
+
+@pytest.mark.parametrize(
+    ("records", "expected"),
+    [
+        ([], (0, 0, 0)),
+        (
+            [applied(APPROVE, "T-0001-discuss-2"), applied(REJECT, "T-0001-plan-5")],
+            (1, 1, 0),
+        ),
+        ([applied(ANSWER, "T-0001-implement-7")], (0, 0, 1)),
+        (
+            [applied(APPROVE, "T-0001-discuss-2"), applied(APPROVE, "T-0001-discuss-2")],
+            (1, 0, 0),
+        ),
+        ([decision(APPROVE, mode=ManagerMode.AUTONOMOUS, is_applied=False)], (0, 0, 0)),
+        ([decision(ESCALATE, mode=ManagerMode.AUTONOMOUS)], (0, 0, 0)),
+        (
+            [decision(APPROVE), decision(APPROVE, mode=ManagerMode.AUTONOMOUS, is_applied=True)],
+            (1, 0, 0),
+        ),
+    ],
+    ids=[
+        "no decisions applies nothing",
+        "an applied approve and an applied reject",
+        "an applied answer",
+        "a decision recorded twice counts once",
+        "an unapplied autonomous decision is not counted",
+        "an autonomous escalation is not counted",
+        "a shadow verdict applied after the flip counts once",
+    ],
+)
+def test_agreement_counts_applied_autonomous_decisions(
+    records: list[ManagerRecord], expected: tuple[int, int, int]
+) -> None:
+    report = agreement_report(records)
+
+    assert (report.applied_approved, report.applied_rejected, report.applied_answered) == expected
 
 
 def closed(decision_id: str = "T-0001-discuss-4") -> ClosedRecord:

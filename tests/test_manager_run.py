@@ -1218,6 +1218,17 @@ HUMAN_REJECT = steer_entry(lifecycle.Reject(), Status.QUEUED)
 MANAGER_APPROVE = steer_entry(lifecycle.Approve(), Status.QUEUED, Actor.MANAGER)
 CANCEL = steer_entry(lifecycle.Cancel(), Status.CANCELLED)
 ANSWERED = steer_entry(lifecycle.Answer(), Status.QUEUED)
+LEFT_THE_GATE = JournalEntry(
+    at=FIXED_NOW,
+    from_stage="discuss",
+    from_status=Status.WAITING,
+    to_stage="plan",
+    to_status=Status.QUEUED,
+    reason="operator rewind",
+)
+PLAN_APPROVE = steer_entry(lifecycle.Approve(), Status.QUEUED).model_copy(
+    update={"from_stage": "plan", "to_stage": "implement"}
+)
 
 
 @pytest.mark.parametrize(
@@ -1238,6 +1249,8 @@ ANSWERED = steer_entry(lifecycle.Answer(), Status.QUEUED)
         ([AT_QUESTIONS, ANSWERED, AT_GATE, HUMAN_APPROVE], Status.QUEUED, None),
         ([AT_QUESTIONS, ANSWERED], Status.DONE, Closure("task done")),
         ([AT_QUESTIONS, CANCEL], Status.CANCELLED, Closure("task cancelled")),
+        ([AT_GATE, LEFT_THE_GATE, PLAN_APPROVE], Status.QUEUED, None),
+        ([AT_GATE, PLAN_APPROVE], Status.QUEUED, None),
     ],
     ids=[
         "hold resume approve is the human approve",
@@ -1255,6 +1268,8 @@ ANSWERED = steer_entry(lifecycle.Answer(), Status.QUEUED)
         "a later gate approve is not the question's outcome",
         "an answered question on a done task closes",
         "a cancelled question closes",
+        "an approve after the visit ended is not this gate's outcome",
+        "an approve from another stage is not this gate's outcome",
     ],
 )
 def test_decision_resolution_rule(
@@ -1263,14 +1278,30 @@ def test_decision_resolution_rule(
     resume_status = Status.WAITING if status is Status.HELD else None
     task = make_task(status, resume_status=resume_status)
 
-    assert decision_resolution(journal, 1, task) == expected
+    assert decision_resolution(journal, 1, "discuss", task) == expected
 
 
 def closed_records(m: ManagerRig) -> list[ClosedRecord]:
     return [record for record in m.records() if isinstance(record, ClosedRecord)]
 
 
-def test_shadow_hold_resume_then_approve_records_the_human_outcome(tmp_path: Path) -> None:
+def finish_every_open_run(m: ManagerRig, verdict: ManagerVerdict) -> None:
+    for decision_id in m.manager_store.list_run_ids():
+        run = m.manager_store.read_run(decision_id)
+        assert run is not None
+        if not run.is_released and m.manager_store.read_verdict(decision_id) is None:
+            m.finish_with(decision_id, verdict)
+
+
+def human_outcomes(m: ManagerRig) -> list[tuple[str, VerdictKind]]:
+    return [
+        (record.decision_id, record.outcome)
+        for record in m.records()
+        if isinstance(record, HumanOutcomeRecord)
+    ]
+
+
+def test_shadow_hold_resume_keeps_one_decision_and_one_human_outcome(tmp_path: Path) -> None:
     m = manager_rig(tmp_path, ManagerMode.SHADOW)
     waiting_at_discuss(m)
     decision_id = m.decide(approve())
@@ -1279,12 +1310,61 @@ def test_shadow_hold_resume_then_approve_records_the_human_outcome(tmp_path: Pat
     m.advance()
     m.operations.resume(TASK_ID)
     m.advance()
+    finish_every_open_run(m, approve())
+    m.advance()
     m.operations.approve(TASK_ID)
     m.advance()
 
-    outcomes = [record for record in m.records() if isinstance(record, HumanOutcomeRecord)]
-    assert [(o.decision_id, o.outcome) for o in outcomes] == [(decision_id, VerdictKind.APPROVE)]
+    assert len(m.rig.ide.started) == 1
+    assert [d.decision_id for d in m.decisions()] == [decision_id]
+    assert human_outcomes(m) == [(decision_id, VerdictKind.APPROVE)]
     assert closed_records(m) == []
+
+
+def test_verdict_written_during_a_hold_belongs_to_the_same_visit(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.operations.hold(TASK_ID)
+    m.finish_with(decision_id, approve())
+    m.advance()
+
+    m.operations.resume(TASK_ID)
+    m.advance()
+    finish_every_open_run(m, approve())
+    m.advance()
+    m.operations.approve(TASK_ID)
+    m.advance()
+
+    assert len(m.rig.ide.started) == 1
+    assert [d.decision_id for d in m.decisions()] == [decision_id]
+    assert human_outcomes(m) == [(decision_id, VerdictKind.APPROVE)]
+
+
+def test_autonomous_verdict_written_during_a_hold_is_applied_once_after_resume(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.operations.hold(TASK_ID)
+    m.finish_with(decision_id, approve())
+    m.advance()
+    assert m.rig.task().status is Status.HELD
+
+    m.operations.resume(TASK_ID)
+    m.advance()
+    m.advance()
+
+    assert len(m.rig.ide.started) == 1
+    assert m.rig.task().stage == "plan"
+    assert [entry.reason for entry in m.journal()].count("manager approve") == 1
+    assert [(d.decision_id, d.is_applied) for d in m.decisions()] == [
+        (decision_id, False),
+        (decision_id, True),
+    ]
 
 
 def test_cancelled_task_closes_its_shadow_decision(tmp_path: Path) -> None:

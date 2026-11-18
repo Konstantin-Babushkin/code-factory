@@ -790,6 +790,9 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
         escalated_then_rejected=1,
         undecided_by_human=7,
         closed=2,
+        applied_approved=6,
+        applied_rejected=3,
+        applied_answered=1,
     )
 
     lines = agreement_text(report).splitlines()
@@ -800,6 +803,7 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
         "escalate: the human then approved 5, rejected 1 (neither agreement nor disagreement)",
         "undecided: 7 still waiting for the human",
         "closed: 2 decisions whose task ended without a human approve or reject",
+        "applied: 6 approve, 3 reject, 1 answer (autonomous)",
     ]
 
 
@@ -813,9 +817,12 @@ def test_agreement_text_shows_closed_line() -> None:
         escalated_then_rejected=0,
         undecided_by_human=0,
         closed=3,
+        applied_approved=0,
+        applied_rejected=0,
+        applied_answered=0,
     )
 
-    assert agreement_text(report).splitlines()[-1] == (
+    assert agreement_text(report).splitlines()[-2] == (
         "closed: 3 decisions whose task ended without a human approve or reject"
     )
 
