@@ -113,6 +113,7 @@ source_modules = [
     "code_factory.lifecycle",
     "code_factory.alerts",
     "code_factory.debt_feeder",
+    "code_factory.e2e",
     "code_factory.fsutil",
     "code_factory.health",
     "code_factory.pipeline",
@@ -171,6 +172,7 @@ source_modules = [
     "code_factory.lifecycle",
     "code_factory.alerts",
     "code_factory.debt_feeder",
+    "code_factory.e2e",
     "code_factory.health",
     "code_factory.pipeline",
     "code_factory.pipeline_rules",
@@ -312,6 +314,7 @@ forbidden_modules = [
     "code_factory.alerts",
     "code_factory.daemon",
     "code_factory.debt_feeder",
+    "code_factory.e2e",
 ]
 
 [[tool.importlinter.contracts]]
@@ -338,6 +341,7 @@ forbidden_modules = [
     "code_factory.clients",
     "code_factory.daemon",
     "code_factory.debt_feeder",
+    "code_factory.e2e",
     "code_factory.health",
     "code_factory.lifecycle",
     "code_factory.models",
