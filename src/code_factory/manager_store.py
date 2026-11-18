@@ -162,10 +162,21 @@ class ManagerStore:
         except ValidationError, UnicodeDecodeError:
             return None
 
-    def read_global_soul(self) -> str:
+    @property
+    def global_soul_path(self) -> Path | None:
         if self.customizations_dir is None:
+            return None
+        return self.customizations_dir / SOUL_FILE
+
+    @property
+    def has_global_soul(self) -> bool:
+        path = self.global_soul_path
+        return path is not None and path.is_file()
+
+    def read_global_soul(self) -> str:
+        path = self.global_soul_path
+        if path is None:
             raise GlobalSoulMissingError(None)
-        path = self.customizations_dir / SOUL_FILE
         if not path.is_file():
             raise GlobalSoulMissingError(path)
         return path.read_text(encoding="utf-8")

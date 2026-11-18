@@ -20,6 +20,7 @@ from code_factory.render import (
     BODY_LIMIT,
     NOTE_LIMIT,
     SUMMARY_LIMIT,
+    DeskPromptInputs,
     ManagerPromptInputs,
     PrArtifact,
     PrBodyInputs,
@@ -613,11 +614,65 @@ def test_the_shipped_decision_prompt_judges_the_e2e_declaration_of_a_spec_gate()
     assert "is a reason to `reject`, with `reject_notes` naming the gap" in message
 
 
+GLOBAL_SOUL = Path("/custom/soul.md")
+
+
+def desk_inputs(
+    starter: str = "starter",
+    global_soul_path: Path | None = GLOBAL_SOUL,
+    has_global_soul: bool = True,
+) -> DeskPromptInputs:
+    return DeskPromptInputs(
+        Path("/tasks"), Path("/tasks/soul.md"), starter, global_soul_path, has_global_soul
+    )
+
+
+def shipped_desk_prompt(inputs: DeskPromptInputs) -> str:
+    template = read_prompt("desk.md", ())
+    assert template is not None
+    return desk_prompt(template, inputs)
+
+
+def test_desk_prompt_commands_carry_tasks_dir() -> None:
+    message = shipped_desk_prompt(desk_inputs())
+
+    commands = [line for line in message.splitlines() if line.startswith("code-factory ")]
+    assert commands
+    assert all("--tasks-dir /tasks " in line for line in commands)
+
+
+def test_desk_prompt_names_the_global_soul_path_and_says_it_exists() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs()).split())
+
+    assert "/custom/soul.md" in message
+    assert "A global soul exists" in message
+    assert "offer to refine it" in message
+    assert "run the soul interview" not in message
+
+
+def test_desk_prompt_says_no_global_soul_and_starts_the_interview() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs(has_global_soul=False)).split())
+
+    assert "/custom/soul.md" in message
+    assert "No global soul exists" in message
+    assert "run the soul interview" in message
+    assert "offer to refine it" not in message
+
+
+def test_desk_prompt_without_a_customizations_dir_says_so() -> None:
+    message = " ".join(
+        shipped_desk_prompt(desk_inputs(global_soul_path=None, has_global_soul=False)).split()
+    )
+
+    assert "customizations directory is not configured" in message
+    assert "No global soul exists" in message
+
+
 def test_the_shipped_desk_prompt_renders_with_its_paths() -> None:
     template = read_prompt("desk.md", ())
 
     assert template is not None
-    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"), "starter text")
+    message = desk_prompt(template, desk_inputs(starter="starter text"))
     assert "/tasks/manager/decisions.jsonl" in message
 
 
@@ -627,7 +682,7 @@ def test_the_shipped_desk_prompt_carries_the_shipped_soul_starter_fenced() -> No
 
     assert template is not None
     assert starter is not None
-    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"), starter)
+    message = desk_prompt(template, desk_inputs(starter=starter))
     assert f"```\n{starter.strip()}\n```" in message
     assert "soul_starter.md" not in message
 
@@ -716,9 +771,9 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
 def test_desk_prompt_names_store_and_soul_paths() -> None:
     message = desk_prompt(
         "store=$tasks_dir soul=$soul_path log=$decisions_path",
-        Path("/data/tasks"),
-        Path("/data/tasks/manager/soul.md"),
-        "starter",
+        DeskPromptInputs(
+            Path("/data/tasks"), Path("/data/tasks/manager/soul.md"), "starter", None, False
+        ),
     )
 
     assert "store=/data/tasks" in message

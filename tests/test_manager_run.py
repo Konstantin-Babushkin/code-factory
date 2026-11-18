@@ -482,6 +482,26 @@ def test_manager_reject_note_is_not_a_precedent_in_the_next_decision_prompt(
     assert first.spec.branch != second.spec.branch
 
 
+def test_manager_threads_for_two_stages_of_one_task_have_different_titles(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.advance()
+    approved_discuss = m.rig.task()
+    m.rig.store.save_transition(
+        approved_discuss.model_copy(update={"stage": "plan", "status": Status.WAITING}),
+        dispatch_entry("plan", Status.WAITING),
+    )
+
+    m.advance()
+
+    discuss, plan = m.rig.ide.started
+    assert discuss.spec.title != plan.spec.title
+    assert discuss.spec.title.startswith("0001 manager discuss gate")
+    assert plan.spec.title.startswith("0001 manager plan gate")
+
+
 def test_human_reject_note_is_a_precedent_in_the_next_decision_prompt(tmp_path: Path) -> None:
     m = manager_rig(tmp_path)
     waiting_at_discuss(m)

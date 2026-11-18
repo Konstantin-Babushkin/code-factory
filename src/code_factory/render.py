@@ -341,12 +341,45 @@ def manager_prompt(template: str, inputs: ManagerPromptInputs) -> str:
     return Template(template).substitute(values).rstrip("\n") + "\n"
 
 
-def desk_prompt(template: str, tasks_dir: Path, soul_path: Path, soul_starter: str) -> str:
+@dataclass(frozen=True)
+class DeskPromptInputs:
+    tasks_dir: Path
+    soul_path: Path
+    soul_starter: str
+    global_soul_path: Path | None
+    has_global_soul: bool
+
+
+GLOBAL_SOUL_UNCONFIGURED = (
+    "The global soul file cannot be located: the customizations directory is not configured."
+)
+GLOBAL_SOUL_EXISTS = (
+    "A global soul exists: read it before anything else and offer to refine it with the human."
+)
+GLOBAL_SOUL_ABSENT = (
+    "No global soul exists yet: run the soul interview from the soul starter below."
+)
+
+
+def _global_soul_lines(inputs: DeskPromptInputs) -> tuple[str, str]:
+    where = (
+        GLOBAL_SOUL_UNCONFIGURED
+        if inputs.global_soul_path is None
+        else f"Global soul (read only): {inputs.global_soul_path}"
+    )
+    state = GLOBAL_SOUL_EXISTS if inputs.has_global_soul else GLOBAL_SOUL_ABSENT
+    return where, state
+
+
+def desk_prompt(template: str, inputs: DeskPromptInputs) -> str:
+    global_soul_where, global_soul_state = _global_soul_lines(inputs)
     values = {
-        "tasks_dir": str(tasks_dir),
-        "soul_path": str(soul_path),
-        "decisions_path": str(tasks_dir / MANAGER_DIR / DECISIONS_FILE),
-        "soul_starter": _fenced(soul_starter),
+        "tasks_dir": str(inputs.tasks_dir),
+        "soul_path": str(inputs.soul_path),
+        "decisions_path": str(inputs.tasks_dir / MANAGER_DIR / DECISIONS_FILE),
+        "global_soul_where": global_soul_where,
+        "global_soul_state": global_soul_state,
+        "soul_starter": _fenced(inputs.soul_starter),
     }
     return Template(template).substitute(values).rstrip("\n") + "\n"
 

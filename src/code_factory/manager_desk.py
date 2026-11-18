@@ -5,7 +5,7 @@ from code_factory.manager_run import shipped_prompt
 from code_factory.manager_store import SOUL_FILE, ManagerStore
 from code_factory.models import FactoryConfig, ThreadSpec
 from code_factory.ports import AgentIDE, ThreadBranchTaken
-from code_factory.render import desk_prompt
+from code_factory.render import DeskPromptInputs, desk_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -32,20 +32,28 @@ def ensure_desk_thread(
         raise DeskCheckoutMissingError
     thread_id = ide.find_thread(checkout, DESK_BRANCH, DESK_TASK_ID)
     if thread_id is None:
-        thread_id = _start_desk_thread(config, ide, checkout, tasks_dir)
+        thread_id = _start_desk_thread(config, manager_store, ide, checkout, tasks_dir)
     manager_store.write_desk_thread(thread_id)
     logger.info("manager desk thread stored", extra={"thread_id": thread_id})
     return thread_id
 
 
 def _start_desk_thread(
-    config: FactoryConfig, ide: AgentIDE, checkout: Path, tasks_dir: Path
+    config: FactoryConfig,
+    manager_store: ManagerStore,
+    ide: AgentIDE,
+    checkout: Path,
+    tasks_dir: Path,
 ) -> str:
     message = desk_prompt(
         shipped_prompt(DESK_PROMPT, ()),
-        tasks_dir,
-        tasks_dir / SOUL_FILE,
-        shipped_prompt(SOUL_STARTER_PROMPT, ()),
+        DeskPromptInputs(
+            tasks_dir=tasks_dir,
+            soul_path=tasks_dir / SOUL_FILE,
+            soul_starter=shipped_prompt(SOUL_STARTER_PROMPT, ()),
+            global_soul_path=manager_store.global_soul_path,
+            has_global_soul=manager_store.has_global_soul,
+        ),
     )
     spec = ThreadSpec(
         title=DESK_TITLE,

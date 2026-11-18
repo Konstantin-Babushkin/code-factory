@@ -11,6 +11,7 @@ from code_factory.manager_desk import (
     DeskCheckoutMissingError,
     ensure_desk_thread,
 )
+from code_factory.manager_store import ManagerStore
 from code_factory.models import TargetConfig
 from code_factory.pipeline import read_prompt
 from code_factory.task_store import TaskStore
@@ -55,6 +56,41 @@ def test_desk_thread_is_started_with_the_shipped_soul_starter(tmp_path: Path) ->
 
     (started,) = ide.started
     assert starter.strip() in started.message
+
+
+def desk_message(m: ManagerRig, ide: FakeAgentIDE) -> str:
+    ensure_desk_thread(m.rig.store.load_config(), m.manager_store, ide, m.rig.store.tasks_dir)
+    (started,) = ide.started
+    return " ".join(started.message.split())
+
+
+def test_desk_prompt_tells_a_desk_with_a_global_soul_to_read_it(tmp_path: Path) -> None:
+    m, ide = desk_setup(tmp_path)
+
+    message = desk_message(m, ide)
+
+    assert str(tmp_path / "customizations" / "soul.md") in message
+    assert "A global soul exists" in message
+    assert "No global soul exists" not in message
+
+
+def test_desk_prompt_tells_a_desk_without_a_global_soul_to_interview(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, has_soul=False)
+
+    message = desk_message(m, m.rig.ide)
+
+    assert str(tmp_path / "customizations" / "soul.md") in message
+    assert "No global soul exists" in message
+
+
+def test_desk_prompt_without_a_customizations_dir_says_so(tmp_path: Path) -> None:
+    m, ide = desk_setup(tmp_path)
+    store = ManagerStore(m.rig.store.tasks_dir, None)
+
+    ensure_desk_thread(m.rig.store.load_config(), store, ide, m.rig.store.tasks_dir)
+
+    (started,) = ide.started
+    assert "customizations directory is not configured" in " ".join(started.message.split())
 
 
 def test_ensure_desk_thread_needs_a_checkout(tmp_path: Path) -> None:

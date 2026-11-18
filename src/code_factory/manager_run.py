@@ -504,7 +504,11 @@ class ManagerRunner:
         if found is not None:
             return self._adopt(work, found, branch)
         spec = ThreadSpec(
-            title=session_title(work.task.id, MANAGER_LABEL, work.task.title),
+            title=session_title(
+                work.task.id,
+                f"{MANAGER_LABEL} {work.candidate.stage} {work.candidate.kind.value}",
+                work.task.title,
+            ),
             worktree_base=work.task.branch,
             branch=branch,
             task_id=work.task.id,

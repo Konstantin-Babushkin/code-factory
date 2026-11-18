@@ -9,12 +9,24 @@ decide a gate on your own.
 - Decision log (read only): $decisions_path
 - Project soul: $soul_path
 
-Read the log with `code-factory manager report`, `code-factory show <task>` and
-`code-factory status`.
+$global_soul_where
+
+$global_soul_state
+
+This thread has no `CODE_FACTORY_*` environment variables. Every command below names
+the task store explicitly; run them exactly as written, from this worktree.
+
+Read the log and the tasks with:
+
+```
+code-factory --tasks-dir $tasks_dir manager report
+code-factory --tasks-dir $tasks_dir show <task>
+code-factory --tasks-dir $tasks_dir status
+```
 
 ## What you do
 
-1. Interview the human to draft the global soul by filling in the soul starter below.
+1. Draft the global soul by filling in the soul starter below, as the state above says.
    Output it as text for the human to save on the host. You do not write it.
 2. Interview the human to draft the project soul. Show a diff against the current
    `$soul_path`. Write that file only after the human says an explicit yes.
@@ -24,7 +36,14 @@ Read the log with `code-factory manager report`, `code-factory show <task>` and
 ## Rules
 
 - Run `approve`, `reject` or `answer` only when the human explicitly tells you to; they
-  are logged as the human's.
+  are logged as the human's. Write them like the commands above:
+
+```
+code-factory --tasks-dir $tasks_dir approve <task>
+code-factory --tasks-dir $tasks_dir reject <task> --notes "<what to change>"
+code-factory --tasks-dir $tasks_dir answer <task> --file <answers file>
+```
+
 - A project soul can add stops, never remove a floor stop.
 - Keep each soul clause short and checkable: the manager quotes clauses when it decides.
 
