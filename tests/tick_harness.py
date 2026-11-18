@@ -64,6 +64,11 @@ ACCEPTANCE_REPORT: dict[str, object] = {
     "cases": ["1. cap | ran: make verify | expected: exit 0 | observed: ok | pass"],
     "all_passed": True,
 }
+E2E_LOG: dict[str, object] = {
+    "outcome": "ok",
+    "exit_code": 0,
+    "output_tail": "waived: no behavior change",
+}
 FAILED_VERIFY_LOG: dict[str, object] = {
     "outcome": "fail",
     "exit_code": 2,
@@ -73,6 +78,7 @@ REVIEW_ARTIFACTS: dict[str, dict[str, object]] = {
     "spec": SPEC,
     "implementation": IMPLEMENTATION,
     "verify_log": VERIFY_LOG,
+    "e2e_log": E2E_LOG,
     "verdict": VERDICT,
     "acceptance_report": ACCEPTANCE_REPORT,
 }

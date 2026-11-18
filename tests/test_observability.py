@@ -160,7 +160,7 @@ def test_agent_dispatch_and_finish_lines_carry_the_thread_and_run_ends_carry_the
         "thread-2",
         "thread-3",
     ]
-    assert len(run_ends) == 8
+    assert len(run_ends) == 9
     assert all(isinstance(line.get("cost_usd"), float) for line in run_ends)
     assert sum(float(str(line["cost_usd"])) for line in run_ends) > 0
 

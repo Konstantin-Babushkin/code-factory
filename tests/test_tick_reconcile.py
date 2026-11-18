@@ -326,7 +326,7 @@ def test_a_passing_command_stores_its_log_as_an_artifact_and_advances(tmp_path: 
     rig.tick()
 
     task = rig.task()
-    assert (task.status, task.stage) == (Status.QUEUED, "ai_review")
+    assert (task.status, task.stage) == (Status.QUEUED, "run_e2e")
     assert rig.artifact("verify_log")["exit_code"] == 0
     assert "1348 passed" in str(rig.artifact("verify_log")["output_tail"])
 

@@ -139,6 +139,8 @@ sequenceDiagram
     Git-->>Tick: rebased (L24: verification runs on the rebased code)
     Tick->>Git: commit leftovers, run_checks runs verify_command
     Git-->>Tick: green
+    Tick->>Git: run_e2e: logs the spec's waiver, or runs target.e2e_command once (CF_E2E_PORT) for the declared tests (L48)
+    Git-->>Tick: waived or green
 
     Tick->>T3: send(ai_review prompt)
     T3->>Ver: delegate ai_review (read-only)
@@ -150,7 +152,7 @@ sequenceDiagram
     Ag->>CLI: report T-0007 acceptance_run --file acceptance_report.json
     CLI-->>Ag: valid (all_passed)
 
-    Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, acceptance report, cost)
+    Tick->>GH: human_review stage (publish_pr): push cf/T-0007, open draft PR (spec, verdict, verify log, e2e log, acceptance report, cost)
     WD->>TG: "T-0007 ready for review" + PR link
 
     Op->>GH: review + merge
@@ -226,7 +228,7 @@ sequenceDiagram
     participant WD as watchdog
     participant TG as Telegram
 
-    Note over Tick,Ag: run_checks, ai_review or acceptance_run fails (on_fail: implement)
+    Note over Tick,Ag: run_checks, run_e2e, ai_review or acceptance_run fails (on_fail: implement)
     Tick->>T3: send(implement prompt + verdict issues)
     T3->>Ag: fix
     Ag-->>Tick: report (attempt 2)

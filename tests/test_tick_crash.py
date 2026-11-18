@@ -316,7 +316,7 @@ def test_a_crash_after_the_command_spawn_launches_the_process_once(tmp_path: Pat
 
     task = rig.task()
     assert len(processes.spawned) == 1
-    assert (task.status, task.stage) == (Status.QUEUED, "ai_review")
+    assert (task.status, task.stage) == (Status.QUEUED, "run_e2e")
     assert rig.artifact("verify_log")["exit_code"] == 0
 
 

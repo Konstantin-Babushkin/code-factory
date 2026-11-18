@@ -95,8 +95,8 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
 2. Write the override into factory.yaml `lifecycle:`: the default list
    (`code-factory lifecycle dump`) without `acceptance_run`, plus a `command` stage
    `import_contracts` with `run: uv run lint-imports` and `on_fail: implement` right
-   after `run_checks`. `human_review` consumes spec, implementation, verify_log and
-   verdict.
+   after `run_checks`. `human_review` consumes spec, implementation, verify_log,
+   e2e_log and verdict.
 3. Leave `<tasks_dir>/templates/` empty: the shipped PR body names no artifact, so
    it fits the shorter list (L28).
 4. `code-factory lifecycle check` prints `pipeline ok (override): ...`.

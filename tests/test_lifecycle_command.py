@@ -9,11 +9,11 @@ from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
 DEFAULT_NAMES = (
-    "discuss, plan, implement, rebase, run_checks, ai_review, acceptance_run, human_review"
+    "discuss, plan, implement, rebase, run_checks, run_e2e, ai_review, acceptance_run, human_review"
 )
 DEFAULT_GATED_NAMES = (
-    "discuss(human), plan(human), implement, rebase, run_checks, ai_review, acceptance_run, "
-    "human_review(human)"
+    "discuss(human), plan(human), implement, rebase, run_checks, run_e2e, ai_review, "
+    "acceptance_run, human_review(human)"
 )
 
 
@@ -263,8 +263,8 @@ def test_check_rejects_config_stage_key_naming_no_stage(
 
 
 CRITERION_FOUR_NAMES = (
-    "discuss(human), plan(human), implement, rebase, run_checks, import_contracts, ai_review, "
-    "human_review(human)"
+    "discuss(human), plan(human), implement, rebase, run_checks, import_contracts, run_e2e, "
+    "ai_review, human_review(human)"
 )
 
 
@@ -274,7 +274,13 @@ def test_criterion_four_override_keeps_both_human_gates_before_the_code_runs() -
     assert by_name["discuss"].gate is GateMode.HUMAN
     assert by_name["plan"].gate is GateMode.HUMAN
     assert by_name["human_review"].gate is GateMode.HUMAN
-    assert by_name["human_review"].consumes == ["spec", "implementation", "verify_log", "verdict"]
+    assert by_name["human_review"].consumes == [
+        "spec",
+        "implementation",
+        "verify_log",
+        "e2e_log",
+        "verdict",
+    ]
 
 
 def test_criterion_four_override_passes_check_with_the_shipped_pr_body(

@@ -2279,7 +2279,11 @@ the runner executes, or says in the spec why it has none.
 - **Residuals.** The "no real third-party" rule is prompt text plus review, not a
   network sandbox: UNVERIFIED whether the `factory` container blocks egress. Two
   parallel tasks collide on ports; the runner must hand each task a free port
-  (`CF_E2E_PORT`), design at implementation. Playwright browsers must exist in the
+  (`CF_E2E_PORT`), design at implementation. The runner probes the free port by
+  binding and closing a socket, so a suite can lose the port to another process
+  between probe and bind. A failure to read the declaration, or a missing suite on a
+  crash re-attach, ends the run as a stage failure (`RunFailed`) instead of the
+  cannot-start path of `prepare`. Playwright browsers must exist in the
   `factory` image, a separate infra change. A declared test that asserts nothing
   passes the file check; only `ai_review` can catch it. Conditional stage skip
   (waiver) needs loader support that does not exist yet: ASSUMPTION, verify before

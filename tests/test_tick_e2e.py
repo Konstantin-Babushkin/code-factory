@@ -6,19 +6,11 @@ import fakes
 import pytest
 from tick_harness import BRANCH, PLAN, REVIEW_ARTIFACTS, SPEC, Rig, rig_for
 
-from code_factory.models import JournalEntry, Pipeline, ProducesSpec, StageKind, StageSpec, Task
+from code_factory.models import JournalEntry, Task
 from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
-E2E_STAGE = StageSpec(
-    name="run_e2e",
-    kind=StageKind.COMMAND,
-    e2e=True,
-    consumes=["spec"],
-    produces=ProducesSpec(name="e2e_log"),
-    on_fail="implement",
-)
 E2E_TEST = "tests/e2e/test_cap.py"
 WORKTREE = fakes.FAKE_WORKTREES_ROOT / BRANCH.replace("/", "-")
 DECLARED_SPEC: dict[str, object] = {
@@ -41,23 +33,13 @@ class CrashAfterDispatchStore(TaskStore):
             raise SimulatedCrash
 
 
-def e2e_pipeline() -> Pipeline:
-    base = default_pipeline()
-    stages: list[StageSpec] = []
-    for stage in base.stages:
-        stages.append(stage)
-        if stage.name == "run_checks":
-            stages.append(E2E_STAGE)
-    return base.model_copy(update={"stages": stages})
-
-
 def seeded(tmp_path: Path, spec: Mapping[str, object]) -> Rig:
     rig = rig_for(tmp_path)
     artifacts = {**REVIEW_ARTIFACTS, "plan": PLAN, "spec": spec}
     rig.seed(
         "run_e2e",
         artifacts=artifacts,
-        pipeline=e2e_pipeline(),
+        pipeline=default_pipeline(),
         changes={"base_sha": "base-sha-1"},
     )
     return rig
@@ -136,7 +118,10 @@ def test_an_unreadable_e2e_declaration_cannot_start(
     else:
         artifacts["spec"] = spec
     rig.seed(
-        "run_e2e", artifacts=artifacts, pipeline=e2e_pipeline(), changes={"base_sha": "base-sha-1"}
+        "run_e2e",
+        artifacts=artifacts,
+        pipeline=default_pipeline(),
+        changes={"base_sha": "base-sha-1"},
     )
 
     rig.tick()
@@ -155,7 +140,7 @@ def test_a_crash_after_dispatch_still_records_the_waiver_on_the_next_tick(
     rig.seed(
         "run_e2e",
         artifacts={**REVIEW_ARTIFACTS, "plan": PLAN},
-        pipeline=e2e_pipeline(),
+        pipeline=default_pipeline(),
         changes={"base_sha": "base-sha-1"},
     )
 
