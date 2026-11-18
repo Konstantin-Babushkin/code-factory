@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from factories import FIXED_NOW
-from fakes import FakeAgentIDE, thread_state
+from fakes import thread_state
 from tick_harness import BRANCH, TASK_ID, Rig, rig_for
 
 from code_factory import lifecycle
@@ -18,28 +18,20 @@ from code_factory.manager import (
     ManagerVerdict,
     VerdictKind,
 )
-from code_factory.manager_run import (
-    DESK_BRANCH,
-    DESK_TASK_ID,
-    DESK_TITLE,
-    DeskCheckoutMissingError,
-    ManagerReport,
-    ManagerRunner,
-    ensure_desk_thread,
-)
-from code_factory.manager_store import GlobalSoulMissingError, ManagerStore
+from code_factory.manager_run import MAX_START_ATTEMPTS, ManagerReport, ManagerRunner
+from code_factory.manager_store import GlobalSoulMissingError, ManagerRun, ManagerStore
 from code_factory.models import (
     JournalEntry,
     ManagerConfig,
     ManagerMode,
     Outcome,
-    TargetConfig,
     ThreadStatus,
     VerifierConfig,
 )
 from code_factory.operations import Actor, Operations, StateChange
+from code_factory.ports import AgentIDEUnavailable
 from code_factory.status import Status
-from code_factory.task_store import TaskStore
+from code_factory.task_store import JOURNAL_FILE
 
 SOUL = "Approve a spec whose acceptance checks are concrete."
 CLAUSE = "acceptance checks are concrete"
@@ -511,44 +503,268 @@ def test_logs_carry_ids_but_never_the_verdict_text(
         assert SOUL not in text
 
 
-def desk_setup(tmp_path: Path) -> tuple[ManagerRig, FakeAgentIDE]:
+MOVED_ON = "recorded after the task moved on"
+
+
+def started_run(m: ManagerRig, decision_id: str) -> ManagerRun:
+    run = m.manager_store.read_run(decision_id)
+    assert run is not None
+    return run
+
+
+def cleaned_branches(m: ManagerRig) -> list[str]:
+    return [branch for _, _, branch in m.rig.source_control.cleaned]
+
+
+def test_human_acting_before_the_poll_still_records_the_shadow_decision_and_releases(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.operations.approve(TASK_ID)
+    m.finish_with(decision_id, approve())
+
+    m.advance()
+    m.advance()
+
+    (decision,) = m.decisions()
+    assert (decision.decision_id, decision.mode, decision.is_applied) == (
+        decision_id,
+        ManagerMode.SHADOW,
+        False,
+    )
+    assert decision.verdict.verdict is VerdictKind.APPROVE
+    assert decision.forced_reason == MOVED_ON
+    assert cleaned_branches(m) == [started_run(m, decision_id).branch]
+    assert started_run(m, decision_id).is_released is True
+    outcomes = [r for r in m.records() if isinstance(r, HumanOutcomeRecord)]
+    assert [(o.decision_id, o.outcome) for o in outcomes] == [(decision_id, VerdictKind.APPROVE)]
+
+
+def test_crash_after_the_record_before_the_release_only_releases(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    m.manager_store.append_record(
+        DecisionRecord(
+            kind="decision",
+            decision_id=decision_id,
+            task_id=TASK_ID,
+            stage="discuss",
+            journal_len=len(m.journal()),
+            mode=ManagerMode.SHADOW,
+            verdict=approve(),
+            soul_hash="abc",
+            thread_id=m.manager_thread(decision_id),
+            is_applied=False,
+            forced_reason=None,
+            at=FIXED_NOW,
+        )
+    )
+
+    m.advance()
+
+    assert len(m.decisions()) == 1
+    assert cleaned_branches(m) == [started_run(m, decision_id).branch]
+    assert started_run(m, decision_id).is_released is True
+
+
+def test_crash_after_an_autonomous_apply_before_the_record_records_it_unapplied(
+    tmp_path: Path,
+) -> None:
     m = manager_rig(tmp_path)
-    return m, m.rig.ide
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    m.operations.approve(TASK_ID, actor=Actor.MANAGER)
+
+    m.advance()
+
+    reasons = [entry.reason for entry in m.journal()]
+    assert reasons.count("manager approve") == 1
+    (decision,) = m.decisions()
+    assert (decision.mode, decision.is_applied) == (ManagerMode.AUTONOMOUS, False)
+    assert decision.forced_reason == MOVED_ON
+    assert started_run(m, decision_id).is_released is True
 
 
-def test_ensure_desk_thread_is_idempotent(tmp_path: Path) -> None:
-    m, ide = desk_setup(tmp_path)
-    config = m.rig.store.load_config()
-    tasks_dir = m.rig.store.tasks_dir
+def test_orphan_run_without_a_verdict_keeps_polling_then_records_the_shadow_decision(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.operations.approve(TASK_ID)
 
-    first = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
-    second = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
-    (m.manager_store.manager_dir / "desk.json").unlink()
-    third = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
+    m.advance()
+    assert m.decisions() == []
+    assert m.rig.source_control.cleaned == []
 
-    assert first == second == third
-    (started,) = ide.started
-    assert (started.spec.title, started.spec.task_id, started.spec.branch) == (
-        DESK_TITLE,
-        DESK_TASK_ID,
-        DESK_BRANCH,
+    m.finish_with(decision_id, reject())
+    m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.REJECT
+    assert decision.forced_reason == MOVED_ON
+    assert started_run(m, decision_id).is_released is True
+
+
+def test_released_run_is_not_swept_again(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+    assert started_run(m, decision_id).is_released is True
+    records_before = m.records()
+
+    m.rig.ide.error = AgentIDEUnavailable("thread show", "a sweep must not ask")
+    m.advance()
+
+    assert m.rig.ide.error is not None
+    assert m.records() == records_before
+    assert len(m.rig.source_control.cleaned) == 1
+
+
+def wrong_branch_thread(m: ManagerRig) -> None:
+    branch = manager_branch(m)
+    m.rig.ide.threads[branch] = "thread-foreign"
+    m.rig.ide.states["thread-foreign"] = deque(
+        [thread_state("thread-foreign", ThreadStatus.IDLE, branch="cf/other", latest_run_id="r")]
     )
-    assert started.spec.worktree_base == config.target.base_ref
-    assert started.spec.agent == config.manager_agent
-    assert str(tasks_dir) in started.message
-    loaded = TaskStore(tasks_dir).load_tasks()
-    assert DESK_TASK_ID not in [task.id for task in loaded.tasks]
-    assert loaded.errors == []
 
 
-def test_ensure_desk_thread_needs_a_checkout(tmp_path: Path) -> None:
-    m, ide = desk_setup(tmp_path)
-    config = m.rig.store.load_config()
-    no_checkout = config.model_copy(
-        update={"target": TargetConfig(repo_url=config.target.repo_url)}
+def test_deterministic_start_failure_escalates_at_once(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    wrong_branch_thread(m)
+
+    report = m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.decision_id == decision_id
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert "could not start" in decision.forced_reason
+    assert report.settled == [decision_id]
+    assert m.manager_store.read_run(decision_id) is None
+    m.advance()
+    assert len(m.decisions()) == 1
+
+
+def test_transient_start_failure_escalates_on_the_third_failure_and_not_before(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+
+    for attempt in range(1, MAX_START_ATTEMPTS + 1):
+        assert m.decisions() == []
+        m.rig.ide.error = AgentIDEUnavailable("thread list", "t3 down")
+        m.advance()
+        failure = m.manager_store.read_start_failure(decision_id)
+        assert failure is not None
+        assert failure.attempts == attempt
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert "t3 down" in decision.forced_reason
+    assert m.rig.ide.started == []
+
+
+def test_start_after_transient_failures_runs_normally_and_keeps_the_attempt_record(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    for _ in range(MAX_START_ATTEMPTS - 1):
+        m.rig.ide.error = AgentIDEUnavailable("thread list", "t3 down")
+        m.advance()
+
+    report = m.advance()
+
+    assert report.started == [decision_id]
+    assert m.decisions() == []
+    failure = m.manager_store.read_start_failure(decision_id)
+    assert failure is not None
+    assert failure.attempts == MAX_START_ATTEMPTS - 1
+    m.finish_with(decision_id, approve())
+    m.advance()
+    assert m.rig.task().stage == "plan"
+
+
+def test_corrupt_task_with_a_shadow_decision_does_not_stop_other_tasks(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    m.rig.seed("discuss", status=Status.WAITING, task_id="T-0002", has_thread=False)
+    m.manager_store.append_record(
+        DecisionRecord(
+            kind="decision",
+            decision_id="T-0002-discuss-1",
+            task_id="T-0002",
+            stage="discuss",
+            journal_len=1,
+            mode=ManagerMode.SHADOW,
+            verdict=approve(),
+            soul_hash="abc",
+            thread_id=None,
+            is_applied=False,
+            forced_reason=None,
+            at=FIXED_NOW,
+        )
     )
+    (m.rig.task_dir("T-0002") / JOURNAL_FILE).write_text("not json\n", encoding="utf-8")
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
 
-    with pytest.raises(DeskCheckoutMissingError):
-        ensure_desk_thread(no_checkout, m.manager_store, ide, m.rig.store.tasks_dir)
+    report = m.advance()
 
-    assert ide.started == []
+    assert report.started == [decision_id]
+    m.finish_with(decision_id, approve())
+    m.advance()
+    assert [d.decision_id for d in m.decisions()] == ["T-0002-discuss-1", decision_id]
+
+
+def test_stored_shadow_verdict_is_rechecked_against_the_cap_when_applied(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(reject())
+    for number in range(MAX_MANAGER_TURNS_PER_STAGE):
+        m.manager_store.append_record(
+            DecisionRecord(
+                kind="decision",
+                decision_id=f"{TASK_ID}-discuss-old{number}",
+                task_id=TASK_ID,
+                stage="discuss",
+                journal_len=number,
+                mode=ManagerMode.AUTONOMOUS,
+                verdict=reject(),
+                soul_hash="abc",
+                thread_id=None,
+                is_applied=True,
+                forced_reason=None,
+                at=FIXED_NOW,
+            )
+        )
+    journal_before = m.journal()
+
+    m.set_mode(ManagerMode.AUTONOMOUS)
+    m.advance()
+
+    last = m.decisions()[-1]
+    assert (last.decision_id, last.mode, last.is_applied) == (
+        decision_id,
+        ManagerMode.AUTONOMOUS,
+        False,
+    )
+    assert last.verdict.verdict is VerdictKind.ESCALATE
+    assert last.forced_reason is not None
+    assert "turn cap" in last.forced_reason
+    assert m.journal() == journal_before

@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -23,7 +23,7 @@ from code_factory.manager import (
     next_action,
     settle_verdict,
 )
-from code_factory.manager_store import SOUL_FILE, ManagerRun, ManagerStore
+from code_factory.manager_store import ManagerRun, ManagerStore, StartFailure
 from code_factory.models import (
     FactoryConfig,
     JournalEntry,
@@ -38,31 +38,30 @@ from code_factory.operations import Actor, Operations
 from code_factory.pipeline import read_prompt
 from code_factory.ports import (
     AgentIDE,
+    AgentIDEError,
+    AgentIDEOutcomeUnknown,
+    AgentIDEUnavailable,
     SourceControl,
     SourceControlError,
     ThreadBranchTaken,
+    ThreadLookupUncertain,
     ThreadNotFound,
     ThreadOnWrongBranch,
 )
 from code_factory.render import (
     VERDICT_COMMAND,
     ManagerPromptInputs,
-    desk_prompt,
     manager_prompt,
     reject_note_blocks,
 )
 from code_factory.stages.agent_run import TurnState, is_settled, turn_state
 from code_factory.stages.branches import checked_session_branch
-from code_factory.task_store import LockHeldError, TaskNotFoundError, TaskStore
+from code_factory.task_store import LockHeldError, TaskStore
 
 logger = logging.getLogger(__name__)
 
 FLOOR_PROMPT = "manager_floor.md"
 DECIDE_PROMPT = "manager_decide.md"
-DESK_PROMPT = "desk.md"
-DESK_TASK_ID = "T-0000"
-DESK_TITLE = "0000 manager desk"
-DESK_BRANCH = "cf/manager-desk"
 MANAGER_LABEL = "manager"
 RUN_DIR_PREFIX = "mgr-"
 
@@ -72,6 +71,11 @@ ERROR_WAITING = "manager waits for input in its thread"
 ERROR_TIMED_OUT = "manager run passed its timeout of {minutes} minutes"
 ERROR_NO_VERDICT = "no verdict after one nudge"
 NEEDS_HUMAN_REASON = "needs_human is never decided by the manager"
+MOVED_ON_REASON = "recorded after the task moved on"
+START_FAILED_REASON = "manager thread could not start: {error}"
+START_EXHAUSTED_REASON = "manager thread could not start after {attempts} attempts: {error}"
+MAX_START_ATTEMPTS = 3
+TRANSIENT_START_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown, ThreadLookupUncertain)
 NUDGE_TEXT = (
     "Your last turn ended without a verdict. Write the verdict JSON file, then run:\n\n{command}"
 )
@@ -90,11 +94,6 @@ class PromptMissingError(Exception):
         self.name = name
 
 
-class DeskCheckoutMissingError(Exception):
-    def __init__(self) -> None:
-        super().__init__("the desk thread needs target.checkout; run init --checkout")
-
-
 @dataclass(frozen=True)
 class ManagerReport:
     started: list[str] = field(default_factory=list)
@@ -109,6 +108,7 @@ class DecisionContext:
     config: FactoryConfig
     mode: ManagerMode
     soul: Soul
+    is_current: bool = True
 
 
 @dataclass(frozen=True)
@@ -171,8 +171,27 @@ def poll_step(
             return PollStep(PollStepKind.NUDGE)
 
 
-def is_applicable(mode: ManagerMode, verdict: ManagerVerdict) -> bool:
-    return mode is ManagerMode.AUTONOMOUS and verdict.verdict is not VerdictKind.ESCALATE
+def is_applicable(work: DecisionContext, verdict: ManagerVerdict) -> bool:
+    return (
+        work.is_current
+        and work.mode is ManagerMode.AUTONOMOUS
+        and verdict.verdict is not VerdictKind.ESCALATE
+    )
+
+
+def is_start_exhausted(attempts: int) -> bool:
+    return attempts >= MAX_START_ATTEMPTS
+
+
+def moved_on(forced_reason: str | None) -> str:
+    return MOVED_ON_REASON if forced_reason is None else f"{forced_reason}; {MOVED_ON_REASON}"
+
+
+def has_decision(records: Sequence[ManagerRecord], decision_id: str) -> bool:
+    return any(
+        isinstance(record, DecisionRecord) and record.decision_id == decision_id
+        for record in records
+    )
 
 
 def human_outcome(journal: Sequence[JournalEntry], journal_len: int) -> VerdictKind | None:
@@ -239,6 +258,8 @@ class ManagerRunner:
             return report
         soul = self._soul()
         self._record_human_outcomes()
+        for decision_id in self.manager_store.list_run_ids():
+            self._sweep_isolated(decision_id, config, soul, report)
         loaded = self.store.load_tasks()
         for task in loaded.tasks:
             self._advance_isolated(task, loaded.pipelines[task.id], config, soul, report)
@@ -268,6 +289,52 @@ class ManagerRunner:
                 extra={"task_id": task.id, "reason": type(error).__name__},
             )
 
+    def _sweep_isolated(
+        self, decision_id: str, config: FactoryConfig, soul: Soul, report: ManagerReport
+    ) -> None:
+        # One broken run must not stop the sweep of the others.
+        try:
+            self._sweep_run(decision_id, config, soul, report)
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "manager run sweep failed",
+                extra={"decision_id": decision_id, "reason": type(error).__name__},
+            )
+
+    def _sweep_run(
+        self, decision_id: str, config: FactoryConfig, soul: Soul, report: ManagerReport
+    ) -> None:
+        run = self.manager_store.read_run(decision_id)
+        assert run is not None, "list_run_ids names only directories holding a run record"
+        if run.is_released:
+            return
+        work = self._run_context(run, config, soul)
+        if has_decision(self.manager_store.read_records(), decision_id):
+            self._release(work, run, self._worktree_of(run))
+            return
+        self._poll(work, run, report)
+
+    def _run_context(self, run: ManagerRun, config: FactoryConfig, soul: Soul) -> DecisionContext:
+        assert config.manager is not None, "advance returns early without a manager section"
+        pinned = self.store.load_pinned(run.task_id)
+        journal = self.store.read_journal(run.task_id)
+        current = find_candidate(pinned.task, pinned.pipeline, journal)
+        candidate = Candidate(
+            task_id=run.task_id, stage=run.stage, kind=run.kind, journal_len=run.journal_len
+        )
+        is_current = current is not None and current.decision_id == run.decision_id
+        return DecisionContext(
+            pinned.task, candidate, config, config.manager.mode, soul, is_current
+        )
+
+    def _worktree_of(self, run: ManagerRun) -> Path | None:
+        try:
+            return self.ide.show(run.thread_id).worktree_path
+        except ThreadNotFound:
+            return None
+
     def _advance_task(
         self,
         task: Task,
@@ -292,17 +359,14 @@ class ManagerRunner:
 
     def _run(self, work: DecisionContext, report: ManagerReport) -> None:
         if work.candidate.kind is CandidateKind.NEEDS_HUMAN:
-            escalated = SettledVerdict(
-                escalation(NEEDS_HUMAN_REASON), NEEDS_HUMAN_REASON, None, work.soul.hash
-            )
-            self._conclude(work, escalated)
-            report.settled.append(work.candidate.decision_id)
+            self._escalate_now(work, NEEDS_HUMAN_REASON, report)
             return
-        run = self.manager_store.read_run(work.candidate.decision_id)
-        if run is None:
+        if self.manager_store.read_run(work.candidate.decision_id) is None:
             self._start(work, report)
-        else:
-            self._poll(work, run, report)
+
+    def _escalate_now(self, work: DecisionContext, reason: str, report: ManagerReport) -> None:
+        self._conclude(work, SettledVerdict(escalation(reason), reason, None, work.soul.hash))
+        report.settled.append(work.candidate.decision_id)
 
     def _start(self, work: DecisionContext, report: ManagerReport) -> None:
         decision_id = work.candidate.decision_id
@@ -314,13 +378,25 @@ class ManagerRunner:
             report.skipped.append(decision_id)
             return
         branch = manager_branch(task_branch, work.candidate.journal_len)
-        thread_id, agent_run_id = self._open_thread(work, checkout, branch)
+        try:
+            thread_id, agent_run_id = self._open_thread(work, checkout, branch)
+        except TRANSIENT_START_ERRORS as error:
+            self._start_failed(work, error, report)
+            return
+        except (AgentIDEError, PromptMissingError) as error:
+            logger.warning(
+                "manager thread start refused",
+                extra={**_log_extra(work), "reason": type(error).__name__},
+            )
+            self._escalate_now(work, START_FAILED_REASON.format(error=error), report)
+            return
         self.manager_store.write_run(
             ManagerRun(
                 decision_id=decision_id,
                 task_id=work.task.id,
                 stage=work.candidate.stage,
                 kind=work.candidate.kind,
+                journal_len=work.candidate.journal_len,
                 branch=branch,
                 thread_id=thread_id,
                 agent_run_id=agent_run_id,
@@ -328,6 +404,23 @@ class ManagerRunner:
             )
         )
         report.started.append(decision_id)
+
+    def _start_failed(
+        self, work: DecisionContext, error: AgentIDEError, report: ManagerReport
+    ) -> None:
+        decision_id = work.candidate.decision_id
+        previous = self.manager_store.read_start_failure(decision_id)
+        attempts = (previous.attempts if previous else 0) + 1
+        failure = StartFailure(attempts=attempts, last_error=str(error), at=self.now())
+        self.manager_store.write_start_failure(decision_id, failure)
+        extra = {**_log_extra(work), "count": attempts, "reason": type(error).__name__}
+        if not is_start_exhausted(attempts):
+            logger.warning("manager thread start failed; retry next advance", extra=extra)
+            report.skipped.append(decision_id)
+            return
+        logger.warning("manager thread start failed; attempts exhausted", extra=extra)
+        reason = START_EXHAUSTED_REASON.format(attempts=attempts, error=error)
+        self._escalate_now(work, reason, report)
 
     def _open_thread(
         self, work: DecisionContext, checkout: Path, branch: str
@@ -483,8 +576,10 @@ class ManagerRunner:
         return SettledVerdict(settled, forced_reason, thread_id, soul_hash)
 
     def _conclude(self, work: DecisionContext, settled: SettledVerdict) -> bool:
+        if not work.is_current:
+            settled = replace(settled, forced_reason=moved_on(settled.forced_reason))
         outcome = ApplyOutcome.NOT_APPLIED
-        if is_applicable(work.mode, settled.verdict):
+        if is_applicable(work, settled.verdict):
             outcome = self._apply(work, settled.verdict)
         if outcome is ApplyOutcome.LOCKED:
             return False
@@ -553,7 +648,15 @@ class ManagerRunner:
         checkout = work.config.target.checkout
         if checkout is None or worktree is None:
             logger.warning("manager worktree left behind", extra=extra)
-            return
+        else:
+            self._remove_worktree(work, run, checkout, worktree)
+        # Released even when the removal failed: one attempt, then log, never a zombie retry.
+        self.manager_store.write_run(run.model_copy(update={"is_released": True}))
+
+    def _remove_worktree(
+        self, work: DecisionContext, run: ManagerRun, checkout: Path, worktree: Path
+    ) -> None:
+        extra = {**_log_extra(work), "branch": run.branch, "path": str(worktree)}
         try:
             run_dir = f"{RUN_DIR_PREFIX}{work.candidate.journal_len}"
             checked_session_branch(work.task, run_dir, run.branch)
@@ -576,68 +679,43 @@ class ManagerRunner:
             and record.decision_id not in decided
         }
         for record in pending.values():
-            try:
-                journal = self.store.read_journal(record.task_id)
-            except TaskNotFoundError:
-                logger.warning(
-                    "manager human outcome skipped: task is gone",
-                    extra={"task_id": record.task_id, "decision_id": record.decision_id},
-                )
-                continue
-            outcome = human_outcome(journal, record.journal_len)
-            if outcome is None:
-                continue
-            self.manager_store.append_record(
-                HumanOutcomeRecord(
-                    kind="human_outcome",
-                    decision_id=record.decision_id,
-                    outcome=outcome,
-                    at=self.now(),
-                )
-            )
-            logger.info(
-                "manager human outcome recorded",
+            self._record_outcome_isolated(record)
+
+    def _record_outcome_isolated(self, record: DecisionRecord) -> None:
+        # One unreadable task must not stop outcomes, or decisions, for the others.
+        try:
+            self._record_outcome(record)
+        except AssertionError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "manager human outcome failed",
                 extra={
                     "task_id": record.task_id,
                     "decision_id": record.decision_id,
-                    "stage": record.stage,
-                    "verdict": record.verdict.verdict.value,
-                    "outcome": outcome.value,
+                    "reason": type(error).__name__,
                 },
             )
 
-
-def ensure_desk_thread(
-    config: FactoryConfig, manager_store: ManagerStore, ide: AgentIDE, tasks_dir: Path
-) -> str:
-    stored = manager_store.read_desk_thread()
-    if stored is not None:
-        return stored
-    checkout = config.target.checkout
-    if checkout is None:
-        raise DeskCheckoutMissingError
-    thread_id = ide.find_thread(checkout, DESK_BRANCH, DESK_TASK_ID)
-    if thread_id is None:
-        thread_id = _start_desk_thread(config, ide, checkout, tasks_dir)
-    manager_store.write_desk_thread(thread_id)
-    logger.info("manager desk thread stored", extra={"thread_id": thread_id})
-    return thread_id
-
-
-def _start_desk_thread(
-    config: FactoryConfig, ide: AgentIDE, checkout: Path, tasks_dir: Path
-) -> str:
-    message = desk_prompt(shipped_prompt(DESK_PROMPT, ()), tasks_dir, tasks_dir / SOUL_FILE)
-    spec = ThreadSpec(
-        title=DESK_TITLE,
-        worktree_base=config.target.base_ref,
-        branch=DESK_BRANCH,
-        task_id=DESK_TASK_ID,
-        agent=config.manager_agent,
-    )
-    try:
-        started = ide.start_thread(checkout, message, spec)
-    except ThreadBranchTaken as taken:
-        return taken.thread_id
-    logger.info("manager desk thread started", extra={"thread_id": started.thread_id})
-    return started.thread_id
+    def _record_outcome(self, record: DecisionRecord) -> None:
+        outcome = human_outcome(self.store.read_journal(record.task_id), record.journal_len)
+        if outcome is None:
+            return
+        self.manager_store.append_record(
+            HumanOutcomeRecord(
+                kind="human_outcome",
+                decision_id=record.decision_id,
+                outcome=outcome,
+                at=self.now(),
+            )
+        )
+        logger.info(
+            "manager human outcome recorded",
+            extra={
+                "task_id": record.task_id,
+                "decision_id": record.decision_id,
+                "stage": record.stage,
+                "verdict": record.verdict.verdict.value,
+                "outcome": outcome.value,
+            },
+        )

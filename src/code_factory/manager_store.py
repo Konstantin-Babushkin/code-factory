@@ -13,6 +13,7 @@ DECISIONS_FILE = "decisions.jsonl"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
 VERDICT_FILE = "verdict.json"
+START_FAILURE_FILE = "start.json"
 DESK_FILE = "desk.json"
 SOUL_FILE = "soul.md"
 
@@ -24,11 +25,19 @@ class ManagerRun(FrozenModel):
     task_id: str
     stage: str
     kind: CandidateKind
+    journal_len: int
     branch: str
     thread_id: str
     agent_run_id: str | None
     nudged: bool = False
+    is_released: bool = False
     started_at: AwareDatetime
+
+
+class StartFailure(FrozenModel):
+    attempts: int
+    last_error: str
+    at: AwareDatetime
 
 
 class DeskThread(FrozenModel):
@@ -109,6 +118,26 @@ class ManagerStore:
             return ManagerRun.model_validate_json(path.read_text(encoding="utf-8"))
         except ValidationError as error:
             raise ManagerFileUnreadableError(path, "not a manager run record") from error
+
+    def list_run_ids(self) -> list[str]:
+        runs_dir = self.manager_dir / RUNS_DIR
+        if not runs_dir.is_dir():
+            return []
+        return sorted(path.parent.name for path in runs_dir.glob(f"*/{RUN_FILE}"))
+
+    def write_start_failure(self, decision_id: str, failure: StartFailure) -> None:
+        run_dir = self.run_dir(decision_id)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(run_dir / START_FAILURE_FILE, failure.model_dump_json())
+
+    def read_start_failure(self, decision_id: str) -> StartFailure | None:
+        path = self.run_dir(decision_id) / START_FAILURE_FILE
+        if not path.exists():
+            return None
+        try:
+            return StartFailure.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as error:
+            raise ManagerFileUnreadableError(path, "not a start failure record") from error
 
     def write_verdict(self, decision_id: str, verdict: ManagerVerdict) -> None:
         run_dir = self.run_dir(decision_id)

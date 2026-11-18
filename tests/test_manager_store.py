@@ -17,6 +17,7 @@ from code_factory.manager_store import (
     ManagerFileUnreadableError,
     ManagerRun,
     ManagerStore,
+    StartFailure,
 )
 from code_factory.models import ManagerMode
 from code_factory.task_store import StoreError
@@ -84,24 +85,60 @@ def test_corrupt_decision_line_raises_store_error(tmp_path: Path) -> None:
         store.read_records()
 
 
-def test_run_record_round_trips(tmp_path: Path) -> None:
-    store = make_store(tmp_path)
-    run = ManagerRun(
-        decision_id=DECISION_ID,
+def manager_run(decision_id: str = DECISION_ID) -> ManagerRun:
+    return ManagerRun(
+        decision_id=decision_id,
         task_id="T-0001",
         stage="discuss",
         kind=CandidateKind.GATE,
+        journal_len=4,
         branch="factory/T-0001",
         thread_id="thread-9",
         agent_run_id=None,
         started_at=FIXED_NOW,
     )
 
+
+def test_run_record_round_trips(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    run = manager_run()
+
     assert store.read_run(DECISION_ID) is None
     store.write_run(run)
 
     assert store.read_run(DECISION_ID) == run
+    assert run.is_released is False
     assert store.run_dir(DECISION_ID) == tmp_path / "tasks" / "manager" / "runs" / DECISION_ID
+
+
+def test_list_run_ids_names_only_directories_holding_a_run_record(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    assert store.list_run_ids() == []
+    store.write_run(manager_run("T-0002-plan-7"))
+    store.write_run(manager_run(DECISION_ID))
+    store.write_verdict("T-0003-discuss-2", approve_verdict())
+
+    assert store.list_run_ids() == [DECISION_ID, "T-0002-plan-7"]
+
+
+def test_start_failure_round_trips(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    failure = StartFailure(attempts=2, last_error="t3 down", at=FIXED_NOW)
+
+    assert store.read_start_failure(DECISION_ID) is None
+    store.write_start_failure(DECISION_ID, failure)
+
+    assert store.read_start_failure(DECISION_ID) == failure
+    assert store.list_run_ids() == []
+
+
+def test_corrupt_start_failure_file_is_unreadable(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.run_dir(DECISION_ID).mkdir(parents=True)
+    (store.run_dir(DECISION_ID) / "start.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(ManagerFileUnreadableError):
+        store.read_start_failure(DECISION_ID)
 
 
 def test_verdict_round_trips(tmp_path: Path) -> None:

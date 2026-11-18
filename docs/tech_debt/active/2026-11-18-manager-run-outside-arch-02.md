@@ -15,6 +15,7 @@ Related files:
 `stages.registry` -> `stages.command` -> `process` -> `subprocess`. So `manager_run` cannot
 be listed in the ARCH-02 / ARCH-03 contracts, although it makes no subprocess call itself
 (the IDE and source control are injected ports). It is listed only in the fsutil-leaf contract.
+`manager_desk.py` imports `shipped_prompt` from `manager_run`, so it inherits the same gap.
 
 ## Why it matters
 A future direct subprocess call in the manager runner would not be caught by import-linter.
@@ -22,4 +23,4 @@ A future direct subprocess call in the manager runner would not be caught by imp
 ## Next step
 Move `TurnState`, `turn_state` and `is_settled` into a leaf module (for example
 `thread_turns.py`, importing only `models`), re-export from `stages.agent_run`, then add
-`code_factory.manager_run` to the ARCH-02 and ARCH-03 lists.
+`code_factory.manager_run` and `code_factory.manager_desk` to the ARCH-02 and ARCH-03 lists.
