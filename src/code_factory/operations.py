@@ -96,6 +96,11 @@ class GateDecision(StrEnum):
     REJECT = "reject"
 
 
+class Actor(StrEnum):
+    OPERATOR = "operator"
+    MANAGER = "manager"
+
+
 GATE_LABELS = {GateDecision.APPROVE: GATE_APPROVE_LABEL, GateDecision.REJECT: GATE_REJECT_LABEL}
 
 
@@ -326,8 +331,8 @@ class Operations:
         )
         return task
 
-    def approve(self, task_id: str) -> StateChange:
-        return self._steer(task_id, lifecycle.Approve(), "operator approve")
+    def approve(self, task_id: str, actor: Actor = Actor.OPERATOR) -> StateChange:
+        return self._steer(task_id, lifecycle.Approve(), f"{actor.value} approve")
 
     def gate(self, task_id: str, decision: GateDecision, notes: str) -> StateChange:
         clicked = self._clicked_label(task_id)
@@ -337,9 +342,11 @@ class Operations:
             return self._steer(task_id, lifecycle.Approve(), "thread approve")
         return self._reject(task_id, notes, needs_respec=False, reason="thread reject")
 
-    def reject(self, task_id: str, notes: str, needs_respec: bool) -> StateChange:
-        reason = "operator reject respec" if needs_respec else "operator reject"
-        return self._reject(task_id, notes, needs_respec, reason)
+    def reject(
+        self, task_id: str, notes: str, needs_respec: bool, actor: Actor = Actor.OPERATOR
+    ) -> StateChange:
+        reason = f"{actor.value} reject respec" if needs_respec else f"{actor.value} reject"
+        return self._reject(task_id, notes, needs_respec, reason, actor)
 
     def _clicked_label(self, task_id: str) -> str:
         pinned = self.store.load_pinned(task_id)
@@ -364,27 +371,40 @@ class Operations:
         )
         return clicked
 
-    def _reject(self, task_id: str, notes: str, needs_respec: bool, reason: str) -> StateChange:
+    def _reject(
+        self,
+        task_id: str,
+        notes: str,
+        needs_respec: bool,
+        reason: str,
+        actor: Actor = Actor.OPERATOR,
+    ) -> StateChange:
         if not notes.strip():
             raise EmptyNotesError
 
         def write_notes(_old: Task, new: Task, at: datetime) -> None:
             assert new.stage is not None, "a rejected task is queued at a stage (L22)"
             self.store.append_brief_notes(new.id, f"## Reject notes {utc_stamp(at)} UTC", notes)
-            self.store.write_feedback(new.id, new.stage, f"Operator reject notes:\n\n{notes}")
+            self.store.write_feedback(
+                new.id, new.stage, f"{actor.value.capitalize()} reject notes:\n\n{notes}"
+            )
 
         return self._steer(task_id, lifecycle.Reject(needs_respec), reason, writes=write_notes)
 
-    def answer(self, task_id: str, text: str) -> StateChange:
+    def answer(self, task_id: str, text: str, actor: Actor = Actor.OPERATOR) -> StateChange:
         if not text.strip():
             raise EmptyAnswerError
 
         def write_answers(_old: Task, new: Task, at: datetime) -> None:
             assert new.stage is not None, "an answered task is queued at a stage (L22)"
             self.store.append_answers(new.id, f"## Answers {utc_stamp(at)} UTC", text)
-            self.store.write_feedback(new.id, new.stage, f"Operator answers:\n\n{text}")
+            self.store.write_feedback(
+                new.id, new.stage, f"{actor.value.capitalize()} answers:\n\n{text}"
+            )
 
-        return self._steer(task_id, lifecycle.Answer(), "operator answer", writes=write_answers)
+        return self._steer(
+            task_id, lifecycle.Answer(), f"{actor.value} answer", writes=write_answers
+        )
 
     def retry(self, task_id: str) -> StateChange:
         return self._steer(task_id, lifecycle.Retry(), "operator retry")

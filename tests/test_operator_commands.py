@@ -16,7 +16,7 @@ from code_factory.models import (
     Task,
     UsagePause,
 )
-from code_factory.operations import Operations
+from code_factory.operations import Actor, Operations
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
@@ -771,3 +771,54 @@ def test_dry_run_skips_every_task_while_paused_and_dispatches_once_expired(
 
     assert paused.strip() == "T-0001  skip  -  usage_limit"
     assert expired.strip() == "T-0001  dispatch  discuss  slot_free"
+
+
+def manager_operations(store: TaskStore) -> Operations:
+    return Operations(store, now=lambda: FIXED_NOW, ide=FakeAgentIDE())
+
+
+def test_manager_approve_journals_reason_manager_approve(tmp_path: Path) -> None:
+    store = store_with(tmp_path, make_task(S.WAITING, stage="discuss"))
+
+    manager_operations(store).approve("T-0001", actor=Actor.MANAGER)
+
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "manager approve"
+    assert entry.event == "approve"
+
+
+def test_manager_reject_writes_manager_feedback_and_counts_no_attempt(tmp_path: Path) -> None:
+    task = make_task(S.WAITING, stage="human_review")
+    store = store_with(tmp_path, task)
+
+    change = manager_operations(store).reject(
+        "T-0001", NOTES, needs_respec=False, actor=Actor.MANAGER
+    )
+
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "manager reject"
+    assert change.task.attempt == task.attempt
+    feedback = store.read_feedback("T-0001", "implement")
+    assert feedback.startswith("Manager reject notes:")
+    assert NOTES in feedback
+
+
+def test_manager_reject_with_respec_journals_manager_reject_respec(tmp_path: Path) -> None:
+    store = store_with(tmp_path, make_task(S.WAITING, stage="plan"))
+
+    manager_operations(store).reject("T-0001", NOTES, needs_respec=True, actor=Actor.MANAGER)
+
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "manager reject respec"
+
+
+def test_manager_answer_writes_manager_feedback(tmp_path: Path) -> None:
+    store = store_with(tmp_path, blocked_task())
+
+    manager_operations(store).answer("T-0001", ANSWER_TEXT, actor=Actor.MANAGER)
+
+    [entry] = new_journal(store, "T-0001")
+    assert entry.reason == "manager answer"
+    feedback = store.read_feedback("T-0001", "discuss")
+    assert feedback.startswith("Manager answers:")
+    assert ANSWER_TEXT in feedback
