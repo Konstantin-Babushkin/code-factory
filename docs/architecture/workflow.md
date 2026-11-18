@@ -99,6 +99,45 @@ PR is squash-merged and the merged `pr_event` approves the stage, while red
 checks raise `ChecksFailed`, which counts one attempt and requeues `implement`
 (or `failed` at `max_attempts_per_stage`).
 
+With a `manager:` section (L49) the discuss and plan gates stay, but a third daemon
+job, `manager run`, takes the operator's place at them. It also answers `questions`
+blocks; `needs_human` always stays with the operator. In `shadow` mode (default) it
+only logs its verdict and the operator still approves or rejects; in `autonomous`
+mode it calls the same `approve`, `reject` and `answer` operations the operator
+uses. One gate decision:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dmn as code-factory daemon
+    participant Mgr as manager run
+    participant Store as task store
+    participant T3 as T3 session thread (manager)
+    participant Ag as Manager agent
+    participant Ops as Operations
+    participant WD as watchdog
+    participant TG as Telegram
+
+    Note over Store: T-0007 waits at the discuss gate (or is blocked on questions)
+    Dmn->>Mgr: code-factory manager run (every manager.every_minutes)
+    Mgr->>Store: find candidate, no decision logged for it
+    Mgr->>T3: start session thread on the manager model (soul layers + task artifacts + precedents)
+    T3->>Ag: decide
+    Ag->>Store: code-factory manager verdict (approve / reject / answer / escalate, cited clauses)
+    Mgr->>Store: next run: read verdict, force escalate on a rule (no clause, needs_human, turn cap)
+    alt autonomous, verdict is not escalate
+        Mgr->>Ops: approve / reject / answer (actor manager)
+        Ops->>Store: transition + journal "manager approve"
+        Mgr->>Store: append decision record
+    else shadow
+        Mgr->>Store: append decision record only, task keeps waiting
+        Note over Store: the human decides later; manager run records the human_outcome
+    else escalate
+        Mgr->>Store: append decision record, nothing applied
+        WD->>TG: "T-0007 needs a human" (the manager grace no longer holds the alert)
+    end
+```
+
 ## 3. One task, end to end (happy path)
 
 ```mermaid

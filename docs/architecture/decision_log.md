@@ -2295,3 +2295,103 @@ the runner executes, or says in the spec why it has none.
 Reason: operator decision (2026-11-18); a repeatable test the runner executes is
 evidence the agent cannot fake, and a waiver keeps the rule from forcing empty
 tests onto tasks with no behavior to test.
+
+
+## L49 — Manager agent for YOLO mode (amends L47 and L04)
+
+A `yolo: true` project (L47) has no human to judge a spec or a plan, and an agent
+that asks a question waits for the operator. An optional `manager:` section in
+`factory.yaml` adds a manager agent that takes those judgements: it resolves the
+discuss and plan gates and answers `questions` blocks. It is not a second
+verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule stay.
+
+- **Config.** `manager: {mode, provider, model, every_minutes, timeout_minutes}`.
+  `mode` is `shadow` (default) or `autonomous`. Without `yolo: true` the section is
+  a config error; `provider` and `model` go together or fall back to the
+  `verifier:` section, and the manager model must differ from the `t3` model. There
+  is no automatic promotion to `autonomous`: the human flips `mode` after reading
+  `manager report`. `mode` is read live.
+- **Own daemon job.** The manager runs as `code-factory manager run`, a third
+  daemon job beside `tick` and `watchdog` (L19, L45), every `every_minutes` with
+  `timeout_minutes`, only when `manager:` is configured. It acts only through
+  `Operations.approve|reject|answer` with `Actor.MANAGER` (journal reason
+  `manager approve` etc.), so the runner stays the only writer of `task.yaml`.
+- **Gates.** Manager gates reuse `GateMode.HUMAN`: with `manager` configured the
+  YOLO rewrite keeps the human gate and its `on_reject` on agent stages and strips
+  the rest as before. That is also the rollback path. A manager `reject` keeps the
+  default `on_reject` and never respecs.
+- **One decision.** A candidate is a task waiting at an agent gate, or blocked on
+  `questions` (the journal now carries typed `event` and `outcome`). A fresh session
+  thread on the manager's provider and model, on its own branch off the task
+  branch (verifier style), reads the task and writes a verdict through
+  `code-factory manager verdict`: `approve | reject | answer | escalate`, a reason,
+  cited soul clauses, `reject_notes` or `answer_text`. A pure function forces
+  `escalate` when no clause is cited, the outcome is `needs_human`, the verdict does
+  not fit the candidate kind, or the stage already has 3 applied reject and answer
+  turns (`MAX_MANAGER_TURNS_PER_STAGE`). A thread that fails, times out or gives no
+  verdict after one nudge becomes `escalate`. An applied verdict that finds the task
+  moved on (`IllegalTransitionError`) is recorded as not applied.
+- **Soul.** Three layers in prompt order: the shipped floor of hard stops
+  (`prompts/manager_floor.md`, not editable); the required global soul
+  `customizations/soul.md` (read-only mount, L14: the human saves it on the host);
+  the optional project soul `<task store>/soul.md`, written by the desk after a diff
+  and an explicit yes. `manager run` fails loudly with the expected path when the
+  global soul is missing. The hash of the assembled text goes into every record.
+- **Decision log.** Append-only `<task store>/manager/decisions.jsonl` (L13), one
+  writer: `decision` records and, in shadow, `human_outcome` records. Recent human
+  reject notes and answers (at most `PRECEDENT_LIMIT` = 10) go into each prompt as
+  precedents.
+- **Shadow.** Shadow logs the verdict and applies nothing; the human resolves the
+  gate as today and the runner records the outcome. `manager report` prints per-verdict
+  agreement (approvals the human approved, rejects the human rejected), escalations
+  followed by a human approve or reject on their own line, and the count still waiting.
+- **Desk.** `code-factory manager desk` creates one persistent thread (task id
+  `T-0000`, title `0000 manager desk`, branch `cf/manager-desk`) and stores its id.
+  The human talks to it: why a decision was made, what is escalated, drafting the
+  global soul (as text) and the project soul (after a diff).
+- **Alerts.** The watchdog holds needs-human alerts for a task whose autonomous
+  manager decision is awaited, for at most `MANAGER_GRACE` (30 minutes) from entering
+  the state. After an `escalate` record, or in shadow mode, the task alerts as a
+  plain human gate.
+- **Not chosen.** A tick hook (`Operations` takes the non-blocking tick lock and
+  tick holds it, so a manager inside tick would deadlock). One long manager thread
+  for all decisions (context grows across tasks, tasks mix). A per-task manager
+  thread (the verifier-style fresh run per decision is replay-safe and the human
+  gets the desk instead). A single editable brief (a copy of generic defaults
+  drifts, the L47 pipeline-copy problem; the floor must stay outside what the human
+  edits).
+- **Residuals.**
+  - A crash between applying a verdict and appending the decision record leaves an
+    audit gap: the task journal still shows `manager approve`, while the decision
+    log gets its record later from the sweep as not applied (debt: `docs/tech_debt/active/2026-11-18-manager-decision-record-after-apply.md`).
+  - Semantic floor stops (scope, weakened tests, secrets paths) depend on model
+    compliance; only shadow mode measures it.
+  - Shadow compares verdicts only, not free-text answers.
+  - The turn cap counts recorded applied decisions only, so it undercounts by one when
+    the sweep records a decision after the apply.
+  - A worktree whose removal failed once is marked released and not retried.
+  - The decision prompt is not stage-aware: the e2e guidance shows at plan gates too.
+  - Soul text goes into the prompt raw; it is the authority, from files the operator
+    controls.
+  - `manager_run` and `manager_desk` sit outside the ARCH-02/03 no-subprocess
+    contracts (debt: `docs/tech_debt/active/2026-11-18-manager-run-outside-arch-02.md`).
+  - `manager run` finds the global soul through `CODE_FACTORY_CUSTOMIZATIONS_DIR`;
+    unset means no manager.
+  - The watchdog holds needs-human alerts for at most 30 minutes while an autonomous
+    decision is awaited; a dead `manager` job alerts after that.
+  - UNVERIFIED, run once by a human with the real `t3` before trusting it:
+    - [ ] UNVERIFIED: `code-factory manager desk` creates a thread (title rule `0000 manager desk`).
+    - [ ] UNVERIFIED: the desk agent can read the task store and run `code-factory` from its worktree.
+    - [ ] UNVERIFIED: a shadow decision on a real discuss gate appears in `manager report`.
+    - [ ] UNVERIFIED: the daemon job `manager` starts with the global soul mounted read-only.
+- **Amends.** L47 ("removes every human decision") holds only without a `manager`
+  section: with one, discuss and plan are decided by the manager, and the runner still
+  merges. L04 (human gates by default) is amended for YOLO projects with a manager;
+  every project without `yolo: true` keeps its human gates.
+- **Rollback.** Remove `manager` or set `mode: shadow`: the manager stops at once.
+  Tasks pinned to a manager gate stay human-resolvable by `approve`/`reject`/`answer`,
+  never stranded.
+
+Reason: operator decision (2026-11-18); a YOLO project should run without a reviewer
+and without rubber-stamping, and fidelity to the operator's judgement can only be
+measured, so shadow mode comes first.

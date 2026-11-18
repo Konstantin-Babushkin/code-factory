@@ -15,7 +15,8 @@ stage, and the verifier stage runs in a short-lived thread on another model;
 `acceptance_run` runs the spec's checks in another fresh thread, in its own
 worktree branched from the task branch (L28). Everything runs inside the
 `factory` container (L10). A code watchdog (L19), run by `code-factory daemon`
-inside the container next to `tick`, checks health and runs a closed runbook;
+inside the container next to `tick` (and next to `manager run` when a manager is
+configured, L49), checks health and runs a closed runbook;
 the watchdog is the only alert sender, to Telegram (L11, L26). Full design:
 `docs/design/v0.md`. Diagrams (components, state machine, sequences,
 operator flow): `docs/architecture/workflow.md`.
@@ -71,9 +72,18 @@ Built so far, all under `src/code_factory/`:
   fixture under `<tasks_dir>/fixtures/<id>/`, the only place it writes (L28, D-17).
 - `debt_feeder`: inside `tick` on an idle conveyor (and while at most `max_waiting_at_first_stage` tasks wait at the first gate, L37), reads the tech-debt backlog at
   the fetched base and creates one `debt` task per backlog path, forever.
-- `daemon`: `code-factory daemon` runs `tick` and `watchdog` as timed
+- `daemon`: `code-factory daemon` runs `tick`, `watchdog` and, only when
+  `factory.yaml` has a `manager:` section, `manager run` as timed
   subprocesses on the intervals in `factory.yaml` (a file that fails to load at
   start falls back to the default intervals, L43); imports `process` only.
+- `manager`: pure manager rules (L49): candidates, verdict validation and forced
+  escalation, turn cap, soul assembly, per-verdict agreement; table-tested.
+- `manager_store`: file I/O under `<tasks_dir>/manager/` (decision log, run records,
+  verdicts, desk thread id) and the soul readers; the decision log has one writer.
+- `manager_run`: `ManagerRunner`, behind `code-factory manager run`: starts, polls and
+  settles one session thread per decision and applies verdicts only through `operations`.
+- `manager_desk`: creates the one persistent desk thread (`code-factory manager desk`)
+  the human talks to about decisions and soul drafts.
 - `dashboard`, `dashboard_server`: at the end of each tick a pure render of every
   task's position writes `<tasks_dir>/dashboard.html` (a failure is logged, never
   task state); `code-factory dashboard` serves only that file read-only on 7332,

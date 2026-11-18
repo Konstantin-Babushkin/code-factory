@@ -1,6 +1,8 @@
 # Manager agent for YOLO mode — design
 
-Status: draft for approval. Decision id when logged: L49 (L48 is taken).
+Status: implemented; amended 2026-11-18. Logged as L49 (L48 is taken). Amendments are
+marked "Amended" below; the plan header lists them
+(`docs/superpowers/plans/2026-11-18-manager-agent.md`).
 Amends L47 (YOLO) and L04 (human gates by default).
 
 ## Intent
@@ -96,14 +98,17 @@ manager:
 automatic promotion from shadow to autonomous: the human flips `mode` after reading
 `manager report`. No agreement threshold is stored in config.
 
-`mode` is read live on every tick, like the L47 merge rule, so setting it back to
+`mode` is read live on every tick and every `manager run`, like the L47 merge rule, so setting it back to
 `shadow` (or removing `manager`) stops the manager on in-flight tasks at once.
 
 ### Decision flow (per task)
 
 1. Discuss/plan finish, the task waits at the gate (unchanged).
-2. Tick finds a task waiting at a manager-resolved gate, or blocked on `questions`,
-   with no decision logged for key `(task_id, stage, run_id)`. It starts a fresh
+2. Amended: the manager runs as its own daemon job (`code-factory manager run`), not
+   a tick hook, because `Operations` takes the non-blocking tick lock and tick holds
+   it, so a manager inside tick would deadlock. The job finds a task waiting at a
+   manager-resolved gate, or blocked on `questions`, with no decision logged for it
+   (decision id from task, stage and journal length). It starts a fresh
    manager thread on the manager's provider and model, as a session thread the
    way the verifier does (own branch off the task branch, so spec and plan files
    are readable).
@@ -128,7 +133,9 @@ automatic promotion from shadow to autonomous: the human flips `mode` after read
    `questions` are answered at any stage, not only discuss/plan. The manager
    session branches off the task branch, so it sees the worktree and diff. The
    runner tells `questions` from `needs_human` from the journal's last stage-done
-   outcome; if the journal does not carry it, add a typed field to the task.
+   outcome. Amended: the journal did not carry it, so `JournalEntry` gains typed
+   `event` and `outcome` fields (the runner also uses them to tell approve from
+   reject in a human outcome).
 5. Runner appends the decision record, then acts:
    - **autonomous:** calls `approve` / `reject` / `answer` with reason
      `manager approve` etc., so the journal shows the actor.
@@ -167,8 +174,9 @@ Layers, in prompt order:
    answer an agent's question. Operator-wide, shared by every store. The
    container mounts `customizations/` read-only (L14), so the human saves this
    file on the host; the desk drafts it from an interview, it does not write it.
-   Without it the manager does not run: config load fails with the expected path,
-   and if the file disappears at runtime every decision is forced to `escalate`.
+   Without it the manager does not run. Amended: not at config load (config does not
+   know the customizations dir): `manager run` fails loudly with the expected path.
+   `manager desk` does not require it, since the desk drafts it.
 3. **Project soul** (optional): `soul.md` in the project's task store (writable).
    Needs and methods specific to this project. Written by the desk after a diff
    and an explicit yes. A project can add stops, not remove floor stops.
@@ -264,7 +272,10 @@ buttons in the thread are harmless. Flipping back leaves the task for the CLI.
 ## Left to the builder
 
 - How the manager gate is represented in the pipeline (new gate mode vs a flag on
-  the human gate) and how buttons are handled in shadow vs autonomous.
+  the human gate) and how buttons are handled in shadow vs autonomous. Built:
+  manager gates reuse the human gate (`GateMode.HUMAN`); with `manager` configured the
+  YOLO rewrite keeps `HUMAN` gates and `on_reject` on agent stages, which also makes
+  rollback automatic.
 - Exact pydantic models, file names, log record fields, precedent cap.
 - Prompt wording of default soul and decision prompt.
 - Test layout (follow `tests/tick_harness.py` and the `test_tick_yolo.py` style).
