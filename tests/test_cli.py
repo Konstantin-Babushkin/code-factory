@@ -4,11 +4,21 @@ from pathlib import Path
 
 import pytest
 import yaml
+from factories import FIXED_NOW, set_config_block
+from factories import run_cli as run_cli_with_fakes
 from fakes import FakeAgentIDE
 
 import code_factory
 from code_factory import cli
-from code_factory.models import FactoryConfig, TargetConfig, UsagePause
+from code_factory.manager import (
+    CandidateKind,
+    DecisionRecord,
+    HumanOutcomeRecord,
+    ManagerVerdict,
+    VerdictKind,
+)
+from code_factory.manager_store import ManagerRun, ManagerStore
+from code_factory.models import FactoryConfig, ManagerMode, TargetConfig, UsagePause
 from code_factory.pipeline import default_pipeline, parse_pinned
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
@@ -592,3 +602,185 @@ def test_status_ignores_an_expired_or_absent_usage_pause(
     assert json.loads(absent)["usage_pause_until"] is None
     assert json.loads(expired)["usage_pause_until"] is None
     assert "usage pause" not in text
+
+
+DECISION_ID = "T-0001-discuss-4"
+
+
+def enable_manager(store: Path) -> None:
+    set_config_block(
+        TaskStore(store),
+        yolo=True,
+        verifier={"provider": "codex", "model": "gpt-5"},
+        manager={"mode": "shadow"},
+    )
+
+
+def seed_manager_run(store: Path) -> ManagerStore:
+    manager_store = ManagerStore(store, None)
+    manager_store.write_run(
+        ManagerRun(
+            decision_id=DECISION_ID,
+            task_id="T-0001",
+            stage="discuss",
+            kind=CandidateKind.GATE,
+            journal_len=4,
+            branch="cf/T-0001-sample-task",
+            thread_id="thread-9",
+            agent_run_id=None,
+            started_at=FIXED_NOW,
+        )
+    )
+    return manager_store
+
+
+def verdict_args(base: list[str], decision_id: str, file: Path) -> list[str]:
+    return [*base, "manager", "verdict", decision_id, "--file", str(file)]
+
+
+def test_manager_verdict_writes_a_valid_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    manager_store = seed_manager_run(store)
+    file = tmp_path / "verdict.json"
+    file.write_text(
+        json.dumps({"verdict": "approve", "reason": "checks are concrete", "clauses": ["C1"]}),
+        encoding="utf-8",
+    )
+
+    code, out, _ = run_cli(capsys, *verdict_args(base, DECISION_ID, file))
+
+    assert code == 0
+    assert DECISION_ID in out
+    assert manager_store.read_verdict(DECISION_ID) == ManagerVerdict(
+        verdict=VerdictKind.APPROVE, reason="checks are concrete", clauses=["C1"]
+    )
+
+
+def test_manager_verdict_rejects_reject_without_notes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    manager_store = seed_manager_run(store)
+    file = tmp_path / "verdict.json"
+    file.write_text(json.dumps({"verdict": "reject", "reason": "vague"}), encoding="utf-8")
+
+    code, out, err = run_cli(capsys, *verdict_args(base, DECISION_ID, file))
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert "reject_notes" in err
+    assert out == ""
+    assert manager_store.read_verdict(DECISION_ID) is None
+
+
+def test_manager_verdict_refuses_unknown_decision(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    manager_store = seed_manager_run(store)
+    file = tmp_path / "verdict.json"
+    file.write_text(json.dumps({"verdict": "approve", "reason": "fits"}), encoding="utf-8")
+
+    code, _, err = run_cli(capsys, *verdict_args(base, "T-0009-plan-1", file))
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert "T-0009-plan-1" in err
+    assert manager_store.read_verdict("T-0009-plan-1") is None
+
+
+def test_manager_verdict_refuses_an_unreadable_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    seed_manager_run(store)
+
+    code, _, err = run_cli(capsys, *verdict_args(base, DECISION_ID, tmp_path / "absent.json"))
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert "absent.json" in err
+
+
+def test_manager_run_without_global_soul_exits_nonzero_naming_the_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    enable_manager(store)
+    customizations = tmp_path / "customizations"
+    customizations.mkdir()
+    monkeypatch.setenv("CODE_FACTORY_CUSTOMIZATIONS_DIR", str(customizations))
+
+    code, out, err = run_cli_with_fakes(capsys, *base, "manager", "run")
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert str(customizations / "soul.md") in err
+    assert out == ""
+
+
+def test_manager_run_without_a_manager_section_does_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+
+    code, out, _ = run_cli_with_fakes(capsys, *base, "manager", "run")
+
+    assert code == 0
+    assert out.strip() == "manager: 0 started, 0 settled, 0 skipped"
+
+
+def test_manager_report_prints_per_verdict_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    manager_store = ManagerStore(store, None)
+    manager_store.append_record(
+        DecisionRecord(
+            kind="decision",
+            decision_id=DECISION_ID,
+            task_id="T-0001",
+            stage="discuss",
+            journal_len=4,
+            mode=ManagerMode.SHADOW,
+            verdict=ManagerVerdict(verdict=VerdictKind.APPROVE, reason="fits"),
+            soul_hash="abc123",
+            thread_id=None,
+            is_applied=False,
+            forced_reason=None,
+            at=FIXED_NOW,
+        )
+    )
+    manager_store.append_record(
+        HumanOutcomeRecord(
+            kind="human_outcome", decision_id=DECISION_ID, outcome=VerdictKind.APPROVE, at=FIXED_NOW
+        )
+    )
+
+    code, out, _ = run_cli(capsys, *base, "manager", "report")
+
+    assert code == 0
+    assert out.splitlines()[0] == "approve: the human approved 1 of 1"
+    assert out.splitlines()[1].startswith("reject: ")
+
+
+def test_manager_desk_prints_the_thread_id_and_is_idempotent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    enable_manager(store)
+    ide = FakeAgentIDE()
+
+    first = run_cli_with_fakes(capsys, *base, "manager", "desk", ide=ide)
+    second = run_cli_with_fakes(capsys, *base, "manager", "desk", ide=ide)
+
+    assert first[0] == second[0] == 0
+    assert first[1] == second[1]
+    assert first[1].strip() == ManagerStore(store, None).read_desk_thread()
+    assert len(ide.started) == 1

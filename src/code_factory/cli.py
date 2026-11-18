@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from code_factory.alerts import (
     ALERTS_LEDGER_FILE,
     SAVED_ALERTS_FILE,
@@ -34,11 +36,16 @@ from code_factory.lifecycle import (
     describe_position,
     waiting_gate_kind,
 )
+from code_factory.manager import ManagerVerdict, agreement_report
+from code_factory.manager_desk import DeskCheckoutMissingError, ensure_desk_thread
+from code_factory.manager_run import ManagerRunner
+from code_factory.manager_store import GlobalSoulMissingError, ManagerStore
 from code_factory.models import (
     AlertsConfig,
     FactoryConfig,
     GateMode,
     JournalEntry,
+    ManagerConfig,
     StageSpec,
     Task,
     TickConfig,
@@ -64,6 +71,7 @@ from code_factory.ports import (
     UsageFormatError,
 )
 from code_factory.process import ProcessError, run_attached, secret_values
+from code_factory.render import agreement_text
 from code_factory.scoring import TaskOutcome
 from code_factory.stats import StageStats, StatsReport
 from code_factory.task_store import (
@@ -298,6 +306,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="restart from the first pipeline stage (spec was wrong)",
     )
+
+    manager = commands.add_parser("manager", help="the manager agent that stands in for the human")
+    manager_commands = manager.add_subparsers(dest="manager_command", required=True)
+    verdict = manager_commands.add_parser(
+        "verdict", help="submit the manager's verdict for a decision"
+    )
+    verdict.add_argument("decision_id")
+    verdict.add_argument("--file", required=True, type=Path, help="JSON file with the verdict")
+    manager_commands.add_parser("run", help="start, settle and apply manager decisions")
+    manager_commands.add_parser("report", help="how often the human agreed with the manager")
+    manager_commands.add_parser("desk", help="create the desk thread once and print its id")
 
     lifecycle = commands.add_parser("lifecycle", help="inspect the stage pipeline")
     lifecycle_commands = lifecycle.add_subparsers(dest="lifecycle_command", required=True)
@@ -583,12 +602,16 @@ def handle_watchdog(watchdog: Watchdog) -> int:
 
 
 def daemon_jobs(
-    tick: TickConfig, watchdog: WatchdogConfig, tasks_dir: Path, environ: Mapping[str, str]
+    tick: TickConfig,
+    watchdog: WatchdogConfig,
+    tasks_dir: Path,
+    environ: Mapping[str, str],
+    manager: ManagerConfig | None = None,
 ) -> list[Job]:
     base_argv = (CLI_PROGRAM, "--tasks-dir", str(tasks_dir.absolute()))
     tick_every = timedelta(minutes=tick.every_minutes)
     watchdog_every = timedelta(minutes=watchdog.check_every_minutes)
-    return [
+    jobs = [
         Job(
             name="tick",
             argv=(*base_argv, "tick"),
@@ -606,6 +629,18 @@ def daemon_jobs(
             first_delay=watchdog_every,
         ),
     ]
+    if manager is not None:
+        jobs.append(
+            Job(
+                name="manager",
+                argv=(*base_argv, "manager", "run"),
+                env=without_alert_token(environ),
+                every=timedelta(minutes=manager.every_minutes),
+                timeout=timedelta(minutes=manager.timeout_minutes),
+                first_delay=timedelta(),
+            )
+        )
+    return jobs
 
 
 def handle_dashboard(tasks_dir: Path, args: argparse.Namespace) -> int:
@@ -620,11 +655,11 @@ def handle_dashboard(tasks_dir: Path, args: argparse.Namespace) -> int:
 def handle_daemon(store: TaskStore, environ: Mapping[str, str]) -> int:
     try:
         config = store.load_config()
-        tick, watchdog = config.tick, config.watchdog
+        tick, watchdog, manager = config.tick, config.watchdog, config.manager
     except ConfigError as error:
         logger.exception("daemon config unreadable", extra={"reason": str(error)})
-        tick, watchdog = TickConfig(), WatchdogConfig()
-    jobs = daemon_jobs(tick, watchdog, store.tasks_dir, environ)
+        tick, watchdog, manager = TickConfig(), WatchdogConfig(), None
+    jobs = daemon_jobs(tick, watchdog, store.tasks_dir, environ, manager)
     stop = threading.Event()
     try:
         with store.daemon_lock():
@@ -724,6 +759,80 @@ def handle_report(operations: Operations, args: argparse.Namespace) -> int:
     path = operations.report(args.task_id, args.stage, args.file)
     print(f"report saved {path}")
     return EXIT_OK
+
+
+def handle_manager_verdict(manager_store: ManagerStore, args: argparse.Namespace) -> int:
+    if args.decision_id not in manager_store.list_run_ids():
+        print(f"code-factory: no manager run for decision {args.decision_id}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    try:
+        text = args.file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"code-factory: cannot read verdict {args.file}: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    try:
+        verdict = ManagerVerdict.model_validate_json(text)
+    except ValidationError as error:
+        for problem in error.errors():
+            where = ".".join(str(part) for part in problem["loc"]) or "verdict"
+            print(f"code-factory: invalid verdict: {where}: {problem['msg']}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    manager_store.write_verdict(args.decision_id, verdict)
+    print(f"verdict saved for {args.decision_id}")
+    return EXIT_OK
+
+
+def handle_manager_run(runner: ManagerRunner, store: TaskStore) -> int:
+    try:
+        report = runner.advance(store.load_config())
+    except GlobalSoulMissingError as error:
+        print(f"code-factory: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    print(
+        f"manager: {len(report.started)} started, {len(report.settled)} settled, "
+        f"{len(report.skipped)} skipped"
+    )
+    return EXIT_OK
+
+
+def handle_manager_desk(
+    operations: Operations, manager_store: ManagerStore, tasks_dir: Path
+) -> int:
+    try:
+        thread_id = ensure_desk_thread(
+            operations.store.load_config(), manager_store, operations.ide, tasks_dir
+        )
+    except DeskCheckoutMissingError as error:
+        print(f"code-factory: {error}", file=sys.stderr)
+        return EXIT_OPERATION_ERROR
+    print(thread_id)
+    return EXIT_OK
+
+
+def handle_manager(
+    operations: Operations, args: argparse.Namespace, collaborators: Collaborators | None
+) -> int:
+    tasks_dir = operations.store.tasks_dir
+    manager_store = ManagerStore(tasks_dir, customizations_dir(os.environ))
+    match args.manager_command:
+        case "verdict":
+            return handle_manager_verdict(manager_store, args)
+        case "report":
+            print(agreement_text(agreement_report(manager_store.read_records())))
+            return EXIT_OK
+        case "desk":
+            return handle_manager_desk(operations, manager_store, tasks_dir)
+        case _:
+            wired = collaborators or default_collaborators(os.environ, tasks_dir)
+            runner = ManagerRunner(
+                operations.store,
+                manager_store,
+                operations,
+                operations.ide,
+                wired.source_control,
+                operations.now,
+            )
+            return handle_manager_run(runner, operations.store)
 
 
 def stage_label(stage: StageSpec) -> str:
@@ -848,6 +957,8 @@ def main(
             return handle_tick_run(Tick(operations.store, collaborators, operations.now))
         if args.command == "daemon":
             return handle_daemon(operations.store, os.environ)
+        if args.command == "manager":
+            return handle_manager(operations, args, collaborators)
         if args.command == "watchdog":
             return handle_watchdog(
                 Watchdog(

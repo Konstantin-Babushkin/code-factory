@@ -13,7 +13,7 @@ from stubs import write_script
 
 from code_factory.cli import daemon_jobs
 from code_factory.daemon import Daemon, Job, JobOutcome, next_due, run_job, wait_seconds
-from code_factory.models import FactoryConfig, TargetConfig
+from code_factory.models import FactoryConfig, ManagerConfig, TargetConfig
 
 START = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 DEADLINE_SECONDS = 10.0
@@ -78,6 +78,36 @@ def test_daemon_jobs_come_from_factory_config_with_the_token_split(tmp_path: Pat
     assert watchdog.timeout == timedelta(minutes=40)
     assert watchdog.first_delay == timedelta(minutes=5)
     assert watchdog.env["TELEGRAM_BOT_TOKEN"] == SECRET
+
+
+def test_daemon_jobs_adds_manager_job_only_when_configured(tmp_path: Path) -> None:
+    environ = {"PATH": "/bin", "TELEGRAM_BOT_TOKEN": SECRET}
+    config = default_config()
+
+    without = daemon_jobs(config.tick, config.watchdog, tmp_path, environ)
+    with_manager = daemon_jobs(
+        config.tick,
+        config.watchdog,
+        tmp_path,
+        environ,
+        ManagerConfig(every_minutes=3, timeout_minutes=15),
+    )
+
+    assert [job.name for job in without] == ["tick", "watchdog"]
+    assert [job.name for job in with_manager] == ["tick", "watchdog", "manager"]
+    manager = with_manager[2]
+    assert manager.argv == (
+        "code-factory",
+        "--tasks-dir",
+        str(tmp_path.absolute()),
+        "manager",
+        "run",
+    )
+    assert manager.every == timedelta(minutes=3)
+    assert manager.timeout == timedelta(minutes=15)
+    assert manager.first_delay == timedelta()
+    assert "TELEGRAM_BOT_TOKEN" not in manager.env
+    assert manager.env["PATH"] == "/bin"
 
 
 def test_tracer_daemon_runs_both_commands_as_subprocesses_with_scoped_tokens(
