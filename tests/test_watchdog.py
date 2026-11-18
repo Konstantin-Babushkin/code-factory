@@ -33,11 +33,19 @@ from code_factory.alerts import (
     SavedAlerts,
 )
 from code_factory.cli import default_watchdog_collaborators, without_alert_token
+from code_factory.manager import (
+    DecisionRecord,
+    ManagerRecord,
+    ManagerVerdict,
+    VerdictKind,
+)
+from code_factory.manager_store import DECISIONS_FILE, MANAGER_DIR, ManagerStore
 from code_factory.models import (
     AlertsConfig,
     DaySpend,
     JournalEntry,
     LandedCommit,
+    ManagerMode,
     MetadataFailure,
     RunLease,
     RunSession,
@@ -1279,3 +1287,132 @@ def test_a_daemon_restart_alerts_once_and_old_or_broken_lines_never(tmp_path: Pa
     assert second.delivery.sent == 0
     assert second.delivery.already_sent == 1
     assert [record["key"] for record in ledger_lines(store)] == [f"daemon_restarted:{recent}"]
+
+
+GATE_DECISION_ID = "T-0001-plan-1"
+MANAGER_GRACE_MINUTES = 30
+
+
+def manager_watchdog(store: TaskStore, notifier: FakeNotifier, now: datetime) -> Watchdog:
+    return Watchdog(
+        store,
+        watchdog_collaborators(notifier),
+        AlertLedger(store.tasks_dir / ALERTS_LEDGER_FILE),
+        SavedAlerts(store.tasks_dir / SAVED_ALERTS_FILE),
+        lambda: now,
+        manager_records=ManagerStore(store.tasks_dir, None).read_records,
+    )
+
+
+def store_with_gate_and_manager(tmp_path: Path, mode: ManagerMode) -> TaskStore:
+    store = fresh_store(tmp_path)
+    set_config_block(
+        store,
+        yolo=True,
+        manager={"provider": "codex", "model": "gpt-5", "mode": mode.value},
+    )
+    gate = make_task(Status.WAITING, stage="plan").model_copy(update={"thread_id": "thread-1"})
+    seed_task(store, gate)
+    return store
+
+
+def record_decision(store: TaskStore, kind: VerdictKind) -> None:
+    verdict = ManagerVerdict(verdict=kind, reason="because", clauses=["C1"])
+    record: ManagerRecord = DecisionRecord(
+        kind="decision",
+        decision_id=GATE_DECISION_ID,
+        task_id="T-0001",
+        stage="plan",
+        journal_len=1,
+        mode=ManagerMode.AUTONOMOUS,
+        verdict=verdict,
+        soul_hash="abc",
+        thread_id=None,
+        is_applied=False,
+        forced_reason=None,
+        at=FIXED_NOW,
+    )
+    ManagerStore(store.tasks_dir, None).append_record(record)
+
+
+def run_manager_watchdog(store: TaskStore, minutes_after_entry: int) -> FakeNotifier:
+    now = FIXED_NOW + timedelta(minutes=minutes_after_entry)
+    set_last_tick(store, now)
+    fake = FakeNotifier()
+    manager_watchdog(store, fake, now).run()
+    return fake
+
+
+def test_task_awaiting_an_autonomous_manager_does_not_alert(tmp_path: Path) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+
+    fake = run_manager_watchdog(store, minutes_after_entry=MANAGER_GRACE_MINUTES - 1)
+
+    assert fake.sent == []
+
+
+def test_escalated_task_alerts_as_needs_human(tmp_path: Path) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+    record_decision(store, VerdictKind.ESCALATE)
+
+    fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert len(fake.sent) == 1
+    assert "plan waiting" in fake.sent[0]
+
+
+def test_an_approved_decision_alone_does_not_end_the_wait(tmp_path: Path) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+    record_decision(store, VerdictKind.APPROVE)
+
+    fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert fake.sent == []
+
+
+def test_task_awaiting_longer_than_the_grace_alerts(tmp_path: Path) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+
+    fake = run_manager_watchdog(store, minutes_after_entry=MANAGER_GRACE_MINUTES + 1)
+
+    assert len(fake.sent) == 1
+    assert "plan waiting" in fake.sent[0]
+
+
+def test_shadow_mode_gates_alert_as_today(tmp_path: Path) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.SHADOW)
+
+    fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert len(fake.sent) == 1
+    assert "plan waiting" in fake.sent[0]
+
+
+def test_unreadable_decision_log_logs_and_alerts_as_today(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+    log_path = store.tasks_dir / MANAGER_DIR / DECISIONS_FILE
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("not json\n", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert len(fake.sent) == 1
+    assert [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
+
+
+def test_a_blocked_task_awaiting_an_autonomous_manager_does_not_alert(tmp_path: Path) -> None:
+    store = fresh_store(tmp_path)
+    set_config_block(
+        store,
+        yolo=True,
+        manager={"provider": "codex", "model": "gpt-5", "mode": ManagerMode.AUTONOMOUS.value},
+    )
+    seed_task(store, make_task(Status.BLOCKED, stage="discuss", resume_status=Status.RUNNING))
+    store.write_questions("T-0001", "Which database?")
+
+    fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert fake.sent == []

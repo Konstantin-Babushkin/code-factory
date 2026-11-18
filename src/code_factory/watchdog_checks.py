@@ -109,6 +109,7 @@ class WatchdogSnapshot:
     daemon_restarts: Sequence[DaemonRestart] = ()
     usage_pause: UsagePause | None = None
     usage_pause_until: datetime | None = None
+    manager_awaiting: frozenset[str] = frozenset()
 
 
 def tick_silent(snapshot: WatchdogSnapshot) -> Finding | None:
@@ -491,7 +492,7 @@ def task_event_alerts(snapshot: WatchdogSnapshot) -> list[Alert]:
     alerts: list[Alert] = []
     for task in sorted(snapshot.tasks, key=lambda candidate: candidate.id):
         kind = needs_human(task)
-        if kind is not None:
+        if kind is not None and task.id not in snapshot.manager_awaiting:
             alerts.append(_task_alert(task, kind, snapshot))
     alerts.extend(
         _unreadable_alert(unreadable)

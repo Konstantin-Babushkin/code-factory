@@ -154,6 +154,29 @@ def test_a_failed_task_without_last_error_says_so() -> None:
     assert only_alert(snapshot_for(task)).evidence == "failed without last_error"
 
 
+def test_a_task_the_manager_is_expected_to_resolve_yields_no_alert() -> None:
+    task = make_task(Status.WAITING, stage="plan")
+
+    snapshot = dataclasses.replace(snapshot_for(task), manager_awaiting=frozenset({task.id}))
+
+    assert task_event_alerts(snapshot) == []
+
+
+def test_only_the_tasks_awaiting_the_manager_are_silenced() -> None:
+    awaiting = make_task(Status.WAITING, task_id="T-0001", stage="plan")
+    escalated = make_task(Status.WAITING, task_id="T-0002", stage="plan")
+    snapshot = WatchdogSnapshot(
+        now=FIXED_NOW,
+        config=CONFIG,
+        last_tick_at=FIXED_NOW,
+        tasks=[awaiting, escalated],
+        pipelines={awaiting.id: default_pipeline(), escalated.id: default_pipeline()},
+        manager_awaiting=frozenset({awaiting.id}),
+    )
+
+    assert [alert.task_id for alert in task_event_alerts(snapshot)] == ["T-0002"]
+
+
 def test_a_new_entry_time_is_a_new_alert_key() -> None:
     task = make_task(Status.FAILED, stage="implement", last_error="boom")
 

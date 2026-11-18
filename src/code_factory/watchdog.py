@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -7,6 +7,7 @@ from typing import Protocol
 
 from code_factory.alerts import AlertLedger, DeliveryReport, NoNotifier, SavedAlerts, deliver
 from code_factory.lifecycle import NeedsHuman, has_run_in_flight, is_finished, needs_human
+from code_factory.manager import ManagerRecord, find_candidate, is_awaiting_manager
 from code_factory.models import (
     DEFAULT_MAX_SEND_ATTEMPTS,
     AlertsConfig,
@@ -14,6 +15,7 @@ from code_factory.models import (
     DaySpend,
     FactoryConfig,
     JournalEntry,
+    ManagerMode,
     MetadataFailure,
     Task,
     UsagePause,
@@ -55,6 +57,8 @@ from code_factory.watchdog_checks import (
 )
 
 logger = logging.getLogger(__name__)
+
+MANAGER_DECISIONS_SOURCE = "manager decisions"
 
 
 class StoreView(Protocol):
@@ -113,8 +117,10 @@ class Watchdog:
         ledger: AlertLedger,
         saved_alerts: SavedAlerts,
         now: Callable[[], datetime],
+        manager_records: Callable[[], list[ManagerRecord]] = list,
     ) -> None:
         self._store = store
+        self._manager_records = manager_records
         self._collaborators = collaborators
         self._ledger = ledger
         self._saved_alerts = saved_alerts
@@ -232,6 +238,7 @@ class Watchdog:
     def _snapshot(self, config: FactoryConfig, now: datetime) -> WatchdogSnapshot:
         loaded = self._load_tasks()
         unfinished = [task for task in loaded.tasks if not is_finished(task)]
+        journals = {task.id: self._journal(task) for task in unfinished}
         base = WatchdogSnapshot(
             now,
             config,
@@ -239,7 +246,7 @@ class Watchdog:
             tasks=loaded.tasks,
             pipelines=loaded.pipelines,
             unreadable=[UnreadableTask(error.path.name, error.message) for error in loaded.errors],
-            entered={task.id: self._entered(task) for task in unfinished},
+            entered={task.id: _entered(task, journals[task.id]) for task in unfinished},
             questions={
                 task.id: self._questions(task)
                 for task in unfinished
@@ -256,6 +263,7 @@ class Watchdog:
             ),
         )
         base = self._with_t3_probes(base, config)
+        base = replace(base, manager_awaiting=self._manager_awaiting(base, unfinished, journals))
         try:
             return replace(base, last_tick_at=self._store.read_last_tick_at())
         except StoreError as error:
@@ -384,11 +392,44 @@ class Watchdog:
             )
             return LoadedTasks(tasks=[], pipelines={}, errors=[])
 
-    def _entered(self, task: Task) -> datetime | None:
+    def _journal(self, task: Task) -> list[JournalEntry] | None:
         try:
-            return entered_at(task, self._store.read_journal(task.id))
+            return self._store.read_journal(task.id)
         except StoreError as error:
             self._log_unreadable_input(task, "journal", error)
+            return None
+
+    def _manager_awaiting(
+        self,
+        snapshot: WatchdogSnapshot,
+        tasks: Sequence[Task],
+        journals: Mapping[str, list[JournalEntry] | None],
+    ) -> frozenset[str]:
+        mode = None if snapshot.config.manager is None else snapshot.config.manager.mode
+        if mode is not ManagerMode.AUTONOMOUS:
+            return frozenset()
+        records = self._read_manager_records()
+        if records is None:
+            return frozenset()
+        awaiting: set[str] = set()
+        for task in tasks:
+            journal = journals[task.id]
+            if journal is None:
+                continue
+            candidate = find_candidate(task, snapshot.pipelines[task.id], journal)
+            entered = snapshot.entered.get(task.id)
+            if is_awaiting_manager(candidate, records, mode, entered, snapshot.now):
+                awaiting.add(task.id)
+        return frozenset(awaiting)
+
+    def _read_manager_records(self) -> list[ManagerRecord] | None:
+        try:
+            return self._manager_records()
+        except StoreError as error:
+            logger.exception(
+                "watchdog input unreadable",
+                extra={"source": MANAGER_DECISIONS_SOURCE, "reason": str(error)},
+            )
             return None
 
     def _questions(self, task: Task) -> str | None:
@@ -403,6 +444,10 @@ class Watchdog:
             "watchdog input unreadable",
             extra={"task_id": task.id, "source": source, "reason": str(error)},
         )
+
+
+def _entered(task: Task, journal: Sequence[JournalEntry] | None) -> datetime | None:
+    return None if journal is None else entered_at(task, journal)
 
 
 def _thread_in_flight(task: Task) -> str | None:

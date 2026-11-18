@@ -970,6 +970,7 @@ def main(
                     AlertLedger(tasks_dir / ALERTS_LEDGER_FILE),
                     SavedAlerts(tasks_dir / SAVED_ALERTS_FILE),
                     operations.now,
+                    ManagerStore(tasks_dir, customizations_dir(os.environ)).read_records,
                 )
             )
         return HANDLERS[args.command](operations, args)
