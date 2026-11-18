@@ -652,6 +652,10 @@ def ends_run(entry: JournalEntry) -> bool:
     return entry.run_id is not None and entry.to_status not in (Status.RUNNING, Status.HELD)
 
 
+def enters_waiting(entry: JournalEntry) -> bool:
+    return entry.to_status is Status.WAITING
+
+
 def is_final_entry(entry: JournalEntry) -> bool:
     return entry.to_status in FINISHED_STATUSES
 

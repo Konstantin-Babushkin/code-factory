@@ -191,6 +191,56 @@ def test_project_soul_absent_is_none(tmp_path: Path) -> None:
     assert make_store(tmp_path).read_project_soul() is None
 
 
+@pytest.mark.parametrize("layer", ["global", "project"])
+def test_non_utf8_soul_raises_the_typed_error_naming_the_path(tmp_path: Path, layer: str) -> None:
+    store = make_store(tmp_path)
+    path = soul_path(store, layer)
+    path.write_bytes(b"\xff\xfe soul")
+
+    with pytest.raises(ManagerFileUnreadableError, match="not valid UTF-8") as raised:
+        read_soul(store, layer)
+    assert raised.value.path == path
+
+
+def test_non_utf8_global_soul_raises_the_typed_error_naming_the_path(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    path = soul_path(store, "global")
+    path.write_bytes(b"\xff\xfe soul")
+
+    with pytest.raises(ManagerFileUnreadableError) as raised:
+        store.read_global_soul()
+    assert str(path) in str(raised.value)
+
+
+@pytest.mark.parametrize("layer", ["global", "project"])
+def test_unreadable_soul_raises_the_typed_error_naming_the_path(
+    tmp_path: Path, layer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = make_store(tmp_path)
+    path = soul_path(store, layer)
+    path.write_text("be kind", encoding="utf-8")
+
+    def refuse(self: Path, **_: str) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+
+    with pytest.raises(ManagerFileUnreadableError, match="cannot read") as raised:
+        read_soul(store, layer)
+    assert raised.value.path == path
+
+
+def soul_path(store: ManagerStore, layer: str) -> Path:
+    path = store.global_soul_path if layer == "global" else store.tasks_dir / "soul.md"
+    assert path is not None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def read_soul(store: ManagerStore, layer: str) -> str | None:
+    return store.read_global_soul() if layer == "global" else store.read_project_soul()
+
+
 def test_project_soul_round_trips(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     store.write_project_soul("prefer small diffs")

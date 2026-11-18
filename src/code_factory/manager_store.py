@@ -174,13 +174,13 @@ class ManagerStore:
             raise GlobalSoulMissingError(None)
         if not path.is_file():
             raise GlobalSoulMissingError(path)
-        return path.read_text(encoding="utf-8")
+        return read_manager_file(path)
 
     def read_project_soul(self) -> str | None:
         path = self.tasks_dir / SOUL_FILE
         if not path.is_file():
             return None
-        return path.read_text(encoding="utf-8")
+        return read_manager_file(path)
 
     def write_project_soul(self, text: str) -> None:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)

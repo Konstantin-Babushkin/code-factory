@@ -12,6 +12,7 @@ from code_factory.manager import (
     AgreementReport,
     Candidate,
     CandidateKind,
+    ClosedRecord,
     DecisionRecord,
     Hold,
     HumanOutcomeRecord,
@@ -339,6 +340,7 @@ def test_agreement_counts_approve_then_human_approve_as_agreed() -> None:
         escalated_then_approved=0,
         escalated_then_rejected=0,
         undecided_by_human=0,
+        closed=0,
     )
 
 
@@ -365,6 +367,7 @@ def test_agreement_counts_escalate_then_human_approve_only_on_its_own_line() -> 
         escalated_then_approved=1,
         escalated_then_rejected=0,
         undecided_by_human=0,
+        closed=0,
     )
 
 
@@ -394,6 +397,7 @@ def test_agreement_ignores_non_shadow_decisions() -> None:
         escalated_then_approved=0,
         escalated_then_rejected=0,
         undecided_by_human=0,
+        closed=0,
     )
 
 
@@ -438,6 +442,30 @@ def test_agreement_counts_each_shadow_decision_once(
         report.rejected_agreed,
         report.undecided_by_human,
     ) == expected
+
+
+def closed(decision_id: str = "T-0001-discuss-4") -> ClosedRecord:
+    return ClosedRecord(
+        kind="closed", decision_id=decision_id, reason="task cancelled", at=FIXED_NOW
+    )
+
+
+def test_agreement_counts_a_closed_decision_as_closed_not_undecided() -> None:
+    report = agreement_report([decision(ESCALATE), closed()])
+
+    assert (report.closed, report.undecided_by_human) == (1, 0)
+
+
+def test_agreement_counts_a_decision_closed_twice_once() -> None:
+    report = agreement_report([decision(ESCALATE), closed(), closed()])
+
+    assert (report.closed, report.undecided_by_human) == (1, 0)
+
+
+def test_agreement_prefers_a_human_outcome_over_a_closed_record() -> None:
+    report = agreement_report([decision(APPROVE), human_outcome(VerdictKind.APPROVE), closed()])
+
+    assert (report.approved_agreed, report.closed, report.undecided_by_human) == (1, 0, 0)
 
 
 def test_agreement_ignores_answers() -> None:
@@ -531,6 +559,7 @@ def test_manager_records_parse_by_kind() -> None:
         adapter.validate_python(human_outcome(VerdictKind.APPROVE).model_dump(mode="json")),
         HumanOutcomeRecord,
     )
+    assert isinstance(adapter.validate_python(closed().model_dump(mode="json")), ClosedRecord)
 
 
 @pytest.mark.parametrize(

@@ -1,29 +1,35 @@
 import json
 import logging
+import shutil
 from collections import deque
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-from factories import FIXED_NOW
+from factories import FIXED_NOW, make_task
 from fakes import thread_state
 from tick_harness import BRANCH, SPEC, TASK_ID, Rig, rig_for
 
 from code_factory import lifecycle
 from code_factory.manager import (
     MAX_MANAGER_TURNS_PER_STAGE,
+    ClosedRecord,
     DecisionRecord,
     HumanOutcomeRecord,
     ManagerRecord,
     ManagerVerdict,
     VerdictKind,
+    agreement_report,
 )
 from code_factory.manager_run import (
     MAX_INLINED_FILE_CHARS,
     MAX_START_ATTEMPTS,
+    TASK_GONE,
+    Closure,
     ManagerReport,
     ManagerRunner,
+    decision_resolution,
 )
 from code_factory.manager_store import GlobalSoulMissingError, ManagerRun, ManagerStore
 from code_factory.models import (
@@ -1186,3 +1192,161 @@ def test_nudge_still_happens_without_a_hold(tmp_path: Path) -> None:
 
     (nudge,) = m.rig.ide.sent
     assert decision_id in nudge.message
+
+
+def steer_entry(
+    event: lifecycle.Event, to_status: Status, actor: Actor = Actor.OPERATOR
+) -> JournalEntry:
+    kind = lifecycle.event_kind(event)
+    return JournalEntry(
+        at=FIXED_NOW,
+        from_stage="discuss",
+        from_status=Status.WAITING,
+        to_stage="discuss",
+        to_status=to_status,
+        reason=f"{actor.value} {kind}",
+        event=kind,
+    )
+
+
+AT_GATE = dispatch_entry("discuss", Status.WAITING)
+AT_QUESTIONS = dispatch_entry("discuss", Status.BLOCKED, Outcome.QUESTIONS)
+HOLD = steer_entry(lifecycle.Hold(), Status.HELD)
+RESUME = steer_entry(lifecycle.Resume(), Status.WAITING)
+HUMAN_APPROVE = steer_entry(lifecycle.Approve(), Status.QUEUED)
+HUMAN_REJECT = steer_entry(lifecycle.Reject(), Status.QUEUED)
+MANAGER_APPROVE = steer_entry(lifecycle.Approve(), Status.QUEUED, Actor.MANAGER)
+CANCEL = steer_entry(lifecycle.Cancel(), Status.CANCELLED)
+ANSWERED = steer_entry(lifecycle.Answer(), Status.QUEUED)
+
+
+@pytest.mark.parametrize(
+    ("journal", "status", "expected"),
+    [
+        ([AT_GATE, HOLD, RESUME, HUMAN_APPROVE], Status.QUEUED, VerdictKind.APPROVE),
+        ([AT_GATE, HUMAN_REJECT], Status.QUEUED, VerdictKind.REJECT),
+        ([AT_GATE, HUMAN_APPROVE, HUMAN_REJECT], Status.QUEUED, VerdictKind.APPROVE),
+        ([AT_GATE, HUMAN_APPROVE], Status.DONE, VerdictKind.APPROVE),
+        ([AT_GATE, CANCEL], Status.CANCELLED, Closure("task cancelled")),
+        ([AT_GATE, HOLD, CANCEL], Status.CANCELLED, Closure("task cancelled")),
+        ([AT_GATE, MANAGER_APPROVE], Status.DONE, Closure("task done")),
+        ([AT_GATE], Status.WAITING, None),
+        ([AT_GATE, HOLD], Status.HELD, None),
+        ([AT_GATE, HOLD, RESUME], Status.WAITING, None),
+        ([AT_GATE, MANAGER_APPROVE], Status.QUEUED, None),
+        ([AT_QUESTIONS, ANSWERED], Status.QUEUED, None),
+        ([AT_QUESTIONS, ANSWERED, AT_GATE, HUMAN_APPROVE], Status.QUEUED, None),
+        ([AT_QUESTIONS, ANSWERED], Status.DONE, Closure("task done")),
+        ([AT_QUESTIONS, CANCEL], Status.CANCELLED, Closure("task cancelled")),
+    ],
+    ids=[
+        "hold resume approve is the human approve",
+        "a human reject",
+        "the first human outcome wins",
+        "an approve that finished the task is still the outcome",
+        "a cancelled gate closes",
+        "a held then cancelled gate closes",
+        "a manager approve is no human outcome; the task finished",
+        "still waiting stays undecided",
+        "a hold does not close",
+        "a resume does not close",
+        "a manager approve on a live task stays undecided",
+        "an answered question stays undecided",
+        "a later gate approve is not the question's outcome",
+        "an answered question on a done task closes",
+        "a cancelled question closes",
+    ],
+)
+def test_decision_resolution_rule(
+    journal: list[JournalEntry], status: Status, expected: VerdictKind | Closure | None
+) -> None:
+    resume_status = Status.WAITING if status is Status.HELD else None
+    task = make_task(status, resume_status=resume_status)
+
+    assert decision_resolution(journal, 1, task) == expected
+
+
+def closed_records(m: ManagerRig) -> list[ClosedRecord]:
+    return [record for record in m.records() if isinstance(record, ClosedRecord)]
+
+
+def test_shadow_hold_resume_then_approve_records_the_human_outcome(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    m.operations.hold(TASK_ID)
+    m.advance()
+    m.operations.resume(TASK_ID)
+    m.advance()
+    m.operations.approve(TASK_ID)
+    m.advance()
+
+    outcomes = [record for record in m.records() if isinstance(record, HumanOutcomeRecord)]
+    assert [(o.decision_id, o.outcome) for o in outcomes] == [(decision_id, VerdictKind.APPROVE)]
+    assert closed_records(m) == []
+
+
+def test_cancelled_task_closes_its_shadow_decision(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    m.operations.cancel(TASK_ID)
+    m.advance()
+
+    (record,) = closed_records(m)
+    assert (record.decision_id, record.reason) == (decision_id, "task cancelled")
+    report = agreement_report(m.records())
+    assert (report.closed, report.undecided_by_human) == (1, 0)
+
+
+def test_closed_decision_is_not_rescanned_or_counted_undecided(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    m.decide(approve())
+    m.operations.cancel(TASK_ID)
+    m.advance()
+
+    shutil.rmtree(m.rig.task_dir(TASK_ID))
+    m.advance()
+    m.advance()
+
+    (record,) = closed_records(m)
+    assert record.reason == "task cancelled"
+    report = agreement_report(m.records())
+    assert (report.closed, report.undecided_by_human) == (1, 0)
+
+
+def test_shadow_decision_of_a_deleted_task_closes_as_gone(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    shutil.rmtree(m.rig.task_dir(TASK_ID))
+    m.advance()
+
+    (record,) = closed_records(m)
+    assert (record.decision_id, record.reason) == (decision_id, TASK_GONE.reason)
+
+
+def test_corrupt_start_file_escalates_instead_of_looping(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    start_file = m.manager_store.run_dir(decision_id) / "start.json"
+    start_file.parent.mkdir(parents=True)
+    start_file.write_text("not json", encoding="utf-8")
+    m.rig.ide.error = AgentIDEUnavailable("thread list", "t3 down")
+
+    report = m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.decision_id == decision_id
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert str(start_file) in decision.forced_reason
+    assert report.settled == [decision_id]
+    m.rig.ide.error = AgentIDEUnavailable("thread list", "t3 down")
+    m.advance()
+    assert len(m.decisions()) == 1

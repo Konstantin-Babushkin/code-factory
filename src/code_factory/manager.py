@@ -103,7 +103,16 @@ class HumanOutcomeRecord(FrozenModel):
     at: AwareDatetime
 
 
-type ManagerRecord = Annotated[DecisionRecord | HumanOutcomeRecord, Field(discriminator="kind")]
+class ClosedRecord(FrozenModel):
+    kind: Literal["closed"]
+    decision_id: str
+    reason: str
+    at: AwareDatetime
+
+
+type ManagerRecord = Annotated[
+    DecisionRecord | HumanOutcomeRecord | ClosedRecord, Field(discriminator="kind")
+]
 
 
 def find_candidate(
@@ -243,6 +252,7 @@ class AgreementReport(FrozenModel):
     escalated_then_approved: int
     escalated_then_rejected: int
     undecided_by_human: int
+    closed: int
 
 
 def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
@@ -255,9 +265,15 @@ def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
     for record in _decisions(records):
         if record.mode is ManagerMode.SHADOW and record.verdict.verdict is not VerdictKind.ANSWER:
             shadow.setdefault(record.decision_id, record)
+    closed_ids = {record.decision_id for record in records if isinstance(record, ClosedRecord)}
+    counted = {
+        decision_id: record
+        for decision_id, record in shadow.items()
+        if decision_id in human_outcomes or decision_id not in closed_ids
+    }
     pairs = [
         (record.verdict.verdict, human_outcomes.get(record.decision_id))
-        for record in shadow.values()
+        for record in counted.values()
     ]
     decided = [(proposed, human) for proposed, human in pairs if human is not None]
     approved = [human for proposed, human in decided if proposed is VerdictKind.APPROVE]
@@ -271,6 +287,7 @@ def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
         escalated_then_approved=escalated.count(VerdictKind.APPROVE),
         escalated_then_rejected=escalated.count(VerdictKind.REJECT),
         undecided_by_human=len(pairs) - len(decided),
+        closed=len(shadow) - len(counted),
     )
 
 

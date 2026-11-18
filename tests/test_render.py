@@ -744,6 +744,7 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
         escalated_then_approved=5,
         escalated_then_rejected=1,
         undecided_by_human=7,
+        closed=2,
     )
 
     lines = agreement_text(report).splitlines()
@@ -753,7 +754,25 @@ def test_agreement_text_separates_approve_and_reject_lines() -> None:
         "reject: the human rejected 1 of 2",
         "escalate: the human then approved 5, rejected 1 (neither agreement nor disagreement)",
         "undecided: 7 still waiting for the human",
+        "closed: 2 decisions whose task ended without a human approve or reject",
     ]
+
+
+def test_agreement_text_shows_closed_line() -> None:
+    report = AgreementReport(
+        approved_total=0,
+        approved_agreed=0,
+        rejected_total=0,
+        rejected_agreed=0,
+        escalated_then_approved=0,
+        escalated_then_rejected=0,
+        undecided_by_human=0,
+        closed=3,
+    )
+
+    assert agreement_text(report).splitlines()[-1] == (
+        "closed: 3 decisions whose task ended without a human approve or reject"
+    )
 
 
 def test_desk_prompt_names_store_and_soul_paths() -> None:

@@ -2338,7 +2338,8 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
   and an explicit yes. `manager run` fails loudly with the expected path when the
   global soul is missing. The hash of the assembled text goes into every record.
 - **Decision log.** Append-only `<task store>/manager/decisions.jsonl` (L13), one
-  writer: `decision` records and, in shadow, `human_outcome` records. Recent human
+  writer: `decision` records and, in shadow, `human_outcome` records (or a `closed`
+  record when the task ends or vanishes with no human approve or reject). Recent human
   reject notes and answers (at most `PRECEDENT_LIMIT` = 10) go into each prompt as
   precedents. The manager's own rejects and answers are written under their own
   headings (`## Manager reject notes`, `## Manager answers`) and are never

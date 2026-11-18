@@ -387,6 +387,7 @@ def agreement_text(report: AgreementReport) -> str:
             f"escalate: the human then approved {report.escalated_then_approved}, "
             f"rejected {report.escalated_then_rejected} (neither agreement nor disagreement)",
             f"undecided: {report.undecided_by_human} still waiting for the human",
+            f"closed: {report.closed} decisions whose task ended without a human approve or reject",
         ]
     )
 

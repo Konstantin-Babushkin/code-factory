@@ -741,6 +741,27 @@ def test_manager_run_without_global_soul_exits_nonzero_naming_the_path(
     assert out == ""
 
 
+def test_manager_run_prints_the_typed_soul_error_and_exits_nonzero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    enable_manager(store)
+    customizations = tmp_path / "customizations"
+    customizations.mkdir()
+    (customizations / "soul.md").write_bytes(b"\xff\xfe soul")
+    monkeypatch.setenv("CODE_FACTORY_CUSTOMIZATIONS_DIR", str(customizations))
+
+    code, out, err = run_cli_with_fakes(capsys, *base, "manager", "run")
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert err.startswith("code-factory: ")
+    assert str(customizations / "soul.md") in err
+    assert "not valid UTF-8" in err
+    assert "Traceback" not in err
+    assert out == ""
+
+
 def test_manager_run_without_a_manager_section_does_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

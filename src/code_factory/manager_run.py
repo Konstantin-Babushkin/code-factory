@@ -14,6 +14,7 @@ from code_factory.manager import (
     Action,
     Candidate,
     CandidateKind,
+    ClosedRecord,
     DecisionRecord,
     Hold,
     HumanOutcomeRecord,
@@ -28,7 +29,12 @@ from code_factory.manager import (
     next_action,
     settle_verdict,
 )
-from code_factory.manager_store import ManagerRun, ManagerStore, StartFailure
+from code_factory.manager_store import (
+    ManagerFileUnreadableError,
+    ManagerRun,
+    ManagerStore,
+    StartFailure,
+)
 from code_factory.models import (
     FactoryConfig,
     FieldType,
@@ -64,7 +70,13 @@ from code_factory.render import (
 from code_factory.reports import report_model_for
 from code_factory.stages.agent_run import TurnState, is_settled, turn_state
 from code_factory.stages.branches import checked_session_branch
-from code_factory.task_store import LockHeldError, StoreError, TaskStore, TaskUnreadableError
+from code_factory.task_store import (
+    LockHeldError,
+    StoreError,
+    TaskNotFoundError,
+    TaskStore,
+    TaskUnreadableError,
+)
 from code_factory.usage_pause import active_pause_until
 
 logger = logging.getLogger(__name__)
@@ -83,6 +95,9 @@ NEEDS_HUMAN_REASON = "needs_human is never decided by the manager"
 MOVED_ON_REASON = "recorded after the task moved on"
 START_FAILED_REASON = "manager thread could not start: {error}"
 START_EXHAUSTED_REASON = "manager thread could not start after {attempts} attempts: {error}"
+START_RECORD_UNREADABLE_REASON = (
+    "manager thread could not start; its attempt record is unreadable: {error}"
+)
 MAX_START_ATTEMPTS = 3
 TRANSIENT_START_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown, ThreadLookupUncertain)
 # A task file the prompt needs may be mid-write or briefly unreadable: retried, then escalated.
@@ -218,13 +233,42 @@ def has_decision(records: Sequence[ManagerRecord], decision_id: str) -> bool:
     )
 
 
+def was_at_gate(journal: Sequence[JournalEntry], journal_len: int) -> bool:
+    return 0 < journal_len <= len(journal) and lifecycle.enters_waiting(journal[journal_len - 1])
+
+
 def human_outcome(journal: Sequence[JournalEntry], journal_len: int) -> VerdictKind | None:
-    if len(journal) <= journal_len:
+    # Only a gate decision can get an approve or reject; a later gate's click is not a question's.
+    if not was_at_gate(journal, journal_len):
         return None
-    entry = journal[journal_len]
-    if entry.event is None or entry.reason.startswith(f"{Actor.MANAGER.value} "):
-        return None
-    return HUMAN_OUTCOMES.get(entry.event)
+    for entry in journal[journal_len:]:
+        outcome = HUMAN_OUTCOMES.get(entry.event or "")
+        if outcome is None:
+            continue
+        if entry.reason.startswith(f"{Actor.MANAGER.value} "):
+            return None
+        return outcome
+    return None
+
+
+@dataclass(frozen=True)
+class Closure:
+    reason: str
+
+
+TASK_GONE = Closure("task directory gone")
+TASK_FINISHED_REASON = "task {status}"
+
+
+def decision_resolution(
+    journal: Sequence[JournalEntry], journal_len: int, task: Task
+) -> VerdictKind | Closure | None:
+    outcome = human_outcome(journal, journal_len)
+    if outcome is not None:
+        return outcome
+    if lifecycle.is_finished(task):
+        return Closure(TASK_FINISHED_REASON.format(status=task.status.value))
+    return None
 
 
 def escalation(reason: str) -> ManagerVerdict:
@@ -483,7 +527,21 @@ class ManagerRunner:
         self, work: DecisionContext, error: AgentIDEError | StoreError, report: ManagerReport
     ) -> None:
         decision_id = work.candidate.decision_id
-        previous = self.manager_store.read_start_failure(decision_id)
+        try:
+            previous = self.manager_store.read_start_failure(decision_id)
+        except ManagerFileUnreadableError as unreadable:
+            # Without a readable count the retries are unbounded: escalate as if exhausted.
+            logger.warning(
+                "manager start record unreadable; escalating",
+                extra={
+                    **_log_extra(work),
+                    "path": str(unreadable.path),
+                    "reason": unreadable.detail,
+                },
+            )
+            reason = START_RECORD_UNREADABLE_REASON.format(error=unreadable)
+            self._escalate_now(work, reason, report)
+            return
         attempts = (previous.attempts if previous else 0) + 1
         failure = StartFailure(attempts=attempts, last_error=str(error), at=self.now())
         self.manager_store.write_start_failure(decision_id, failure)
@@ -779,15 +837,17 @@ class ManagerRunner:
 
     def _record_human_outcomes(self) -> None:
         records = self.manager_store.read_records()
-        decided = {
-            record.decision_id for record in records if isinstance(record, HumanOutcomeRecord)
+        resolved = {
+            record.decision_id
+            for record in records
+            if isinstance(record, HumanOutcomeRecord | ClosedRecord)
         }
         pending = {
             record.decision_id: record
             for record in records
             if isinstance(record, DecisionRecord)
             and record.mode is ManagerMode.SHADOW
-            and record.decision_id not in decided
+            and record.decision_id not in resolved
         }
         for record in pending.values():
             self._record_outcome_isolated(record)
@@ -809,9 +869,20 @@ class ManagerRunner:
             )
 
     def _record_outcome(self, record: DecisionRecord) -> None:
-        outcome = human_outcome(self.store.read_journal(record.task_id), record.journal_len)
-        if outcome is None:
+        try:
+            # Task first: once it reads finished, the journal read after holds every click.
+            task = self.store.load_task(record.task_id)
+            journal = self.store.read_journal(record.task_id)
+        except TaskNotFoundError:
+            self._append_closed(record, TASK_GONE)
             return
+        resolution = decision_resolution(journal, record.journal_len, task)
+        if isinstance(resolution, VerdictKind):
+            self._append_outcome(record, resolution)
+        elif isinstance(resolution, Closure):
+            self._append_closed(record, resolution)
+
+    def _append_outcome(self, record: DecisionRecord, outcome: VerdictKind) -> None:
         self.manager_store.append_record(
             HumanOutcomeRecord(
                 kind="human_outcome",
@@ -828,5 +899,22 @@ class ManagerRunner:
                 "stage": record.stage,
                 "verdict": record.verdict.verdict.value,
                 "outcome": outcome.value,
+            },
+        )
+
+    def _append_closed(self, record: DecisionRecord, closure: Closure) -> None:
+        self.manager_store.append_record(
+            ClosedRecord(
+                kind="closed", decision_id=record.decision_id, reason=closure.reason, at=self.now()
+            )
+        )
+        logger.info(
+            "manager decision closed without a human outcome",
+            extra={
+                "task_id": record.task_id,
+                "decision_id": record.decision_id,
+                "stage": record.stage,
+                "verdict": record.verdict.verdict.value,
+                "reason": closure.reason,
             },
         )
