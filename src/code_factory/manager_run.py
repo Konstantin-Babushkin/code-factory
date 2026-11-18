@@ -119,6 +119,13 @@ class ManagerReport:
 
 
 @dataclass(frozen=True)
+class AdvanceContext:
+    config: FactoryConfig
+    soul: Soul
+    hold: Hold
+
+
+@dataclass(frozen=True)
 class DecisionContext:
     task: Task
     candidate: Candidate
@@ -301,13 +308,13 @@ class ManagerRunner:
         if hold is Hold.STOPPED:
             logger.info("manager stopped", extra={"reason": "STOP present"})
             return report
-        soul = self._soul()
+        context = AdvanceContext(config, self._soul(), hold)
         self._record_human_outcomes()
         for decision_id in self.manager_store.list_run_ids():
-            self._sweep_isolated(decision_id, config, soul, report)
+            self._sweep_isolated(decision_id, context, report)
         loaded = self.store.load_tasks()
         for task in loaded.tasks:
-            self._advance_isolated(task, loaded.pipelines[task.id], config, soul, hold, report)
+            self._advance_isolated(task, loaded.pipelines[task.id], context, report)
         return report
 
     def _hold(self, config: FactoryConfig) -> Hold:
@@ -339,14 +346,12 @@ class ManagerRunner:
         self,
         task: Task,
         pipeline: Pipeline,
-        config: FactoryConfig,
-        soul: Soul,
-        hold: Hold,
+        context: AdvanceContext,
         report: ManagerReport,
     ) -> None:
         # One broken task must not stop the manager deciding the others.
         try:
-            self._advance_task(task, pipeline, config, soul, hold, report)
+            self._advance_task(task, pipeline, context, report)
         except AssertionError:
             raise
         except Exception as error:
@@ -356,11 +361,11 @@ class ManagerRunner:
             )
 
     def _sweep_isolated(
-        self, decision_id: str, config: FactoryConfig, soul: Soul, report: ManagerReport
+        self, decision_id: str, context: AdvanceContext, report: ManagerReport
     ) -> None:
         # One broken run must not stop the sweep of the others.
         try:
-            self._sweep_run(decision_id, config, soul, report)
+            self._sweep_run(decision_id, context, report)
         except AssertionError:
             raise
         except Exception as error:
@@ -369,18 +374,16 @@ class ManagerRunner:
                 extra={"decision_id": decision_id, "reason": type(error).__name__},
             )
 
-    def _sweep_run(
-        self, decision_id: str, config: FactoryConfig, soul: Soul, report: ManagerReport
-    ) -> None:
+    def _sweep_run(self, decision_id: str, context: AdvanceContext, report: ManagerReport) -> None:
         run = self.manager_store.read_run(decision_id)
         assert run is not None, "list_run_ids names only directories holding a run record"
         if run.is_released:
             return
-        work = self._run_context(run, config, soul)
+        work = self._run_context(run, context.config, context.soul)
         if has_decision(self.manager_store.read_records(), decision_id):
             self._release(work, run, self._worktree_of(run))
             return
-        self._poll(work, run, report)
+        self._poll(work, run, context.hold, report)
 
     def _run_context(self, run: ManagerRun, config: FactoryConfig, soul: Soul) -> DecisionContext:
         assert config.manager is not None, "advance returns early without a manager section"
@@ -405,16 +408,15 @@ class ManagerRunner:
         self,
         task: Task,
         pipeline: Pipeline,
-        config: FactoryConfig,
-        soul: Soul,
-        hold: Hold,
+        context: AdvanceContext,
         report: ManagerReport,
     ) -> None:
+        config = context.config
         assert config.manager is not None, "advance returns early without a manager section"
         candidate = find_candidate(task, pipeline, self.store.read_journal(task.id))
         if candidate is None:
             return
-        work = DecisionContext(task, candidate, config, config.manager.mode, soul)
+        work = DecisionContext(task, candidate, config, config.manager.mode, context.soul)
         records = self.manager_store.read_records()
         match next_action(records, candidate, work.mode):
             case Action.NONE:
@@ -422,7 +424,7 @@ class ManagerRunner:
             case Action.APPLY_STORED:
                 self._apply_stored(work, records, report)
             case Action.RUN:
-                self._run(work, hold, report)
+                self._run(work, context.hold, report)
 
     def _run(self, work: DecisionContext, hold: Hold, report: ManagerReport) -> None:
         if work.candidate.kind is CandidateKind.NEEDS_HUMAN:
@@ -574,7 +576,9 @@ class ManagerRunner:
                 break
         return precedents[:PRECEDENT_LIMIT]
 
-    def _poll(self, work: DecisionContext, run: ManagerRun, report: ManagerReport) -> None:
+    def _poll(
+        self, work: DecisionContext, run: ManagerRun, hold: Hold, report: ManagerReport
+    ) -> None:
         try:
             state = self.ide.show(run.thread_id)
         except ThreadNotFound:
@@ -591,6 +595,12 @@ class ManagerRunner:
                 assert verdict is not None, "poll_step settles only with a verdict"
                 self._settle_run(work, run, state, verdict, report)
             case PollStepKind.NUDGE:
+                if hold is Hold.NEW_RUNS_PAUSED:
+                    logger.info(
+                        "manager nudge skipped",
+                        extra={**_log_extra(work), "reason": "new runs paused"},
+                    )
+                    return
                 self._nudge(work, run)
             case PollStepKind.FAIL:
                 assert step.failure is not None, "a failed poll step carries its reason"

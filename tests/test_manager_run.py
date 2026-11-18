@@ -1130,3 +1130,39 @@ def test_clearing_stop_resumes_the_manager(tmp_path: Path) -> None:
     report = m.advance()
 
     assert report.started == [m.decision_id()]
+
+
+def idle_run_without_a_verdict(m: ManagerRig) -> str:
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.rig.ide.finish(m.manager_thread(decision_id))
+    return decision_id
+
+
+def test_usage_pause_does_not_nudge_an_idle_run_without_a_verdict(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    m = manager_rig(tmp_path)
+    decision_id = idle_run_without_a_verdict(m)
+    pause_usage(m)
+
+    with caplog.at_level(logging.INFO):
+        m.advance()
+
+    assert m.rig.ide.sent == []
+    run = m.manager_store.read_run(decision_id)
+    assert run is not None
+    assert run.nudged is False
+    skipped = [r for r in caplog.records if r.getMessage() == "manager nudge skipped"]
+    assert [getattr(r, "reason", None) for r in skipped] == ["new runs paused"]
+
+
+def test_nudge_still_happens_without_a_hold(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    decision_id = idle_run_without_a_verdict(m)
+
+    m.advance()
+
+    (nudge,) = m.rig.ide.sent
+    assert decision_id in nudge.message
