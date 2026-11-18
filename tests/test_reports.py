@@ -264,6 +264,7 @@ SPEC_FIELDS: dict[str, object] = {
     "goal": "g",
     "acceptance_checks": ["make verify"],
     "spec_file": "spec.md",
+    "e2e_waiver": "pure docs change",
 }
 
 
@@ -437,3 +438,50 @@ def test_a_gated_stage_without_produces_still_takes_a_gate_note() -> None:
     report = parse(report_model_for(stage), gate_note="Result: x")
 
     assert gate_note_of(report) == "Result: x"
+
+
+def spec_report(**fields: object) -> StageReport:
+    return parse(
+        default_spec_model(), **{**SPEC_FIELDS, "ambiguity": 0.1, "e2e_waiver": None, **fields}
+    )
+
+
+def test_ok_spec_with_tests_and_no_waiver_is_valid() -> None:
+    report = spec_report(e2e_tests=["e2e/login.spec.ts"])
+
+    assert report.model_dump()["e2e_tests"] == ["e2e/login.spec.ts"]
+
+
+def test_ok_spec_with_waiver_and_no_tests_is_valid() -> None:
+    report = spec_report(e2e_waiver="docs only")
+
+    assert report.model_dump()["e2e_waiver"] == "docs only"
+
+
+def test_ok_spec_with_both_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="not both"):
+        spec_report(e2e_tests=["e2e/login.spec.ts"], e2e_waiver="docs only")
+
+
+@pytest.mark.parametrize("waiver", [None, "", "   "])
+def test_ok_spec_with_neither_is_rejected(waiver: str | None) -> None:
+    with pytest.raises(ValidationError, match="e2e test"):
+        spec_report(e2e_tests=[], e2e_waiver=waiver)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["../x.spec.ts", "/abs/x.py", "-rf", "./e2e/a.spec.ts", "e2e//a.ts", "e2e/", "e2e/./a.ts", "."],
+)
+def test_declared_test_path_must_be_repo_relative(path: str) -> None:
+    with pytest.raises(ValidationError, match="exact path git prints"):
+        spec_report(e2e_tests=[path])
+
+
+@pytest.mark.parametrize("outcome", ["questions", "needs_human", "fail"])
+def test_a_spec_that_is_not_ok_needs_no_e2e_declaration(outcome: str) -> None:
+    report = default_spec_model().model_validate(
+        {**SPEC_FIELDS, "ambiguity": 0.1, "e2e_waiver": None, "outcome": outcome}
+    )
+
+    assert report.outcome is Outcome(outcome)

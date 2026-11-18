@@ -833,6 +833,15 @@ def test_source_control_refuses_an_option_like_base_for_a_diff(
         case.source_control.diff_stat(case.worktree, "--output=x")
 
 
+def test_source_control_refuses_an_option_like_base_for_changed_files(
+    build_source: SourceBuilder,
+) -> None:
+    case = build_source(SourceWorld.BASE_MOVED)
+
+    with pytest.raises(SourceControlError):
+        case.source_control.changed_files(case.worktree, "--output=x")
+
+
 def test_source_control_fake_records_fetches_and_tracks_the_rebase_state() -> None:
     fake = FakeSourceControl(rebase_outcomes=deque([Conflict(("a.py",))]))
     source_control: SourceControl = fake

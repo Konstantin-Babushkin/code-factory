@@ -38,6 +38,7 @@ DEFAULT_ORDER = [
     "implement",
     "rebase",
     "run_checks",
+    "run_e2e",
     "ai_review",
     "acceptance_run",
     "human_review",
@@ -50,10 +51,10 @@ def config_with(lifecycle: list[StageSpec]) -> FactoryConfig:
     )
 
 
-def test_default_pipeline_has_eight_stages_and_six_templates() -> None:
+def test_default_pipeline_has_nine_stages_and_six_templates() -> None:
     pipeline = default_pipeline()
 
-    assert len(pipeline.stages) == 8
+    assert len(pipeline.stages) == 9
     assert set(pipeline.prompts) == AGENT_STAGES | {"human_review"}
 
 
@@ -85,6 +86,7 @@ def test_default_pipeline_order_runs_rebase_before_verification() -> None:
         "spec",
         "implementation",
         "verify_log",
+        "e2e_log",
         "verdict",
         "acceptance_report",
     ]
@@ -962,3 +964,143 @@ def test_yolo_without_manager_is_unchanged() -> None:
 
     assert stage_named(pipeline, "discuss").gate is GateMode.NONE
     assert stage_named(pipeline, "plan").on_reject is None
+
+
+def e2e_produces() -> ProducesSpec:
+    return verdict_produces(
+        e2e_tests=FieldSpec(type=FieldType.LIST_STR, required=False, default=[]),
+        e2e_waiver=FieldSpec(type=FieldType.STR, required=False),
+    )
+
+
+def test_the_discuss_stage_declares_e2e_and_only_it_does() -> None:
+    declaring = [stage.name for stage in default_pipeline().stages if stage.declares_e2e]
+
+    assert declaring == ["discuss"]
+
+
+def test_declares_e2e_on_an_agent_stage_passes() -> None:
+    stage = think_stage(declares_e2e=True, produces=e2e_produces())
+
+    assert check_pipeline(two_stages(think=stage)) == []
+
+
+def test_declares_e2e_is_only_valid_on_an_agent_stage() -> None:
+    stage = StageSpec(name="ship", kind=StageKind.COMMAND, declares_e2e=True)
+
+    problems = check_pipeline(two_stages(ship=stage))
+
+    assert ("ship", "declares_e2e is only valid on an agent stage") in [
+        (p.stage, p.message) for p in problems
+    ]
+
+
+@pytest.mark.parametrize("other", ["verifier", "acceptance"])
+def test_declares_e2e_cannot_combine_with_verifier_or_acceptance(other: str) -> None:
+    stage = think_stage(
+        declares_e2e=True,
+        produces=verdict_produces(
+            goal_met=FieldSpec(type=FieldType.BOOL), all_passed=FieldSpec(type=FieldType.BOOL)
+        ),
+        **{other: True},
+    )
+
+    problems = check_pipeline(two_stages(think=stage))
+
+    assert ("think", "declares_e2e cannot be combined with verifier or acceptance") in [
+        (p.stage, p.message) for p in problems
+    ]
+
+
+E2E_NEEDS_DECLARATION = (
+    "e2e stage must consume an artifact produced by an earlier declares_e2e stage"
+)
+
+
+def e2e_ship(**changes: object) -> StageSpec:
+    return StageSpec(name="ship", kind=StageKind.COMMAND, e2e=True, consumes=["idea"]).model_copy(
+        update=changes
+    )
+
+
+def test_e2e_on_a_command_stage_passes() -> None:
+    declaring = think_stage(declares_e2e=True, produces=e2e_produces())
+
+    assert check_pipeline(two_stages(think=declaring, ship=e2e_ship())) == []
+
+
+def test_the_default_pipeline_has_no_problems() -> None:
+    assert check_pipeline(default_pipeline()) == []
+
+
+def test_the_default_pipeline_runs_e2e_between_checks_and_review() -> None:
+    names = [stage.name for stage in default_pipeline().stages]
+    e2e_stage = stage_named(default_pipeline(), "run_e2e")
+
+    assert names.index("run_e2e") == names.index("run_checks") + 1
+    assert (e2e_stage.e2e, e2e_stage.consumes, e2e_stage.on_fail) == (True, ["spec"], "implement")
+    assert e2e_stage.produces is not None
+    assert e2e_stage.produces.name == "e2e_log"
+    for consumer in ("ai_review", "human_review"):
+        assert "e2e_log" in stage_named(default_pipeline(), consumer).consumes
+
+
+def test_the_review_prompt_judges_a_waiver_and_leaves_a_ran_suite_alone() -> None:
+    prompt = default_pipeline().prompts["ai_review"]
+
+    assert "$e2e_log" in prompt
+    assert "waived:" in prompt
+    assert "goal_met` is false" in prompt
+    assert "do not re-run" in prompt
+
+
+@pytest.mark.parametrize(
+    ("think", "ship"),
+    [
+        pytest.param(think_stage(), e2e_ship(consumes=[]), id="consumes nothing"),
+        pytest.param(think_stage(), e2e_ship(), id="producer does not declare e2e"),
+        pytest.param(
+            think_stage(declares_e2e=True, produces=e2e_produces()),
+            e2e_ship(consumes=[]),
+            id="declaring stage not consumed",
+        ),
+    ],
+)
+def test_an_e2e_stage_must_consume_the_artifact_of_a_declaring_stage(
+    think: StageSpec, ship: StageSpec
+) -> None:
+    problems = check_pipeline(two_stages(think=think, ship=ship))
+
+    assert [(p.stage, p.message) for p in problems] == [("ship", E2E_NEEDS_DECLARATION)]
+
+
+def test_an_e2e_stage_before_the_declaring_stage_is_rejected() -> None:
+    declaring = think_stage(declares_e2e=True, produces=e2e_produces())
+    early = e2e_ship(name="early")
+
+    problems = check_pipeline(pipeline_of(early, declaring))
+
+    assert ("early", E2E_NEEDS_DECLARATION) in [(p.stage, p.message) for p in problems]
+
+
+@pytest.mark.parametrize(
+    ("stage", "message"),
+    [
+        pytest.param(
+            ship_stage(e2e=True),
+            "e2e is only valid on a command stage",
+            id="not a command stage",
+        ),
+        pytest.param(
+            e2e_ship(run="make e2e"),
+            "e2e takes its command from target.e2e_command, not run",
+            id="with run",
+        ),
+    ],
+)
+def test_e2e_is_rejected_outside_a_runless_command_stage(stage: StageSpec, message: str) -> None:
+    declaring = think_stage(declares_e2e=True, produces=e2e_produces())
+
+    problems = check_pipeline(two_stages(think=declaring, ship=stage))
+
+    assert [(p.stage, p.message) for p in problems] == [("ship", message)]

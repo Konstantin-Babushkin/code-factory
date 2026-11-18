@@ -390,6 +390,7 @@ class FakeSourceControl:
     cleaned: list[tuple[Path, Path, str]] = field(default_factory=list)
     diff_stats: dict[Path, DiffStat] = field(default_factory=dict)
     diff_stat_error: SourceControlError | None = None
+    changed: dict[Path, list[str]] = field(default_factory=dict)
     diffed: list[tuple[Path, str]] = field(default_factory=list)
 
     def rebase_in_progress(self, worktree: Path) -> bool:
@@ -464,6 +465,11 @@ class FakeSourceControl:
             raise invalid_ref_error()
         self.diffed.append((worktree, base_sha))
         return self.diff_stats.get(worktree, DiffStat(files=0, added=0, removed=0))
+
+    def changed_files(self, worktree: Path, base_sha: str) -> list[str]:
+        if base_sha.startswith("-"):
+            raise invalid_ref_error()
+        return list(self.changed.get(worktree, []))
 
     def _settle(self, outcomes: deque[Clean | Conflict]) -> Clean | Conflict:
         if not outcomes:

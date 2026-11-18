@@ -131,6 +131,7 @@ LOG_FIELDS = (
     "agent_run_id",
     "outcome",
     "run_dir",
+    "destination",
     "health",
     "observed_minutes",
     "threshold_minutes",
@@ -844,6 +845,8 @@ def handle_lifecycle_check(operations: Operations, _args: argparse.Namespace) ->
     source = "override" if check.is_override else "default"
     names = ", ".join(stage_label(stage) for stage in check.pipeline.stages)
     print(f"pipeline ok ({source}): {names}")
+    for warning in check.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     return EXIT_OK
 
 

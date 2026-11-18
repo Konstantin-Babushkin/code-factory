@@ -54,6 +54,9 @@ alerts: {destination: <chat id>}   # optional
 4. `<tasks_dir>/templates/` stays empty so the measured surface is the shipped
    prompts and pipeline (D-18). Do not add a `lifecycle:` key either.
 5. `code-factory lifecycle check` prints the default pipeline list, no `(override)`.
+6. Dogfooding on a project without an e2e suite needs `target.e2e_command` in
+   `factory.yaml`, or every spec must waive its e2e test; `lifecycle check` warns
+   while the command is unset.
 
 ## Run
 
@@ -95,8 +98,8 @@ Once, after the stop rule (D-08). It does not count toward the stop rule.
 2. Write the override into factory.yaml `lifecycle:`: the default list
    (`code-factory lifecycle dump`) without `acceptance_run`, plus a `command` stage
    `import_contracts` with `run: uv run lint-imports` and `on_fail: implement` right
-   after `run_checks`. `human_review` consumes spec, implementation, verify_log and
-   verdict.
+   after `run_checks`. `human_review` consumes spec, implementation, verify_log,
+   e2e_log and verdict.
 3. Leave `<tasks_dir>/templates/` empty: the shipped PR body names no artifact, so
    it fits the shorter list (L28).
 4. `code-factory lifecycle check` prints `pipeline ok (override): ...`.

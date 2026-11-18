@@ -378,7 +378,7 @@ def build_cases() -> list[Case]:
             "run_checks:running + stage_done ok -> no backoff carried to the next stage",
             at("run_checks", S.RUNNING, run=RUN),
             done(not_before=BACKOFF_END),
-            "ai_review",
+            "run_e2e",
             S.QUEUED,
             run=None,
         )
@@ -1133,6 +1133,8 @@ def test_default_pipeline_walks_from_queued_to_done() -> None:
         "rebase:running",
         "run_checks:queued",
         "run_checks:running",
+        "run_e2e:queued",
+        "run_e2e:running",
         "ai_review:queued",
         "ai_review:running",
         "acceptance_run:queued",

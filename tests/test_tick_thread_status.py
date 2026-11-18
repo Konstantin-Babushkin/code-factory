@@ -15,6 +15,7 @@ from tick_harness import (
     TASK_ID,
     THREAD,
     VERDICT,
+    VERIFY_LOG,
     Rig,
     rig_for,
 )
@@ -181,7 +182,7 @@ def test_a_passed_stage_renames_the_thread_and_settles_it(tmp_path: Path) -> Non
 
     stage_passed(rig)
 
-    assert rig.ide.renamed[-1] == (THREAD, f"0001 ai_review · {TITLE}")
+    assert rig.ide.renamed[-1] == (THREAD, f"0001 run_e2e · {TITLE}")
     assert rig.ide.organized == [(THREAD, Organize.SETTLE)]
     assert rig.store.thread_updates() == []
 
@@ -195,12 +196,16 @@ def test_a_settle_is_sent_before_the_next_stage_dispatched_in_the_same_tick_repl
         verifier=VerifierConfig(provider="claudeAgent", model="claude-sonnet-5-5"),
     )
     rig.seed(
-        "run_checks",
-        artifacts={"spec": SPEC, "plan": PLAN, "implementation": IMPLEMENTATION},
-        changes={"branch": BRANCH},
+        "run_e2e",
+        artifacts={
+            "spec": SPEC,
+            "plan": PLAN,
+            "implementation": IMPLEMENTATION,
+            "verify_log": VERIFY_LOG,
+        },
+        changes={"branch": BRANCH, "base_sha": "base-sha-1"},
     )
     rig.tick()
-    finish_command(rig, 0, "output\n")
 
     rig.tick()
 
@@ -316,7 +321,7 @@ def test_a_failure_to_queue_the_update_does_not_undo_the_transition(
         report = stage_passed(rig)
 
     assert report.errors == []
-    assert rig.task().stage == "ai_review"
+    assert rig.task().stage == "run_e2e"
     assert records_named(caplog, "thread update not queued")
     assert rig.ide.organized == []
 

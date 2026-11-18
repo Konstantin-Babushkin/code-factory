@@ -40,6 +40,16 @@ TASK_BRIEF = (
     "Create HELLO.md at the repository root containing the single line: "
     "hello from code-factory. Change nothing else.\n"
 )
+E2E_TASK_TITLE = "Add HELLO.md with an e2e check"
+E2E_TEST_PATH = "e2e/check_hello.sh"
+E2E_COMMAND = f"sh {E2E_TEST_PATH}"
+E2E_TASK_BRIEF = (
+    "Create HELLO.md at the repository root containing the single line: "
+    "hello from code-factory. Also add the shell script "
+    f"{E2E_TEST_PATH}: it exits 0 only when HELLO.md exists and contains exactly "
+    "that line, and exits 1 otherwise. It is this task's e2e test: list it in the "
+    "spec's e2e_tests. Change nothing else.\n"
+)
 VERIFY_COMMAND = "test -f HELLO.md"
 BASE_REF = "main"
 GATE_ARTIFACTS = {"discuss": "spec", "plan": "plan"}
@@ -128,6 +138,17 @@ class ShowThread(_View):
 
 class ShowReply(_View):
     thread: ShowThread
+
+
+class SpecView(_View):
+    e2e_tests: list[str] = Field(default_factory=list)
+    e2e_waiver: str | None = None
+
+
+class E2eLogView(_View):
+    outcome: str
+    exit_code: int
+    output_tail: str
 
 
 class ModelTotals(_View):
@@ -295,7 +316,12 @@ def cf(box: Container, layout: Layout, *args: str, timeout: float = CALL_TIMEOUT
     return box.must("code-factory", "--tasks-dir", layout.tasks_dir, *args, timeout=timeout)
 
 
-def prepare_target(box: Container, layout: Layout, settings: SmokeSettings) -> None:
+def prepare_target(
+    box: Container,
+    layout: Layout,
+    settings: SmokeSettings,
+    e2e_command: str | None = None,
+) -> None:
     box.must("git", "clone", "--quiet", settings.target_repo, layout.checkout)
     cf(box, layout, "init", "--target", settings.target_repo, "--checkout", layout.checkout)
     config_path = f"{layout.tasks_dir}/factory.yaml"
@@ -305,7 +331,11 @@ def prepare_target(box: Container, layout: Layout, settings: SmokeSettings) -> N
     config = written.model_copy(
         update={
             "target": written.target.model_copy(
-                update={"base_ref": BASE_REF, "verify_command": VERIFY_COMMAND}
+                update={
+                    "base_ref": BASE_REF,
+                    "verify_command": VERIFY_COMMAND,
+                    "e2e_command": e2e_command,
+                }
             ),
             "t3": None
             if implementer is None
@@ -321,10 +351,12 @@ def prepare_target(box: Container, layout: Layout, settings: SmokeSettings) -> N
     box.must("tee", config_path, stdin_text=dump_yaml(config))
 
 
-def add_task(box: Container, layout: Layout) -> str:
+def add_task(
+    box: Container, layout: Layout, title: str = TASK_TITLE, brief: str = TASK_BRIEF
+) -> str:
     brief_path = f"{layout.scratch}/brief.md"
-    box.must("tee", brief_path, stdin_text=TASK_BRIEF)
-    added = cf(box, layout, "add", TASK_TITLE, "--brief", brief_path)
+    box.must("tee", brief_path, stdin_text=brief)
+    added = cf(box, layout, "add", title, "--brief", brief_path)
     task_id = added.split()[0]
     assert TASK_ID_PATTERN.fullmatch(task_id), f"unexpected add output: {added!r}"
     return task_id
@@ -534,17 +566,61 @@ def tear_down(box: Container, layout: Layout, *, is_clean: bool) -> None:
     box.run("rm", "-rf", layout.checkout)
 
 
+def new_layout() -> Layout:
+    suffix = uuid.uuid4().hex[:8]
+    return Layout(
+        scratch=f"{SCRATCH_ROOT}{suffix}",
+        tasks_dir=f"{TASKS_ROOT}{suffix}",
+        checkout=f"{REPOS_ROOT}{suffix}",
+    )
+
+
+def assert_declared_e2e_suite_ran(box: Container, layout: Layout, task: StatusTask) -> None:
+    spec = SpecView.model_validate_json(cf_cat(box, layout, task, "artifacts/spec.json"))
+    log = E2eLogView.model_validate_json(cf_cat(box, layout, task, "artifacts/e2e_log.json"))
+    print(f"probe: e2e_tests={spec.e2e_tests} e2e_waiver={spec.e2e_waiver!r}")
+    print(
+        f"probe: e2e_log outcome={log.outcome} exit_code={log.exit_code} tail={log.output_tail!r}"
+    )
+    assert E2E_TEST_PATH in spec.e2e_tests, f"spec did not declare {E2E_TEST_PATH}"
+    assert not spec.e2e_waiver, "spec waived the e2e test the brief asked for"
+    assert log.outcome == "ok", f"e2e stage outcome is {log.outcome}"
+    assert log.exit_code == 0, f"the e2e suite exited {log.exit_code}"
+    assert not log.output_tail.startswith("waived:"), "run_e2e recorded a waiver, not a run"
+    branch = read_record(box, layout, task).branch
+    assert branch is not None, "the review task has no branch"
+    changed = box.must(
+        "git", "-C", layout.checkout, "diff", "--name-only", f"{BASE_REF}...{branch}"
+    )
+    assert E2E_TEST_PATH in changed.split(), f"{E2E_TEST_PATH} is not in the task branch diff"
+
+
+def test_conveyor_runs_the_declared_e2e_suite_before_review(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = smoke_settings()
+    layout = new_layout()
+    box = Container(path=container_value("PATH"), home=container_value("HOME"))
+    is_clean = False
+    try:
+        install_build(box, layout, build_wheel(tmp_path))
+        prepare_target(box, layout, settings, e2e_command=E2E_COMMAND)
+        task_id = add_task(box, layout, E2E_TASK_TITLE, E2E_TASK_BRIEF)
+        review_task = drive_to_review(box, layout, task_id, settings)
+        assert_declared_e2e_suite_ran(box, layout, review_task)
+        with capsys.disabled():
+            print(f"\nclose this draft PR and delete its branch by hand: {review_task.pr_url}")
+        is_clean = True
+    finally:
+        tear_down(box, layout, is_clean=is_clean)
+
+
 def test_conveyor_takes_a_task_to_a_hand_merged_pr(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings = smoke_settings()
     started = datetime.now(UTC)
-    suffix = uuid.uuid4().hex[:8]
-    layout = Layout(
-        scratch=f"{SCRATCH_ROOT}{suffix}",
-        tasks_dir=f"{TASKS_ROOT}{suffix}",
-        checkout=f"{REPOS_ROOT}{suffix}",
-    )
+    layout = new_layout()
     box = Container(path=container_value("PATH"), home=container_value("HOME"))
     is_clean = False
     try:

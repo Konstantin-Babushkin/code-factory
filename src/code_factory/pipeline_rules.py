@@ -20,6 +20,9 @@ PR_BODY_PLACEHOLDERS = frozenset(
     {"task", "cost", "attempts", "summary", "debt", "gates", "notes", "details"}
 )
 RESERVED_NAMES = frozenset({BRIEF, "feedback", "task", "produces_schema"})
+E2E_DECLARATION_MESSAGE = (
+    "e2e stage must consume an artifact produced by an earlier declares_e2e stage"
+)
 FIRST_STAGE_MESSAGE = (
     "first stage must be an agent stage: only an agent stage creates the task thread and worktree"
 )
@@ -68,6 +71,14 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append(
             f"an acceptance stage must produce a required bool field {ACCEPTANCE_PASS_FIELD}"
         )
+    if stage.declares_e2e and not is_agent:
+        messages.append("declares_e2e is only valid on an agent stage")
+    if stage.declares_e2e and (stage.verifier or stage.acceptance):
+        messages.append("declares_e2e cannot be combined with verifier or acceptance")
+    if stage.e2e and stage.kind is not StageKind.COMMAND:
+        messages.append("e2e is only valid on a command stage")
+    if stage.e2e and stage.run is not None:
+        messages.append("e2e takes its command from target.e2e_command, not run")
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")
     if stage.gate is GateMode.AUTO and stage.gate_field is None:
@@ -188,6 +199,12 @@ def target_messages(
     return []
 
 
+def e2e_declaration_messages(stage: StageSpec, declaring: set[str]) -> list[str]:
+    if not stage.e2e or declaring & set(stage.consumes):
+        return []
+    return [E2E_DECLARATION_MESSAGE]
+
+
 def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
     problems: list[PipelineProblem] = []
     stage_index: dict[str, int] = {}
@@ -195,6 +212,7 @@ def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
         stage_index.setdefault(stage.name, index)
     seen_stages: set[str] = set()
     available = {BRIEF}
+    declaring: set[str] = set()
     for index, stage in enumerate(pipeline.stages):
         messages: list[str] = []
         if index == 0 and stage.kind is not StageKind.AGENT:
@@ -203,10 +221,13 @@ def cross_stage_problems(pipeline: Pipeline) -> list[PipelineProblem]:
             messages.append("duplicate stage name")
         seen_stages.add(stage.name)
         messages.extend(unseen_consumes_messages(stage, available))
+        messages.extend(e2e_declaration_messages(stage, declaring))
         if stage.produces is not None:
             if stage.produces.name in available:
                 messages.append(f"duplicate artifact name {stage.produces.name}")
             available.add(stage.produces.name)
+            if stage.declares_e2e:
+                declaring.add(stage.produces.name)
         messages.extend(target_messages("on_fail", stage.on_fail, index, stage_index))
         messages.extend(target_messages("on_reject", stage.on_reject, index, stage_index))
         problems.extend(stage_problems(stage, messages))

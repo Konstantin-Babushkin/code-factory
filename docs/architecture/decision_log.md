@@ -2237,27 +2237,30 @@ Agent-reported acceptance (`acceptance_run`, D-09) is evidence, not proof, and
 leaves nothing a later run can repeat. Every task now either ships an e2e test
 the runner executes, or says in the spec why it has none.
 
-- **Spec fields.** `spec` gains `e2e_tests: list[path]` (required, may be empty)
-  and `e2e_waiver: str` (required when `e2e_tests` is empty, rejected otherwise).
-  The human discuss and plan gates read both. UI tasks list Playwright specs
+- **Spec fields.** `spec` gains `e2e_tests: list[path]` (optional, default empty)
+  and `e2e_waiver: str` (optional). An ok discuss report needs exactly one of:
+  non-empty tests, non-blank waiver (checked by `code-factory report`). The human discuss and plan gates read both. UI tasks list Playwright specs
   (`e2e/retry.spec.ts`); programmatic tasks list live tests that start the real
   process against a real git repo, filesystem or database in a throwaway sandbox.
   A waiver is a reason, e.g. "rename, no behavior change, `make verify` covers it".
 - **Stage.** New `run_e2e` command stage between `run_checks` and `ai_review`,
   `on_fail: implement`, producing `e2e_log`. A pure function checks first that
-  every declared test file exists in the worktree and is added or changed against
-  the base ref; a missing or untouched file fails the stage before anything runs.
+  every declared test file is added or changed against the base ref (deleted files
+  do not count); a missing or untouched file fails the stage before anything runs.
   Then the runner runs `target.e2e_command` (new key, default none) for the whole
   e2e suite, so regressions in older tests fail the task too. A waived task skips
   the stage and logs the waiver.
 - **No command configured.** A task that declares tests while `target.e2e_command`
-  is unset goes to `needs_human` with that reason. It never passes silently.
+  is unset cannot start the stage: like any setup error it stays queued on the
+  stage with that reason as `last_error`, backs off, counts one failure per try,
+  and `max_attempts_per_stage` ends it as `failed`. It never passes silently.
 - **Failures.** A failing run counts one failure on the stage (L22) and returns to
   `implement` with the log as feedback; `max_attempts_per_stage` ends it as
   `failed`. No automatic re-run of a failed e2e: a re-run hides flakiness.
-- **Evidence.** The runner copies Playwright traces and screenshots (and other
-  files under the configured `e2e_artifacts_dir`) into the task's artifacts; the
-  draft PR body gets an `## E2E` section next to the acceptance report.
+- **Evidence.** The `e2e_log` line appears in the draft PR body like `verify_log`.
+  Playwright traces and screenshots under `target.e2e_artifacts_dir` are copied
+  into the task run's `e2e_artifacts/` folder; there is no separate `## E2E` PR
+  section.
 - **Live means own sandbox.** Real own process, real DB and filesystem, real local
   git. Third-party, paid or production endpoints are out: use a local stub
   (`tests/http_stub.py` style) in the task's tests; real-service checks stay
@@ -2277,7 +2280,11 @@ the runner executes, or says in the spec why it has none.
 - **Residuals.** The "no real third-party" rule is prompt text plus review, not a
   network sandbox: UNVERIFIED whether the `factory` container blocks egress. Two
   parallel tasks collide on ports; the runner must hand each task a free port
-  (`CF_E2E_PORT`), design at implementation. Playwright browsers must exist in the
+  (`CF_E2E_PORT`), design at implementation. The runner probes the free port by
+  binding and closing a socket, so a suite can lose the port to another process
+  between probe and bind. A failure to read the declaration, or a missing suite on a
+  crash re-attach, ends the run as a stage failure (`RunFailed`) instead of the
+  cannot-start path of `prepare`. Playwright browsers must exist in the
   `factory` image, a separate infra change. A declared test that asserts nothing
   passes the file check; only `ai_review` can catch it. Conditional stage skip
   (waiver) needs loader support that does not exist yet: ASSUMPTION, verify before

@@ -1311,6 +1311,73 @@ def test_diff_stat_rejects_an_option_like_base_before_running_git(
         client.diff_stat(repos.worktree, "--output=x")
 
 
+def test_changed_files_lists_added_and_modified_paths_but_not_untouched_ones(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "keep.txt", "keep\n", "chore: keep")
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    commit_file(repos.worktree, repos.env, "a.txt", "one\nchanged\n", "feat: edit")
+    (repos.worktree / "tests").mkdir()
+    commit_file(repos.worktree, repos.env, "tests/e2e.py", "pass\n", "test: add")
+
+    assert sorted(client.changed_files(repos.worktree, base)) == ["a.txt", "tests/e2e.py"]
+
+
+def test_changed_files_of_an_untouched_branch_is_empty(repos: Repos, client: GitClient) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+
+    assert client.changed_files(repos.worktree, base) == []
+
+
+def test_changed_files_names_a_renamed_file_by_its_new_path_only(
+    repos: Repos, client: GitClient
+) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "mv", "a.txt", "renamed.txt")
+    git(repos.worktree, repos.env, "commit", "--message", "refactor: rename")
+
+    assert client.changed_files(repos.worktree, base) == ["renamed.txt"]
+
+
+def test_changed_files_leaves_out_a_deleted_file(repos: Repos, client: GitClient) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    git(repos.worktree, repos.env, "rm", "a.txt")
+    git(repos.worktree, repos.env, "commit", "--message", "chore: delete")
+    commit_file(repos.worktree, repos.env, "b.txt", "b\n", "feat: add")
+
+    assert client.changed_files(repos.worktree, base) == ["b.txt"]
+
+
+def test_changed_files_returns_unusual_names_unquoted(repos: Repos, client: GitClient) -> None:
+    base = git(repos.worktree, repos.env, "rev-parse", "HEAD")
+    commit_file(repos.worktree, repos.env, "sp ace-é.txt", "x\n", "feat: odd name")
+
+    assert client.changed_files(repos.worktree, base) == ["sp ace-é.txt"]
+
+
+def test_changed_files_ignores_what_the_base_gained_after_the_branch_left_it(
+    repos: Repos, client: GitClient
+) -> None:
+    commit_file(repos.worktree, repos.env, "b.txt", "branch\n", "feat: branch work")
+    commit_file(repos.checkout, repos.env, "c.txt", "main\n", "feat: main work")
+
+    assert client.changed_files(repos.worktree, "main") == ["b.txt"]
+
+
+def test_changed_files_of_an_unknown_sha_is_a_source_control_error(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match=r"^git diff failed:"):
+        client.changed_files(repos.worktree, "0" * 40)
+
+
+def test_changed_files_rejects_an_option_like_base_before_running_git(
+    repos: Repos, client: GitClient
+) -> None:
+    with pytest.raises(SourceControlError, match="invalid ref"):
+        client.changed_files(repos.worktree, "--output=x")
+
+
 def test_a_git_binary_that_cannot_start_is_a_source_control_error(repos: Repos) -> None:
     missing = GitClient((str(repos.worktree / "no-such-git"),), env=repos.env, timeout_seconds=30)
 

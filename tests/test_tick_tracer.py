@@ -36,6 +36,7 @@ VALID_REPORT = {
     "goal": "retry cap lives in factory.yaml",
     "acceptance_checks": ["cap read from config"],
     "ambiguity": 0.1,
+    "e2e_waiver": "no behavior change",
     "gate_note": SHAPED_GATE_NOTE,
 }
 

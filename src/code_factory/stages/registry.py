@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from code_factory.e2e import E2eDeclaration
 from code_factory.models import (
     FactoryConfig,
     RunFacts,
@@ -32,6 +33,7 @@ class StageContext:
     message: str
     config: FactoryConfig
     now: datetime
+    e2e: E2eDeclaration | None = None
 
 
 @dataclass(frozen=True)
@@ -92,7 +94,7 @@ def build_executors(
 
     return {
         StageKind.AGENT: AgentExecutor(ide, source_control),
-        StageKind.COMMAND: CommandExecutor(environ=environ),
+        StageKind.COMMAND: CommandExecutor(source_control=source_control, environ=environ),
         StageKind.REBASE: RebaseExecutor(ide, source_control),
         StageKind.PUBLISH_PR: PublishExecutor(source_control, code_host_for),
     }

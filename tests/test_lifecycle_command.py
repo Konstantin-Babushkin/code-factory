@@ -9,11 +9,11 @@ from code_factory.pipeline import default_stages
 from code_factory.task_store import TaskStore
 
 DEFAULT_NAMES = (
-    "discuss, plan, implement, rebase, run_checks, ai_review, acceptance_run, human_review"
+    "discuss, plan, implement, rebase, run_checks, run_e2e, ai_review, acceptance_run, human_review"
 )
 DEFAULT_GATED_NAMES = (
-    "discuss(human), plan(human), implement, rebase, run_checks, ai_review, acceptance_run, "
-    "human_review(human)"
+    "discuss(human), plan(human), implement, rebase, run_checks, run_e2e, ai_review, "
+    "acceptance_run, human_review(human)"
 )
 
 
@@ -87,6 +87,35 @@ def test_check_reports_default_when_no_override(
 
     assert code == 0
     assert f"pipeline ok (default): {DEFAULT_GATED_NAMES}" in out.splitlines()
+
+
+def test_check_warns_when_an_e2e_stage_has_no_suite_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init_store(tmp_path)
+
+    code, out, err = check(capsys, tmp_path)
+
+    assert code == 0
+    assert out.startswith("pipeline ok")
+    assert "warning: target.e2e_command is unset" in err
+    assert "waive" in err
+
+
+def test_check_does_not_warn_when_the_suite_command_is_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    config: dict[str, dict[str, object]] = yaml.safe_load(
+        store.config_path.read_text(encoding="utf-8")
+    )
+    config["target"]["e2e_command"] = "uv run pytest -m e2e"
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 0
+    assert "warning" not in err
 
 
 def test_check_shows_no_gate_on_discuss_and_plan_under_yolo(
@@ -263,8 +292,8 @@ def test_check_rejects_config_stage_key_naming_no_stage(
 
 
 CRITERION_FOUR_NAMES = (
-    "discuss(human), plan(human), implement, rebase, run_checks, import_contracts, ai_review, "
-    "human_review(human)"
+    "discuss(human), plan(human), implement, rebase, run_checks, import_contracts, run_e2e, "
+    "ai_review, human_review(human)"
 )
 
 
@@ -274,7 +303,13 @@ def test_criterion_four_override_keeps_both_human_gates_before_the_code_runs() -
     assert by_name["discuss"].gate is GateMode.HUMAN
     assert by_name["plan"].gate is GateMode.HUMAN
     assert by_name["human_review"].gate is GateMode.HUMAN
-    assert by_name["human_review"].consumes == ["spec", "implementation", "verify_log", "verdict"]
+    assert by_name["human_review"].consumes == [
+        "spec",
+        "implementation",
+        "verify_log",
+        "e2e_log",
+        "verdict",
+    ]
 
 
 def test_criterion_four_override_passes_check_with_the_shipped_pr_body(

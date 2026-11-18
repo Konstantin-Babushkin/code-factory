@@ -15,6 +15,10 @@ $implementation
 
 $verify_log
 
+## Output of the e2e stage
+
+$e2e_log
+
 ## Feedback from the previous run
 
 This section is empty on the first run. If it has text, an earlier review found
@@ -32,7 +36,11 @@ $feedback
 3. Record every check you judged in `checks_run` and every problem in `issues`. Write each
    issue in plain words for a person who has not seen the task: what is wrong and what it
    means for merging. No commands, regexes, flags or file internals.
-4. Set `goal_met` to true only when every acceptance check holds.
+4. Read the e2e output above. If it says `waived:`, no e2e test ran: judge the waiver
+   reason against the task. An unconvincing waiver means `goal_met` is false, with that
+   issue named in `issues`. When a suite ran, its exit code decides; do not re-run it.
+5. Set `goal_met` to true only when every acceptance check holds and, if the task is waived,
+   the waiver is convincing.
 
 ## Artifact
 

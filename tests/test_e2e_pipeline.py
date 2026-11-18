@@ -56,9 +56,17 @@ SPEC_REPORT: dict[str, object] = {
     "acceptance_checks": ["cap read from config"],
     "open_questions": [],
     "ambiguity": 0.1,
+    "e2e_waiver": "no behavior change",
     "spec_file": "spec.md",
     "gate_note": SHAPED_GATE_NOTE,
 }
+DECLARED_E2E_TEST = "tests/e2e/test_cap.py"
+DECLARED_SPEC_REPORT: dict[str, object] = {
+    **{name: value for name, value in SPEC_REPORT.items() if name != "e2e_waiver"},
+    "e2e_tests": [DECLARED_E2E_TEST],
+}
+E2E_RUN_RECORD = "e2e-runs.txt"
+E2E_SUITE_COMMAND = f'test -n "$CF_E2E_PORT" && echo ran >> {E2E_RUN_RECORD}'
 PLAN_REPORT: dict[str, object] = {
     "outcome": "ok",
     "summary": "read the cap from config",
@@ -246,6 +254,7 @@ def make_scene(
     monkeypatch: pytest.MonkeyPatch,
     *,
     verify_command: str = "true",
+    e2e_command: str | None = None,
     extra_environ: Mapping[str, str] | None = None,
     lifecycle_override: list[StageSpec] | None = None,
     templates: Mapping[str, str] | None = None,
@@ -254,7 +263,9 @@ def make_scene(
     config = store.load_config()
     config = config.model_copy(
         update={
-            "target": config.target.model_copy(update={"verify_command": verify_command}),
+            "target": config.target.model_copy(
+                update={"verify_command": verify_command, "e2e_command": e2e_command}
+            ),
             "t3": IMPLEMENTER,
             "verifier": VERIFIER,
             "prices": PRICES,
@@ -291,10 +302,12 @@ def run_to_review_gate(
     *,
     brief: str = DEFAULT_BRIEF,
     implement_summary: str | None = None,
+    spec_report: Mapping[str, object] = SPEC_REPORT,
+    changed_files: Sequence[str] = (),
 ) -> Task:
     add_task(scene, tmp_path, brief)
     drive(scene, until=is_at("discuss", Status.RUNNING))
-    agent_turn(scene, SPEC_REPORT, files=["spec.md"])
+    agent_turn(scene, spec_report, files=["spec.md"])
     drive(scene, until=is_at("discuss", Status.WAITING))
     scene.cli("approve", TASK_ID)
     drive(scene, until=is_at("plan", Status.RUNNING))
@@ -302,6 +315,7 @@ def run_to_review_gate(
     drive(scene, until=is_at("plan", Status.WAITING))
     scene.cli("approve", TASK_ID)
     drive(scene, until=is_at("implement", Status.RUNNING))
+    scene.source_control.changed[scene.task().worktree or Path()] = list(changed_files)
     summary = implement_summary or str(IMPLEMENT_REPORT["summary"])
     agent_turn(scene, {**IMPLEMENT_REPORT, "summary": summary})
     drive(scene, until=is_at("ai_review", Status.RUNNING))
@@ -330,11 +344,44 @@ def test_a_task_travels_the_default_pipeline_to_a_draft_pr_at_the_review_gate(
         "implement",
         "rebase",
         "run_checks",
+        "run_e2e",
         "ai_review",
         "acceptance_run",
         "human_review",
     ]
     assert scene.source_control.pushed == [(task.worktree, task.branch)]
+
+
+def test_a_waived_task_passes_run_e2e_without_a_suite_and_the_pr_shows_the_waiver(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = make_scene(tmp_path, capsys, monkeypatch)
+
+    task = run_to_review_gate(scene, tmp_path)
+
+    assert task.worktree is not None
+    assert not (task.worktree / E2E_RUN_RECORD).exists()
+    [draft] = scene.host.created
+    assert "**e2e_log**\n- exit 0 \u2014 waived: no behavior change" in draft.body
+    verifier_thread = next(t for t in scene.ide.started if "Stage: ai_review" in t.message)
+    assert "waived: no behavior change" in verifier_thread.message
+
+
+def test_declared_tests_run_the_configured_suite_once_with_a_free_port(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = make_scene(tmp_path, capsys, monkeypatch, e2e_command=E2E_SUITE_COMMAND)
+
+    task = run_to_review_gate(
+        scene, tmp_path, spec_report=DECLARED_SPEC_REPORT, changed_files=[DECLARED_E2E_TEST]
+    )
+
+    assert task.worktree is not None
+    assert (task.worktree / E2E_RUN_RECORD).read_text(encoding="utf-8") == "ran\n"
+    assert dispatched_stages(scene).count("run_e2e") == 1
+    [draft] = scene.host.created
+    assert "**e2e_log**\n- exit 0" in draft.body
+    assert "waived" not in draft.body
 
 
 def test_acceptance_run_reproduces_the_checks_in_a_third_thread_and_the_pr_carries_the_cases(
@@ -595,6 +642,7 @@ def test_criterion_four_override_runs_its_command_stage_and_waits_at_human_revie
         "rebase",
         "run_checks",
         "import_contracts",
+        "run_e2e",
         "ai_review",
         "human_review",
     ]

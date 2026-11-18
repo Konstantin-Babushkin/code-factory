@@ -359,6 +359,18 @@ def test_a_command_artifact_shows_the_exit_code_and_the_last_output_line() -> No
     assert "[100%]" not in details
 
 
+def test_a_waived_e2e_log_shows_the_waiver_reason_as_its_line() -> None:
+    log = artifact(
+        "e2e_log",
+        {"exit_code": 0, "output_tail": "waived: rename, no behavior change\n"},
+        kind=StageKind.COMMAND,
+    )
+
+    details = body(log).split("<details>")[1]
+
+    assert "**e2e_log**\n- exit 0 \u2014 waived: rename, no behavior change" in details
+
+
 def test_a_labelled_list_item_becomes_nested_bullets() -> None:
     case = "1. cap | ran: make verify | expected: exit 0 | observed: ok | pass"
 

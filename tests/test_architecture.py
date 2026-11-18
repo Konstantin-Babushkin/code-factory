@@ -250,7 +250,7 @@ def test_status_scan_flags_an_aliased_status_import() -> None:
 def test_forbidden_names_cover_every_status_and_default_stage() -> None:
     assert len(status_names()) == 8
     assert {"queued", "cancelled"} <= status_names()
-    assert len(default_stage_ids()) == 8
+    assert len(default_stage_ids()) == 9
     assert {"discuss", "human_review"} <= default_stage_ids()
 
 
@@ -360,6 +360,7 @@ SOURCE_CONTROL_METHODS = {
     "push",
     "clean_up",
     "diff_stat",
+    "changed_files",
 }
 USAGE_SOURCE_METHODS = {"usage_for", "usage_since", "limit_hits_for"}
 EXECUTOR_METHODS = ("prepare", "start", "poll", "cancel", "workdir")

@@ -8,7 +8,16 @@ import fakes
 import pytest
 from factories import make_task
 from fakes import FAKE_NOW, FakeAgentIDE, FakeSourceControl
-from tick_harness import BRANCH, IMPLEMENTATION, SPEC, VERDICT, VERIFY_LOG, Rig, rig_for
+from tick_harness import (
+    BRANCH,
+    E2E_LOG,
+    IMPLEMENTATION,
+    SPEC,
+    VERDICT,
+    VERIFY_LOG,
+    Rig,
+    rig_for,
+)
 
 from code_factory.models import (
     AgentChoice,
@@ -460,7 +469,12 @@ def rigging_tick(tmp_path: Path) -> Rig:
     rig.configure(t3=IMPLEMENTER, verifier=VERIFIER)
     rig.seed(
         "ai_review",
-        artifacts={"spec": SPEC, "implementation": IMPLEMENTATION, "verify_log": VERIFY_LOG},
+        artifacts={
+            "spec": SPEC,
+            "implementation": IMPLEMENTATION,
+            "verify_log": VERIFY_LOG,
+            "e2e_log": E2E_LOG,
+        },
         changes={"branch": BRANCH},
     )
     return rig

@@ -7,7 +7,7 @@ One-page map of the system. Grows as the project does.
 A dev-only CLI that runs a task conveyor over a target git repo. The operator
 adds tasks; a deterministic `tick` (L07) advances each task, as `(stage, status)`,
 through a yaml stage pipeline (L18): by default discuss → plan → implement →
-rebase → run_checks → ai_review → acceptance_run → human_review (draft PR, L12),
+rebase → run_checks → run_e2e → ai_review → acceptance_run → human_review (draft PR, L12),
 with human gates
 on discuss, plan and human_review (order and Phase 3 behavior: L24). Each task is one
 T3 Code thread with its own worktree (L08); tick sends one message per agent
