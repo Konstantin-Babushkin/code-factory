@@ -390,6 +390,13 @@ class TaskStore:
     def read_brief(self, task_id: str) -> str:
         return read_task_file(self._task_dir(task_id) / BRIEF_FILE)
 
+    def read_file_in_task(self, task_id: str, path: Path) -> str:
+        task_dir = self._task_dir(task_id).resolve()
+        resolved = (task_dir / path).resolve()
+        if not resolved.is_relative_to(task_dir):
+            raise TaskUnreadableError(path, "outside the task directory")
+        return read_task_file(resolved)
+
     def append_brief_notes(self, task_id: str, heading: str, notes: str) -> None:
         append_block(self._task_dir(task_id) / BRIEF_FILE, heading, notes)
 

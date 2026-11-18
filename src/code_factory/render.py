@@ -322,11 +322,12 @@ def manager_prompt(template: str, inputs: ManagerPromptInputs) -> str:
     return Template(template).substitute(values).rstrip("\n") + "\n"
 
 
-def desk_prompt(template: str, tasks_dir: Path, soul_path: Path) -> str:
+def desk_prompt(template: str, tasks_dir: Path, soul_path: Path, soul_starter: str) -> str:
     values = {
         "tasks_dir": str(tasks_dir),
         "soul_path": str(soul_path),
         "decisions_path": str(tasks_dir / MANAGER_DIR / DECISIONS_FILE),
+        "soul_starter": _fenced(soul_starter),
     }
     return Template(template).substitute(values).rstrip("\n") + "\n"
 
@@ -344,7 +345,12 @@ def agreement_text(report: AgreementReport) -> str:
 
 
 REJECT_NOTES_BLOCK = re.compile(r"^## Reject notes .*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+ANSWERS_BLOCK = re.compile(r"^## Answers .*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def reject_note_blocks(brief: str) -> list[str]:
     return [block.strip() for block in REJECT_NOTES_BLOCK.findall(brief)]
+
+
+def answer_blocks(answers: str) -> list[str]:
+    return [block.strip() for block in ANSWERS_BLOCK.findall(answers)]

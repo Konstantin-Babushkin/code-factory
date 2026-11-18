@@ -10,6 +10,7 @@ from code_factory.render import desk_prompt
 logger = logging.getLogger(__name__)
 
 DESK_PROMPT = "desk.md"
+SOUL_STARTER_PROMPT = "soul_starter.md"
 DESK_TASK_ID = "T-0000"
 DESK_TITLE = "0000 manager desk"
 DESK_BRANCH = "cf/manager-desk"
@@ -40,7 +41,12 @@ def ensure_desk_thread(
 def _start_desk_thread(
     config: FactoryConfig, ide: AgentIDE, checkout: Path, tasks_dir: Path
 ) -> str:
-    message = desk_prompt(shipped_prompt(DESK_PROMPT, ()), tasks_dir, tasks_dir / SOUL_FILE)
+    message = desk_prompt(
+        shipped_prompt(DESK_PROMPT, ()),
+        tasks_dir,
+        tasks_dir / SOUL_FILE,
+        shipped_prompt(SOUL_STARTER_PROMPT, ()),
+    )
     spec = ThreadSpec(
         title=DESK_TITLE,
         worktree_base=config.target.base_ref,

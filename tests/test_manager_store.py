@@ -243,3 +243,48 @@ def test_non_utf8_verdict_file_reads_as_none(tmp_path: Path) -> None:
     (run_dir / "verdict.json").write_bytes(b"\xff\xfe\x00")
 
     assert store.read_verdict(DECISION_ID) is None
+
+
+def manager_file(store: ManagerStore, name: str) -> Path:
+    paths = {
+        "decision log": store.decisions_path,
+        "run record": store.run_dir(DECISION_ID) / "run.json",
+        "start failure": store.run_dir(DECISION_ID) / "start.json",
+        "desk file": store.manager_dir / "desk.json",
+    }
+    path = paths[name]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def read_manager_file(store: ManagerStore, name: str) -> object:
+    match name:
+        case "decision log":
+            return store.read_records()
+        case "run record":
+            return store.read_run(DECISION_ID)
+        case "start failure":
+            return store.read_start_failure(DECISION_ID)
+        case _:
+            return store.read_desk_thread()
+
+
+MANAGER_FILES = ["decision log", "run record", "start failure", "desk file"]
+
+
+@pytest.mark.parametrize("name", MANAGER_FILES)
+def test_non_utf8_manager_file_raises_unreadable(tmp_path: Path, name: str) -> None:
+    store = make_store(tmp_path)
+    manager_file(store, name).write_bytes(b'{"kind": "\xff\xfe"}\n')
+
+    with pytest.raises(ManagerFileUnreadableError, match="not valid UTF-8"):
+        read_manager_file(store, name)
+
+
+@pytest.mark.parametrize("name", MANAGER_FILES)
+def test_manager_file_that_cannot_be_read_raises_unreadable(tmp_path: Path, name: str) -> None:
+    store = make_store(tmp_path)
+    manager_file(store, name).mkdir()
+
+    with pytest.raises(ManagerFileUnreadableError, match="cannot read"):
+        read_manager_file(store, name)

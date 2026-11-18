@@ -25,6 +25,7 @@ from code_factory.render import (
     PrBodyInputs,
     PromptInputs,
     agreement_text,
+    answer_blocks,
     artifact_block,
     artifact_markdown,
     desk_prompt,
@@ -571,8 +572,19 @@ def test_the_shipped_desk_prompt_renders_with_its_paths() -> None:
     template = read_prompt("desk.md", ())
 
     assert template is not None
-    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"))
+    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"), "starter text")
     assert "/tasks/manager/decisions.jsonl" in message
+
+
+def test_the_shipped_desk_prompt_carries_the_shipped_soul_starter_fenced() -> None:
+    template = read_prompt("desk.md", ())
+    starter = read_prompt("soul_starter.md", ())
+
+    assert template is not None
+    assert starter is not None
+    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"), starter)
+    assert f"```\n{starter.strip()}\n```" in message
+    assert "soul_starter.md" not in message
 
 
 def test_the_shipped_floor_lists_every_hard_stop() -> None:
@@ -616,12 +628,23 @@ def test_reject_note_blocks_of_a_brief_without_notes_is_empty() -> None:
     assert reject_note_blocks("# Brief\n\nplain\n") == []
 
 
-def test_reject_note_blocks_returns_a_manager_reject_heading_like_an_operator_one() -> None:
-    manager_heading = "## Reject notes 2026-11-18 11:00 UTC"
+def test_reject_note_blocks_skip_the_manager_reject_heading() -> None:
+    human = "## Reject notes 2026-11-18 10:00 UTC\n\nadd tests"
+    manager = "## Manager reject notes 2026-11-18 11:00 UTC\n\nscope creep"
 
-    blocks = reject_note_blocks(f"# Brief\n\n{manager_heading}\n\nscope creep\n")
+    blocks = reject_note_blocks(f"# Brief\n\n{human}\n\n{manager}\n")
 
-    assert blocks == [f"{manager_heading}\n\nscope creep"]
+    assert blocks == [human]
+
+
+def test_answer_blocks_return_only_the_human_answers() -> None:
+    first = "## Answers 2026-11-18 09:00 UTC\n\nuse sqlite"
+    manager = "## Manager answers 2026-11-18 10:00 UTC\n\nuse yaml"
+    second = "## Answers 2026-11-18 11:00 UTC\n\nkeep it in files"
+
+    blocks = answer_blocks(f"\n{first}\n\n{manager}\n\n{second}\n")
+
+    assert blocks == [first, second]
 
 
 def test_agreement_text_separates_approve_and_reject_lines() -> None:
@@ -650,6 +673,7 @@ def test_desk_prompt_names_store_and_soul_paths() -> None:
         "store=$tasks_dir soul=$soul_path log=$decisions_path",
         Path("/data/tasks"),
         Path("/data/tasks/manager/soul.md"),
+        "starter",
     )
 
     assert "store=/data/tasks" in message

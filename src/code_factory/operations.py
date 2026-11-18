@@ -105,6 +105,12 @@ class Actor(StrEnum):
     MANAGER = "manager"
 
 
+REJECT_NOTES_HEADINGS = {
+    Actor.OPERATOR: "## Reject notes",
+    Actor.MANAGER: "## Manager reject notes",
+}
+ANSWERS_HEADINGS = {Actor.OPERATOR: "## Answers", Actor.MANAGER: "## Manager answers"}
+
 GATE_LABELS = {GateDecision.APPROVE: GATE_APPROVE_LABEL, GateDecision.REJECT: GATE_REJECT_LABEL}
 
 
@@ -389,7 +395,8 @@ class Operations:
 
         def write_notes(_old: Task, new: Task, at: datetime) -> None:
             assert new.stage is not None, "a rejected task is queued at a stage (L22)"
-            self.store.append_brief_notes(new.id, f"## Reject notes {utc_stamp(at)} UTC", notes)
+            heading = f"{REJECT_NOTES_HEADINGS[actor]} {utc_stamp(at)} UTC"
+            self.store.append_brief_notes(new.id, heading, notes)
             self.store.write_feedback(
                 new.id, new.stage, f"{actor.value.capitalize()} reject notes:\n\n{notes}"
             )
@@ -402,7 +409,8 @@ class Operations:
 
         def write_answers(_old: Task, new: Task, at: datetime) -> None:
             assert new.stage is not None, "an answered task is queued at a stage (L22)"
-            self.store.append_answers(new.id, f"## Answers {utc_stamp(at)} UTC", text)
+            heading = f"{ANSWERS_HEADINGS[actor]} {utc_stamp(at)} UTC"
+            self.store.append_answers(new.id, heading, text)
             self.store.write_feedback(
                 new.id, new.stage, f"{actor.value.capitalize()} answers:\n\n{text}"
             )

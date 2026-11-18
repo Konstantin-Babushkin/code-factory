@@ -1403,6 +1403,21 @@ def test_unreadable_decision_log_logs_and_alerts_as_today(
     assert [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
 
 
+def test_non_utf8_decision_log_logs_and_alerts_as_today(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = store_with_gate_and_manager(tmp_path, ManagerMode.AUTONOMOUS)
+    log_path = store.tasks_dir / MANAGER_DIR / DECISIONS_FILE
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_bytes(b'{"kind": "\xff\xfe"}\n')
+
+    with caplog.at_level(logging.INFO):
+        fake = run_manager_watchdog(store, minutes_after_entry=1)
+
+    assert len(fake.sent) == 1
+    assert [r for r in caplog.records if r.getMessage() == "watchdog input unreadable"]
+
+
 def test_a_blocked_task_awaiting_an_autonomous_manager_does_not_alert(tmp_path: Path) -> None:
     store = fresh_store(tmp_path)
     set_config_block(

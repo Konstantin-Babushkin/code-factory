@@ -676,6 +676,25 @@ def test_manager_verdict_rejects_reject_without_notes(
     assert manager_store.read_verdict(DECISION_ID) is None
 
 
+def test_manager_verdict_refuses_a_blank_clause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    manager_store = seed_manager_run(store)
+    file = tmp_path / "verdict.json"
+    file.write_text(
+        json.dumps({"verdict": "approve", "reason": "fits", "clauses": ["  "]}), encoding="utf-8"
+    )
+
+    code, out, err = run_cli(capsys, *verdict_args(base, DECISION_ID, file))
+
+    assert code == cli.EXIT_OPERATION_ERROR
+    assert "blank" in err
+    assert out == ""
+    assert manager_store.read_verdict(DECISION_ID) is None
+
+
 def test_manager_verdict_refuses_unknown_decision(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

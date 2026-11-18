@@ -194,7 +194,10 @@ decision record.
 ### Precedents
 
 Fed to each decision run, newest first, capped: the human's past reject notes and
-answers (task store feedback and answer files) and shadow-mode human outcomes.
+answers (task store brief and answer files) only. The manager's own rejects and
+answers are written under separate headings and never become precedents, and
+shadow-mode human outcomes feed `manager report`, not the prompt (amended in the
+final review).
 Approvals carry no note, so early on there are few precedents and many escalations
 are expected.
 

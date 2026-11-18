@@ -1,3 +1,4 @@
+import json
 import logging
 from collections import deque
 from dataclasses import dataclass
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 from factories import FIXED_NOW
 from fakes import thread_state
-from tick_harness import BRANCH, TASK_ID, Rig, rig_for
+from tick_harness import BRANCH, SPEC, TASK_ID, Rig, rig_for
 
 from code_factory import lifecycle
 from code_factory.manager import (
@@ -18,13 +19,19 @@ from code_factory.manager import (
     ManagerVerdict,
     VerdictKind,
 )
-from code_factory.manager_run import MAX_START_ATTEMPTS, ManagerReport, ManagerRunner
+from code_factory.manager_run import (
+    MAX_INLINED_FILE_CHARS,
+    MAX_START_ATTEMPTS,
+    ManagerReport,
+    ManagerRunner,
+)
 from code_factory.manager_store import GlobalSoulMissingError, ManagerRun, ManagerStore
 from code_factory.models import (
     JournalEntry,
     ManagerConfig,
     ManagerMode,
     Outcome,
+    TargetConfig,
     ThreadStatus,
     VerifierConfig,
 )
@@ -444,22 +451,67 @@ def test_flip_to_autonomous_applies_the_stored_shadow_verdict_once(tmp_path: Pat
     assert len(m.rig.ide.started) == 1
 
 
-def test_manager_reject_note_is_a_precedent_in_the_next_decision_prompt(tmp_path: Path) -> None:
-    m = manager_rig(tmp_path)
-    waiting_at_discuss(m)
-    m.decide(reject())
+def precedents_section(message: str) -> str:
+    return message.split("\n## Precedents\n", 1)[1].split("\n## How to decide\n", 1)[0]
+
+
+def back_at_the_discuss_gate(m: ManagerRig) -> None:
     requeued = m.rig.task()
     m.rig.store.save_transition(
         requeued.model_copy(update={"status": Status.WAITING}),
         dispatch_entry("discuss", Status.WAITING),
     )
 
+
+def test_manager_reject_note_is_not_a_precedent_in_the_next_decision_prompt(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.decide(reject())
+    back_at_the_discuss_gate(m)
+
     m.advance()
 
     first, second = m.rig.ide.started
-    assert NOTES in second.message
-    assert "Precedent 1" in second.message
+    assert NOTES not in precedents_section(second.message)
+    assert "No precedents yet" in precedents_section(second.message)
     assert first.spec.branch != second.spec.branch
+
+
+def test_human_reject_note_is_a_precedent_in_the_next_decision_prompt(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.operations.reject(TASK_ID, NOTES, needs_respec=False)
+    back_at_the_discuss_gate(m)
+
+    m.advance()
+
+    (started,) = m.rig.ide.started
+    assert NOTES in precedents_section(started.message)
+    assert "Precedent 1" in started.message
+
+
+def test_manager_answer_is_not_a_precedent_but_a_human_answer_is(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    blocked_at(m, "implement", Outcome.QUESTIONS)
+    m.rig.store.append_answers(TASK_ID, "## Answers 2026-11-18 09:00 UTC", "human said sqlite")
+    decision_id = m.decision_id("implement")
+    m.advance()
+    m.finish_with(decision_id, answer())
+    m.advance()
+    blocked_at_again = m.rig.task().model_copy(
+        update={"status": Status.BLOCKED, "resume_status": Status.QUEUED}
+    )
+    m.rig.store.save_transition(
+        blocked_at_again, dispatch_entry("implement", Status.BLOCKED, Outcome.QUESTIONS)
+    )
+
+    m.advance()
+
+    _, second = m.rig.ide.started
+    assert "human said sqlite" in precedents_section(second.message)
+    assert ANSWER not in precedents_section(second.message)
 
 
 def test_advance_is_a_no_op_without_a_manager_section(tmp_path: Path) -> None:
@@ -768,3 +820,167 @@ def test_stored_shadow_verdict_is_rechecked_against_the_cap_when_applied(tmp_pat
     assert last.forced_reason is not None
     assert "turn cap" in last.forced_reason
     assert m.journal() == journal_before
+
+
+SOUL_CHANGED = "soul changed since the shadow verdict"
+
+
+def test_flip_to_autonomous_after_a_soul_change_escalates_the_stored_verdict(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+    (tmp_path / "customizations" / "soul.md").write_text(
+        f"{SOUL}\nNever approve a spec without a rollback.", encoding="utf-8"
+    )
+    journal_before = m.journal()
+
+    m.set_mode(ManagerMode.AUTONOMOUS)
+    m.advance()
+    m.advance()
+
+    shadow, forced = m.decisions()
+    assert (shadow.decision_id, shadow.mode) == (decision_id, ManagerMode.SHADOW)
+    assert (forced.decision_id, forced.mode, forced.is_applied) == (
+        decision_id,
+        ManagerMode.AUTONOMOUS,
+        False,
+    )
+    assert forced.verdict.verdict is VerdictKind.ESCALATE
+    assert forced.forced_reason == SOUL_CHANGED
+    assert forced.soul_hash != shadow.soul_hash
+    assert m.journal() == journal_before
+    assert m.rig.task().status is Status.WAITING
+
+
+def test_unreadable_brief_is_a_bounded_start_failure_then_escalates(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    (m.rig.task_dir() / "brief.md").write_bytes(b"\xff\xfe broken")
+
+    for attempt in range(1, MAX_START_ATTEMPTS + 1):
+        assert m.decisions() == []
+        m.advance()
+        failure = m.manager_store.read_start_failure(decision_id)
+        assert failure is not None
+        assert failure.attempts == attempt
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert "not valid UTF-8" in decision.forced_reason
+    assert m.rig.ide.started == []
+    m.advance()
+    assert len(m.decisions()) == 1
+
+
+@pytest.mark.parametrize("missing", ["task branch", "target.checkout"])
+def test_missing_branch_or_checkout_escalates_at_once_naming_it(
+    tmp_path: Path, missing: str
+) -> None:
+    m = manager_rig(tmp_path)
+    if missing == "task branch":
+        task = m.rig.seed("discuss", status=Status.WAITING, changes={"branch": None})
+        m.rig.store.save_transition(task, dispatch_entry("discuss", Status.WAITING))
+    else:
+        waiting_at_discuss(m)
+        repo_url = m.rig.store.load_config().target.repo_url
+        m.rig.configure(target=TargetConfig(repo_url=repo_url))
+    decision_id = m.decision_id()
+
+    report = m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert missing in decision.forced_reason
+    assert report.settled == [decision_id]
+    assert m.rig.ide.started == []
+    m.advance()
+    assert len(m.decisions()) == 1
+
+
+SPEC_BODY = "# Spec\n\nEvery acceptance check names a runnable command."
+NOT_INLINED = "spec_file not inlined"
+
+
+def copied_spec_path(m: ManagerRig) -> Path:
+    path = m.rig.task_dir() / "runs" / "01-discuss" / "spec_file-spec.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def prompt_with_spec_file(m: ManagerRig, value: str) -> str:
+    m.rig.store.write_artifact(TASK_ID, "spec", json.dumps({**SPEC, "spec_file": value}))
+    m.advance()
+    (started,) = m.rig.ide.started
+    return started.message
+
+
+def test_spec_file_text_is_inlined_into_the_decision_prompt(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    spec_file = copied_spec_path(m)
+    spec_file.write_text(SPEC_BODY, encoding="utf-8")
+
+    message = prompt_with_spec_file(m, str(spec_file))
+
+    assert f"### spec_file_text\n\n```\n{SPEC_BODY}\n```" in message
+
+
+def test_spec_file_over_the_cap_is_truncated_with_a_marker(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    spec_file = copied_spec_path(m)
+    spec_file.write_text("x" * (MAX_INLINED_FILE_CHARS + 500), encoding="utf-8")
+
+    message = prompt_with_spec_file(m, str(spec_file))
+
+    assert f"[truncated at {MAX_INLINED_FILE_CHARS} chars]" in message
+    assert "x" * MAX_INLINED_FILE_CHARS in message
+    assert "x" * (MAX_INLINED_FILE_CHARS + 1) not in message
+
+
+SECRET = "text from outside the task directory"
+
+
+def outside_file(m: ManagerRig) -> Path:
+    path = m.rig.task_dir().parent / "outside.md"
+    path.write_text(SECRET, encoding="utf-8")
+    return path
+
+
+def refused_spec_file(m: ManagerRig, case: str) -> str:
+    match case:
+        case "dot-dot escape":
+            outside_file(m)
+            return str(m.rig.task_dir() / "runs" / ".." / ".." / "outside.md")
+        case "relative escape":
+            outside_file(m)
+            return "../outside.md"
+        case "absolute path outside":
+            return str(outside_file(m))
+        case "missing file":
+            return str(copied_spec_path(m))
+        case _:
+            spec_file = copied_spec_path(m)
+            spec_file.write_bytes(b"\xff\xfe not text")
+            return str(spec_file)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["dot-dot escape", "relative escape", "absolute path outside", "missing file", "non-UTF-8"],
+)
+def test_spec_file_that_cannot_be_inlined_leaves_a_note(tmp_path: Path, case: str) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    value = refused_spec_file(m, case)
+
+    message = prompt_with_spec_file(m, value)
+
+    assert NOT_INLINED in message
+    assert SECRET not in message
+    assert m.decisions() == []

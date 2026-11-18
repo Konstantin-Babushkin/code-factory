@@ -2340,7 +2340,9 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
 - **Decision log.** Append-only `<task store>/manager/decisions.jsonl` (L13), one
   writer: `decision` records and, in shadow, `human_outcome` records. Recent human
   reject notes and answers (at most `PRECEDENT_LIMIT` = 10) go into each prompt as
-  precedents.
+  precedents. The manager's own rejects and answers are written under their own
+  headings (`## Manager reject notes`, `## Manager answers`) and are never
+  precedents: guidance changes only through a human-approved soul diff.
 - **Shadow.** Shadow logs the verdict and applies nothing; the human resolves the
   gate as today and the runner records the outcome. `manager report` prints per-verdict
   agreement (approvals the human approved, rejects the human rejected), escalations
@@ -2383,18 +2385,31 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
     unset means no manager.
   - The watchdog holds needs-human alerts for at most 30 minutes while an autonomous
     decision is awaited; a dead `manager` job alerts after that.
+  - Every agent stage with `gate: human` becomes manager-decided, including stages of
+    a custom `lifecycle:`; the decision prompt is written for spec and plan gates.
+  - Precedents are the human's reject notes and answers only; shadow-mode human
+    outcomes feed `manager report`, not the prompt.
+  - The daemon builds its job list at start: adding `manager:` to a running daemon
+    does nothing until the daemon restarts.
+  - A file a report names (`spec_file`, `plan_file`) is inlined into the decision
+    prompt from the runner's copy in the task store, capped at 20 000 characters; a
+    path outside the task directory or an unreadable file becomes a note and the
+    manager is told to escalate.
   - UNVERIFIED, run once by a human with the real `t3` before trusting it:
     - [ ] UNVERIFIED: `code-factory manager desk` creates a thread (title rule `0000 manager desk`).
     - [ ] UNVERIFIED: the desk agent can read the task store and run `code-factory` from its worktree.
     - [ ] UNVERIFIED: a shadow decision on a real discuss gate appears in `manager report`.
+    - [ ] UNVERIFIED: the manager thread can read the inlined spec text at a real discuss gate.
     - [ ] UNVERIFIED: the daemon job `manager` starts with the global soul mounted read-only.
 - **Amends.** L47 ("removes every human decision") holds only without a `manager`
   section: with one, discuss and plan are decided by the manager, and the runner still
   merges. L04 (human gates by default) is amended for YOLO projects with a manager;
   every project without `yolo: true` keeps its human gates.
-- **Rollback.** Remove `manager` or set `mode: shadow`: the manager stops at once.
-  Tasks pinned to a manager gate stay human-resolvable by `approve`/`reject`/`answer`,
-  never stranded.
+- **Rollback.** `mode: shadow` stops applying verdicts at once; it does not stop the
+  manager, which still starts threads and logs decisions. Removing `manager` stops it:
+  the `manager` job does nothing from its next run, and manager threads already in
+  flight and their worktrees are not released (clean them by hand). Tasks pinned to a
+  manager gate stay human-resolvable by `approve`/`reject`/`answer`, never stranded.
 
 Reason: operator decision (2026-11-18); a YOLO project should run without a reviewer
 and without rubber-stamping, and fidelity to the operator's judgement can only be

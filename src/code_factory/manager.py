@@ -33,6 +33,11 @@ class MissingAnswerTextError(ValueError):
         super().__init__("an answer verdict needs answer_text")
 
 
+class BlankClauseError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("a cited clause must not be blank")
+
+
 class ManagerVerdict(FrozenModel):
     verdict: VerdictKind
     reason: str = Field(min_length=1)
@@ -46,6 +51,8 @@ class ManagerVerdict(FrozenModel):
             raise MissingRejectNotesError
         if self.verdict is VerdictKind.ANSWER and not (self.answer_text or "").strip():
             raise MissingAnswerTextError
+        if any(not clause.strip() for clause in self.clauses):
+            raise BlankClauseError
         return self
 
 
@@ -143,7 +150,7 @@ def _forced_reason(verdict: ManagerVerdict, candidate: Candidate, applied_turns:
         return "needs_human is never decided by the manager"
     if verdict.verdict not in ALLOWED_VERDICTS[candidate.kind]:
         return f"{verdict.verdict} does not fit a {candidate.kind} candidate"
-    if not verdict.clauses:
+    if not any(clause.strip() for clause in verdict.clauses):
         return f"{verdict.verdict} cites no soul clause"
     if verdict.verdict in _TURN_VERDICTS and applied_turns >= MAX_MANAGER_TURNS_PER_STAGE:
         return f"manager turn cap of {MAX_MANAGER_TURNS_PER_STAGE} reached for this stage"
@@ -222,12 +229,14 @@ def agreement_report(records: Sequence[ManagerRecord]) -> AgreementReport:
         for record in records
         if isinstance(record, HumanOutcomeRecord)
     }
-    shadow = [
-        record
-        for record in _decisions(records)
-        if record.mode is ManagerMode.SHADOW and record.verdict.verdict is not VerdictKind.ANSWER
+    shadow: dict[str, DecisionRecord] = {}
+    for record in _decisions(records):
+        if record.mode is ManagerMode.SHADOW and record.verdict.verdict is not VerdictKind.ANSWER:
+            shadow.setdefault(record.decision_id, record)
+    pairs = [
+        (record.verdict.verdict, human_outcomes.get(record.decision_id))
+        for record in shadow.values()
     ]
-    pairs = [(record.verdict.verdict, human_outcomes.get(record.decision_id)) for record in shadow]
     decided = [(proposed, human) for proposed, human in pairs if human is not None]
     approved = [human for proposed, human in decided if proposed is VerdictKind.APPROVE]
     rejected = [human for proposed, human in decided if proposed is VerdictKind.REJECT]

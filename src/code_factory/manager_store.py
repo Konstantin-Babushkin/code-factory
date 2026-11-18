@@ -67,6 +67,15 @@ class ManagerFileUnreadableError(StoreError):
         self.detail = detail
 
 
+def read_manager_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ManagerFileUnreadableError(path, f"cannot read: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise ManagerFileUnreadableError(path, "not valid UTF-8") from error
+
+
 class ManagerStore:
     def __init__(self, tasks_dir: Path, customizations_dir: Path | None) -> None:
         self.tasks_dir = tasks_dir
@@ -93,7 +102,7 @@ class ManagerStore:
     def read_records(self) -> list[ManagerRecord]:
         if not self.decisions_path.exists():
             return []
-        text = self.decisions_path.read_text(encoding="utf-8")
+        text = read_manager_file(self.decisions_path)
         records: list[ManagerRecord] = []
         for number, line in enumerate(text.splitlines(), start=1):
             try:
@@ -115,7 +124,7 @@ class ManagerStore:
         if not path.exists():
             return None
         try:
-            return ManagerRun.model_validate_json(path.read_text(encoding="utf-8"))
+            return ManagerRun.model_validate_json(read_manager_file(path))
         except ValidationError as error:
             raise ManagerFileUnreadableError(path, "not a manager run record") from error
 
@@ -135,7 +144,7 @@ class ManagerStore:
         if not path.exists():
             return None
         try:
-            return StartFailure.model_validate_json(path.read_text(encoding="utf-8"))
+            return StartFailure.model_validate_json(read_manager_file(path))
         except ValidationError as error:
             raise ManagerFileUnreadableError(path, "not a start failure record") from error
 
@@ -176,7 +185,7 @@ class ManagerStore:
         if not path.exists():
             return None
         try:
-            return DeskThread.model_validate_json(path.read_text(encoding="utf-8")).thread_id
+            return DeskThread.model_validate_json(read_manager_file(path)).thread_id
         except ValidationError as error:
             raise ManagerFileUnreadableError(path, "not a desk thread record") from error
 

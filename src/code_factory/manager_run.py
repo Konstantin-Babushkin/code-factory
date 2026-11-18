@@ -1,9 +1,11 @@
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from code_factory import lifecycle
 from code_factory.manager import (
@@ -26,6 +28,7 @@ from code_factory.manager import (
 from code_factory.manager_store import ManagerRun, ManagerStore, StartFailure
 from code_factory.models import (
     FactoryConfig,
+    FieldType,
     JournalEntry,
     ManagerMode,
     Pipeline,
@@ -51,12 +54,14 @@ from code_factory.ports import (
 from code_factory.render import (
     VERDICT_COMMAND,
     ManagerPromptInputs,
+    answer_blocks,
     manager_prompt,
     reject_note_blocks,
 )
+from code_factory.reports import report_model_for
 from code_factory.stages.agent_run import TurnState, is_settled, turn_state
 from code_factory.stages.branches import checked_session_branch
-from code_factory.task_store import LockHeldError, TaskStore
+from code_factory.task_store import LockHeldError, StoreError, TaskStore, TaskUnreadableError
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +81,14 @@ START_FAILED_REASON = "manager thread could not start: {error}"
 START_EXHAUSTED_REASON = "manager thread could not start after {attempts} attempts: {error}"
 MAX_START_ATTEMPTS = 3
 TRANSIENT_START_ERRORS = (AgentIDEUnavailable, AgentIDEOutcomeUnknown, ThreadLookupUncertain)
+# A task file the prompt needs may be mid-write or briefly unreadable: retried, then escalated.
+RETRIED_START_ERRORS = (*TRANSIENT_START_ERRORS, StoreError)
+MISSING_START_INPUT = "{missing} is not set"
+SOUL_CHANGED_REASON = "soul changed since the shadow verdict"
+MAX_INLINED_FILE_CHARS = 20_000
+INLINED_FILE_SUFFIX = "_text"
+TRUNCATED_MARK = "[truncated at {limit} chars]"
+NOT_INLINED_NOTE = "[{field} not inlined: {detail}. Escalate if the decision needs it.]"
 NUDGE_TEXT = (
     "Your last turn ended without a verdict. Write the verdict JSON file, then run:\n\n{command}"
 )
@@ -222,6 +235,30 @@ def shipped_prompt(name: str, template_dirs: Sequence[Path]) -> str:
     if text is None:
         raise PromptMissingError(name)
     return text
+
+
+def capped(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n{TRUNCATED_MARK.format(limit=limit)}"
+
+
+def reported_paths(pipeline: Pipeline, artifacts: Mapping[str, str]) -> dict[str, Path]:
+    paths: dict[str, Path] = {}
+    for stage in pipeline.stages:
+        produces = stage.produces
+        if produces is None or produces.name not in artifacts:
+            continue
+        names = [name for name, spec in produces.fields.items() if spec.type is FieldType.PATH]
+        try:
+            report = report_model_for(stage).model_validate_json(artifacts[produces.name])
+        except ValidationError:
+            continue
+        for name in names:
+            value: Path | None = getattr(report, name)
+            if value is not None:
+                paths[name] = value
+    return paths
 
 
 def _log_extra(work: DecisionContext) -> LogExtra:
@@ -374,13 +411,16 @@ class ManagerRunner:
         task_branch = work.task.branch
         if task_branch is None or checkout is None:
             missing = "task branch" if task_branch is None else "target.checkout"
-            logger.warning("manager run skipped", extra={**_log_extra(work), "reason": missing})
-            report.skipped.append(decision_id)
+            logger.warning(
+                "manager thread start refused", extra={**_log_extra(work), "reason": missing}
+            )
+            error = MISSING_START_INPUT.format(missing=missing)
+            self._escalate_now(work, START_FAILED_REASON.format(error=error), report)
             return
         branch = manager_branch(task_branch, work.candidate.journal_len)
         try:
             thread_id, agent_run_id = self._open_thread(work, checkout, branch)
-        except TRANSIENT_START_ERRORS as error:
+        except RETRIED_START_ERRORS as error:
             self._start_failed(work, error, report)
             return
         except (AgentIDEError, PromptMissingError) as error:
@@ -406,7 +446,7 @@ class ManagerRunner:
         report.started.append(decision_id)
 
     def _start_failed(
-        self, work: DecisionContext, error: AgentIDEError, report: ManagerReport
+        self, work: DecisionContext, error: AgentIDEError | StoreError, report: ManagerReport
     ) -> None:
         decision_id = work.candidate.decision_id
         previous = self.manager_store.read_start_failure(decision_id)
@@ -425,7 +465,7 @@ class ManagerRunner:
     def _open_thread(
         self, work: DecisionContext, checkout: Path, branch: str
     ) -> tuple[str, str | None]:
-        assert work.task.branch is not None, "_start skips a task without a branch"
+        assert work.task.branch is not None, "_start escalates a task without a branch"
         found = self.ide.find_thread(checkout, branch, work.task.id)
         if found is not None:
             return self._adopt(work, found, branch)
@@ -470,11 +510,26 @@ class ManagerRunner:
 
     def _artifacts(self, task_id: str) -> dict[str, str]:
         artifacts = {"brief": self.store.read_brief(task_id)}
-        artifacts.update(self.store.read_all_artifacts(task_id))
+        stage_artifacts = self.store.read_all_artifacts(task_id)
+        artifacts.update(stage_artifacts)
+        pipeline = self.store.load_pinned(task_id).pipeline
+        for name, path in reported_paths(pipeline, stage_artifacts).items():
+            artifacts[f"{name}{INLINED_FILE_SUFFIX}"] = self._inlined_file(task_id, name, path)
         questions = self.store.read_questions(task_id)
         if questions is not None:
             artifacts["questions"] = questions
         return artifacts
+
+    def _inlined_file(self, task_id: str, name: str, path: Path) -> str:
+        try:
+            text = self.store.read_file_in_task(task_id, path)
+        except TaskUnreadableError as error:
+            logger.warning(
+                "manager file not inlined",
+                extra={"task_id": task_id, "source": name, "reason": error.detail},
+            )
+            return NOT_INLINED_NOTE.format(field=name, detail=error.detail)
+        return capped(text, MAX_INLINED_FILE_CHARS)
 
     def _precedents(self) -> list[str]:
         tasks = self.store.load_tasks().tasks
@@ -482,9 +537,7 @@ class ManagerRunner:
         precedents: list[str] = []
         for task in newest_first:
             precedents.extend(reversed(reject_note_blocks(self.store.read_brief(task.id))))
-            answers = self.store.read_answers(task.id)
-            if answers is not None and answers.strip():
-                precedents.append(answers.strip())
+            precedents.extend(reversed(answer_blocks(self.store.read_answers(task.id) or "")))
             if len(precedents) >= PRECEDENT_LIMIT:
                 break
         return precedents[:PRECEDENT_LIMIT]
@@ -558,7 +611,19 @@ class ManagerRunner:
         self, work: DecisionContext, records: Sequence[ManagerRecord], report: ManagerReport
     ) -> None:
         stored = latest_decision(records, work.candidate.decision_id)
-        settled = self._settle(work, stored.verdict, stored.thread_id, stored.soul_hash)
+        if stored.soul_hash == work.soul.hash:
+            settled = self._settle(work, stored.verdict, stored.thread_id, stored.soul_hash)
+        else:
+            logger.warning(
+                "manager stored verdict not applied",
+                extra={**_log_extra(work), "reason": SOUL_CHANGED_REASON},
+            )
+            settled = SettledVerdict(
+                escalation(SOUL_CHANGED_REASON),
+                SOUL_CHANGED_REASON,
+                stored.thread_id,
+                work.soul.hash,
+            )
         if self._conclude(work, settled):
             report.settled.append(work.candidate.decision_id)
         else:

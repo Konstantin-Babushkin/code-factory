@@ -801,6 +801,9 @@ def test_manager_reject_writes_manager_feedback_and_counts_no_attempt(tmp_path: 
     feedback = store.read_feedback("T-0001", "implement")
     assert feedback.startswith("Manager reject notes:")
     assert NOTES in feedback
+    brief = store.read_brief("T-0001")
+    assert re.search(r"\n## Manager reject notes \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\n\n", brief)
+    assert "\n## Reject notes " not in brief
 
 
 def test_manager_reject_with_respec_journals_manager_reject_respec(tmp_path: Path) -> None:
@@ -822,3 +825,6 @@ def test_manager_answer_writes_manager_feedback(tmp_path: Path) -> None:
     feedback = store.read_feedback("T-0001", "discuss")
     assert feedback.startswith("Manager answers:")
     assert ANSWER_TEXT in feedback
+    answers = task_file(store, "T-0001", "answers.md").read_text(encoding="utf-8")
+    assert re.search(r"\n## Manager answers \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\n\n", answers)
+    assert "\n## Answers " not in answers

@@ -179,6 +179,27 @@ def test_verdict_needs_a_reason() -> None:
         ManagerVerdict(verdict=VerdictKind.APPROVE, reason="", clauses=CLAUSE)
 
 
+@pytest.mark.parametrize(
+    "clauses",
+    [[""], ["   "], ["C1", " \n"]],
+    ids=["an empty clause", "a whitespace clause", "a blank clause beside a real one"],
+)
+def test_verdict_with_a_blank_clause_raises(clauses: list[str]) -> None:
+    with pytest.raises(ValidationError, match="blank"):
+        ManagerVerdict(verdict=VerdictKind.APPROVE, reason="fits", clauses=clauses)
+
+
+def test_settle_forces_an_approve_whose_clauses_are_all_blank() -> None:
+    unchecked = ManagerVerdict.model_construct(
+        verdict=VerdictKind.APPROVE, reason="fits", clauses=["", "  "]
+    )
+
+    settled, forced_reason = settle_verdict(unchecked, candidate(), 0)
+
+    assert settled.verdict is VerdictKind.ESCALATE
+    assert forced_reason == "approve cites no soul clause"
+
+
 def test_settle_passes_an_approve_with_a_clause_through() -> None:
     settled, forced_reason = settle_verdict(APPROVE, candidate(), 0)
 
@@ -363,6 +384,49 @@ def test_agreement_ignores_non_shadow_decisions() -> None:
         escalated_then_rejected=0,
         undecided_by_human=0,
     )
+
+
+@pytest.mark.parametrize(
+    ("records", "expected"),
+    [
+        (
+            [decision(APPROVE), decision(APPROVE), human_outcome(VerdictKind.APPROVE)],
+            (1, 1, 0, 0, 0),
+        ),
+        (
+            [decision(APPROVE), decision(REJECT), human_outcome(VerdictKind.REJECT)],
+            (1, 0, 0, 0, 0),
+        ),
+        ([decision(REJECT), decision(REJECT)], (0, 0, 0, 0, 1)),
+        (
+            [
+                decision(APPROVE),
+                decision(APPROVE, decision_id="T-0001-discuss-5"),
+                human_outcome(VerdictKind.APPROVE),
+                human_outcome(VerdictKind.APPROVE, decision_id="T-0001-discuss-5"),
+            ],
+            (2, 2, 0, 0, 0),
+        ),
+    ],
+    ids=[
+        "a shadow decision settled twice counts once",
+        "the first record of a decision wins",
+        "an undecided decision settled twice is one undecided",
+        "distinct decisions still count separately",
+    ],
+)
+def test_agreement_counts_each_shadow_decision_once(
+    records: list[ManagerRecord], expected: tuple[int, int, int, int, int]
+) -> None:
+    report = agreement_report(records)
+
+    assert (
+        report.approved_total,
+        report.approved_agreed,
+        report.rejected_total,
+        report.rejected_agreed,
+        report.undecided_by_human,
+    ) == expected
 
 
 def test_agreement_ignores_answers() -> None:
