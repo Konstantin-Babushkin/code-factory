@@ -2,10 +2,19 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from string import Template
 
 import yaml
 
+from code_factory.manager import (
+    ALLOWED_VERDICTS,
+    PRECEDENT_LIMIT,
+    AgreementReport,
+    CandidateKind,
+    VerdictKind,
+)
+from code_factory.manager_store import DECISIONS_FILE, MANAGER_DIR
 from code_factory.models import (
     GATE_APPROVE_LABEL,
     GATE_REJECT_LABEL,
@@ -242,3 +251,89 @@ def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
     }
     text = BLANK_RUNS.sub("\n\n", Template(template).substitute(values)).strip() + "\n"
     return _clip_body(text, inputs.task_id)
+
+
+VERDICT_COMMAND = "code-factory manager verdict {decision_id} --file <path to the JSON file>"
+VERDICT_SHAPE = """{{
+  "verdict": "{allowed}",
+  "reason": "one plain sentence",
+  "clauses": ["the soul clause you rely on, quoted", "..."],
+  "reject_notes": "what to change; required for reject, else null",
+  "answer_text": "the answer; required for answer, else null"
+}}"""
+NO_PRECEDENTS = "No precedents yet. Without a precedent, only a clearly cited clause can decide."
+NO_ARTIFACTS = "(none)"
+
+
+@dataclass(frozen=True)
+class ManagerPromptInputs:
+    decision_id: str
+    task_id: str
+    stage: str
+    kind: CandidateKind
+    soul: str
+    artifacts: Mapping[str, str]
+    precedents: Sequence[str]
+
+
+def _allowed_verdicts(kind: CandidateKind) -> list[str]:
+    return [verdict.value for verdict in VerdictKind if verdict in ALLOWED_VERDICTS[kind]]
+
+
+def _artifacts_text(artifacts: Mapping[str, str]) -> str:
+    if not artifacts:
+        return NO_ARTIFACTS
+    return "\n\n".join(f"### {name}\n\n{text.strip()}" for name, text in artifacts.items())
+
+
+def _precedents_text(precedents: Sequence[str]) -> str:
+    if not precedents:
+        return NO_PRECEDENTS
+    return "\n".join(
+        f"{number}. {text}" for number, text in enumerate(precedents[:PRECEDENT_LIMIT], 1)
+    )
+
+
+def manager_prompt(template: str, inputs: ManagerPromptInputs) -> str:
+    allowed = _allowed_verdicts(inputs.kind)
+    values = {
+        "decision_id": inputs.decision_id,
+        "task_id": inputs.task_id,
+        "stage": inputs.stage,
+        "kind": inputs.kind.value,
+        "soul": inputs.soul.strip(),
+        "artifacts": _artifacts_text(inputs.artifacts),
+        "precedents": _precedents_text(inputs.precedents),
+        "allowed_verdicts": ", ".join(allowed),
+        "verdict_command": VERDICT_COMMAND.format(decision_id=inputs.decision_id),
+        "verdict_shape": VERDICT_SHAPE.format(allowed=" | ".join(allowed)),
+    }
+    return Template(template).substitute(values).rstrip("\n") + "\n"
+
+
+def desk_prompt(template: str, tasks_dir: Path, soul_path: Path) -> str:
+    values = {
+        "tasks_dir": str(tasks_dir),
+        "soul_path": str(soul_path),
+        "decisions_path": str(tasks_dir / MANAGER_DIR / DECISIONS_FILE),
+    }
+    return Template(template).substitute(values).rstrip("\n") + "\n"
+
+
+def agreement_text(report: AgreementReport) -> str:
+    return "\n".join(
+        [
+            f"approve: the human approved {report.approved_agreed} of {report.approved_total}",
+            f"reject: the human rejected {report.rejected_agreed} of {report.rejected_total}",
+            f"escalate: the human then approved {report.escalated_then_approved}, "
+            f"rejected {report.escalated_then_rejected} (neither agreement nor disagreement)",
+            f"undecided: {report.undecided_by_human} still waiting for the human",
+        ]
+    )
+
+
+REJECT_NOTES_BLOCK = re.compile(r"^## Reject notes .*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def reject_note_blocks(brief: str) -> list[str]:
+    return [block.strip() for block in REJECT_NOTES_BLOCK.findall(brief)]

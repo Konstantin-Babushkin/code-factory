@@ -94,7 +94,18 @@ def test_shipped_files_are_package_resources() -> None:
     package = resources.files("code_factory")
 
     assert (package / "default_pipeline.yaml").is_file()
-    for prompt in ("discuss", "plan", "implement", "ai_review", "acceptance_run", "pr_body"):
+    for prompt in (
+        "discuss",
+        "plan",
+        "implement",
+        "ai_review",
+        "acceptance_run",
+        "pr_body",
+        "manager_floor",
+        "manager_decide",
+        "soul_starter",
+        "desk",
+    ):
         assert (package / "prompts" / f"{prompt}.md").is_file()
 
 

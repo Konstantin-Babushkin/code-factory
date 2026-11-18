@@ -115,7 +115,7 @@ def _candidate_kind(
     return CandidateKind.NEEDS_HUMAN
 
 
-_ALLOWED_VERDICTS: dict[CandidateKind, frozenset[VerdictKind]] = {
+ALLOWED_VERDICTS: dict[CandidateKind, frozenset[VerdictKind]] = {
     CandidateKind.GATE: frozenset({VerdictKind.APPROVE, VerdictKind.REJECT, VerdictKind.ESCALATE}),
     CandidateKind.QUESTIONS: frozenset({VerdictKind.ANSWER, VerdictKind.ESCALATE}),
     CandidateKind.NEEDS_HUMAN: frozenset({VerdictKind.ESCALATE}),
@@ -141,7 +141,7 @@ def _forced_reason(verdict: ManagerVerdict, candidate: Candidate, applied_turns:
         return None
     if candidate.kind is CandidateKind.NEEDS_HUMAN:
         return "needs_human is never decided by the manager"
-    if verdict.verdict not in _ALLOWED_VERDICTS[candidate.kind]:
+    if verdict.verdict not in ALLOWED_VERDICTS[candidate.kind]:
         return f"{verdict.verdict} does not fit a {candidate.kind} candidate"
     if not verdict.clauses:
         return f"{verdict.verdict} cites no soul clause"

@@ -1,8 +1,10 @@
+from pathlib import Path
 from string import Template
 
 import pytest
 import yaml
 
+from code_factory.manager import AgreementReport, CandidateKind
 from code_factory.models import (
     FieldSpec,
     FieldType,
@@ -18,12 +20,17 @@ from code_factory.render import (
     BODY_LIMIT,
     NOTE_LIMIT,
     SUMMARY_LIMIT,
+    ManagerPromptInputs,
     PrArtifact,
     PrBodyInputs,
     PromptInputs,
+    agreement_text,
     artifact_block,
     artifact_markdown,
+    desk_prompt,
+    manager_prompt,
     produces_schema_text,
+    reject_note_blocks,
     render_pr_body,
     render_stage_message,
     report_contract,
@@ -457,3 +464,171 @@ def test_pr_body_keeps_non_ascii_text() -> None:
 def test_an_old_style_template_needs_every_placeholder_to_have_a_value() -> None:
     with pytest.raises(KeyError, match="implementation"):
         render_pr_body("$implementation", PrBodyInputs("T-0001", {"spec": "s"}, 0.0, 1))
+
+
+MANAGER_TEMPLATE = (
+    "$decision_id|$task_id|$stage|$kind\n$soul\n$artifacts\n$precedents\n"
+    "$allowed_verdicts\n$verdict_command\n$verdict_shape"
+)
+
+
+def manager_inputs(
+    kind: CandidateKind = CandidateKind.GATE, precedents: tuple[str, ...] = ()
+) -> ManagerPromptInputs:
+    return ManagerPromptInputs(
+        decision_id="T-0001-plan-4",
+        task_id="T-0001",
+        stage="plan",
+        kind=kind,
+        soul="# Floor\n\nnever widen scope",
+        artifacts={"spec": "the spec text", "plan": "the plan text"},
+        precedents=precedents,
+    )
+
+
+def test_manager_prompt_contains_soul_artifacts_and_verdict_command() -> None:
+    message = manager_prompt(MANAGER_TEMPLATE, manager_inputs())
+
+    assert message.startswith("T-0001-plan-4|T-0001|plan|gate\n# Floor")
+    assert "never widen scope" in message
+    assert "the spec text" in message
+    assert "the plan text" in message
+    assert "code-factory manager verdict T-0001-plan-4 --file <path to the JSON file>" in message
+    for field in ("verdict", "reason", "clauses", "reject_notes", "answer_text"):
+        assert f'"{field}"' in message
+    assert "approve | reject | escalate" in message
+
+
+def test_manager_prompt_for_questions_allows_answer_not_approve() -> None:
+    message = manager_prompt(MANAGER_TEMPLATE, manager_inputs(CandidateKind.QUESTIONS))
+
+    assert "answer | escalate" in message
+    assert "approve" not in message
+
+
+def test_manager_prompt_lists_precedents_newest_first() -> None:
+    message = manager_prompt(MANAGER_TEMPLATE, manager_inputs(precedents=("newest", "older")))
+
+    assert message.index("1. newest") < message.index("2. older")
+
+
+def test_manager_prompt_says_when_there_are_no_precedents() -> None:
+    message = manager_prompt(MANAGER_TEMPLATE, manager_inputs())
+
+    assert "No precedents yet" in message
+
+
+def test_manager_prompt_keeps_dollar_signs_in_substituted_text() -> None:
+    inputs = manager_inputs()
+    costly = ManagerPromptInputs(
+        inputs.decision_id,
+        inputs.task_id,
+        inputs.stage,
+        inputs.kind,
+        "costs $5 and $task",
+        inputs.artifacts,
+        inputs.precedents,
+    )
+
+    assert "costs $5 and $task" in manager_prompt(MANAGER_TEMPLATE, costly)
+
+
+def test_the_shipped_decision_prompt_demands_cited_clauses_and_no_guessing() -> None:
+    template = read_prompt("manager_decide.md", ())
+
+    assert template is not None
+    message = manager_prompt(template, manager_inputs()).lower()
+    assert "quote each one you rely on in `clauses`" in message
+    assert "never approve on a guess" in message
+    assert "cannot answer from the soul and the files" in message
+    assert "code-factory manager verdict t-0001-plan-4 --file" in message
+
+
+def test_the_shipped_desk_prompt_renders_with_its_paths() -> None:
+    template = read_prompt("desk.md", ())
+
+    assert template is not None
+    message = desk_prompt(template, Path("/tasks"), Path("/tasks/soul.md"))
+    assert "/tasks/manager/decisions.jsonl" in message
+
+
+def test_the_shipped_floor_lists_every_hard_stop() -> None:
+    floor = read_prompt("manager_floor.md", ())
+
+    assert floor is not None
+    stops = [line for line in floor.splitlines() if line.startswith("- ")]
+    assert len(stops) == 9
+    assert "An unsure or uncited decision is `escalate`" in floor
+    assert "- `needs_human`" in floor
+
+
+BRIEF = """# Brief
+
+Do the thing.
+
+## Reject notes 2026-11-18 09:30 UTC
+
+Plan skips the tests.
+
+## Context
+
+Unrelated section.
+
+## Reject notes 2026-11-18 10:45 UTC
+
+Still no tests.
+"""
+
+
+def test_reject_note_blocks_returns_only_reject_notes() -> None:
+    blocks = reject_note_blocks(BRIEF)
+
+    assert blocks == [
+        "## Reject notes 2026-11-18 09:30 UTC\n\nPlan skips the tests.",
+        "## Reject notes 2026-11-18 10:45 UTC\n\nStill no tests.",
+    ]
+
+
+def test_reject_note_blocks_of_a_brief_without_notes_is_empty() -> None:
+    assert reject_note_blocks("# Brief\n\nplain\n") == []
+
+
+def test_reject_note_blocks_returns_a_manager_reject_heading_like_an_operator_one() -> None:
+    manager_heading = "## Reject notes 2026-11-18 11:00 UTC"
+
+    blocks = reject_note_blocks(f"# Brief\n\n{manager_heading}\n\nscope creep\n")
+
+    assert blocks == [f"{manager_heading}\n\nscope creep"]
+
+
+def test_agreement_text_separates_approve_and_reject_lines() -> None:
+    report = AgreementReport(
+        approved_total=4,
+        approved_agreed=3,
+        rejected_total=2,
+        rejected_agreed=1,
+        escalated_then_approved=5,
+        escalated_then_rejected=1,
+        undecided_by_human=7,
+    )
+
+    lines = agreement_text(report).splitlines()
+
+    assert lines == [
+        "approve: the human approved 3 of 4",
+        "reject: the human rejected 1 of 2",
+        "escalate: the human then approved 5, rejected 1 (neither agreement nor disagreement)",
+        "undecided: 7 still waiting for the human",
+    ]
+
+
+def test_desk_prompt_names_store_and_soul_paths() -> None:
+    message = desk_prompt(
+        "store=$tasks_dir soul=$soul_path log=$decisions_path",
+        Path("/data/tasks"),
+        Path("/data/tasks/manager/soul.md"),
+    )
+
+    assert "store=/data/tasks" in message
+    assert "soul=/data/tasks/manager/soul.md" in message
+    assert "log=/data/tasks/manager/decisions.jsonl" in message
