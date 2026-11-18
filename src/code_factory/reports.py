@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, Optional, Self, get_args
 
-from pydantic import Field, create_model, model_validator
+from pydantic import Field, TypeAdapter, ValidationError, create_model, model_validator
 from pydantic.fields import FieldInfo
 
 from code_factory.models import (
@@ -12,6 +12,7 @@ from code_factory.models import (
     FrozenModel,
     GateMode,
     Outcome,
+    RepoPath,
     StageKind,
     StageSpec,
 )
@@ -69,6 +70,44 @@ class AcceptanceReport(StageReport):
     def ok_needs_all_passed(self) -> Self:
         if self.outcome is Outcome.OK and not self.all_passed:
             raise AcceptanceContradiction
+        return self
+
+
+REPO_PATHS = TypeAdapter(list[RepoPath])
+
+
+class E2eBothDeclared(ValueError):
+    def __init__(self) -> None:
+        super().__init__("declare e2e tests or an e2e waiver, not both")
+
+
+class E2eNoneDeclared(ValueError):
+    def __init__(self) -> None:
+        super().__init__("declare at least one e2e test file or give an e2e waiver")
+
+
+class E2eTestPathInvalid(ValueError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"e2e_tests must be repo-relative paths: {detail}")
+
+
+class E2eDeclarationReport(StageReport):
+    e2e_tests: list[str] = Field(default_factory=list)
+    e2e_waiver: str | None = None
+
+    @model_validator(mode="after")
+    def ok_needs_tests_or_waiver(self) -> Self:
+        if self.outcome is not Outcome.OK:
+            return self
+        has_waiver = bool(self.e2e_waiver and self.e2e_waiver.strip())
+        if has_waiver and self.e2e_tests:
+            raise E2eBothDeclared
+        if not has_waiver and not self.e2e_tests:
+            raise E2eNoneDeclared
+        try:
+            REPO_PATHS.validate_python(self.e2e_tests)
+        except ValidationError as error:
+            raise E2eTestPathInvalid(error.errors()[0]["msg"]) from error
         return self
 
 
@@ -137,6 +176,8 @@ def report_model_for(stage: StageSpec) -> type[StageReport]:
         base = VerifierReport
     elif stage.acceptance:
         base = AcceptanceReport
+    elif stage.declares_e2e:
+        base = E2eDeclarationReport
     fields = dict(stage.produces.fields) if stage.produces else {}
     if is_gated:
         fields[GATE_NOTE_FIELD] = FieldSpec(type=FieldType.STR, required=False)

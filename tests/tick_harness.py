@@ -38,6 +38,7 @@ SPEC: dict[str, object] = {
     "acceptance_checks": ["cap read from config"],
     "open_questions": [],
     "ambiguity": 0.1,
+    "e2e_waiver": "no behavior change",
     "spec_file": "/tasks/T-0001/spec.md",
 }
 PLAN: dict[str, object] = {

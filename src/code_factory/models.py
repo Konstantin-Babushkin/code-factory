@@ -132,6 +132,7 @@ class StageSpec(FrozenModel):
     on_reject: StageName | None = None
     verifier: bool = False
     acceptance: bool = False
+    declares_e2e: bool = False
 
 
 class Pipeline(FrozenModel):

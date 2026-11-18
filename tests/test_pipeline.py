@@ -912,3 +912,49 @@ def test_yolo_also_removes_auto_gates() -> None:
 
 def test_without_yolo_the_pipeline_is_unchanged() -> None:
     assert resolve_pipeline(make_config(), ()) == build_pipeline(default_stages(), ())
+
+
+def e2e_produces() -> ProducesSpec:
+    return verdict_produces(
+        e2e_tests=FieldSpec(type=FieldType.LIST_STR, required=False, default=[]),
+        e2e_waiver=FieldSpec(type=FieldType.STR, required=False),
+    )
+
+
+def test_the_discuss_stage_declares_e2e_and_only_it_does() -> None:
+    declaring = [stage.name for stage in default_pipeline().stages if stage.declares_e2e]
+
+    assert declaring == ["discuss"]
+
+
+def test_declares_e2e_on_an_agent_stage_passes() -> None:
+    stage = think_stage(declares_e2e=True, produces=e2e_produces())
+
+    assert check_pipeline(two_stages(think=stage)) == []
+
+
+def test_declares_e2e_is_only_valid_on_an_agent_stage() -> None:
+    stage = StageSpec(name="ship", kind=StageKind.COMMAND, declares_e2e=True)
+
+    problems = check_pipeline(two_stages(ship=stage))
+
+    assert ("ship", "declares_e2e is only valid on an agent stage") in [
+        (p.stage, p.message) for p in problems
+    ]
+
+
+@pytest.mark.parametrize("other", ["verifier", "acceptance"])
+def test_declares_e2e_cannot_combine_with_verifier_or_acceptance(other: str) -> None:
+    stage = think_stage(
+        declares_e2e=True,
+        produces=verdict_produces(
+            goal_met=FieldSpec(type=FieldType.BOOL), all_passed=FieldSpec(type=FieldType.BOOL)
+        ),
+        **{other: True},
+    )
+
+    problems = check_pipeline(two_stages(think=stage))
+
+    assert ("think", "declares_e2e cannot be combined with verifier or acceptance") in [
+        (p.stage, p.message) for p in problems
+    ]

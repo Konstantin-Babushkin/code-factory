@@ -17,6 +17,9 @@ lifecycle:
         open_questions: {type: "list[str]", required: false, default: []}
         ambiguity: {type: float, minimum: 0, maximum: 1, pr: hidden}
         spec_file: {type: path, pr: hidden}
+        e2e_tests: {type: "list[str]", required: false, default: []}
+        e2e_waiver: {type: str, required: false}
+    declares_e2e: true
     gate: human
   - name: plan
     kind: agent

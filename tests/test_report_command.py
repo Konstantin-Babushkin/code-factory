@@ -27,6 +27,7 @@ def report_body(spec_file: str) -> dict[str, object]:
         "goal": "retry cap lives in factory.yaml",
         "acceptance_checks": ["cap read from config"],
         "ambiguity": 0.1,
+        "e2e_waiver": "no behavior change",
         "spec_file": spec_file,
         "gate_note": GATE_NOTE,
     }

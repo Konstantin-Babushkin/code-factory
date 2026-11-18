@@ -68,6 +68,10 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append(
             f"an acceptance stage must produce a required bool field {ACCEPTANCE_PASS_FIELD}"
         )
+    if stage.declares_e2e and not is_agent:
+        messages.append("declares_e2e is only valid on an agent stage")
+    if stage.declares_e2e and (stage.verifier or stage.acceptance):
+        messages.append("declares_e2e cannot be combined with verifier or acceptance")
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")
     if stage.gate is GateMode.AUTO and stage.gate_field is None:

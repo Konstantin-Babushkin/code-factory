@@ -31,7 +31,11 @@ $feedback
    regex) on that sample, for example with `printf` piped through it. It must produce the
    expected result. Then compare the checks with each other: no check may need an output
    that another check's filter removes. Fix or drop any check that fails this.
-5. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
+5. Declare the end-to-end tests: set `e2e_tests` to the Playwright or live test files this
+   task adds or changes, or set `e2e_waiver` to the reason none apply, never both. Live
+   means the test runs the program as its own process against a real local database,
+   filesystem and git; any third-party call goes through a local stub.
+6. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
 
 ## Artifact
 
