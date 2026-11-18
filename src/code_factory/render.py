@@ -280,17 +280,28 @@ def _allowed_verdicts(kind: CandidateKind) -> list[str]:
     return [verdict.value for verdict in VerdictKind if verdict in ALLOWED_VERDICTS[kind]]
 
 
+MIN_FENCE = 3
+FENCE_CHAR = "`"
+
+
+def _fenced(text: str) -> str:
+    longest = max((len(run) for run in re.findall(f"{FENCE_CHAR}+", text)), default=0)
+    fence = FENCE_CHAR * max(MIN_FENCE, longest + 1)
+    return f"{fence}\n{text.strip()}\n{fence}"
+
+
 def _artifacts_text(artifacts: Mapping[str, str]) -> str:
     if not artifacts:
         return NO_ARTIFACTS
-    return "\n\n".join(f"### {name}\n\n{text.strip()}" for name, text in artifacts.items())
+    return "\n\n".join(f"### {name}\n\n{_fenced(text)}" for name, text in artifacts.items())
 
 
 def _precedents_text(precedents: Sequence[str]) -> str:
     if not precedents:
         return NO_PRECEDENTS
-    return "\n".join(
-        f"{number}. {text}" for number, text in enumerate(precedents[:PRECEDENT_LIMIT], 1)
+    return "\n\n".join(
+        f"Precedent {number}:\n\n{_fenced(text)}"
+        for number, text in enumerate(precedents[:PRECEDENT_LIMIT], 1)
     )
 
 
