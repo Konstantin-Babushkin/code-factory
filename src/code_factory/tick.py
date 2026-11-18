@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import assert_never
 
-from code_factory import lifecycle
+from code_factory import lifecycle, manager
 from code_factory.dashboard import DashboardRow, UnreadableRow, render_dashboard
 from code_factory.debt_feeder import DebtFeeder
 from code_factory.e2e import E2eDeclaration, E2eFieldInvalid
@@ -919,7 +919,7 @@ class Tick:
         config: FactoryConfig,
     ) -> StageContext | CannotStart | Deferred:
         try:
-            message = self._render(task, pipeline, stage)
+            message = self._render(task, pipeline, stage, config)
             e2e = self._e2e_declaration(task, pipeline, stage)
         except StageSetupError as error:
             return CannotStart(str(error))
@@ -973,10 +973,12 @@ class Tick:
         failed = self._apply(task, pipeline, event, REASON_CANNOT_START)
         return [self._applied(failed, event)]
 
-    def _render(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
+    def _render(
+        self, task: Task, pipeline: Pipeline, stage: StageSpec, config: FactoryConfig
+    ) -> str:
         match stage.kind:
             case StageKind.AGENT:
-                text = self._render_agent_message(task, pipeline, stage)
+                text = self._render_agent_message(task, pipeline, stage, config)
             case StageKind.PUBLISH_PR:
                 text = self._render_pr_body(task, pipeline, stage)
             case StageKind.COMMAND | StageKind.REBASE:
@@ -985,7 +987,9 @@ class Tick:
                 assert_never(stage.kind)
         return redact(text, self.secrets)
 
-    def _render_agent_message(self, task: Task, pipeline: Pipeline, stage: StageSpec) -> str:
+    def _render_agent_message(
+        self, task: Task, pipeline: Pipeline, stage: StageSpec, config: FactoryConfig
+    ) -> str:
         inputs = PromptInputs(
             task_id=task.id,
             artifacts=self._consumed(task, stage),
@@ -994,7 +998,11 @@ class Tick:
         )
         try:
             return render_stage_message(
-                stage, pipeline.prompts[stage.name], inputs, pipeline.gate_note
+                stage,
+                pipeline.prompts[stage.name],
+                inputs,
+                pipeline.gate_note,
+                asks_human=not manager.is_autonomous(config),
             )
         except KeyError as error:
             raise StageSetupError(stage.name, f"prompt input {error} is unavailable") from error

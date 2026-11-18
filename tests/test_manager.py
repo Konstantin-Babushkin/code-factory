@@ -21,11 +21,20 @@ from code_factory.manager import (
     applied_turns,
     assemble_soul,
     find_candidate,
+    is_autonomous,
     is_awaiting_manager,
     next_action,
     settle_verdict,
 )
-from code_factory.models import JournalEntry, ManagerMode, Outcome, Task
+from code_factory.models import (
+    FactoryConfig,
+    JournalEntry,
+    ManagerConfig,
+    ManagerMode,
+    Outcome,
+    TargetConfig,
+    Task,
+)
 from code_factory.pipeline import default_pipeline
 from code_factory.status import Status
 
@@ -520,3 +529,19 @@ def test_manager_records_parse_by_kind() -> None:
         adapter.validate_python(human_outcome(VerdictKind.APPROVE).model_dump(mode="json")),
         HumanOutcomeRecord,
     )
+
+
+@pytest.mark.parametrize(
+    ("manager", "expected"),
+    [
+        (None, False),
+        (ManagerConfig(provider="codex", model="checker", mode=ManagerMode.SHADOW), False),
+        (ManagerConfig(provider="codex", model="checker", mode=ManagerMode.AUTONOMOUS), True),
+    ],
+)
+def test_is_autonomous_table(manager: ManagerConfig | None, expected: bool) -> None:
+    config = FactoryConfig(
+        target=TargetConfig(repo_url="git@github.com:o/r.git"), yolo=True, manager=manager
+    )
+
+    assert is_autonomous(config) is expected

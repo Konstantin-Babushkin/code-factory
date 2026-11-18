@@ -29,6 +29,7 @@ from code_factory.render import (
     artifact_block,
     artifact_markdown,
     desk_prompt,
+    gate_contract,
     manager_prompt,
     produces_schema_text,
     reject_note_blocks,
@@ -101,6 +102,50 @@ def test_a_human_gate_stage_message_asks_with_buttons_right_after_the_report() -
     assert "the runner already applied the click, so end your turn" in message
     assert "then ask with the buttons again" in message
     assert "code-factory gate T-0001 reject --notes" in message
+    assert message.endswith(CONTRACT)
+
+
+HUMAN_GATE_QUESTION = (
+    "2. Ask with the AskUserQuestion tool: one question whose text is the same note, "
+    'then a blank line, then "Approve write?". The human does not see your thinking, '
+    'so the note must be in the question itself. Give exactly two options, "Approve" '
+    'and "Reject". Wait for the click; never decide for them.\n'
+)
+
+
+def test_gate_contract_defaults_to_asking_the_human() -> None:
+    contract = gate_contract("T-0001", "write", "")
+
+    assert contract == gate_contract("T-0001", "write", "", asks_human=True)
+    assert HUMAN_GATE_QUESTION in contract
+    assert contract.startswith(
+        "## Gate note\n\nA human decides this stage from a short note alone;"
+    )
+
+
+def test_gate_contract_for_the_manager_keeps_the_note_and_drops_the_question() -> None:
+    contract = gate_contract("T-0001", "write", "Done: <one line>\n", asks_human=False)
+
+    note_paragraph = gate_contract("T-0001", "write", "Done: <one line>\n").split(
+        "## After you report"
+    )[0]
+    assert contract.startswith(note_paragraph)
+    assert "Put the note in the report's `gate_note` field" in contract
+    assert "The report command refuses an ok report without it" in contract
+    assert "AskUserQuestion" not in contract
+    assert '"Approve"' not in contract
+    assert '"Reject"' not in contract
+    assert "code-factory gate" not in contract
+    assert "End your turn once the report command succeeds" in contract
+
+
+def test_a_gated_stage_message_for_the_manager_has_no_button_question() -> None:
+    gated = STAGE.model_copy(update={"gate": GateMode.HUMAN})
+
+    message = render_stage_message(gated, "Do it.", inputs(brief="b"), asks_human=False)
+
+    assert "AskUserQuestion" not in message
+    assert "`gate_note`" in message
     assert message.endswith(CONTRACT)
 
 

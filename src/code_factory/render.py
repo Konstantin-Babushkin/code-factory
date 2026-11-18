@@ -65,13 +65,27 @@ def report_contract(task_id: str, stage: str) -> str:
     return f"When done, run:\n\n{report_command(task_id, stage)}\n"
 
 
-def gate_contract(task_id: str, stage: str, note: str) -> str:
+def gate_contract(task_id: str, stage: str, note: str, asks_human: bool = True) -> str:
     shape = f" Write it in this shape:\n\n{note.strip()}\n\n" if note.strip() else "\n\n"
-    return (
+    note_paragraph = (
         "## Gate note\n\n"
         "A human decides this stage from a short note alone; they have not read your file. "
         f"Put the note in the report's `{GATE_NOTE_FIELD}` field: what will change and how "
         f"it is checked. The report command refuses an ok report without it.{shape}"
+    )
+    after = _human_gate_steps(task_id, stage) if asks_human else MANAGER_GATE_STEPS
+    return note_paragraph + after
+
+
+MANAGER_GATE_STEPS = (
+    "## After you report\n\n"
+    "The task goes to the manager next. Ask nobody and post nothing as a question. "
+    "End your turn once the report command succeeds.\n"
+)
+
+
+def _human_gate_steps(task_id: str, stage: str) -> str:
+    return (
         "## After you report\n\n"
         "The task then waits for a human decision. Do not wait for the human to write first. "
         "Right after the report command succeeds:\n\n"
@@ -96,7 +110,11 @@ def gate_contract(task_id: str, stage: str, note: str) -> str:
 
 
 def render_stage_message(
-    stage: StageSpec, template: str, inputs: PromptInputs, gate_note: str = ""
+    stage: StageSpec,
+    template: str,
+    inputs: PromptInputs,
+    gate_note: str = "",
+    asks_human: bool = True,
 ) -> str:
     values = {name: inputs.artifacts[name] for name in stage.consumes}
     values.update(
@@ -104,7 +122,8 @@ def render_stage_message(
     )
     body = Template(template).substitute(values).rstrip("\n")
     is_gated = stage.gate is GateMode.HUMAN
-    gate = f"{gate_contract(inputs.task_id, stage.name, gate_note)}\n" if is_gated else ""
+    contract = gate_contract(inputs.task_id, stage.name, gate_note, asks_human)
+    gate = f"{contract}\n" if is_gated else ""
     return f"{body}\n\n{gate}{report_contract(inputs.task_id, stage.name)}"
 
 

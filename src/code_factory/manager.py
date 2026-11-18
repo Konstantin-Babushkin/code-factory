@@ -7,7 +7,15 @@ from typing import Annotated, Literal, Self
 from pydantic import AwareDatetime, Field, model_validator
 
 from code_factory import lifecycle
-from code_factory.models import FrozenModel, JournalEntry, ManagerMode, Outcome, Pipeline, Task
+from code_factory.models import (
+    FactoryConfig,
+    FrozenModel,
+    JournalEntry,
+    ManagerMode,
+    Outcome,
+    Pipeline,
+    Task,
+)
 
 MAX_MANAGER_TURNS_PER_STAGE = 3
 PRECEDENT_LIMIT = 10
@@ -265,3 +273,7 @@ def is_awaiting_manager(
     if stored is not None and stored.verdict.verdict is VerdictKind.ESCALATE:
         return False
     return now - entered_at < MANAGER_GRACE
+
+
+def is_autonomous(config: FactoryConfig) -> bool:
+    return config.manager is not None and config.manager.mode is ManagerMode.AUTONOMOUS
