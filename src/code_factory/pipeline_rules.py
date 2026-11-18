@@ -72,6 +72,10 @@ def local_messages(stage: StageSpec) -> list[str]:
         messages.append("declares_e2e is only valid on an agent stage")
     if stage.declares_e2e and (stage.verifier or stage.acceptance):
         messages.append("declares_e2e cannot be combined with verifier or acceptance")
+    if stage.e2e and stage.kind is not StageKind.COMMAND:
+        messages.append("e2e is only valid on a command stage")
+    if stage.e2e and stage.run is not None:
+        messages.append("e2e takes its command from target.e2e_command, not run")
     if stage.produces is not None and stage.produces.fields and not is_agent:
         messages.append("produces.fields is only valid on an agent stage")
     if stage.gate is GateMode.AUTO and stage.gate_field is None:

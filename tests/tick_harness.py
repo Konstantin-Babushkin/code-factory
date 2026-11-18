@@ -136,6 +136,7 @@ class Rig:
         )
         tick = Tick(self.store, collaborators, self.clock)
         tick.executors[StageKind.COMMAND] = CommandExecutor(
+            source_control=self.source_control,
             environ=self.environ,
             spawn=self.processes.spawn,
             kill=self.processes.kill,

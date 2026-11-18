@@ -133,6 +133,7 @@ class StageSpec(FrozenModel):
     verifier: bool = False
     acceptance: bool = False
     declares_e2e: bool = False
+    e2e: bool = False
 
 
 class Pipeline(FrozenModel):
@@ -240,6 +241,7 @@ class TargetConfig(FrozenModel):
     checkout: Path | None = None
     base_ref: str = "main"
     verify_command: str = "make verify"
+    e2e_command: str | None = Field(default=None, min_length=1)
     base_owned_paths: list[RepoPath] = Field(default_factory=list)
 
 

@@ -3,13 +3,15 @@ import os
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from factories import make_task
-from fakes import FAKE_NOW
+from fakes import FAKE_NOW, FakeSourceControl
 
+from code_factory.e2e import E2eDeclaration
 from code_factory.models import (
     FactoryConfig,
     Outcome,
@@ -125,7 +127,7 @@ def run_to_end(
 ) -> tuple[VerifyLog, Path, Path]:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, worktree, run=run, verify_command=verify_command)
-    executor = CommandExecutor(environ=environ)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=environ)
     executor.start(ctx)
     return finished_log(wait_for_result(executor, ctx)), run_dir, worktree
 
@@ -141,7 +143,12 @@ def is_alive(pid: int) -> bool:
 def test_prepare_has_no_baseline(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
 
-    assert CommandExecutor(environ=BASE_ENVIRON).prepare(ctx_of(run_dir, worktree)) == RunIntent()
+    assert (
+        CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).prepare(
+            ctx_of(run_dir, worktree)
+        )
+        == RunIntent()
+    )
 
 
 def test_a_passing_command_finishes_with_ok_evidence(tmp_path: Path) -> None:
@@ -220,7 +227,9 @@ def test_start_twice_spawns_once(tmp_path: Path) -> None:
         calls.append(argv)
         return spawn_detached(argv, env=env)
 
-    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=counting_spawn)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=counting_spawn
+    )
     ctx = ctx_of(run_dir, worktree, run="echo once >> out.txt")
 
     first = executor.start(ctx)
@@ -243,7 +252,9 @@ def test_start_with_only_an_exit_file_launches_nothing_and_poll_finishes(tmp_pat
         calls.append(argv)
         return spawn_detached(argv, env=env)
 
-    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=recording_spawn)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=recording_spawn
+    )
     ctx = ctx_of(run_dir, worktree)
 
     executor.start(ctx)
@@ -259,7 +270,9 @@ def test_a_failed_spawn_rolls_back_the_started_marker(tmp_path: Path) -> None:
     def failing_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
         return spawn_detached(("/nonexistent/sh", *argv[1:]), env=env)
 
-    executor = CommandExecutor(environ=BASE_ENVIRON, spawn=failing_spawn)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=failing_spawn
+    )
 
     with pytest.raises(ProcessStartError):
         executor.start(ctx_of(run_dir, worktree))
@@ -270,7 +283,7 @@ def test_a_failed_spawn_rolls_back_the_started_marker(tmp_path: Path) -> None:
 def test_poll_before_the_exit_reports_running_with_the_log_mtime(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, worktree, run="echo begun; sleep 30")
-    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
     executor.start(ctx)
     log_path = run_dir / LOG_FILE
     try:
@@ -290,7 +303,7 @@ def test_poll_without_a_log_yet_uses_the_lease_send_time(tmp_path: Path) -> None
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, worktree)
 
-    result = CommandExecutor(environ=BASE_ENVIRON).poll(ctx)
+    result = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).poll(ctx)
 
     assert isinstance(result, Running)
     assert result.run.heartbeat_at == ctx.run.sent_at
@@ -299,7 +312,7 @@ def test_poll_without_a_log_yet_uses_the_lease_send_time(tmp_path: Path) -> None
 def test_cancel_kills_the_whole_process_group(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, worktree, run="sleep 30 & echo $! > helper.pid; wait")
-    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
     executor.start(ctx)
     helper_file = worktree / "helper.pid"
     assert wait_until(lambda: helper_file.is_file() and helper_file.stat().st_size > 0)
@@ -323,7 +336,9 @@ def test_cancel_without_a_pid_file_logs_and_does_nothing(
         killed.append(pid)
         return True
 
-    executor = CommandExecutor(environ=BASE_ENVIRON, kill=recording_kill)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, kill=recording_kill
+    )
 
     with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
         executor.cancel(ctx_of(run_dir, worktree))
@@ -406,7 +421,10 @@ def test_cancel_leaves_an_untrusted_pid_alone(
         return live_ticks
 
     executor = CommandExecutor(
-        environ=BASE_ENVIRON, kill=recording_kill, start_ticks=fake_start_ticks
+        source_control=FakeSourceControl(),
+        environ=BASE_ENVIRON,
+        kill=recording_kill,
+        start_ticks=fake_start_ticks,
     )
 
     with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
@@ -431,7 +449,10 @@ def test_cancel_signals_a_pid_whose_start_ticks_match(tmp_path: Path) -> None:
         return RECORDED_TICKS
 
     executor = CommandExecutor(
-        environ=BASE_ENVIRON, kill=recording_kill, start_ticks=fake_start_ticks
+        source_control=FakeSourceControl(),
+        environ=BASE_ENVIRON,
+        kill=recording_kill,
+        start_ticks=fake_start_ticks,
     )
 
     executor.cancel(ctx_of(run_dir, worktree))
@@ -449,14 +470,16 @@ def test_a_crash_right_after_spawn_still_leaves_a_cancellable_pid_file(tmp_path:
         raise SimulatedCrashError
 
     with pytest.raises(SimulatedCrashError):
-        CommandExecutor(environ=BASE_ENVIRON, spawn=crashing_spawn).start(ctx)
+        CommandExecutor(
+            source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=crashing_spawn
+        ).start(ctx)
 
     assert wait_until(
         lambda: pid_file.is_file() and len(pid_file.read_text(encoding="utf-8").split()) == 2
     )
     wrapper = int(pid_file.read_text(encoding="utf-8").split()[0])
 
-    CommandExecutor(environ=BASE_ENVIRON).cancel(ctx)
+    CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).cancel(ctx)
 
     assert wait_until(lambda: not is_alive(wrapper))
 
@@ -465,27 +488,38 @@ def test_start_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
     run_dir, _ = setup_dirs(tmp_path)
 
     with pytest.raises(StageSetupError, match="no worktree yet"):
-        CommandExecutor(environ=BASE_ENVIRON).start(ctx_of(run_dir, None))
+        CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).start(
+            ctx_of(run_dir, None)
+        )
 
 
 def test_prepare_without_a_worktree_is_a_setup_error(tmp_path: Path) -> None:
     run_dir, _ = setup_dirs(tmp_path)
 
     with pytest.raises(StageSetupError, match="no worktree yet"):
-        CommandExecutor(environ=BASE_ENVIRON).prepare(ctx_of(run_dir, None))
+        CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).prepare(
+            ctx_of(run_dir, None)
+        )
 
 
 def test_workdir_is_the_task_worktree(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
 
-    assert CommandExecutor(environ=BASE_ENVIRON).workdir(ctx_of(run_dir, worktree)) == worktree
+    assert (
+        CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).workdir(
+            ctx_of(run_dir, worktree)
+        )
+        == worktree
+    )
 
 
 def test_garbage_in_the_exit_file_is_a_run_error(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     (run_dir / EXIT_FILE).write_text("not a number", encoding="utf-8")
 
-    result = CommandExecutor(environ=BASE_ENVIRON).poll(ctx_of(run_dir, worktree))
+    result = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON).poll(
+        ctx_of(run_dir, worktree)
+    )
 
     assert result == RunError("unreadable exit code")
 
@@ -493,7 +527,7 @@ def test_garbage_in_the_exit_file_is_a_run_error(tmp_path: Path) -> None:
 def test_an_unreachable_worktree_ends_with_exit_code_127(tmp_path: Path) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, tmp_path / "missing")
-    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
     executor.start(ctx)
 
     log = finished_log(wait_for_result(executor, ctx))
@@ -507,7 +541,7 @@ def test_logs_carry_ids_and_never_the_command_or_output(
 ) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = ctx_of(run_dir, worktree, run="echo SECRET-OUT")
-    executor = CommandExecutor(environ=BASE_ENVIRON)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
 
     with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
         executor.start(ctx)
@@ -526,3 +560,188 @@ def test_logs_carry_ids_and_never_the_command_or_output(
         assert record.__dict__["run_id"] == "check:1"
         assert "SECRET-OUT" not in str(vars(record))
         assert "echo" not in str(vars(record))
+
+
+E2E_COMMAND = "make e2e"
+E2E_TEST = "tests/e2e/test_cap.py"
+BASE_SHA = "base-sha-1"
+
+
+def e2e_ctx_of(
+    run_dir: Path,
+    worktree: Path,
+    declaration: E2eDeclaration,
+    *,
+    e2e_command: str | None = E2E_COMMAND,
+    base_sha: str | None = BASE_SHA,
+) -> StageContext:
+    ctx = ctx_of(run_dir, worktree, run=None)
+    target = ctx.config.target.model_copy(update={"e2e_command": e2e_command})
+    return replace(
+        ctx,
+        task=ctx.task.model_copy(update={"base_sha": base_sha}),
+        stage=StageSpec(name="check", kind=StageKind.COMMAND, e2e=True),
+        config=ctx.config.model_copy(update={"target": target}),
+        e2e=declaration,
+    )
+
+
+def declared(*tests: str) -> E2eDeclaration:
+    return E2eDeclaration(tests=list(tests), waiver=None)
+
+
+def no_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    pytest.fail(f"spawned {argv} with {env}")
+
+
+def test_e2e_stage_with_a_waiver_finishes_ok_without_spawning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, E2eDeclaration(tests=[], waiver="rename only"))
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=no_spawn
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        executor.start(ctx)
+    log = finished_log(executor.poll(ctx))
+
+    assert (log.outcome, log.exit_code) == (Outcome.OK, 0)
+    assert log.output_tail.startswith("waived: rename only")
+    waived = next(r for r in caplog.records if r.getMessage() == "e2e waived")
+    assert (waived.__dict__["task_id"], waived.__dict__["run_id"]) == ("T-0001", "check:1")
+
+
+def test_e2e_stage_rejects_an_untouched_declared_test(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST))
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: ["src/cap.py"]}),
+        environ=BASE_ENVIRON,
+        spawn=no_spawn,
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        executor.start(ctx)
+    log = finished_log(executor.poll(ctx))
+
+    assert (log.outcome, log.exit_code) == (Outcome.FAIL, 1)
+    assert E2E_TEST in log.output_tail
+    assert any(r.getMessage() == "e2e rejected" for r in caplog.records)
+
+
+def test_e2e_stage_runs_the_configured_suite_with_a_free_port(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST))
+    calls: list[tuple[Sequence[str], Mapping[str, str]]] = []
+
+    def recording_spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        calls.append((argv, env))
+        return RECORDED_PID
+
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: [E2E_TEST]}),
+        environ=BASE_ENVIRON,
+        spawn=recording_spawn,
+    )
+
+    executor.start(ctx)
+
+    [(argv, env)] = calls
+    assert E2E_COMMAND in argv
+    assert 0 < int(env["CF_E2E_PORT"]) < 65536
+    assert {name: env[name] for name in BASE_ENVIRON} == BASE_ENVIRON
+
+
+def test_a_failing_e2e_suite_runs_exactly_once(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir, worktree, declared(E2E_TEST), e2e_command="echo run >> runs.txt; exit 3"
+    )
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: [E2E_TEST]}), environ=BASE_ENVIRON
+    )
+
+    executor.start(ctx)
+    log = finished_log(wait_for_result(executor, ctx))
+
+    assert (log.outcome, log.exit_code) == (Outcome.FAIL, 3)
+    assert RETRY_MARKER not in log.output_tail
+    assert (worktree / "runs.txt").read_text(encoding="utf-8") == "run\n"
+
+
+def test_the_e2e_suite_sees_its_port(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST), e2e_command='echo "$CF_E2E_PORT"')
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: [E2E_TEST]}), environ=BASE_ENVIRON
+    )
+
+    executor.start(ctx)
+    log = finished_log(wait_for_result(executor, ctx))
+
+    assert log.outcome is Outcome.OK
+    assert 0 < int(log.output_tail.strip()) < 65536
+
+
+def test_e2e_stage_without_a_configured_suite_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST), e2e_command=None)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: [E2E_TEST]}),
+        environ=BASE_ENVIRON,
+        spawn=no_spawn,
+    )
+
+    with pytest.raises(StageSetupError, match=r"target\.e2e_command"):
+        executor.prepare(ctx)
+    with pytest.raises(StageSetupError, match=r"target\.e2e_command"):
+        executor.start(ctx)
+    assert list(run_dir.iterdir()) == []
+
+
+def test_e2e_stage_without_a_base_sha_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST), base_sha=None)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
+
+    with pytest.raises(StageSetupError, match="no base sha"):
+        executor.prepare(ctx)
+
+
+def test_e2e_stage_without_a_declaration_is_a_setup_error(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = replace(e2e_ctx_of(run_dir, worktree, declared(E2E_TEST)), e2e=None)
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
+
+    with pytest.raises(StageSetupError, match="no e2e declaration"):
+        executor.prepare(ctx)
+
+
+def test_e2e_prepare_with_a_waiver_writes_nothing(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(run_dir, worktree, E2eDeclaration(tests=[], waiver="docs only"))
+    executor = CommandExecutor(source_control=FakeSourceControl(), environ=BASE_ENVIRON)
+
+    assert executor.prepare(ctx) == RunIntent()
+    assert list(run_dir.iterdir()) == []
+
+
+def test_e2e_start_replayed_after_exit_file_does_nothing(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (run_dir / EXIT_FILE).write_text("0\n", encoding="utf-8")
+    (run_dir / LOG_FILE).write_text("waived: docs only\n", encoding="utf-8")
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST))
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: []}),
+        environ=BASE_ENVIRON,
+        spawn=no_spawn,
+    )
+
+    executor.start(ctx)
+
+    log = finished_log(executor.poll(ctx))
+    assert (log.outcome, log.output_tail) == (Outcome.OK, "waived: docs only\n")

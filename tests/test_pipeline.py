@@ -958,3 +958,30 @@ def test_declares_e2e_cannot_combine_with_verifier_or_acceptance(other: str) -> 
     assert ("think", "declares_e2e cannot be combined with verifier or acceptance") in [
         (p.stage, p.message) for p in problems
     ]
+
+
+def test_e2e_on_a_command_stage_passes() -> None:
+    stage = StageSpec(name="ship", kind=StageKind.COMMAND, e2e=True, consumes=["idea"])
+
+    assert check_pipeline(two_stages(ship=stage)) == []
+
+
+@pytest.mark.parametrize(
+    ("stage", "message"),
+    [
+        pytest.param(
+            ship_stage(e2e=True),
+            "e2e is only valid on a command stage",
+            id="not a command stage",
+        ),
+        pytest.param(
+            StageSpec(name="ship", kind=StageKind.COMMAND, e2e=True, run="make e2e"),
+            "e2e takes its command from target.e2e_command, not run",
+            id="with run",
+        ),
+    ],
+)
+def test_e2e_is_rejected_outside_a_runless_command_stage(stage: StageSpec, message: str) -> None:
+    problems = check_pipeline(two_stages(ship=stage))
+
+    assert [(p.stage, p.message) for p in problems] == [("ship", message)]

@@ -10,6 +10,7 @@ from typing import assert_never
 from code_factory import lifecycle
 from code_factory.dashboard import DashboardRow, UnreadableRow, render_dashboard
 from code_factory.debt_feeder import DebtFeeder
+from code_factory.e2e import E2eDeclaration, E2eFieldInvalid
 from code_factory.health import (
     HealthVerdict,
     RunHealth,
@@ -110,6 +111,7 @@ THREAD_ARCHIVE_MAX_ATTEMPTS = 10
 ERROR_STAGE_FAIL = "stage {stage} reported fail"
 ERROR_RUN_UNHEALTHY = "run {health}: {observed} min > {threshold} min"
 ERROR_PROMPT_MISSING = "prompt.md of the run is missing"
+ERROR_NO_E2E_ARTIFACT = "consumes no artifact of a stage that declares e2e"
 REASON_DISPATCH = "dispatch"
 REASON_THREAD_APPROVE = "thread approve"
 REASON_RUN_FAILED = "run failed"
@@ -881,6 +883,10 @@ class Tick:
         ctx = StageContext(task, stage, run, run_dir, message or "", config, self.now())
         if message is None:
             return self._apply_failure(ctx, pipeline, ERROR_PROMPT_MISSING)
+        try:
+            ctx = replace(ctx, e2e=self._e2e_declaration(task, pipeline, stage))
+        except StageSetupError as error:
+            return self._apply_failure(ctx, pipeline, str(error))
         logger.info("run re-attached", extra=self._log_extra(ctx))
         return self._start(ctx, pipeline, executor)
 
@@ -914,12 +920,13 @@ class Tick:
     ) -> StageContext | CannotStart | Deferred:
         try:
             message = self._render(task, pipeline, stage)
+            e2e = self._e2e_declaration(task, pipeline, stage)
         except StageSetupError as error:
             return CannotStart(str(error))
         run_dir_name = self.store.create_run_dir(task.id, stage.name)
         lease = RunLease(id=lifecycle.next_run_id(task), run_dir=run_dir_name)
         run_dir = self.store.run_dir_path(task.id, run_dir_name)
-        ctx = StageContext(task, stage, lease, run_dir, message, config, self.now())
+        ctx = StageContext(task, stage, lease, run_dir, message, config, self.now(), e2e)
         try:
             intent = executor.prepare(ctx)
         except TRANSIENT_ERRORS as error:
@@ -1040,6 +1047,27 @@ class Tick:
         if fields is None:
             raise StageSetupError(stage.name, f"consumed artifact {name} is missing")
         return artifact_block(fields)
+
+    def _e2e_declaration(
+        self, task: Task, pipeline: Pipeline, stage: StageSpec
+    ) -> E2eDeclaration | None:
+        if not stage.e2e:
+            return None
+        declaring = {
+            candidate.produces.name
+            for candidate in pipeline.stages
+            if candidate.declares_e2e and candidate.produces is not None
+        }
+        name = next((consumed for consumed in stage.consumes if consumed in declaring), None)
+        if name is None:
+            raise StageSetupError(stage.name, ERROR_NO_E2E_ARTIFACT)
+        fields = self._artifact_fields(task, stage, name)
+        if fields is None:
+            raise StageSetupError(stage.name, f"consumed artifact {name} is missing")
+        try:
+            return E2eDeclaration.from_fields(fields)
+        except E2eFieldInvalid as error:
+            raise StageSetupError(stage.name, f"consumed artifact {name}: {error}") from error
 
     def _artifact_fields(
         self, task: Task, stage: StageSpec, name: str

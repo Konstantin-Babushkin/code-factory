@@ -2251,7 +2251,9 @@ the runner executes, or says in the spec why it has none.
   e2e suite, so regressions in older tests fail the task too. A waived task skips
   the stage and logs the waiver.
 - **No command configured.** A task that declares tests while `target.e2e_command`
-  is unset goes to `needs_human` with that reason. It never passes silently.
+  is unset cannot start the stage: like any setup error it stays queued on the
+  stage with that reason as `last_error`, backs off, counts one failure per try,
+  and `max_attempts_per_stage` ends it as `failed`. It never passes silently.
 - **Failures.** A failing run counts one failure on the stage (L22) and returns to
   `implement` with the log as feedback; `max_attempts_per_stage` ends it as
   `failed`. No automatic re-run of a failed e2e: a re-run hides flakiness.
