@@ -349,6 +349,7 @@ forbidden_modules = [
     "code_factory.pipeline",
     "code_factory.manager",
     "code_factory.manager_store",
+    "code_factory.manager_run",
     "code_factory.ports",
     "code_factory.process",
     "code_factory.render",

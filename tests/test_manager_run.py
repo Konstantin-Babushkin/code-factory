@@ -1,0 +1,554 @@
+import logging
+from collections import deque
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from factories import FIXED_NOW
+from fakes import FakeAgentIDE, thread_state
+from tick_harness import BRANCH, TASK_ID, Rig, rig_for
+
+from code_factory import lifecycle
+from code_factory.manager import (
+    MAX_MANAGER_TURNS_PER_STAGE,
+    DecisionRecord,
+    HumanOutcomeRecord,
+    ManagerRecord,
+    ManagerVerdict,
+    VerdictKind,
+)
+from code_factory.manager_run import (
+    DESK_BRANCH,
+    DESK_TASK_ID,
+    DESK_TITLE,
+    DeskCheckoutMissingError,
+    ManagerReport,
+    ManagerRunner,
+    ensure_desk_thread,
+)
+from code_factory.manager_store import GlobalSoulMissingError, ManagerStore
+from code_factory.models import (
+    JournalEntry,
+    ManagerConfig,
+    ManagerMode,
+    Outcome,
+    TargetConfig,
+    ThreadStatus,
+    VerifierConfig,
+)
+from code_factory.operations import Actor, Operations, StateChange
+from code_factory.status import Status
+from code_factory.task_store import TaskStore
+
+SOUL = "Approve a spec whose acceptance checks are concrete."
+CLAUSE = "acceptance checks are concrete"
+REASON = "the checks are concrete and testable"
+NOTES = "name the config key the cap is read from"
+ANSWER = "use factory.yaml, key retry_cap"
+QUESTIONS = "Where should the cap live?"
+RUN_START = FIXED_NOW - timedelta(minutes=10)
+
+
+def approve(clauses: list[str] | None = None) -> ManagerVerdict:
+    return ManagerVerdict(
+        verdict=VerdictKind.APPROVE,
+        reason=REASON,
+        clauses=[CLAUSE] if clauses is None else clauses,
+    )
+
+
+def reject() -> ManagerVerdict:
+    return ManagerVerdict(
+        verdict=VerdictKind.REJECT, reason=REASON, clauses=[CLAUSE], reject_notes=NOTES
+    )
+
+
+def answer() -> ManagerVerdict:
+    return ManagerVerdict(
+        verdict=VerdictKind.ANSWER, reason=REASON, clauses=[CLAUSE], answer_text=ANSWER
+    )
+
+
+@dataclass
+class ManagerRig:
+    rig: Rig
+    manager_store: ManagerStore
+    operations: Operations
+    runner: ManagerRunner
+
+    def advance(self) -> ManagerReport:
+        return self.runner.advance(self.rig.store.load_config())
+
+    def decision_id(self, stage: str = "discuss") -> str:
+        return f"{TASK_ID}-{stage}-{len(self.journal())}"
+
+    def journal(self) -> list[JournalEntry]:
+        return self.rig.store.read_journal(TASK_ID)
+
+    def records(self) -> list[ManagerRecord]:
+        return self.manager_store.read_records()
+
+    def decisions(self) -> list[DecisionRecord]:
+        return [record for record in self.records() if isinstance(record, DecisionRecord)]
+
+    def manager_thread(self, decision_id: str) -> str:
+        run = self.manager_store.read_run(decision_id)
+        assert run is not None
+        return run.thread_id
+
+    def finish_with(self, decision_id: str, verdict: ManagerVerdict) -> None:
+        self.manager_store.write_verdict(decision_id, verdict)
+        self.rig.ide.finish(self.manager_thread(decision_id))
+
+    def decide(self, verdict: ManagerVerdict) -> str:
+        decision_id = self.decision_id()
+        self.advance()
+        self.finish_with(decision_id, verdict)
+        self.advance()
+        return decision_id
+
+    def set_mode(self, mode: ManagerMode) -> None:
+        self.rig.configure(
+            yolo=True,
+            verifier=VerifierConfig(provider="codex", model="gpt-5"),
+            manager=ManagerConfig(mode=mode),
+        )
+
+
+def manager_rig(
+    tmp_path: Path, mode: ManagerMode = ManagerMode.AUTONOMOUS, has_soul: bool = True
+) -> ManagerRig:
+    rig = rig_for(tmp_path)
+    rig.clock.current = FIXED_NOW
+    customizations = tmp_path / "customizations"
+    customizations.mkdir()
+    if has_soul:
+        (customizations / "soul.md").write_text(SOUL, encoding="utf-8")
+    manager_store = ManagerStore(rig.store.tasks_dir, customizations)
+    operations = Operations(rig.store, now=rig.clock, ide=rig.ide)
+    runner = ManagerRunner(
+        rig.store, manager_store, operations, rig.ide, rig.source_control, rig.clock
+    )
+    built = ManagerRig(rig, manager_store, operations, runner)
+    built.set_mode(mode)
+    return built
+
+
+def dispatch_entry(stage: str, to_status: Status, outcome: Outcome | None = None) -> JournalEntry:
+    return JournalEntry(
+        at=RUN_START,
+        from_stage=stage,
+        from_status=Status.RUNNING,
+        to_stage=stage,
+        to_status=to_status,
+        reason="stage done",
+        event="stage_done",
+        outcome=outcome,
+    )
+
+
+def waiting_at_discuss(m: ManagerRig) -> None:
+    task = m.rig.seed("discuss", status=Status.WAITING)
+    m.rig.store.save_transition(task, dispatch_entry("discuss", Status.WAITING))
+
+
+def blocked_at(m: ManagerRig, stage: str, outcome: Outcome) -> None:
+    seeded = m.rig.seed(stage, status=Status.WAITING)
+    blocked = seeded.model_copy(update={"status": Status.BLOCKED, "resume_status": Status.QUEUED})
+    m.rig.store.save_transition(blocked, dispatch_entry(stage, Status.BLOCKED, outcome))
+    m.rig.store.write_questions(TASK_ID, QUESTIONS)
+
+
+def manager_branch(m: ManagerRig) -> str:
+    return f"{BRANCH}-mgr-{len(m.journal())}"
+
+
+def test_shadow_decision_is_logged_and_the_task_keeps_waiting(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    journal_before = m.journal()
+
+    decision_id = m.decide(approve())
+
+    (decision,) = m.decisions()
+    assert decision.decision_id == decision_id
+    assert decision.mode is ManagerMode.SHADOW
+    assert decision.verdict.verdict is VerdictKind.APPROVE
+    assert decision.is_applied is False
+    assert decision.thread_id == m.manager_thread(decision_id)
+    assert (m.rig.task().stage, m.rig.task().status) == ("discuss", Status.WAITING)
+    assert m.journal() == journal_before
+
+
+def test_shadow_records_the_human_outcome_after_the_human_approves(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    m.operations.approve(TASK_ID)
+    m.advance()
+    m.advance()
+
+    outcomes = [record for record in m.records() if isinstance(record, HumanOutcomeRecord)]
+    assert [(o.decision_id, o.outcome) for o in outcomes] == [(decision_id, VerdictKind.APPROVE)]
+
+
+def test_autonomous_approve_moves_the_task_on_with_reason_manager_approve(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+
+    m.decide(approve())
+
+    assert m.rig.task().stage == "plan"
+    assert m.journal()[-1].reason == "manager approve"
+    (decision,) = m.decisions()
+    assert (decision.mode, decision.is_applied) == (ManagerMode.AUTONOMOUS, True)
+
+
+def test_autonomous_reject_requeues_on_reject_stage_with_notes(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+
+    m.decide(reject())
+
+    task = m.rig.task()
+    assert (task.stage, task.status) == ("discuss", Status.QUEUED)
+    last = m.journal()[-1]
+    assert last.reason == "manager reject"
+    assert last.event == lifecycle.event_kind(lifecycle.Reject(False))
+    assert NOTES in m.rig.store.read_brief(TASK_ID)
+    assert NOTES in m.rig.store.read_feedback(TASK_ID, "discuss")
+
+
+def test_questions_block_is_answered_and_requeued_at_the_same_stage(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    blocked_at(m, "implement", Outcome.QUESTIONS)
+    decision_id = m.decision_id("implement")
+
+    m.advance()
+    (started,) = m.rig.ide.started
+    assert QUESTIONS in started.message
+    m.finish_with(decision_id, answer())
+    m.advance()
+
+    task = m.rig.task()
+    assert (task.stage, task.status) == ("implement", Status.QUEUED)
+    assert m.journal()[-1].reason == "manager answer"
+    assert ANSWER in (m.rig.store.read_answers(TASK_ID) or "")
+
+
+def test_needs_human_block_is_escalated_without_starting_a_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    blocked_at(m, "implement", Outcome.NEEDS_HUMAN)
+    journal_before = m.journal()
+
+    m.advance()
+    m.advance()
+
+    assert m.rig.ide.started == []
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert decision.is_applied is False
+    assert m.journal() == journal_before
+
+
+def test_verdict_without_clauses_is_escalated_and_nothing_applied(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    journal_before = m.journal()
+
+    m.decide(approve(clauses=[]))
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason == "approve cites no soul clause"
+    assert decision.is_applied is False
+    assert m.journal() == journal_before
+    assert m.rig.task().status is Status.WAITING
+
+
+def test_fourth_manager_reject_on_one_stage_is_escalated(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    for number in range(MAX_MANAGER_TURNS_PER_STAGE):
+        m.manager_store.append_record(
+            DecisionRecord(
+                kind="decision",
+                decision_id=f"{TASK_ID}-discuss-old{number}",
+                task_id=TASK_ID,
+                stage="discuss",
+                journal_len=number,
+                mode=ManagerMode.AUTONOMOUS,
+                verdict=reject(),
+                soul_hash="abc",
+                thread_id=None,
+                is_applied=True,
+                forced_reason=None,
+                at=FIXED_NOW,
+            )
+        )
+    journal_before = m.journal()
+
+    m.decide(reject())
+
+    last = m.decisions()[-1]
+    assert last.verdict.verdict is VerdictKind.ESCALATE
+    assert last.forced_reason is not None
+    assert "turn cap" in last.forced_reason
+    assert m.journal() == journal_before
+
+
+def test_thread_gone_escalates_and_leaves_the_task_unchanged(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    task_before = m.rig.task()
+    m.advance()
+
+    del m.rig.ide.states[m.manager_thread(decision_id)]
+    report = m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason == "manager thread not found"
+    assert report.settled == [decision_id]
+    assert m.rig.task() == task_before
+
+
+def test_run_past_timeout_escalates(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+
+    m.rig.clock.advance(minutes=ManagerConfig().timeout_minutes - 1)
+    m.advance()
+    assert m.decisions() == []
+    m.rig.clock.advance(minutes=2)
+    m.advance()
+
+    (decision,) = m.decisions()
+    assert decision.verdict.verdict is VerdictKind.ESCALATE
+    assert decision.forced_reason is not None
+    assert "timeout" in decision.forced_reason
+    assert m.rig.task().status is Status.WAITING
+    run = m.manager_store.read_run(decision_id)
+    assert run is not None
+    assert [branch for _, _, branch in m.rig.source_control.cleaned] == [run.branch]
+
+
+def test_no_verdict_after_one_nudge_escalates(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    thread_id = m.manager_thread(decision_id)
+
+    m.rig.ide.finish(thread_id)
+    m.advance()
+    (nudge,) = m.rig.ide.sent
+    assert nudge.thread_id == thread_id
+    assert decision_id in nudge.message
+    assert m.decisions() == []
+
+    m.rig.ide.finish(thread_id)
+    m.advance()
+
+    assert len(m.rig.ide.sent) == 1
+    (decision,) = m.decisions()
+    assert decision.forced_reason == "no verdict after one nudge"
+    assert m.rig.task().status is Status.WAITING
+
+
+def test_replayed_advance_after_a_crash_adopts_the_thread_and_starts_no_second_one(
+    tmp_path: Path,
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    branch = manager_branch(m)
+    m.rig.ide.threads[branch] = "thread-crashed"
+    m.rig.ide.latest_runs["thread-crashed"] = "run-9"
+    m.rig.ide.states["thread-crashed"] = deque(
+        [thread_state("thread-crashed", ThreadStatus.BUSY, branch=branch, latest_run_id="run-9")]
+    )
+
+    report = m.advance()
+
+    assert m.rig.ide.started == []
+    assert report.started == [decision_id]
+    run = m.manager_store.read_run(decision_id)
+    assert run is not None
+    assert (run.thread_id, run.agent_run_id, run.branch) == ("thread-crashed", "run-9", branch)
+
+
+class HumanApprovesFirst(Operations):
+    def approve(self, task_id: str, actor: Actor = Actor.OPERATOR) -> StateChange:
+        super().approve(task_id, Actor.OPERATOR)
+        return super().approve(task_id, actor)
+
+
+def test_human_approving_mid_run_is_not_applied_twice(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    racing = HumanApprovesFirst(m.rig.store, now=m.rig.clock, ide=m.rig.ide)
+    m.runner = ManagerRunner(
+        m.rig.store, m.manager_store, racing, m.rig.ide, m.rig.source_control, m.rig.clock
+    )
+    waiting_at_discuss(m)
+
+    m.decide(approve())
+    m.advance()
+
+    reasons = [entry.reason for entry in m.journal()]
+    assert reasons.count("operator approve") == 1
+    assert "manager approve" not in reasons
+    (decision,) = m.decisions()
+    assert decision.is_applied is False
+    assert m.rig.task().stage == "plan"
+
+
+def test_lock_held_keeps_the_verdict_and_applies_on_the_next_advance(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+
+    with m.rig.store.tick_lock():
+        report = m.advance()
+
+    assert report.skipped == [decision_id]
+    assert m.records() == []
+    assert m.manager_store.read_verdict(decision_id) == approve()
+    assert m.rig.task().status is Status.WAITING
+
+    m.advance()
+
+    assert m.rig.task().stage == "plan"
+    (decision,) = m.decisions()
+    assert decision.is_applied is True
+
+
+def test_flip_to_autonomous_applies_the_stored_shadow_verdict_once(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, ManagerMode.SHADOW)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    m.set_mode(ManagerMode.AUTONOMOUS)
+    m.advance()
+    m.advance()
+
+    reasons = [entry.reason for entry in m.journal()]
+    assert reasons.count("manager approve") == 1
+    assert [(d.decision_id, d.mode, d.is_applied) for d in m.decisions()] == [
+        (decision_id, ManagerMode.SHADOW, False),
+        (decision_id, ManagerMode.AUTONOMOUS, True),
+    ]
+    assert not any(isinstance(record, HumanOutcomeRecord) for record in m.records())
+    assert len(m.rig.ide.started) == 1
+
+
+def test_manager_reject_note_is_a_precedent_in_the_next_decision_prompt(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    m.decide(reject())
+    requeued = m.rig.task()
+    m.rig.store.save_transition(
+        requeued.model_copy(update={"status": Status.WAITING}),
+        dispatch_entry("discuss", Status.WAITING),
+    )
+
+    m.advance()
+
+    first, second = m.rig.ide.started
+    assert NOTES in second.message
+    assert "Precedent 1" in second.message
+    assert first.spec.branch != second.spec.branch
+
+
+def test_advance_is_a_no_op_without_a_manager_section(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, has_soul=False)
+    waiting_at_discuss(m)
+    m.rig.configure(manager=None)
+    before = m.rig.snapshot()
+
+    report = m.advance()
+
+    assert report == ManagerReport()
+    assert m.rig.ide.started == []
+    assert m.rig.snapshot() == before
+
+
+def test_missing_global_soul_raises(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path, has_soul=False)
+    waiting_at_discuss(m)
+
+    with pytest.raises(GlobalSoulMissingError):
+        m.advance()
+
+    assert m.rig.ide.started == []
+
+
+def test_logs_carry_ids_but_never_the_verdict_text(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+
+    with caplog.at_level(logging.DEBUG):
+        decision_id = m.decide(reject())
+
+    manager_logs = [r for r in caplog.records if r.name == "code_factory.manager_run"]
+    assert any(getattr(r, "decision_id", None) == decision_id for r in manager_logs)
+    for record in manager_logs:
+        text = f"{record.getMessage()} {record.__dict__}"
+        assert REASON not in text
+        assert NOTES not in text
+        assert SOUL not in text
+
+
+def desk_setup(tmp_path: Path) -> tuple[ManagerRig, FakeAgentIDE]:
+    m = manager_rig(tmp_path)
+    return m, m.rig.ide
+
+
+def test_ensure_desk_thread_is_idempotent(tmp_path: Path) -> None:
+    m, ide = desk_setup(tmp_path)
+    config = m.rig.store.load_config()
+    tasks_dir = m.rig.store.tasks_dir
+
+    first = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
+    second = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
+    (m.manager_store.manager_dir / "desk.json").unlink()
+    third = ensure_desk_thread(config, m.manager_store, ide, tasks_dir)
+
+    assert first == second == third
+    (started,) = ide.started
+    assert (started.spec.title, started.spec.task_id, started.spec.branch) == (
+        DESK_TITLE,
+        DESK_TASK_ID,
+        DESK_BRANCH,
+    )
+    assert started.spec.worktree_base == config.target.base_ref
+    assert started.spec.agent == config.manager_agent
+    assert str(tasks_dir) in started.message
+    loaded = TaskStore(tasks_dir).load_tasks()
+    assert DESK_TASK_ID not in [task.id for task in loaded.tasks]
+    assert loaded.errors == []
+
+
+def test_ensure_desk_thread_needs_a_checkout(tmp_path: Path) -> None:
+    m, ide = desk_setup(tmp_path)
+    config = m.rig.store.load_config()
+    no_checkout = config.model_copy(
+        update={"target": TargetConfig(repo_url=config.target.repo_url)}
+    )
+
+    with pytest.raises(DeskCheckoutMissingError):
+        ensure_desk_thread(no_checkout, m.manager_store, ide, m.rig.store.tasks_dir)
+
+    assert ide.started == []

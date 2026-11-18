@@ -167,6 +167,11 @@ LOG_FIELDS = (
     "port",
     "hit_at",
     "until",
+    "decision_id",
+    "mode",
+    "verdict",
+    "is_applied",
+    "forced_reason",
 )
 
 
