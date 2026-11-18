@@ -1,4 +1,5 @@
 import logging
+import shutil
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ STARTED_FILE = "command.started"
 PID_FILE = "pid"
 LOG_FILE = "verify.log"
 EXIT_FILE = "exit_code"
+E2E_ARTIFACTS_DIR = "e2e_artifacts"
 COMMAND_ENV_KEYS = ("PATH", "HOME", "LANG")
 TAIL_CHARS = 4000
 RETRY_MARKER = "--- retry ---"
@@ -141,6 +143,8 @@ class CommandExecutor:
             logger.warning(ERROR_UNREADABLE_EXIT, extra=_log_extra(ctx))
             return RunError(ERROR_UNREADABLE_EXIT)
         logger.info("command finished", extra={**_log_extra(ctx), "exit_code": exit_code})
+        if ctx.stage.e2e and (ctx.run_dir / STARTED_FILE).exists():
+            self._keep_e2e_artifacts(ctx)
         report = VerifyLog(
             outcome=Outcome.OK if exit_code == 0 else Outcome.FAIL,
             exit_code=exit_code,
@@ -176,6 +180,18 @@ class CommandExecutor:
             raise StageSetupError(ctx.stage.name, ERROR_NO_SUITE)
         return action
 
+    def _keep_e2e_artifacts(self, ctx: StageContext) -> None:
+        artifacts_dir = ctx.config.target.e2e_artifacts_dir
+        worktree = self.workdir(ctx)
+        if artifacts_dir is None or worktree is None:
+            return
+        try:
+            _copy_evidence(worktree, artifacts_dir, ctx.run_dir / E2E_ARTIFACTS_DIR, ctx)
+        except OSError as error:
+            logger.warning(
+                "e2e artifacts copy failed", extra={**_log_extra(ctx), "error": str(error)}
+            )
+
     def _spawn(self, ctx: StageContext, argv: Sequence[str], env: Mapping[str, str]) -> None:
         started_marker = ctx.run_dir / STARTED_FILE
         write_text_atomic(started_marker, "")
@@ -210,6 +226,24 @@ def free_port() -> int:
         probe.bind((E2E_HOST, 0))
         port: int = probe.getsockname()[1]
     return port
+
+
+def _copy_evidence(
+    worktree: Path, artifacts_dir: str, destination: Path, ctx: StageContext
+) -> None:
+    source = worktree / artifacts_dir
+    if not source.is_dir():
+        logger.info("e2e artifacts dir missing", extra=_log_extra(ctx))
+        return
+    if not source.resolve().is_relative_to(worktree.resolve()):
+        logger.warning("e2e artifacts dir outside worktree", extra=_log_extra(ctx))
+        return
+    shutil.rmtree(destination, ignore_errors=True)
+    shutil.copytree(source, destination, ignore=_skip_symlinks)
+
+
+def _skip_symlinks(directory: str, names: list[str]) -> list[str]:
+    return [name for name in names if (Path(directory) / name).is_symlink()]
 
 
 def _record_result(ctx: StageContext, log_text: str, exit_code: int) -> None:

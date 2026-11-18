@@ -242,6 +242,7 @@ class TargetConfig(FrozenModel):
     base_ref: str = "main"
     verify_command: str = "make verify"
     e2e_command: str | None = Field(default=None, min_length=1)
+    e2e_artifacts_dir: RepoPath | None = None
     base_owned_paths: list[RepoPath] = Field(default_factory=list)
 
 

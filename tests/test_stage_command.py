@@ -574,9 +574,12 @@ def e2e_ctx_of(
     *,
     e2e_command: str | None = E2E_COMMAND,
     base_sha: str | None = BASE_SHA,
+    artifacts_dir: str | None = None,
 ) -> StageContext:
     ctx = ctx_of(run_dir, worktree, run=None)
-    target = ctx.config.target.model_copy(update={"e2e_command": e2e_command})
+    target = ctx.config.target.model_copy(
+        update={"e2e_command": e2e_command, "e2e_artifacts_dir": artifacts_dir}
+    )
     return replace(
         ctx,
         task=ctx.task.model_copy(update={"base_sha": base_sha}),
@@ -745,3 +748,219 @@ def test_e2e_start_replayed_after_exit_file_does_nothing(tmp_path: Path) -> None
 
     log = finished_log(executor.poll(ctx))
     assert (log.outcome, log.output_tail) == (Outcome.OK, "waived: docs only\n")
+
+
+ARTIFACTS_DIR = "test-results"
+EVIDENCE_DIR = "e2e_artifacts"
+
+
+def artifact_executor(worktree: Path) -> CommandExecutor:
+    return CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: [E2E_TEST]}), environ=BASE_ENVIRON
+    )
+
+
+def run_suite_to_end(executor: CommandExecutor, ctx: StageContext) -> VerifyLog:
+    executor.start(ctx)
+    return finished_log(wait_for_result(executor, ctx))
+
+
+def test_e2e_stage_copies_the_artifacts_dir_into_the_run_dir(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=(
+            f"mkdir -p {ARTIFACTS_DIR}/case-1 && echo trace > {ARTIFACTS_DIR}/case-1/trace.zip"
+        ),
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+
+    log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert log.outcome is Outcome.OK
+    copied = run_dir / EVIDENCE_DIR / "case-1" / "trace.zip"
+    assert copied.read_text(encoding="utf-8") == "trace\n"
+
+
+def test_a_failing_e2e_suite_still_keeps_its_artifacts(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=f"mkdir {ARTIFACTS_DIR} && echo shot > {ARTIFACTS_DIR}/fail.png; exit 2",
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+
+    log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert (log.outcome, log.exit_code) == (Outcome.FAIL, 2)
+    assert (run_dir / EVIDENCE_DIR / "fail.png").is_file()
+
+
+def test_a_missing_artifacts_dir_is_not_an_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir, worktree, declared(E2E_TEST), e2e_command="true", artifacts_dir=ARTIFACTS_DIR
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert log.outcome is Outcome.OK
+    assert not (run_dir / EVIDENCE_DIR).exists()
+    missing = next(r for r in caplog.records if r.getMessage() == "e2e artifacts dir missing")
+    assert missing.levelno == logging.INFO
+    assert (missing.__dict__["task_id"], missing.__dict__["run_id"]) == ("T-0001", "check:1")
+
+
+def test_no_artifacts_dir_configured_copies_nothing(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (worktree / ARTIFACTS_DIR).mkdir()
+    (worktree / ARTIFACTS_DIR / "trace.zip").write_text("t", encoding="utf-8")
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST), e2e_command="true")
+
+    run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert not (run_dir / EVIDENCE_DIR).exists()
+
+
+def test_polling_again_replaces_the_copied_artifacts(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=f"mkdir {ARTIFACTS_DIR} && echo new > {ARTIFACTS_DIR}/trace.zip",
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+    executor = artifact_executor(worktree)
+    run_suite_to_end(executor, ctx)
+    (run_dir / EVIDENCE_DIR / "stale.png").write_text("old", encoding="utf-8")
+
+    log = finished_log(executor.poll(ctx))
+
+    assert log.outcome is Outcome.OK
+    assert sorted(path.name for path in (run_dir / EVIDENCE_DIR).iterdir()) == ["trace.zip"]
+
+
+def test_symlinks_in_the_artifacts_dir_are_not_followed_out_of_the_worktree(
+    tmp_path: Path,
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=(
+            f"mkdir {ARTIFACTS_DIR} && echo ok > {ARTIFACTS_DIR}/trace.zip"
+            f" && ln -s {outside} {ARTIFACTS_DIR}/dir-link"
+            f" && ln -s {outside / 'secret.txt'} {ARTIFACTS_DIR}/file-link"
+        ),
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+
+    log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert log.outcome is Outcome.OK
+    copied = sorted(path.relative_to(run_dir) for path in (run_dir / EVIDENCE_DIR).rglob("*"))
+    assert copied == [Path(EVIDENCE_DIR) / "trace.zip"]
+
+
+def test_an_artifacts_dir_that_is_a_symlink_out_of_the_worktree_copies_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=f"ln -s {outside} {ARTIFACTS_DIR}",
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert log.outcome is Outcome.OK
+    assert not (run_dir / EVIDENCE_DIR).exists()
+    assert any(r.getMessage() == "e2e artifacts dir outside worktree" for r in caplog.records)
+
+
+def test_a_waived_e2e_stage_copies_no_artifacts(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (worktree / ARTIFACTS_DIR).mkdir()
+    (worktree / ARTIFACTS_DIR / "old-trace.zip").write_text("t", encoding="utf-8")
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        E2eDeclaration(tests=[], waiver="docs only"),
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(), environ=BASE_ENVIRON, spawn=no_spawn
+    )
+
+    executor.start(ctx)
+    log = finished_log(executor.poll(ctx))
+
+    assert log.outcome is Outcome.OK
+    assert not (run_dir / EVIDENCE_DIR).exists()
+
+
+def test_a_rejected_e2e_stage_copies_no_artifacts(tmp_path: Path) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    (worktree / ARTIFACTS_DIR).mkdir()
+    (worktree / ARTIFACTS_DIR / "old-trace.zip").write_text("t", encoding="utf-8")
+    ctx = e2e_ctx_of(run_dir, worktree, declared(E2E_TEST), artifacts_dir=ARTIFACTS_DIR)
+    executor = CommandExecutor(
+        source_control=FakeSourceControl(changed={worktree: ["src/cap.py"]}),
+        environ=BASE_ENVIRON,
+        spawn=no_spawn,
+    )
+
+    executor.start(ctx)
+    log = finished_log(executor.poll(ctx))
+
+    assert log.outcome is Outcome.FAIL
+    assert not (run_dir / EVIDENCE_DIR).exists()
+
+
+class DiskFullError(OSError):
+    pass
+
+
+def test_a_copy_failure_keeps_the_finished_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir, worktree = setup_dirs(tmp_path)
+    ctx = e2e_ctx_of(
+        run_dir,
+        worktree,
+        declared(E2E_TEST),
+        e2e_command=f"mkdir {ARTIFACTS_DIR} && echo t > {ARTIFACTS_DIR}/trace.zip",
+        artifacts_dir=ARTIFACTS_DIR,
+    )
+
+    def failing_copy(*_args: object, **_options: object) -> Path:
+        raise DiskFullError
+
+    monkeypatch.setattr("code_factory.stages.command.shutil.copytree", failing_copy)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        log = run_suite_to_end(artifact_executor(worktree), ctx)
+
+    assert (log.outcome, log.exit_code) == (Outcome.OK, 0)
+    failed = next(r for r in caplog.records if r.getMessage() == "e2e artifacts copy failed")
+    assert failed.levelno == logging.WARNING
+    assert (failed.__dict__["task_id"], failed.__dict__["run_id"]) == ("T-0001", "check:1")

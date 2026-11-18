@@ -39,7 +39,8 @@ $feedback
 4. Read the e2e output above. If it says `waived:`, no e2e test ran: judge the waiver
    reason against the task. An unconvincing waiver means `goal_met` is false, with that
    issue named in `issues`. When a suite ran, its exit code decides; do not re-run it.
-5. Set `goal_met` to true only when every acceptance check holds.
+5. Set `goal_met` to true only when every acceptance check holds and, if the task is waived,
+   the waiver is convincing.
 
 ## Artifact
 

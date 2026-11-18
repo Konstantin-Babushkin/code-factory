@@ -2257,9 +2257,10 @@ the runner executes, or says in the spec why it has none.
 - **Failures.** A failing run counts one failure on the stage (L22) and returns to
   `implement` with the log as feedback; `max_attempts_per_stage` ends it as
   `failed`. No automatic re-run of a failed e2e: a re-run hides flakiness.
-- **Evidence.** The runner copies Playwright traces and screenshots (and other
-  files under the configured `e2e_artifacts_dir`) into the task's artifacts; the
-  draft PR body gets an `## E2E` section next to the acceptance report.
+- **Evidence.** The `e2e_log` line appears in the draft PR body like `verify_log`.
+  Playwright traces and screenshots under `target.e2e_artifacts_dir` are copied
+  into the task run's `e2e_artifacts/` folder; there is no separate `## E2E` PR
+  section.
 - **Live means own sandbox.** Real own process, real DB and filesystem, real local
   git. Third-party, paid or production endpoints are out: use a local stub
   (`tests/http_stub.py` style) in the task's tests; real-service checks stay
