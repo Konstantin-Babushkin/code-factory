@@ -2230,3 +2230,61 @@ and lets the runner merge the PR. One flag per project; no per-task switch.
 
 Reason: operator decision (2026-11-17); some projects are low-risk enough that
 review bandwidth is the only cost of the gates.
+
+## L48 — A task declares its e2e test or waives it, and the runner runs the suite
+
+Agent-reported acceptance (`acceptance_run`, D-09) is evidence, not proof, and
+leaves nothing a later run can repeat. Every task now either ships an e2e test
+the runner executes, or says in the spec why it has none.
+
+- **Spec fields.** `spec` gains `e2e_tests: list[path]` (required, may be empty)
+  and `e2e_waiver: str` (required when `e2e_tests` is empty, rejected otherwise).
+  The human discuss and plan gates read both. UI tasks list Playwright specs
+  (`e2e/retry.spec.ts`); programmatic tasks list live tests that start the real
+  process against a real git repo, filesystem or database in a throwaway sandbox.
+  A waiver is a reason, e.g. "rename, no behavior change, `make verify` covers it".
+- **Stage.** New `run_e2e` command stage between `run_checks` and `ai_review`,
+  `on_fail: implement`, producing `e2e_log`. A pure function checks first that
+  every declared test file exists in the worktree and is added or changed against
+  the base ref; a missing or untouched file fails the stage before anything runs.
+  Then the runner runs `target.e2e_command` (new key, default none) for the whole
+  e2e suite, so regressions in older tests fail the task too. A waived task skips
+  the stage and logs the waiver.
+- **No command configured.** A task that declares tests while `target.e2e_command`
+  is unset goes to `needs_human` with that reason. It never passes silently.
+- **Failures.** A failing run counts one failure on the stage (L22) and returns to
+  `implement` with the log as feedback; `max_attempts_per_stage` ends it as
+  `failed`. No automatic re-run of a failed e2e: a re-run hides flakiness.
+- **Evidence.** The runner copies Playwright traces and screenshots (and other
+  files under the configured `e2e_artifacts_dir`) into the task's artifacts; the
+  draft PR body gets an `## E2E` section next to the acceptance report.
+- **Live means own sandbox.** Real own process, real DB and filesystem, real local
+  git. Third-party, paid or production endpoints are out: use a local stub
+  (`tests/http_stub.py` style) in the task's tests; real-service checks stay
+  opt-in smoke (`make smoke`).
+- **Waiver check.** `ai_review` judges the waiver reason; an unconvincing one is
+  `goal_met: false` with the issue named. Under `yolo: true` (L47) this is the
+  only check on a waiver.
+- **Not changed.** `acceptance_run` stays in the default pipeline as the check for
+  waived tasks; remove it once `stats` shows it adds nothing for e2e tasks. I03
+  (e2e as target-repo CI after an integration PR) is not promoted; this decision
+  is the per-task runner-side gate and does not need an integration branch.
+- **Not chosen.** A blanket e2e requirement for every task (refactor, docs and
+  debt tasks have no behavior to drive, so it breeds empty tests). A spec-supplied
+  shell command run by the runner (under YOLO nobody reviews it before it
+  executes with the runner's permissions). Agent-written e2e left to target CI
+  only (I03: needs integration infrastructure first).
+- **Residuals.** The "no real third-party" rule is prompt text plus review, not a
+  network sandbox: UNVERIFIED whether the `factory` container blocks egress. Two
+  parallel tasks collide on ports; the runner must hand each task a free port
+  (`CF_E2E_PORT`), design at implementation. Playwright browsers must exist in the
+  `factory` image, a separate infra change. A declared test that asserts nothing
+  passes the file check; only `ai_review` can catch it. Conditional stage skip
+  (waiver) needs loader support that does not exist yet: ASSUMPTION, verify before
+  implementing.
+- **Rollback.** Drop `run_e2e` from the pipeline and the two spec fields;
+  `target.e2e_command` becomes unused. Pinned pipelines (L21) are unaffected.
+
+Reason: operator decision (2026-11-18); a repeatable test the runner executes is
+evidence the agent cannot fake, and a waiver keeps the rule from forcing empty
+tests onto tasks with no behavior to test.
