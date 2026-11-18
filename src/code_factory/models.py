@@ -495,6 +495,8 @@ class JournalEntry(FrozenModel):
     failure: FailureKind | None = None
     diff: DiffStat | None = None
     models: list[str] = Field(default_factory=list)
+    event: str | None = None
+    outcome: Outcome | None = None
 
 
 class ThreadStatus(StrEnum):

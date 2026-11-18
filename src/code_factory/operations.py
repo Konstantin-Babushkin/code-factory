@@ -460,6 +460,7 @@ class Operations:
                 reason=reason,
                 run_id=old.run.id if old.run else None,
                 failure=lifecycle.failure_kind(event, stage),
+                event=lifecycle.event_kind(event),
             )
             if writes is not None:
                 writes(old, new, at)

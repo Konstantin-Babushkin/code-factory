@@ -82,6 +82,17 @@ def test_reject_at_a_gate_journals_human_rejected_and_approve_journals_no_kind(
     assert NOTES not in rejected.model_dump_json()
 
 
+def test_operator_approve_journals_event_approve(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, make_task(S.WAITING, stage="discuss"))
+
+    run_cli(capsys, *base_args(store), "approve", "T-0001")
+
+    [entry] = new_journal(store, "T-0001")
+    assert (entry.event, entry.outcome) == ("approve", None)
+
+
 def test_approve_at_the_last_stage_finishes_the_task(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -383,6 +394,28 @@ def test_answer_requeues_a_blocked_task_and_records_the_answers(
     assert ANSWER_TEXT in feedback
     [entry] = new_journal(store, "T-0001")
     assert entry.reason == "operator answer"
+
+
+def test_operator_answer_journals_event_answer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = store_with(tmp_path, blocked_task())
+
+    run_cli(capsys, *base_args(store), "answer", "T-0001", "--file", str(answers_file(tmp_path)))
+
+    [entry] = new_journal(store, "T-0001")
+    assert (entry.event, entry.outcome) == ("answer", None)
+
+
+def test_journal_line_without_event_still_parses() -> None:
+    line = (
+        '{"at":"2026-01-01T00:00:00Z","from_stage":null,"from_status":null,'
+        '"to_stage":"discuss","to_status":"queued","reason":"created"}'
+    )
+
+    entry = JournalEntry.model_validate_json(line)
+
+    assert (entry.event, entry.outcome) == (None, None)
 
 
 def test_second_answer_appends_a_second_block(

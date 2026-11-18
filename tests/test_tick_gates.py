@@ -9,6 +9,7 @@ from tick_harness import PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, THREAD, Rig, rig
 
 from code_factory.models import (
     Organize,
+    Outcome,
     Pipeline,
     PrState,
     StageKind,
@@ -307,3 +308,29 @@ def test_a_task_waiting_at_a_human_gate_without_a_pr_is_not_polled(tmp_path: Pat
     assert report.applied == []
     assert rig.snapshot() == before
     assert rig.code_host.error is not None
+
+
+def finish_discuss_with(tmp_path: Path, outcome: Outcome) -> Rig:
+    rig = rig_for(tmp_path)
+    rig.seed("discuss", has_thread=False)
+    rig.tick()
+    rig.write_report({**SPEC, "outcome": outcome.value, "questions": "Which cap?"})
+    rig.settle_thread()
+    rig.tick()
+    return rig
+
+
+def test_stage_done_questions_journals_outcome_questions(tmp_path: Path) -> None:
+    rig = finish_discuss_with(tmp_path, Outcome.QUESTIONS)
+
+    entry = rig.store.read_journal(TASK_ID)[-1]
+
+    assert (entry.event, entry.outcome) == ("stage_done", Outcome.QUESTIONS)
+
+
+def test_stage_done_needs_human_journals_outcome_needs_human(tmp_path: Path) -> None:
+    rig = finish_discuss_with(tmp_path, Outcome.NEEDS_HUMAN)
+
+    entry = rig.store.read_journal(TASK_ID)[-1]
+
+    assert (entry.event, entry.outcome) == ("stage_done", Outcome.NEEDS_HUMAN)

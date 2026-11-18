@@ -1270,6 +1270,8 @@ class Tick:
             failure=lifecycle.failure_kind(event, stage),
             diff=diff,
             models=models or [],
+            event=lifecycle.event_kind(event),
+            outcome=event.outcome if isinstance(event, lifecycle.StageDone) else None,
         )
         self.store.save_transition(new, entry)
         self._queue_thread_update(task, new, event, stage)
