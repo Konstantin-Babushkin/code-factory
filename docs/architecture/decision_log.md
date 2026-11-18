@@ -2237,16 +2237,16 @@ Agent-reported acceptance (`acceptance_run`, D-09) is evidence, not proof, and
 leaves nothing a later run can repeat. Every task now either ships an e2e test
 the runner executes, or says in the spec why it has none.
 
-- **Spec fields.** `spec` gains `e2e_tests: list[path]` (required, may be empty)
-  and `e2e_waiver: str` (required when `e2e_tests` is empty, rejected otherwise).
-  The human discuss and plan gates read both. UI tasks list Playwright specs
+- **Spec fields.** `spec` gains `e2e_tests: list[path]` (optional, default empty)
+  and `e2e_waiver: str` (optional). An ok discuss report needs exactly one of:
+  non-empty tests, non-blank waiver (checked by `code-factory report`). The human discuss and plan gates read both. UI tasks list Playwright specs
   (`e2e/retry.spec.ts`); programmatic tasks list live tests that start the real
   process against a real git repo, filesystem or database in a throwaway sandbox.
   A waiver is a reason, e.g. "rename, no behavior change, `make verify` covers it".
 - **Stage.** New `run_e2e` command stage between `run_checks` and `ai_review`,
   `on_fail: implement`, producing `e2e_log`. A pure function checks first that
-  every declared test file exists in the worktree and is added or changed against
-  the base ref; a missing or untouched file fails the stage before anything runs.
+  every declared test file is added or changed against the base ref (deleted files
+  do not count); a missing or untouched file fails the stage before anything runs.
   Then the runner runs `target.e2e_command` (new key, default none) for the whole
   e2e suite, so regressions in older tests fail the task too. A waived task skips
   the stage and logs the waiver.

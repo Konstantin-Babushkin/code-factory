@@ -765,7 +765,9 @@ def run_suite_to_end(executor: CommandExecutor, ctx: StageContext) -> VerifyLog:
     return finished_log(wait_for_result(executor, ctx))
 
 
-def test_e2e_stage_copies_the_artifacts_dir_into_the_run_dir(tmp_path: Path) -> None:
+def test_e2e_stage_copies_the_artifacts_dir_into_the_run_dir(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     run_dir, worktree = setup_dirs(tmp_path)
     ctx = e2e_ctx_of(
         run_dir,
@@ -777,11 +779,16 @@ def test_e2e_stage_copies_the_artifacts_dir_into_the_run_dir(tmp_path: Path) -> 
         artifacts_dir=ARTIFACTS_DIR,
     )
 
-    log = run_suite_to_end(artifact_executor(worktree), ctx)
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        log = run_suite_to_end(artifact_executor(worktree), ctx)
 
     assert log.outcome is Outcome.OK
     copied = run_dir / EVIDENCE_DIR / "case-1" / "trace.zip"
     assert copied.read_text(encoding="utf-8") == "trace\n"
+    kept = next(r for r in caplog.records if r.getMessage() == "e2e artifacts kept")
+    assert (kept.__dict__["task_id"], kept.__dict__["run_id"]) == ("T-0001", "check:1")
+    assert kept.__dict__["destination"] == str(run_dir / EVIDENCE_DIR)
+    assert kept.__dict__["count"] == 1
 
 
 def test_a_failing_e2e_suite_still_keeps_its_artifacts(tmp_path: Path) -> None:

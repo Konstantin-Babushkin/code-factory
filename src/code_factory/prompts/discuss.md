@@ -36,6 +36,8 @@ $feedback
    means the test runs the program as its own process against a real local database,
    filesystem and git; any third-party call goes through a local stub.
 6. Score the remaining ambiguity from 0 (nothing unclear) to 1 (guessing).
+7. If this stage asks for a gate note, its `Check:` line must name the e2e test files you
+   declared, or the waiver reason, so the human approves them knowingly.
 
 ## Artifact
 

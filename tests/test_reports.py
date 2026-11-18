@@ -469,9 +469,12 @@ def test_ok_spec_with_neither_is_rejected(waiver: str | None) -> None:
         spec_report(e2e_tests=[], e2e_waiver=waiver)
 
 
-@pytest.mark.parametrize("path", ["../x.spec.ts", "/abs/x.py", "-rf"])
+@pytest.mark.parametrize(
+    "path",
+    ["../x.spec.ts", "/abs/x.py", "-rf", "./e2e/a.spec.ts", "e2e//a.ts", "e2e/", "e2e/./a.ts", "."],
+)
 def test_declared_test_path_must_be_repo_relative(path: str) -> None:
-    with pytest.raises(ValidationError, match="repo-relative"):
+    with pytest.raises(ValidationError, match="exact path git prints"):
         spec_report(e2e_tests=[path])
 
 

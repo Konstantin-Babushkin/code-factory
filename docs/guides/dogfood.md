@@ -54,6 +54,9 @@ alerts: {destination: <chat id>}   # optional
 4. `<tasks_dir>/templates/` stays empty so the measured surface is the shipped
    prompts and pipeline (D-18). Do not add a `lifecycle:` key either.
 5. `code-factory lifecycle check` prints the default pipeline list, no `(override)`.
+6. Dogfooding on a project without an e2e suite needs `target.e2e_command` in
+   `factory.yaml`, or every spec must waive its e2e test; `lifecycle check` warns
+   while the command is unset.
 
 ## Run
 

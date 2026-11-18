@@ -1,6 +1,6 @@
 import re
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, Optional, Self, get_args
 
 from pydantic import Field, TypeAdapter, ValidationError, create_model, model_validator
@@ -88,7 +88,14 @@ class E2eNoneDeclared(ValueError):
 
 class E2eTestPathInvalid(ValueError):
     def __init__(self, detail: str) -> None:
-        super().__init__(f"e2e_tests must be repo-relative paths: {detail}")
+        super().__init__(
+            f"e2e_tests must be repo-relative paths, written as the exact path git prints: {detail}"
+        )
+
+
+class E2eTestPathNotCanonical(E2eTestPathInvalid):
+    def __init__(self, path: str) -> None:
+        super().__init__(f"not canonical: {path!r}")
 
 
 class E2eDeclarationReport(StageReport):
@@ -108,6 +115,9 @@ class E2eDeclarationReport(StageReport):
             REPO_PATHS.validate_python(self.e2e_tests)
         except ValidationError as error:
             raise E2eTestPathInvalid(error.errors()[0]["msg"]) from error
+        for path in self.e2e_tests:
+            if path == "." or PurePosixPath(path).as_posix() != path:
+                raise E2eTestPathNotCanonical(path)
         return self
 
 

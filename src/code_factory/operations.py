@@ -57,6 +57,10 @@ MAX_SLUG_LENGTH = 40
 FALLBACK_SLUG = "task"
 MAX_REPORT_BYTES = 1_000_000
 MAX_COPY_BYTES = 10_000_000
+NO_E2E_COMMAND_WARNING = (
+    "target.e2e_command is unset; a task that declares e2e tests cannot pass run_e2e, "
+    "so every spec must waive its e2e test until it is set"
+)
 
 NON_SLUG_RUN = re.compile(r"[^a-z0-9]+")
 NON_FILE_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]")
@@ -164,6 +168,7 @@ class TaskDetails:
 class PipelineCheck:
     pipeline: Pipeline
     is_override: bool
+    warnings: list[str]
 
 
 @dataclass(frozen=True)
@@ -666,8 +671,12 @@ class Operations:
             logger.warning("pipeline rejected", extra={"reason": f"{len(error.problems)} problems"})
             raise
         is_override = config.lifecycle is not None
+        warnings: list[str] = []
+        if config.target.e2e_command is None and any(stage.e2e for stage in pipeline.stages):
+            warnings.append(NO_E2E_COMMAND_WARNING)
+            logger.warning("e2e stage without suite command", extra={"reason": "unset"})
         logger.info("pipeline checked", extra={"reason": "override" if is_override else "default"})
-        return PipelineCheck(pipeline=pipeline, is_override=is_override)
+        return PipelineCheck(pipeline=pipeline, is_override=is_override, warnings=warnings)
 
     def _is_day_over_budget(self, config: FactoryConfig) -> bool:
         try:

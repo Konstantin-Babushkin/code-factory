@@ -240,6 +240,11 @@ def _copy_evidence(
         return
     shutil.rmtree(destination, ignore_errors=True)
     shutil.copytree(source, destination, ignore=_skip_symlinks)
+    file_count = sum(1 for kept in destination.rglob("*") if kept.is_file())
+    logger.info(
+        "e2e artifacts kept",
+        extra={**_log_extra(ctx), "destination": str(destination), "count": file_count},
+    )
 
 
 def _skip_symlinks(directory: str, names: list[str]) -> list[str]:

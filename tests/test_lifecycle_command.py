@@ -89,6 +89,35 @@ def test_check_reports_default_when_no_override(
     assert f"pipeline ok (default): {DEFAULT_GATED_NAMES}" in out.splitlines()
 
 
+def test_check_warns_when_an_e2e_stage_has_no_suite_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init_store(tmp_path)
+
+    code, out, err = check(capsys, tmp_path)
+
+    assert code == 0
+    assert out.startswith("pipeline ok")
+    assert "warning: target.e2e_command is unset" in err
+    assert "waive" in err
+
+
+def test_check_does_not_warn_when_the_suite_command_is_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = init_store(tmp_path)
+    config: dict[str, dict[str, object]] = yaml.safe_load(
+        store.config_path.read_text(encoding="utf-8")
+    )
+    config["target"]["e2e_command"] = "uv run pytest -m e2e"
+    store.config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    code, _, err = check(capsys, tmp_path)
+
+    assert code == 0
+    assert "warning" not in err
+
+
 def test_check_shows_no_gate_on_discuss_and_plan_under_yolo(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

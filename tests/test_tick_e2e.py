@@ -4,7 +4,7 @@ from pathlib import Path
 
 import fakes
 import pytest
-from tick_harness import BRANCH, PLAN, REVIEW_ARTIFACTS, SPEC, Rig, rig_for
+from tick_harness import BRANCH, PLAN, REVIEW_ARTIFACTS, SPEC, TASK_ID, Rig, rig_for
 
 from code_factory.models import JournalEntry, Task
 from code_factory.pipeline import default_pipeline
@@ -84,6 +84,26 @@ def test_a_touched_declared_test_runs_the_configured_suite_once(tmp_path: Path) 
     [argv] = rig.processes.spawned
     assert "e2e" in argv
     assert rig.task().stage == "run_e2e"
+
+
+def test_a_failing_suite_returns_to_implement_with_its_log_as_feedback(tmp_path: Path) -> None:
+    rig = seeded(tmp_path, DECLARED_SPEC)
+    rig.configure(target=rig.store.load_config().target.model_copy(update={"e2e_command": "e2e"}))
+    rig.source_control.changed[WORKTREE] = [E2E_TEST]
+    rig.tick()
+    rig.tick()
+    run = rig.task().run
+    assert run is not None
+    rig.store.write_run_file(TASK_ID, run.run_dir, "verify.log", "1 failed: test_cap\n")
+    rig.store.write_run_file(TASK_ID, run.run_dir, "exit_code", "1\n")
+
+    rig.tick()
+    rig.tick()
+
+    task = rig.task()
+    assert (task.status, task.stage) == (Status.QUEUED, "implement")
+    assert task.stage_attempts == {"run_e2e": 1}
+    assert "1 failed: test_cap" in rig.read("feedback/implement.md")
 
 
 def test_declared_tests_without_a_configured_suite_cannot_start(tmp_path: Path) -> None:
