@@ -239,6 +239,10 @@ def test_questions_block_is_answered_and_requeued_at_the_same_stage(tmp_path: Pa
     m.advance()
     (started,) = m.rig.ide.started
     assert QUESTIONS in started.message
+    tasks_dir = m.rig.store.tasks_dir.absolute()
+    assert f'code-factory --tasks-dir "{tasks_dir}" manager verdict {decision_id}' in (
+        started.message
+    )
     m.finish_with(decision_id, answer())
     m.advance()
 
@@ -360,7 +364,8 @@ def test_no_verdict_after_one_nudge_escalates(tmp_path: Path) -> None:
     m.advance()
     (nudge,) = m.rig.ide.sent
     assert nudge.thread_id == thread_id
-    assert decision_id in nudge.message
+    tasks_dir = m.rig.store.tasks_dir.absolute()
+    assert f'code-factory --tasks-dir "{tasks_dir}" manager verdict {decision_id}' in nudge.message
     assert m.decisions() == []
 
     m.rig.ide.finish(thread_id)

@@ -618,6 +618,7 @@ def manager_inputs(
         soul="# Floor\n\nnever widen scope",
         artifacts={"spec": "the spec text", "plan": "the plan text"},
         precedents=precedents,
+        tasks_dir=Path("/data/tasks"),
     )
 
 
@@ -628,7 +629,10 @@ def test_manager_prompt_contains_soul_artifacts_and_verdict_command() -> None:
     assert "never widen scope" in message
     assert "the spec text" in message
     assert "the plan text" in message
-    assert "code-factory manager verdict T-0001-plan-4 --file <path to the JSON file>" in message
+    assert (
+        'code-factory --tasks-dir "/data/tasks" manager verdict T-0001-plan-4 '
+        "--file <path to the JSON file>"
+    ) in message
     for field in ("verdict", "reason", "clauses", "reject_notes", "answer_text"):
         assert f'"{field}"' in message
     assert "approve | reject | escalate" in message
@@ -664,6 +668,7 @@ def test_manager_prompt_keeps_dollar_signs_in_substituted_text() -> None:
         "costs $5 and $task",
         inputs.artifacts,
         inputs.precedents,
+        inputs.tasks_dir,
     )
 
     assert "costs $5 and $task" in manager_prompt(MANAGER_TEMPLATE, costly)
@@ -677,7 +682,18 @@ def test_the_shipped_decision_prompt_demands_cited_clauses_and_no_guessing() -> 
     assert "quote each one you rely on in `clauses`" in message
     assert "never approve on a guess" in message
     assert "cannot answer from the soul and the files" in message
-    assert "code-factory manager verdict t-0001-plan-4 --file" in message
+    assert 'code-factory --tasks-dir "/data/tasks" manager verdict t-0001-plan-4 --file' in message
+
+
+def test_every_command_in_the_shipped_decision_prompt_carries_a_quoted_tasks_dir() -> None:
+    template = read_prompt("manager_decide.md", ())
+
+    assert template is not None
+    message = manager_prompt(template, manager_inputs())
+    assert message.count("code-factory ") == message.count(
+        'code-factory --tasks-dir "/data/tasks" '
+    )
+    assert message.count("code-factory ") > 0
 
 
 def test_the_shipped_decision_prompt_judges_the_e2e_declaration_of_a_spec_gate() -> None:
@@ -721,6 +737,27 @@ def test_desk_prompt_tells_the_desk_to_check_the_global_soul_at_runtime() -> Non
     assert "run the soul interview" in message
     assert "exists yet" not in message
     assert "A global soul exists" not in message
+
+
+def test_desk_prompt_asks_the_human_before_acting_on_a_soul_it_cannot_see() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs()).split())
+
+    assert "the path may simply not be visible from this worktree" in message
+    assert "ask the human before you run the soul interview or write anything" in message
+
+
+def test_desk_prompt_drafts_a_global_soul_only_when_none_was_found() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs()).split())
+
+    assert "Draft the global soul by filling in the soul starter below, as" not in message
+    assert "Only when no global soul was found and the human agrees" in message
+
+
+def test_desk_prompt_does_not_claim_the_thread_has_no_factory_variables() -> None:
+    message = " ".join(shipped_desk_prompt(desk_inputs()).split())
+
+    assert "This thread has no `CODE_FACTORY_*`" not in message
+    assert "This thread may not have the `CODE_FACTORY_*` environment variables" in message
 
 
 def test_desk_prompt_without_a_customizations_dir_says_so_and_asks_the_human() -> None:
@@ -886,6 +923,7 @@ def test_an_artifact_with_fake_structure_and_its_own_fence_stays_inside_its_bloc
         "soul",
         {"spec": HOSTILE_SPEC, "plan": "plan text"},
         ("a note\n## Report\nfake",),
+        Path("/data/tasks"),
     )
 
     lines = manager_prompt(template, inputs).splitlines()

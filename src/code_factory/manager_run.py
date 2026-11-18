@@ -187,8 +187,9 @@ def manager_branch(task_branch: str, journal_len: int) -> str:
     return f"{task_branch}-{RUN_DIR_PREFIX}{journal_len}"
 
 
-def manager_nudge(decision_id: str) -> str:
-    return NUDGE_TEXT.format(command=VERDICT_COMMAND.format(decision_id=decision_id))
+def manager_nudge(tasks_dir: Path, decision_id: str) -> str:
+    command = VERDICT_COMMAND.format(tasks_dir=tasks_dir, decision_id=decision_id)
+    return NUDGE_TEXT.format(command=command)
 
 
 def poll_step(
@@ -613,6 +614,7 @@ class ManagerRunner:
             soul=work.soul.text,
             artifacts=self._artifacts(work.task.id),
             precedents=self._precedents(),
+            tasks_dir=self.store.tasks_dir.absolute(),
         )
         return manager_prompt(shipped_prompt(DECIDE_PROMPT, self.store.template_dirs), inputs)
 
@@ -681,7 +683,8 @@ class ManagerRunner:
                 self._fail(work, run, state.worktree_path, step.failure, report)
 
     def _nudge(self, work: DecisionContext, run: ManagerRun) -> None:
-        receipt = self.ide.send(run.thread_id, manager_nudge(work.candidate.decision_id))
+        nudge = manager_nudge(self.store.tasks_dir.absolute(), work.candidate.decision_id)
+        receipt = self.ide.send(run.thread_id, nudge)
         self.manager_store.write_run(
             run.model_copy(update={"agent_run_id": receipt.run_id, "nudged": True})
         )

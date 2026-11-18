@@ -281,7 +281,10 @@ def render_pr_body(template: str, inputs: PrBodyInputs) -> str:
     return _clip_body(text, inputs.task_id)
 
 
-VERDICT_COMMAND = "code-factory manager verdict {decision_id} --file <path to the JSON file>"
+VERDICT_COMMAND = (
+    'code-factory --tasks-dir "{tasks_dir}" manager verdict {decision_id} '
+    "--file <path to the JSON file>"
+)
 VERDICT_SHAPE = """{{
   "verdict": "{allowed}",
   "reason": "one plain sentence",
@@ -302,6 +305,7 @@ class ManagerPromptInputs:
     soul: str
     artifacts: Mapping[str, str]
     precedents: Sequence[str]
+    tasks_dir: Path
 
 
 def _allowed_verdicts(kind: CandidateKind) -> list[str]:
@@ -344,7 +348,9 @@ def manager_prompt(template: str, inputs: ManagerPromptInputs) -> str:
         "artifacts": _artifacts_text(inputs.artifacts),
         "precedents": _precedents_text(inputs.precedents),
         "allowed_verdicts": ", ".join(allowed),
-        "verdict_command": VERDICT_COMMAND.format(decision_id=inputs.decision_id),
+        "verdict_command": VERDICT_COMMAND.format(
+            tasks_dir=inputs.tasks_dir, decision_id=inputs.decision_id
+        ),
         "verdict_shape": VERDICT_SHAPE.format(allowed=" | ".join(allowed)),
     }
     return Template(template).substitute(values).rstrip("\n") + "\n"
@@ -372,8 +378,10 @@ def _global_soul_instruction(global_soul_path: Path | None) -> str:
     return (
         f"Global soul (read only): {global_soul_path}\n\n"
         f'At the start of every conversation run `test -f "{global_soul_path}"`. If it '
-        "exists, read it and offer to refine it with the human. If it does not, run the "
-        "soul interview from the soul starter below."
+        "exists, read it and offer to refine it with the human. If it does not, tell the "
+        "human the path may simply not be visible from this worktree, and ask the human "
+        "before you run the soul interview or write anything. The interview uses the soul "
+        "starter below."
     )
 
 
