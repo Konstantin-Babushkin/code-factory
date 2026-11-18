@@ -360,6 +360,7 @@ SOURCE_CONTROL_METHODS = {
     "push",
     "clean_up",
     "diff_stat",
+    "changed_files",
 }
 USAGE_SOURCE_METHODS = {"usage_for", "usage_since", "limit_hits_for"}
 EXECUTOR_METHODS = ("prepare", "start", "poll", "cancel", "workdir")

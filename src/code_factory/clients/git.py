@@ -414,6 +414,15 @@ class GitClient:
             raise self._failure("diff", result)
         return _parse_numstat(result.stdout)
 
+    def changed_files(self, worktree: Path, base_sha: str) -> list[str]:
+        self._ref(base_sha, "diff")
+        # d drops deletions: a removed file is not a test the task added or changed
+        args = ["diff", "--name-only", "-z", "--find-renames", "--diff-filter=d"]
+        result = self._run("diff", worktree, [*args, f"{base_sha}...HEAD"])
+        if result.returncode != 0:
+            raise self._failure("diff", result)
+        return list(_parse_paths(result.stdout))
+
     def _restore_one(self, worktree: Path, ref: str, path: str) -> None:
         if self._exists_at_ref(worktree, ref, path):
             args = ["restore", f"--source={ref}", "--staged", "--worktree", "--", path]

@@ -196,6 +196,8 @@ class SourceControl(Protocol):
 
     def diff_stat(self, worktree: Path, base_sha: str) -> DiffStat: ...
 
+    def changed_files(self, worktree: Path, base_sha: str) -> list[str]: ...
+
 
 RUNNER_PATHS: tuple[str, ...] = ("src", "pyproject.toml", "uv.lock")
 
