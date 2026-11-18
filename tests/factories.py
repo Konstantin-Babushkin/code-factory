@@ -21,6 +21,7 @@ from code_factory.alerts import NoNotifier
 from code_factory.models import (
     FactoryConfig,
     JournalEntry,
+    ManagerConfig,
     Pipeline,
     RunLease,
     StageSpec,
@@ -84,6 +85,7 @@ def make_config(
     stage_caps: dict[str, int] | None = None,
     max_attempts_per_stage: int = 3,
     yolo: bool = False,
+    manager: ManagerConfig | None = None,
 ) -> FactoryConfig:
     return FactoryConfig(
         target=TargetConfig(repo_url="git@github.com:o/r.git"),
@@ -92,6 +94,7 @@ def make_config(
         stage_caps=stage_caps or {},
         max_attempts_per_stage=max_attempts_per_stage,
         yolo=yolo,
+        manager=manager,
     )
 
 

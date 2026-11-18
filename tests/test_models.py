@@ -22,6 +22,7 @@ from code_factory.models import (
     FieldSpec,
     FieldType,
     JournalEntry,
+    ManagerMode,
     ModelPrice,
     PrRef,
     PrState,
@@ -925,3 +926,57 @@ def test_budget_config_day_is_over_at_the_limit_not_below_it(spend: float, expec
 
 def test_budget_config_day_is_never_over_without_a_cap() -> None:
     assert BudgetConfig().is_day_over(1e9) is False
+
+
+IMPLEMENTER = {"provider": "claudeAgent", "model": "impl"}
+OTHER = {"provider": "codex", "model": "checker"}
+
+
+def test_manager_requires_yolo() -> None:
+    with pytest.raises(ValidationError, match="yolo"):
+        FactoryConfig.model_validate(config_data_with(manager={**OTHER}))
+
+
+def test_manager_needs_an_explicit_model_or_a_verifier() -> None:
+    with pytest.raises(ValidationError, match="verifier"):
+        FactoryConfig.model_validate(config_data_with(yolo=True, manager={}))
+
+
+def test_manager_model_must_differ_from_the_implementer() -> None:
+    with pytest.raises(ValidationError, match="differ"):
+        FactoryConfig.model_validate(
+            config_data_with(yolo=True, t3=IMPLEMENTER, manager={**IMPLEMENTER})
+        )
+
+
+def test_manager_defaults_to_the_verifier_pair() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(yolo=True, t3=IMPLEMENTER, verifier=OTHER, manager={})
+    )
+
+    assert config.manager_agent == AgentChoice(provider="codex", model="checker")
+
+
+def test_manager_explicit_pair_wins_over_the_verifier() -> None:
+    config = FactoryConfig.model_validate(
+        config_data_with(
+            yolo=True,
+            t3=IMPLEMENTER,
+            verifier=OTHER,
+            manager={"provider": "claudeAgent", "model": "boss"},
+        )
+    )
+
+    assert config.manager_agent == AgentChoice(provider="claudeAgent", model="boss")
+
+
+def test_manager_agent_is_none_without_a_manager() -> None:
+    assert FactoryConfig.model_validate(config_data_with()).manager_agent is None
+
+
+def test_manager_mode_defaults_to_shadow() -> None:
+    config = FactoryConfig.model_validate(config_data_with(yolo=True, manager={**OTHER}))
+
+    assert config.manager is not None
+    assert config.manager.mode is ManagerMode.SHADOW
+    assert (config.manager.every_minutes, config.manager.timeout_minutes) == (2, 20)

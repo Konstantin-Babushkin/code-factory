@@ -10,6 +10,7 @@ from code_factory.models import (
     FieldSpec,
     FieldType,
     GateMode,
+    ManagerConfig,
     Pipeline,
     ProducesSpec,
     PrRole,
@@ -912,3 +913,41 @@ def test_yolo_also_removes_auto_gates() -> None:
 
 def test_without_yolo_the_pipeline_is_unchanged() -> None:
     assert resolve_pipeline(make_config(), ()) == build_pipeline(default_stages(), ())
+
+
+def manager_config() -> ManagerConfig:
+    return ManagerConfig(provider="codex", model="checker")
+
+
+def test_yolo_with_manager_keeps_discuss_and_plan_human_gates_and_on_reject() -> None:
+    pipeline = resolve_pipeline(make_config(yolo=True, manager=manager_config()), ())
+
+    assert pipeline == build_pipeline(default_stages(), ())
+
+
+def test_yolo_with_manager_still_strips_auto_gates() -> None:
+    stages = [
+        agent(
+            "think",
+            produces=idea_of(FieldType.FLOAT),
+            consumes=["brief"],
+            gate=GateMode.AUTO,
+            gate_field="score",
+        ).model_copy(update={"prompt": "discuss.md"}),
+        StageSpec(name="ship", kind=StageKind.PUBLISH_PR, consumes=["idea"]),
+    ]
+    config = make_config(yolo=True, manager=manager_config()).model_copy(
+        update={"lifecycle": stages}
+    )
+
+    think = stage_named(resolve_pipeline(config, ()), "think")
+
+    assert think.gate is GateMode.NONE
+    assert think.gate_field is None
+
+
+def test_yolo_without_manager_is_unchanged() -> None:
+    pipeline = resolve_pipeline(make_config(yolo=True), ())
+
+    assert stage_named(pipeline, "discuss").gate is GateMode.NONE
+    assert stage_named(pipeline, "plan").on_reject is None

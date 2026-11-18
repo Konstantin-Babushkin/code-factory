@@ -252,6 +252,38 @@ class VerifierConfig(FrozenModel):
     model: str
 
 
+class ManagerConfigError(ValueError):
+    pass
+
+
+class ManagerRequiresYoloError(ManagerConfigError):
+    def __init__(self) -> None:
+        super().__init__("manager requires yolo: true")
+
+
+class ManagerAgentMissingError(ManagerConfigError):
+    def __init__(self) -> None:
+        super().__init__("manager needs both provider and model, or a verifier section")
+
+
+class ManagerIsImplementerError(ManagerConfigError):
+    def __init__(self) -> None:
+        super().__init__("manager model must differ from the implementer (t3) model")
+
+
+class ManagerMode(StrEnum):
+    SHADOW = "shadow"
+    AUTONOMOUS = "autonomous"
+
+
+class ManagerConfig(FrozenModel):
+    provider: str | None = None
+    model: str | None = None
+    mode: ManagerMode = ManagerMode.SHADOW
+    every_minutes: PositiveInt = 2
+    timeout_minutes: PositiveInt = 20
+
+
 class BackoffConfig(FrozenModel):
     base_seconds: int = Field(default=60, ge=0)
     max_seconds: int = Field(default=1800, ge=0)
@@ -388,6 +420,31 @@ class FactoryConfig(FrozenModel):
     usage_limit: UsageLimitConfig = Field(default_factory=UsageLimitConfig)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     lifecycle: list[StageSpec] | None = Field(default=None, min_length=1)
+    manager: ManagerConfig | None = None
+
+    @property
+    def manager_agent(self) -> AgentChoice | None:
+        if self.manager is None:
+            return None
+        if self.manager.provider is not None and self.manager.model is not None:
+            return AgentChoice(provider=self.manager.provider, model=self.manager.model)
+        if self.verifier is not None:
+            return AgentChoice(provider=self.verifier.provider, model=self.verifier.model)
+        return None
+
+    @model_validator(mode="after")
+    def check_manager(self) -> Self:
+        if self.manager is None:
+            return self
+        if not self.yolo:
+            raise ManagerRequiresYoloError
+        is_half_set = (self.manager.provider is None) != (self.manager.model is None)
+        chosen = self.manager_agent
+        if is_half_set or chosen is None:
+            raise ManagerAgentMissingError
+        if self.t3 is not None and chosen == AgentChoice(self.t3.provider, self.t3.model):
+            raise ManagerIsImplementerError
+        return self
 
 
 class DaySpend(FrozenModel):
