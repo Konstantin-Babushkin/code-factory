@@ -105,7 +105,9 @@ def test_daemon_jobs_adds_manager_job_only_when_configured(tmp_path: Path) -> No
     )
     assert manager.every == timedelta(minutes=3)
     assert manager.timeout == timedelta(minutes=15)
-    assert manager.first_delay == timedelta()
+    assert manager.first_delay == timedelta(minutes=1)
+    assert manager.first_delay != with_manager[0].first_delay
+    assert without == with_manager[:2]
     assert "TELEGRAM_BOT_TOKEN" not in manager.env
     assert manager.env["PATH"] == "/bin"
 
@@ -261,6 +263,25 @@ def test_a_run_longer_than_its_interval_is_followed_by_one_immediate_run_then_th
     assert wait_seconds(due, first_end) == 0.0
     assert next_after == immediate_start + timedelta(seconds=120)
     assert wait_seconds(next_after, immediate_start) == 120.0
+
+
+def test_tick_and_manager_with_the_same_interval_start_half_an_interval_apart_on_every_pass(
+    tmp_path: Path,
+) -> None:
+    config = default_config()
+    tick, _, manager = daemon_jobs(
+        config.tick, config.watchdog, tmp_path, {}, ManagerConfig(every_minutes=2)
+    )
+    tick_starts: list[datetime] = []
+    manager_starts: list[datetime] = []
+    for job, starts in ((tick, tick_starts), (manager, manager_starts)):
+        last: datetime | None = None
+        for _ in range(5):
+            last = next_due(job, last, START)
+            starts.append(last)
+
+    gaps = [m - t for t, m in zip(tick_starts, manager_starts, strict=True)]
+    assert gaps == [timedelta(minutes=1)] * 5
 
 
 def test_daemon_command_refuses_a_second_daemon_on_the_same_store_with_exit_3(

@@ -632,7 +632,9 @@ def daemon_jobs(
                 env=without_alert_token(environ),
                 every=timedelta(minutes=manager.every_minutes),
                 timeout=timedelta(minutes=manager.timeout_minutes),
-                first_delay=timedelta(),
+                # Out of phase with tick: tick holds the task lock non-blocking
+                # for seconds, and an in-phase manager hit it on every pass.
+                first_delay=tick_every / 2,
             )
         )
     return jobs
