@@ -36,7 +36,8 @@ measured runner must stay one sha (debt `2026-11-11-smoke-replaces-pinned-runner
 ## Store setup
 
 1. `code-factory init --target https://github.com/Konstantin-Babushkin/code-factory.git --checkout <container checkout path>`
-2. Edit `<tasks_dir>/factory.yaml`; keep everything not listed here at its default:
+2. Edit `<tasks_dir>/factory.yaml`; keep everything not listed here at its default. `init` already
+   seeds `t3` (Sonnet), `verifier` (Opus) and `prices` (L50); change them only to differ:
 
 ```
 target: {repo_url: <as above>, checkout: <path>, base_ref: main, verify_command: make verify, base_owned_paths: [.planning/STATE.md]}

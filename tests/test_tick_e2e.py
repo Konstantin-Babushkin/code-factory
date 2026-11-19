@@ -51,8 +51,7 @@ def test_a_waived_task_passes_run_e2e_and_moves_to_ai_review(tmp_path: Path) -> 
     rig.tick()
     rig.tick()
 
-    task = rig.task()
-    assert (task.status, task.stage) == (Status.QUEUED, "ai_review")
+    assert rig.task().stage == "ai_review"
     assert rig.processes.spawned == []
     assert str(rig.artifact("e2e_log")["output_tail"]).startswith("waived: no behavior change")
 

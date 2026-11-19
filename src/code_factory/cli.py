@@ -29,6 +29,7 @@ from code_factory.clients.telegram import TOKEN_ENV as TELEGRAM_TOKEN_ENV
 from code_factory.clients.telegram import TelegramClient
 from code_factory.daemon import Daemon, Job
 from code_factory.dashboard_server import DEFAULT_HOST, DEFAULT_PORT, serve
+from code_factory.init_defaults import CLAUDE_PROVIDER
 from code_factory.lifecycle import (
     UNREADABLE_TASK_STATUS,
     DispatchDecision,
@@ -92,13 +93,8 @@ CLI_PROGRAM = "code-factory"
 T3_TOKEN_FILE = "t3_mcp_token.json"
 WATCHDOG_EXTRA_MINUTES = 10
 BYTES_PER_MIB = 2**20
-CLAUDE_PROVIDER = "claudeAgent"
 EXIT_OK = 0
 STOPPED_LINE = "tick stopped: STOP present"
-UNPRICED_INIT_WARNING = (
-    "code-factory: warning: factory.yaml has no prices; "
-    "tick refuses until prices are set for every model the agents use"
-)
 logger = logging.getLogger(__name__)
 
 EXIT_OPERATION_ERROR = 1
@@ -341,8 +337,6 @@ def customizations_dir(environ: Mapping[str, str]) -> Path | None:
 def handle_init(operations: Operations, args: argparse.Namespace) -> int:
     result = operations.init(args.target, args.checkout.absolute())
     print(f"created {result.path}")
-    if result.is_unpriced:
-        print(UNPRICED_INIT_WARNING, file=sys.stderr)
     return EXIT_OK
 
 

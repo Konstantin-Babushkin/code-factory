@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from code_factory import lifecycle, stats
+from code_factory import init_defaults, lifecycle, stats
 from code_factory.health import day_start, is_over_day_budget
 from code_factory.lifecycle import DispatchDecision
 from code_factory.models import (
@@ -192,7 +192,6 @@ class TickPlan:
 @dataclass(frozen=True)
 class InitResult:
     path: Path
-    is_unpriced: bool
 
 
 def slug_from_title(title: str) -> str:
@@ -276,7 +275,12 @@ class Operations:
 
     def init(self, repo_url: str, checkout: Path) -> InitResult:
         try:
-            config = FactoryConfig(target=TargetConfig(repo_url=repo_url, checkout=checkout))
+            config = FactoryConfig(
+                target=TargetConfig(repo_url=repo_url, checkout=checkout),
+                t3=init_defaults.IMPLEMENTER,
+                verifier=init_defaults.VERIFIER,
+                prices=init_defaults.PRICES,
+            )
         except ValidationError as error:
             logger.warning(
                 "init refused: invalid input", extra={"reason": f"{len(error.errors())} problems"}
@@ -285,10 +289,10 @@ class Operations:
         self.ide.ensure_project(checkout)
         logger.info("agent ide project ensured")
         path = self.store.initialize(config)
-        is_unpriced = not config.prices
-        if is_unpriced:
-            logger.warning("init wrote no prices")
-        return InitResult(path=path, is_unpriced=is_unpriced)
+        logger.info(
+            "init seeded default agents and prices", extra={"models": sorted(config.prices)}
+        )
+        return InitResult(path=path)
 
     def add(
         self,

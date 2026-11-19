@@ -50,11 +50,12 @@ worktree и ветку. Откажет, если что-то не закомми
   `make factory.up` откажется запускать контейнер. Без блока `alerts:` находки
   попадают только в лог. После правки `.env` пересоздай контейнер:
   `docker compose --env-file .env -f infra/factory/compose.yaml up -d --force-recreate`.
-- **Цены моделей.** `code-factory init` пишет `prices: {}` и предупреждает об
-  этом; пока цен нет, каждый `tick` отказывается. Добавь в `factory.yaml` блок
-  `prices:` с записью на каждую модель агентов, поля `input`, `output`,
-  `cache_write`, `cache_read` (USD за 1M токенов), пример:
-  `prices: {claude-opus-5-5: {input: ..., output: ..., cache_write: ..., cache_read: ...}}`.
+- **Модели и цены.** `code-factory init` сам пишет в `factory.yaml`: `t3` — Sonnet,
+  `verifier` — Opus (оба `claudeAgent`) и `prices` для Sonnet, Opus и Haiku (L50).
+  Всё правится в файле; цены надо обновлять руками, когда меняются тарифы. Если агент
+  использует другую модель, добавь ей запись в `prices` (поля `input`, `output`,
+  `cache_write`, `cache_read`, USD за 1M токенов): `tick` отказывается, пока у
+  модели с реальными токенами нет цены.
 - **Запустить планировщик.** Если демон не запущен, выполни `make factory.daemon`;
   его вывод идёт в `docker logs factory`, как у демона из entrypoint. Демон запускает
   `tick` и `watchdog` с интервалами из `factory.yaml` (`tick.every_minutes`,

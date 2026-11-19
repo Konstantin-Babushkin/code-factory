@@ -2465,3 +2465,31 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
 Reason: operator decision (2026-11-18); a YOLO project should run without a reviewer
 and without rubber-stamping, and fidelity to the operator's judgement can only be
 measured, so shadow mode comes first.
+
+## L50 — `init` seeds Claude agents and prices
+
+`init` wrote `t3`, `verifier` and `prices` empty, so every new store needed hand
+edits before its first run (the verify stage failed without a verifier, and tick
+refused any unpriced model).
+
+- **What.** `init` writes `t3` = `claudeAgent` / `claude-sonnet-5-5`, `verifier` =
+  `claudeAgent` / `claude-opus-5-5`, and `prices` for Sonnet 5.5, Opus 5.5 and Haiku
+  5.5 (`src/code_factory/init_defaults.py`). The values land in `factory.yaml`, where
+  the operator edits them; nothing is a hidden fallback in code, and stores that
+  already exist are untouched. The "no prices" warning is gone, since `init` always
+  prices.
+- **Prices.** USD per 1M tokens from the Anthropic pricing page, 2026-11-17;
+  `cache_write` is the 5-minute rate. Haiku is tiered by prompt length and
+  `ModelPrice` holds one rate, so the over-100k tier is used (never under-counts).
+  Haiku is listed because Claude Code runs background work on it and the day
+  figure covers every Claude session in the container (L24 D-13). The prices go
+  stale when rates change; the operator updates them.
+- **Amends.** L24 D-13 "`prices` is configured" still holds (the file is the source);
+  only what `init` writes changes. The verifier must differ from `t3` (the code
+  refuses an equal pair), which Sonnet and Opus satisfy.
+- **Not chosen.** Fallbacks inside the config model (hidden, change existing
+  stores); `init` flags for models (editing the file does the same).
+- **Rollback.** Revert the commit; stores keep the values `init` wrote.
+
+Reason: a new store should run after `init` without edits to the agents and prices.
+Operator decision (2026-11-17).

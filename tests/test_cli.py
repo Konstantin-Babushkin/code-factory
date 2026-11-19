@@ -9,7 +9,7 @@ from factories import run_cli as run_cli_with_fakes
 from fakes import FakeAgentIDE
 
 import code_factory
-from code_factory import cli
+from code_factory import cli, init_defaults
 from code_factory.manager import (
     CandidateKind,
     DecisionRecord,
@@ -140,10 +140,15 @@ def test_init_writes_loadable_config(tmp_path: Path, capsys: pytest.CaptureFixtu
     init_store(capsys, store)
 
     config = TaskStore(store).load_config()
-    assert config == FactoryConfig(target=TargetConfig(repo_url=REPO_URL, checkout=Path(CHECKOUT)))
+    assert config == FactoryConfig(
+        target=TargetConfig(repo_url=REPO_URL, checkout=Path(CHECKOUT)),
+        t3=init_defaults.IMPLEMENTER,
+        verifier=init_defaults.VERIFIER,
+        prices=init_defaults.PRICES,
+    )
 
 
-def test_init_warns_that_prices_are_empty(
+def test_init_seeds_claude_agents_and_prices_without_a_warning(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = tmp_path / "store"
@@ -152,13 +157,13 @@ def test_init_warns_that_prices_are_empty(
         capsys, "--tasks-dir", str(store), "init", "--target", REPO_URL, "--checkout", CHECKOUT
     )
 
+    config = TaskStore(store).load_config()
     assert code == 0
     assert out.strip() == f"created {store}/factory.yaml"
-    assert (
-        "code-factory: warning: factory.yaml has no prices; "
-        "tick refuses until prices are set for every model the agents use"
-    ) in err.splitlines()
-    assert TaskStore(store).load_config().prices == {}
+    assert "warning" not in err
+    assert (config.t3, config.verifier) == (init_defaults.IMPLEMENTER, init_defaults.VERIFIER)
+    assert init_defaults.IMPLEMENTER.model != init_defaults.VERIFIER.model
+    assert {init_defaults.IMPLEMENTER.model, init_defaults.VERIFIER.model} <= set(config.prices)
 
 
 def test_add_reads_brief_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
