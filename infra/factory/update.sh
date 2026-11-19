@@ -1,11 +1,20 @@
 #!/bin/sh
 # Host-side auto-update of the pinned runner (L31). Run by a host timer every 5 minutes.
+# Usage: update.sh <instance>; `make factory.update` passes the Makefile's DEFAULT_INSTANCE (L46).
 # Never changes the host working tree or the task store; sends no Telegram (L27).
 set -eu
 
 cd "$(dirname "$0")/../.."
 
 IMAGE=code-factory/factory
+instance=${1:-}
+case $instance in
+  '' | *[!a-z0-9_-]* | [!a-z0-9]*)
+    echo "factory-update: bad instance name: '$instance'" >&2
+    exit 2
+    ;;
+esac
+container=factory-$instance
 POLL=${UPDATE_POLL_SECONDS:-30}
 QUIET_TIMEOUT=${UPDATE_QUIET_TIMEOUT_SECONDS:-3600}
 HEALTH_TIMEOUT=${UPDATE_HEALTH_TIMEOUT_SECONDS:-600}
@@ -16,7 +25,11 @@ log() {
 }
 
 cf() {
-  docker exec factory code-factory "$@"
+  docker exec "$container" code-factory "$@"
+}
+
+factory_up() {
+  make factory.up INSTANCE="$instance"
 }
 
 json_value() {
@@ -55,7 +68,7 @@ rollback() {
   else
     log rollback "rollback: retag failed"
   fi
-  if make factory.up; then
+  if factory_up; then
     log rollback "rollback: up"
   else
     log rollback "rollback: up failed"
@@ -80,13 +93,18 @@ fi
 new=$(git rev-parse origin/main)
 log fetch "origin/main at $new"
 
-pin=$(docker image inspect "$IMAGE:dev" \
+running_image=$(docker inspect "$container" --format '{{.Image}}' 2>/dev/null || true)
+if [ -z "$running_image" ]; then
+  log pin "error: container $container not found"
+  exit 1
+fi
+pin=$(docker image inspect "$running_image" \
   --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)
 if [ -z "$pin" ]; then
   log pin "error: image revision unknown"
   exit 1
 fi
-log pin "image at $pin"
+log pin "$container runs image at $pin"
 
 if [ "$pin" = "$new" ]; then
   log decide "skip: image is current"
@@ -133,7 +151,7 @@ while ! is_quiet; do
 done
 log quiet "no task running"
 
-docker tag "$IMAGE:dev" "$IMAGE:previous"
+docker tag "$running_image" "$IMAGE:previous"
 log tag "tagged :previous at $pin"
 
 if make factory.build REF="$new"; then
@@ -141,8 +159,8 @@ if make factory.build REF="$new"; then
 else
   rollback "build failed"
 fi
-if make factory.up; then
-  log up "container up"
+if factory_up; then
+  log up "$container up"
 else
   rollback "up failed"
 fi

@@ -35,8 +35,8 @@ Every `factory.*` target takes `INSTANCE=<name>` (command line only): `factory.u
 `factory.down` (keeps the volumes), `factory.logs`, `factory.shell`, `factory.pair`,
 `factory.codex-login`, `factory.daemon`. Editing `.env` or `project.env`, or building a
 new image, needs a recreate (`up -d` alone does not remount secrets, L27): run
-`make factory.down INSTANCE=<name>` then `make factory.up INSTANCE=<name>`. Without `INSTANCE=`, the targets drive the default
-container `factory` as before. `INSTANCE=` is refused if empty, not lowercase
+`make factory.down INSTANCE=<name>` then `make factory.up INSTANCE=<name>`. Without `INSTANCE=`, the targets drive
+`DEFAULT_INSTANCE` from the `Makefile` (`radar`). `INSTANCE=` is refused if empty, not lowercase
 alnum/`_`/`-`, if `instances/<name>/.env` is missing, or if its `INSTANCE_NAME` differs.
 
 What `make` runs, from `instances/<name>/`:
@@ -65,4 +65,4 @@ env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FA
   and the network belong to the project name, so no instance sees another's
   store, sessions or secrets. The read-only `customizations/` mount is shared by
   design (L14); it holds no secrets.
-- `infra/factory/update.sh` drives the default container `factory` only.
+- `make factory.update` (and its host timer) updates `DEFAULT_INSTANCE` only.

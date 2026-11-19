@@ -44,14 +44,13 @@ def instance() -> Iterator[str]:
 
 
 @pytest.mark.parametrize("goal", FACTORY_GOALS)
-def test_default_goals_name_no_project_and_no_override(goal: str) -> None:
+def test_goals_without_an_instance_drive_the_radar_instance(goal: str) -> None:
     result = make("-n", goal)
 
     assert result.returncode == 0, result.stderr
-    assert "infra/factory/compose.yaml" in result.stdout
-    assert "instance.override.yml" not in result.stdout
-    assert "docker compose -p" not in result.stdout
-    assert "env -u" not in result.stdout
+    assert "docker compose -p radar " in result.stdout
+    assert f"--env-file {REPO_ROOT}/instances/radar/.env" in result.stdout
+    assert f"-f {REPO_ROOT}/infra/factory/instance.override.yml" in result.stdout
 
 
 @pytest.mark.parametrize("goal", FACTORY_GOALS)
@@ -66,11 +65,11 @@ def test_instance_goals_run_compose_for_that_instance_only(goal: str) -> None:
         assert f"-u {name}" in result.stdout
 
 
-def test_an_exported_instance_does_not_redirect_the_default_container() -> None:
+def test_an_exported_instance_does_not_redirect_the_radar_instance() -> None:
     result = make("-n", "factory.down", extra_env={"INSTANCE": "demo"})
 
-    assert "docker compose -p" not in result.stdout
-    assert "instance.override.yml" not in result.stdout
+    assert "docker compose -p radar " in result.stdout
+    assert "-p demo" not in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -117,3 +116,10 @@ def test_up_names_the_instance_env_file_when_a_token_is_missing(instance: str) -
     assert f"FACTORY_GH_TOKEN is not set in instances/{instance}/.env" in (
         result.stdout + result.stderr
     )
+
+
+def test_update_drives_the_radar_instance_by_default() -> None:
+    result = make("-n", "factory.update", extra_env={"INSTANCE": "demo"})
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "infra/factory/update.sh radar"

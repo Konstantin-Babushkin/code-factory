@@ -12,6 +12,7 @@ from code_factory.process import ProcessResult, run
 REPO_ROOT = Path(__file__).parents[1]
 SCRIPT = REPO_ROOT / "infra" / "factory" / "update.sh"
 PIN_SHA = "1" * 40
+RUNNING_IMAGE = "sha256:" + "a" * 64
 NEW_SHA = "2" * 40
 MARKER = "factory-update.failed"
 LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ factory-update [a-z]+: ")
@@ -30,9 +31,19 @@ esac
 FAKE_DOCKER = """\
 echo "docker $*" >> "$FAKE_DIR/calls.log"
 case "$1" in
-  image) echo "$PIN_SHA" ;;
+  inspect)
+    [ "$2" = "$RUNNING_CONTAINER" ] || exit 1
+    echo "$RUNNING_IMAGE" ;;
+  image)
+    case "$3" in
+      "$RUNNING_IMAGE") echo "$PIN_SHA" ;;
+      code-factory/factory:dev) echo "$DEV_SHA" ;;
+      *) exit 1 ;;
+    esac ;;
   tag) ;;
-  exec) shift 2; exec "$@" ;;
+  exec)
+    [ "$2" = "$RUNNING_CONTAINER" ] || { echo "no such container: $2" >&2; exit 1; }
+    shift 2; exec "$@" ;;
   *) echo "fake docker: unexpected $*" >&2; exit 2 ;;
 esac
 """
@@ -83,8 +94,9 @@ class Host:
     def diff(self, *paths: str) -> None:
         (self.root / "diff.txt").write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
 
-    def update(self, **env: str) -> ProcessResult:
-        return run(("sh", str(SCRIPT)), cwd=REPO_ROOT, env={**self.env, **env}, timeout=30)
+    def update(self, instance: str = "radar", **env: str) -> ProcessResult:
+        command = ("sh", str(SCRIPT), instance)
+        return run(command, cwd=REPO_ROOT, env={**self.env, **env}, timeout=30)
 
 
 @pytest.fixture
@@ -102,6 +114,9 @@ def host(tmp_path: Path) -> Host:
         "FAKE_DIR": str(tmp_path),
         "PIN_SHA": PIN_SHA,
         "NEW_SHA": NEW_SHA,
+        "DEV_SHA": PIN_SHA,
+        "RUNNING_CONTAINER": "factory-radar",
+        "RUNNING_IMAGE": RUNNING_IMAGE,
         "HEALTH_SHA": NEW_SHA,
         "UPDATE_POLL_SECONDS": "0",
         "UPDATE_QUIET_TIMEOUT_SECONDS": "1",
@@ -180,9 +195,9 @@ def test_update_happy_path_runs_steps_in_order(host: Host) -> None:
         host.calls(),
         "git fetch -q origin main",
         "code-factory drain",
-        "docker tag code-factory/factory:dev code-factory/factory:previous",
+        f"docker tag {RUNNING_IMAGE} code-factory/factory:previous",
         f"make factory.build REF={NEW_SHA}",
-        "make factory.up",
+        "make factory.up INSTANCE=radar",
         "code-factory undrain",
     )
     assert host.calls().count("code-factory undrain") == 1
@@ -195,7 +210,7 @@ def assert_rolled_back(host: Host, after: str) -> None:
     assert in_order(
         tail,
         "docker tag code-factory/factory:previous code-factory/factory:dev",
-        "make factory.up",
+        "make factory.up INSTANCE=radar",
         "code-factory undrain",
     )
     assert calls.count("code-factory undrain") == 1
@@ -207,7 +222,7 @@ def test_update_rolls_back_on_failed_build(host: Host) -> None:
     assert result.returncode != 0
     assert "rollback: build failed" in result.stdout
     assert_rolled_back(host, f"make factory.build REF={NEW_SHA}")
-    assert "make factory.up" in host.calls()
+    assert "make factory.up INSTANCE=radar" in host.calls()
 
 
 def test_update_rolls_back_without_healthy_tick(host: Host) -> None:
@@ -218,8 +233,8 @@ def test_update_rolls_back_without_healthy_tick(host: Host) -> None:
     assert result.returncode != 0
     assert "rollback: no healthy tick" in result.stdout
     calls = host.calls()
-    assert calls.count("make factory.up") == 2
-    second_up = len(calls) - 1 - calls[::-1].index("make factory.up")
+    assert calls.count("make factory.up INSTANCE=radar") == 2
+    second_up = len(calls) - 1 - calls[::-1].index("make factory.up INSTANCE=radar")
     assert calls[second_up - 1] == (
         "docker tag code-factory/factory:previous code-factory/factory:dev"
     )
@@ -327,3 +342,41 @@ def test_update_script_never_rewrites_the_host_checkout() -> None:
 
     assert not re.search(r"git +(checkout|reset|pull|merge|stash|clean)", text)
     assert os.access(SCRIPT, os.X_OK)
+
+
+def test_update_takes_the_pin_from_the_running_container_not_the_dev_tag(host: Host) -> None:
+    result = host.update(DEV_SHA=NEW_SHA)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "skip: image is current" not in result.stdout
+    assert f"factory-radar runs image at {PIN_SHA}" in result.stdout
+    assert f"done: runner at {NEW_SHA}" in result.stdout
+    assert in_order(
+        host.calls(),
+        "docker inspect factory-radar",
+        "docker exec factory-radar code-factory drain",
+        f"docker tag {RUNNING_IMAGE} code-factory/factory:previous",
+        f"make factory.build REF={NEW_SHA}",
+        "make factory.up INSTANCE=radar",
+        "docker exec factory-radar code-factory undrain",
+    )
+
+
+def test_update_fails_without_touching_the_conveyor_when_the_container_is_missing(
+    host: Host,
+) -> None:
+    result = host.update(RUNNING_CONTAINER="factory")
+
+    assert result.returncode == 1
+    assert "error: container factory-radar not found" in result.stdout
+    assert_untouched(host)
+    assert not any(c.startswith("docker exec") for c in host.calls())
+
+
+@pytest.mark.parametrize("name", ["", "Radar", "../x", "-x", "a b"])
+def test_update_refuses_a_bad_instance_name(host: Host, name: str) -> None:
+    result = host.update(name)
+
+    assert result.returncode == 2
+    assert "bad instance name" in result.stderr
+    assert host.calls() == []

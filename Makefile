@@ -48,24 +48,20 @@ ideas.list: ## list ideas; the directory is the index (L35)
 
 # --- Factory container (L10) ---
 
-# INSTANCE=<name> (command line only, so an exported INSTANCE cannot redirect the default container)
-# points every factory.* target at instances/<name>/ (L46). Shell-exported tokens beat the instance's
+# The one factory instance this host runs (L46): plain `make factory.*` and the update timer target
+# container factory-$(DEFAULT_INSTANCE). INSTANCE=<name> on the command line picks another; an exported
+# INSTANCE is ignored so the environment cannot redirect it. Shell-exported tokens beat the instance's
 # own env file in compose, so they are unset for the call.
-CF_INSTANCE := $(if $(filter command line,$(origin INSTANCE)),$(INSTANCE))
-ifeq ($(CF_INSTANCE),)
-ENV_FILE := .env
-FACTORY_COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f infra/factory/compose.yaml
-else
+DEFAULT_INSTANCE := radar
+CF_INSTANCE := $(if $(filter command line,$(origin INSTANCE)),$(INSTANCE),$(DEFAULT_INSTANCE))
 ENV_FILE := instances/$(CF_INSTANCE)/.env
 FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FACTORY_TASKS_DIR docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml
-endif
 
 instance.guard:
 	@test "$(origin INSTANCE)" != "command line" || test -n "$(INSTANCE)" || { echo "INSTANCE= is empty"; exit 1; }
-	@test -z "$(CF_INSTANCE)" || { \
-	  echo "$(CF_INSTANCE)" | grep -qE '^[a-z0-9][a-z0-9_-]*$$' || { echo "Bad INSTANCE (lowercase alnum/_/- only)"; exit 1; }; \
-	  test -f "$(ENV_FILE)" || { echo "$(ENV_FILE) is missing: copy instances/example (see its README)"; exit 1; }; \
-	  grep -qx "INSTANCE_NAME=$(CF_INSTANCE)" "$(ENV_FILE)" || { echo "INSTANCE_NAME in $(ENV_FILE) must be $(CF_INSTANCE)"; exit 1; }; }
+	@echo "$(CF_INSTANCE)" | grep -qE '^[a-z0-9][a-z0-9_-]*$$' || { echo "Bad INSTANCE (lowercase alnum/_/- only)"; exit 1; }
+	@test -f "$(ENV_FILE)" || { echo "$(ENV_FILE) is missing: copy instances/example (see its README)"; exit 1; }
+	@grep -qx "INSTANCE_NAME=$(CF_INSTANCE)" "$(ENV_FILE)" || { echo "INSTANCE_NAME in $(ENV_FILE) must be $(CF_INSTANCE)"; exit 1; }
 
 RUNNER_ARCHIVE := infra/factory/runner/code-factory.tar
 
@@ -99,8 +95,8 @@ factory.pair: instance.guard ## one-time pairing code for linking the container 
 factory.codex-login: instance.guard ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
 
-factory.update: ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
-	@infra/factory/update.sh
+factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
+	@infra/factory/update.sh $(CF_INSTANCE)
 
 factory.daemon: instance.guard ## start the scheduler by hand; logs go to docker logs factory
 	$(FACTORY_COMPOSE) exec -d factory sh -c 'exec factory-daemon >/proc/1/fd/1 2>/proc/1/fd/2'

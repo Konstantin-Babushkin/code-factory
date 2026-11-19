@@ -32,8 +32,9 @@ tick or the watchdog: fix the cause and run `make factory.daemon` (L41).
 
 Run a separate container per project with `infra/factory/instance.override.yml`
 (L46); steps in `instances/example/README.md`. Every `make factory.*` target takes
-`INSTANCE=<name>`, for example `make factory.up INSTANCE=<name>`. Without it they and
-`update.sh` drive the default container `factory`.
+`INSTANCE=<name>`, for example `make factory.up INSTANCE=<name>`. Without it they,
+`make factory.update` included, drive this host's one instance, `DEFAULT_INSTANCE` in
+the `Makefile` (`radar`, container `factory-radar`).
 
 ## Personal customizations (all stores)
 
@@ -65,7 +66,8 @@ by itself; a host timer runs it every 5 minutes. Each run:
 1. Takes a lock in the repo's `.git` dir. A run that finds it held exits at once
    (`skip: another update is running`). This is normal while an earlier run waits
    for quiet.
-2. Fetches `origin/main` and reads the image label. It skips when the label is
+2. Fetches `origin/main` and reads the revision label of the image the container
+   `factory-<instance>` runs (`docker inspect`, not the `:dev` tag). It skips when the label is
    already `origin/main`, when the diff has no runner path (`src/`,
    `pyproject.toml`, `uv.lock`), or when the diff touches `infra/factory/` or
    `Makefile`. Compose and the Makefile come from this host checkout, which the
@@ -74,8 +76,9 @@ by itself; a host timer runs it every 5 minutes. Each run:
    conveyor was already draining, the run skips and leaves it draining.
 4. Waits up to 60 minutes until no task is `running`. On timeout it runs
    `code-factory undrain` and tries again on a later run.
-5. Tags the current image `code-factory/factory:previous`, then runs `make
-   factory.build REF=<origin/main sha>`, `make factory.up` and `code-factory undrain`.
+5. Tags the image the container runs `code-factory/factory:previous`, then runs `make
+   factory.build REF=<origin/main sha>`, `make factory.up INSTANCE=<instance>` and
+   `code-factory undrain`.
 6. Waits up to 10 minutes for a tick from the new image (`status --json` shows the
    new `runner_sha` and a new `last_tick_at`).
 
@@ -138,7 +141,8 @@ Or cron (`crontab -e`):
   why. The run exits non-zero and records the sha in `.git/factory-update.failed`;
   later runs log `skip: <sha> failed before` until `origin/main` moves. To retry
   the same sha by hand: `rm "$(git rev-parse --git-common-dir)/factory-update.failed"`.
-- `error: ...`: fetch failed or the image label is unreadable; nothing was changed.
+- `error: ...`: fetch failed, the container is missing or its image label is
+  unreadable; nothing was changed.
 
 ### Roll back or update by hand
 
@@ -147,13 +151,13 @@ Back to the image before the last update:
 ```
 docker tag code-factory/factory:previous code-factory/factory:dev
 make factory.up
-docker compose -f infra/factory/compose.yaml exec factory code-factory undrain
+docker exec factory-radar code-factory undrain
 ```
 
 To pin any commit (also after an `infra/factory/` or `Makefile` change: pull the
 host checkout first):
 
-1. `docker compose -f infra/factory/compose.yaml exec factory code-factory drain`
+1. `docker exec factory-radar code-factory drain`
 2. Wait until `code-factory status` shows no running task.
 3. `make factory.build REF=<sha>`
 4. `make factory.up`
