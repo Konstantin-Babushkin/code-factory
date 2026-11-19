@@ -2342,6 +2342,9 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
   turns (`MAX_MANAGER_TURNS_PER_STAGE`). A thread that fails, times out or gives no
   verdict after one nudge becomes `escalate`. An applied verdict that finds the task
   moved on (`IllegalTransitionError`) is recorded as not applied.
+- **Thread close.** When a decision's run is released (record written), the manager
+  session thread is archived with one attempt; a failure or a vanished thread is logged,
+  never retried, and never blocks the release.
 - **Soul.** Three layers in prompt order: the shipped floor of hard stops
   (`prompts/manager_floor.md`, not editable); the required global soul
   `customizations/soul.md` (read-only mount, L14: the human saves it on the host);

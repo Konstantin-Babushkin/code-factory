@@ -40,6 +40,7 @@ from code_factory.models import (
     FieldType,
     JournalEntry,
     ManagerMode,
+    Organize,
     Pipeline,
     Task,
     ThreadSpec,
@@ -863,8 +864,22 @@ class ManagerRunner:
             logger.warning("manager worktree left behind", extra=extra)
         else:
             self._remove_worktree(work, run, checkout, worktree)
+        self._archive_thread(work, run)
         # Released even when the removal failed: one attempt, then log, never a zombie retry.
         self.manager_store.write_run(run.model_copy(update={"is_released": True}))
+
+    def _archive_thread(self, work: DecisionContext, run: ManagerRun) -> None:
+        extra = {**_log_extra(work), "thread_id": run.thread_id}
+        try:
+            self.ide.organize_thread(run.thread_id, Organize.ARCHIVE)
+        except ThreadNotFound:
+            logger.info("manager thread already gone", extra=extra)
+        except AgentIDEError as error:
+            logger.warning(
+                "manager thread left open", extra={**extra, "reason": type(error).__name__}
+            )
+        else:
+            logger.info("manager thread archived", extra=extra)
 
     def _remove_worktree(
         self, work: DecisionContext, run: ManagerRun, checkout: Path, worktree: Path

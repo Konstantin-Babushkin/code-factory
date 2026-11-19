@@ -38,6 +38,7 @@ from code_factory.models import (
     JournalEntry,
     ManagerConfig,
     ManagerMode,
+    Organize,
     Outcome,
     TargetConfig,
     ThreadStatus,
@@ -45,7 +46,7 @@ from code_factory.models import (
     VerifierConfig,
 )
 from code_factory.operations import Actor, Operations, StateChange
-from code_factory.ports import AgentIDEUnavailable
+from code_factory.ports import AgentIDEUnavailable, ThreadNotFound
 from code_factory.status import Status
 from code_factory.task_store import JOURNAL_FILE
 
@@ -698,6 +699,39 @@ def test_orphan_run_without_a_verdict_keeps_polling_then_records_the_shadow_deci
     (decision,) = m.decisions()
     assert decision.verdict.verdict is VerdictKind.REJECT
     assert decision.forced_reason == MOVED_ON
+    assert started_run(m, decision_id).is_released is True
+
+
+def archived_threads(m: ManagerRig) -> list[str]:
+    return [t for t, action in m.rig.ide.organized if action is Organize.ARCHIVE]
+
+
+def test_an_applied_approve_archives_the_manager_thread(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    assert started_run(m, decision_id).is_released is True
+    assert archived_threads(m) == [m.manager_thread(decision_id)]
+
+
+def test_a_failed_archive_does_not_block_the_release_or_retry(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    m.rig.ide.archive_error = AgentIDEUnavailable("thread archive", "t3 down")
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
+    assert started_run(m, decision_id).is_released is True
+    m.advance()
+    assert len(archived_threads(m)) == 1
+
+
+def test_a_vanished_manager_thread_still_releases(tmp_path: Path) -> None:
+    m = manager_rig(tmp_path)
+    m.rig.ide.archive_error = ThreadNotFound("thread archive", "t-gone")
+    waiting_at_discuss(m)
+    decision_id = m.decide(approve())
+
     assert started_run(m, decision_id).is_released is True
 
 
