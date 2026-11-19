@@ -2148,7 +2148,12 @@ each with its own secrets, volumes, network, host ports and container name.
   the same name wins over `.env`; the instance README says to unset them.
 - **Not chosen.** Per-project unix users or file permissions inside one container
   (agents share a uid, L10 residual); `file:` secret sources (not needed).
-- **Residuals.** `update.sh` drives the default container `factory` only (L31).
+- **Residuals.** The host runs one instance: `DEFAULT_INSTANCE` in the `Makefile`
+  (`radar`) is what every `factory.*` target, `make factory.update` included, drives
+  without `INSTANCE=`; the old no-instance default container `factory` is no longer
+  reachable through `make`. `update.sh <instance>` takes its pin from the image the
+  container `factory-<instance>` runs, not from the `:dev` tag (L31). Operator
+  decision (2026-11-19).
   Instances share the image `code-factory/factory:dev` and
   the read-only `customizations/` mount (L14).
 - **Rollback.** Delete the override and `instances/`; the default setup is untouched.
