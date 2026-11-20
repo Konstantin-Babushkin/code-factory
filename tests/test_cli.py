@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from factories import FIXED_NOW, set_config_block
+from factories import FIXED_NOW, fake_collaborators, set_config_block
 from factories import run_cli as run_cli_with_fakes
 from fakes import FakeAgentIDE
 
@@ -18,8 +18,9 @@ from code_factory.manager import (
     VerdictKind,
 )
 from code_factory.manager_store import ManagerRun, ManagerStore
-from code_factory.models import FactoryConfig, ManagerMode, TargetConfig, UsagePause
+from code_factory.models import FactoryConfig, ManagerMode, Organize, TargetConfig, UsagePause
 from code_factory.pipeline import default_pipeline, parse_pinned
+from code_factory.ports import ThreadMetadataUnavailable
 from code_factory.status import Status
 from code_factory.task_store import TaskStore
 
@@ -777,6 +778,53 @@ def test_manager_run_without_a_manager_section_does_nothing(
 
     assert code == 0
     assert out.strip() == "manager: 0 started, 0 settled, 0 skipped"
+
+
+def test_manager_run_archives_a_decided_thread_through_the_token_configured_ide(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "store"
+    base = init_store(capsys, store)
+    enable_manager(store)
+    assert run_cli(capsys, *base, "add", "Add retry cap")[0] == 0
+    customizations = tmp_path / "customizations"
+    customizations.mkdir()
+    (customizations / "soul.md").write_text("Approve concrete specs.", encoding="utf-8")
+    monkeypatch.setenv("CODE_FACTORY_CUSTOMIZATIONS_DIR", str(customizations))
+    manager_store = seed_manager_run(store)
+    manager_store.append_record(
+        DecisionRecord(
+            kind="decision",
+            decision_id=DECISION_ID,
+            task_id="T-0001",
+            stage="discuss",
+            journal_len=4,
+            mode=ManagerMode.SHADOW,
+            verdict=ManagerVerdict(verdict=VerdictKind.APPROVE, reason="fits"),
+            soul_hash="abc123",
+            thread_id="thread-9",
+            is_applied=False,
+            forced_reason=None,
+            at=FIXED_NOW,
+        )
+    )
+    tokenless = FakeAgentIDE(
+        metadata_error=ThreadMetadataUnavailable("t3 token", "no token file configured")
+    )
+    token_configured = FakeAgentIDE()
+
+    code, _, _ = run_cli_with_fakes(
+        capsys,
+        *base,
+        "manager",
+        "run",
+        ide=tokenless,
+        collaborators=fake_collaborators(ide=token_configured),
+    )
+
+    assert code == 0
+    assert token_configured.organized == [("thread-9", Organize.ARCHIVE)]
+    assert tokenless.organized == []
 
 
 def test_manager_report_prints_per_verdict_lines(
