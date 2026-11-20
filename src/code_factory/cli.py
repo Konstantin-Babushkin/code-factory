@@ -825,7 +825,7 @@ def handle_manager(
                 operations.store,
                 manager_store,
                 operations,
-                operations.ide,
+                wired.ide,
                 wired.source_control,
                 operations.now,
             )
