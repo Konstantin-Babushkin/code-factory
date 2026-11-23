@@ -2,6 +2,7 @@ import json
 import logging
 import shutil
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,6 +24,8 @@ from code_factory.manager import (
     agreement_report,
 )
 from code_factory.manager_run import (
+    APPLY_LOCK_POLL_SECONDS,
+    APPLY_LOCK_WAIT_SECONDS,
     MAX_INLINED_FILE_CHARS,
     MAX_START_ATTEMPTS,
     TASK_GONE,
@@ -85,6 +88,7 @@ class ManagerRig:
     manager_store: ManagerStore
     operations: Operations
     runner: ManagerRunner
+    sleeps: list[float]
 
     def advance(self) -> ManagerReport:
         return self.runner.advance(self.rig.store.load_config())
@@ -136,10 +140,17 @@ def manager_rig(
         (customizations / "soul.md").write_text(SOUL, encoding="utf-8")
     manager_store = ManagerStore(rig.store.tasks_dir, customizations)
     operations = Operations(rig.store, now=rig.clock, ide=rig.ide)
+    sleeps: list[float] = []
     runner = ManagerRunner(
-        rig.store, manager_store, operations, rig.ide, rig.source_control, rig.clock
+        rig.store,
+        manager_store,
+        operations,
+        rig.ide,
+        rig.source_control,
+        rig.clock,
+        sleep=sleeps.append,
     )
-    built = ManagerRig(rig, manager_store, operations, runner)
+    built = ManagerRig(rig, manager_store, operations, runner, sleeps)
     built.set_mode(mode)
     return built
 
@@ -425,16 +436,20 @@ def test_human_approving_mid_run_is_not_applied_twice(tmp_path: Path) -> None:
     assert m.rig.task().stage == "plan"
 
 
-def test_lock_held_keeps_the_verdict_and_applies_on_the_next_advance(tmp_path: Path) -> None:
+def test_lock_held_past_the_wait_bound_keeps_the_verdict_and_applies_on_the_next_advance(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     m = manager_rig(tmp_path)
     waiting_at_discuss(m)
     decision_id = m.decision_id()
     m.advance()
     m.finish_with(decision_id, approve())
 
-    with m.rig.store.tick_lock():
+    with caplog.at_level(logging.INFO, logger="code_factory.manager_run"), m.rig.store.tick_lock():
         report = m.advance()
 
+    assert sum(m.sleeps) == APPLY_LOCK_WAIT_SECONDS
+    assert "manager apply deferred: tick holds the lock" in caplog.messages
     assert report.skipped == [decision_id]
     assert m.records() == []
     assert m.manager_store.read_verdict(decision_id) == approve()
@@ -445,6 +460,35 @@ def test_lock_held_keeps_the_verdict_and_applies_on_the_next_advance(tmp_path: P
     assert m.rig.task().stage == "plan"
     (decision,) = m.decisions()
     assert decision.is_applied is True
+
+
+def test_lock_released_while_waiting_applies_the_verdict_in_the_same_pass(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    m = manager_rig(tmp_path)
+    waiting_at_discuss(m)
+    decision_id = m.decision_id()
+    m.advance()
+    m.finish_with(decision_id, approve())
+    tick = ExitStack()
+    tick.enter_context(m.rig.store.tick_lock())
+
+    def tick_finishes_on_third_poll(seconds: float) -> None:
+        m.sleeps.append(seconds)
+        if len(m.sleeps) == 3:
+            tick.close()
+
+    m.runner.sleep = tick_finishes_on_third_poll
+    with caplog.at_level(logging.INFO, logger="code_factory.manager_run"):
+        report = m.advance()
+
+    assert m.sleeps == [APPLY_LOCK_POLL_SECONDS] * 3
+    assert report.skipped == []
+    assert m.rig.task().stage == "plan"
+    (decision,) = m.decisions()
+    assert decision.is_applied is True
+    assert "manager apply waited for the lock" in caplog.messages
+    assert "manager apply deferred: tick holds the lock" not in caplog.messages
 
 
 def test_flip_to_autonomous_applies_the_stored_shadow_verdict_once(tmp_path: Path) -> None:

@@ -2321,6 +2321,10 @@ verifier; `run_checks`, `ai_review`, `acceptance_run` and the L47 merge rule sta
   `timeout_minutes`, only when `manager:` is configured. It acts only through
   `Operations.approve|reject|answer` with `Actor.MANAGER` (journal reason
   `manager approve` etc.), so the runner stays the only writer of `task.yaml`.
+  The daemon starts it half a tick interval after tick, but runs drift back into
+  phase, so an apply that finds the tick lock held polls it every second for up to
+  30 s (`APPLY_LOCK_WAIT_SECONDS`); still held, it is deferred to the next run as
+  before. Tick's own lock stays non-blocking.
 - **Gates.** Manager gates reuse `GateMode.HUMAN`: with `manager` configured the
   YOLO rewrite keeps the human gate and its `on_reject` on agent stages and strips
   the rest as before. That is also the rollback path. A manager `reject` keeps the
