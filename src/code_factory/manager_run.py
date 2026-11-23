@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -107,6 +108,9 @@ MISSING_START_INPUT = "{missing} is not set"
 SOUL_CHANGED_REASON = "soul changed since the shadow verdict"
 OPEN_QUESTION_REASON = "an open question in the agent thread; answer it there"
 MAX_INLINED_FILE_CHARS = 20_000
+# ponytail: polls a non-blocking flock; tick holds it ~5-10 s, so 30 s rides out one tick.
+APPLY_LOCK_WAIT_SECONDS = 30
+APPLY_LOCK_POLL_SECONDS = 1.0
 INLINED_FILE_SUFFIX = "_text"
 TRUNCATED_MARK = "[truncated at {limit} chars]"
 NOT_INLINED_NOTE = "[{field} not inlined: {detail}. Escalate if the decision needs it.]"
@@ -350,6 +354,7 @@ class ManagerRunner:
         ide: AgentIDE,
         source_control: SourceControl,
         now: Callable[[], datetime],
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.store = store
         self.manager_store = manager_store
@@ -357,6 +362,7 @@ class ManagerRunner:
         self.ide = ide
         self.source_control = source_control
         self.now = now
+        self.sleep = sleep
 
     def advance(self, config: FactoryConfig) -> ManagerReport:
         report = ManagerReport()
@@ -803,7 +809,7 @@ class ManagerRunner:
     def _apply(self, work: DecisionContext, verdict: ManagerVerdict) -> ApplyOutcome:
         extra = {**_log_extra(work), "verdict": verdict.verdict.value}
         try:
-            self._call_operation(work.task.id, verdict)
+            self._call_operation_when_unlocked(work.task.id, verdict, extra)
         except LockHeldError:
             logger.info("manager apply deferred: tick holds the lock", extra=extra)
             return ApplyOutcome.LOCKED
@@ -812,6 +818,23 @@ class ManagerRunner:
             return ApplyOutcome.REFUSED
         logger.info("manager verdict applied", extra=extra)
         return ApplyOutcome.APPLIED
+
+    def _call_operation_when_unlocked(
+        self, task_id: str, verdict: ManagerVerdict, extra: LogExtra
+    ) -> None:
+        polls = int(APPLY_LOCK_WAIT_SECONDS / APPLY_LOCK_POLL_SECONDS)
+        for waited_polls in range(polls):
+            try:
+                self._call_operation(task_id, verdict)
+            except LockHeldError:
+                self.sleep(APPLY_LOCK_POLL_SECONDS)
+                continue
+            if waited_polls:
+                logger.info(
+                    "manager apply waited for the lock", extra={**extra, "count": waited_polls}
+                )
+            return
+        self._call_operation(task_id, verdict)
 
     def _call_operation(self, task_id: str, verdict: ManagerVerdict) -> None:
         assert verdict.verdict is not VerdictKind.ESCALATE, "an escalation is never applied"
