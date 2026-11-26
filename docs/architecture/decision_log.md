@@ -2576,6 +2576,15 @@ first.
   are kept. ASSUMPTION (unverified): T3 shows an agent wait as `waiting` with detail
   `agent <step>`, and a turn cut by a restart is not safe to rely on. Residual gap: a run
   between its `pause?` step and its agent start when the pause is set.
+- **Update skips narrowed (amends the Update bullet, 2026-11-27).** A `Makefile` diff no longer
+  blocks the update by itself. `update.sh` skips when the diff touches `infra/factory/`, or when
+  the `Makefile` diff changes anything beyond the `t3.*` targets (their header and `##` help,
+  recipe lines and `.PHONY` names); `infra/factory/makefile_scope.awk` classifies
+  `git diff -U0 <pin> <new> -- Makefile` as `t3-only` or `other` and fails closed to `other`. The
+  `t3.*` targets run inside the container from the image's own archive, so a new image carries
+  them; the `factory.*` targets run on the host from its checkout, so they need a person. The
+  skip log line names the rule (`rule infra/factory/` or `rule Makefile`). Operator decision
+  (2026-11-27).
 - **A restart reloads `cf.ts` from the image.** Live runs survive only if their workflow
   version is still in that file, so the AGENTS.md rule (bump `version`, keep the old body)
   now also guards image updates.
