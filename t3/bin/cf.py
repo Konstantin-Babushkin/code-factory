@@ -8,6 +8,8 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
   cf answer <run|T-NNNN> <choice> [reason]   answer the open question:
       merge / changes / close, approve / revise, retry / stop
   cf pause <minutes> [reason] | cf unpause | cf status
+  cf hold <repo> "<reason>" | cf unhold <repo>   new cf@3 runs of <repo> wait while it is held
+      (a failed post-merge live test sets the hold itself); status lists holds
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -130,8 +133,56 @@ def cmd_unpause(_: list[str]) -> None:
     print("unpaused")
 
 
+REPO_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+HOLD_PREFIX = "cf/hold/"
+
+
+def repo_arg(argv: list[str], count: int) -> str:
+    if len(argv) < count or not REPO_NAME.match(argv[0]):
+        sys.exit(__doc__)
+    return argv[0]
+
+
+def cmd_hold(argv: list[str]) -> None:
+    repo = repo_arg(argv, 2)
+    reason = " ".join(argv[1:])
+    value = {
+        "since": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "reason": reason,
+        "pr": None,
+        "revertPr": None,
+        "runId": None,
+    }
+    t3("store", "set", f"{HOLD_PREFIX}{repo}", json.dumps(value))
+    print(f"{repo} on hold: {reason}")
+
+
+def cmd_unhold(argv: list[str]) -> None:
+    repo = repo_arg(argv, 1)
+    t3("store", "delete", f"{HOLD_PREFIX}{repo}")
+    # Wakes the runs waiting on the hold now; without it they re-check within 10 minutes.
+    subprocess.run(
+        ["t3", "workflow", "signal", "null", "--workflow", "cf", "--channel", "cf-hold"],
+        capture_output=True,
+        text=True,
+    )
+    print(f"{repo} released")
+
+
+def holds() -> list[tuple[str, dict]]:
+    rows = json.loads(t3("store", "list", HOLD_PREFIX, "--json"))
+    return [(row["key"].removeprefix(HOLD_PREFIX), row["value"]) for row in rows]
+
+
 def cmd_status(_: list[str]) -> None:
     print(t3("store", "list", "cf/").strip() or "(store empty)")
+    rows = holds()
+    print("\nholds:" if rows else "\nholds: none")
+    for repo, h in rows:
+        print(
+            f"  {repo}  since {h.get('since')}  {h.get('reason')}  "
+            f"pr={h.get('pr')}  revert={h.get('revertPr')}"
+        )
 
 
 COMMANDS = {
@@ -142,6 +193,8 @@ COMMANDS = {
     "pause": cmd_pause,
     "unpause": cmd_unpause,
     "status": cmd_status,
+    "hold": cmd_hold,
+    "unhold": cmd_unhold,
 }
 
 if __name__ == "__main__":
