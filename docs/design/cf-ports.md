@@ -1,0 +1,312 @@
+# cf ports and adapters (design plan, for operator review)
+
+Status: **proposal**. Nothing here is built, and no decision is logged: the operator reads this plan
+first, and L58 (section 7) is logged by the first task after approval. Docs only; this file is the
+whole change.
+
+Numbers below were read on `origin/main` (0eb81bc, 2026-11-26): `t3/workflows/cf.ts` 1060 lines,
+`lib/policy.ts` 801, `lib/spend.ts` 97, `lib/spend-cli.ts` 14, `t3/bin/cf.py` 322,
+`t3/bin/live-check.sh` 130, `infra/factory/update.sh` 286, `Makefile` 149; tests: `policy.test.ts` 684,
+`spend.test.ts` 279, `loader.test.ts` 53, `prompts.test.ts` 28. Pins: `T3_VERSION=0.1.12`,
+`CLAUDE_CODE_VERSION=2.1.322`, `CODEX_VERSION=0.167.2` (`infra/factory/Dockerfile`).
+
+## Goal (operator, 2026-11-27)
+
+T3 and the other external systems will change. The system must be easy to update and maintain: every
+external system sits behind one narrow, typed adapter (a port), enforced by standard tools and checked
+by a contract, so an upgrade means fixing adapters and re-running contracts, never touching pipeline
+logic.
+
+## Agreed by the operator
+
+- **Variant A**: ports and adapters for all external systems, not only T3. Rejected: **B** (leave the
+  code as is, write an upgrade runbook), **C** (leave the T3 engine; contradicts L51).
+- **Enforcement with standard, exactly pinned dev dependencies**, no home-made checkers: `tsc --noEmit
+  --strict` (with `t3/types/t3.d.ts` for the injected globals), `dependency-cruiser`, ESLint
+  `no-restricted-globals` / `no-restricted-syntax`; `mypy --strict` and import-linter for Python once
+  `cf.py` is a package. A new `t3/package.json` holds devDependencies only. All of it runs in
+  `make verify`.
+- **GitHub**: `T3.pullRequests` where it covers the call; `gh` only for the gaps.
+- **One live `cf` version**: an old version is removed as soon as it has no unfinished run. Today
+  cf@2, cf@3 and cf@4 are registered (`cf.ts:833-835`).
+- **`cf-debt` stays next to `cf`**: `start(cf, ...)` needs the definition object.
+
+## 1. Today
+
+### 1.1 `workflows/cf.ts` (1060 lines)
+
+| Lines | Block |
+|---|---|
+| 1-53 | header comment (1-19), imports of `node:*`, dynamic imports of `lib/policy.ts` and `lib/spend.ts` with the mtime in the URL, destructured globals `T3` (26-53) |
+| 55-157 | schemas: repo config, `Task`/`TaskV3`, `Spec`, `Plan`, `Handoff`, `Rebase`, `Check`, `Review`, `Acceptance`, `Pr`, `PrPoll`, `Live`, `BudgetCheck`, `Hold` |
+| 159-162 | pure helper `specText` |
+| 164-408 | I/O helpers: `run` (execFile), `must`, `loadPrompts`, `loadRepos`; store layout (id counter, pause, slots, holds); `tryAcquire`/`releaseSlot`; pause and budget checks; git steps `rebaseAt`/`verifyAt`/`pushAt`; PR helpers (`prFeedback`, `pollPr`, `failingChecks`, `readyIfDraft`, `mergeIfOpen`, `mergeStateOf`); post-merge live test (`liveAt`, `dropWorktree`); revert (`revertByGit`, `findRevertPr`) |
+| 410-592 | body blocks: `awaitPauseEnd` (425), `runAgent` (437), `acquire` (470), `awaitHold` (480), `gate` (491), `cycle` (527) |
+| 593-802 | `cfBodyFor(version)`: one body for cf@2/3/4 (YOLO merge at 680) |
+| 803-829 | `cfEnd`: release slots, remove worktrees and branches |
+| 830-835 | `cfAsks` and the three `workflow("cf", ...)` registrations |
+| 837-1008 | cf-watch: Telegram send (855), `watchOnce` (875), registration (1003) |
+| 1010-1060 | cf-debt: `debtOnce` (1020), registration (1055) |
+
+### 1.2 `lib/policy.ts` (801 lines, pure, no globals)
+
+| Group | Lines | Exports (examples) |
+|---|---|---|
+| core pipeline | 1-31, 187-229 (~75) | `tail`, `slugify`, `branchFor`, `fill`, `bullets`, `isUsageLimit`, `gateDecision`, `nextRunning`, `isReviewCapReached`, `withId`, `withoutId`, `taskId`, `FIRST_ID_COUNTER`, `PrReview`, `changesRequestedSince` |
+| YOLO (L54) | 32-139 (~108) | `effectiveGateMode`, `yoloSettings`, `checksVerdict`, `mergeOutcome`, `shellArgs`, `Hold`/`holdRecord`/`holdTransition`, `liveDirName`, `liveTail`, `pickRevertPr`, `revertArgs` |
+| live-check | 140-186 (~47) | `workflowVersions`, `parseRegistered`, `latestRegistered`, `registerSince`, `missingWorkflows` |
+| debt | 230-298 (~69) | `parseDebtItem`, `debtToStart`, `debtTitle`, `DebtLabels` |
+| cf-watch alerts | 299-602 (~304) | `alertSettings`, `questionId`, `ledgerKey`, `parseQuestions`, `isInWorkHours`, `isReminderDue`, `remindersFor`, `pause*`, `disk*`, `isImageStale`, `parseLoadFailures`, `deliveryOutcome`, `format*` |
+| budget (L55) | 603-801 (~199) | `budgetSettings`, `priceTable`, `parseUsageLine`, `dedupeUsage`, `usageUsd`, `taskDirId`, `dayBounds`, `spendOf`, `budgetVerdict`, `usdText` |
+| other | inside the groups above | `ModelRef`/`isSameModel`, pause constants (`PAUSE_RECHECK_MINUTES`, `pauseWaitMinutes`, 485-486, cf@4) |
+
+`lib/spend.ts` (97) reads the Claude transcripts (`readSpend`) and takes the policy module as an
+argument; `lib/spend-cli.ts` (14) is its CLI entry.
+
+### 1.3 External systems and where they are called
+
+| System | Called from |
+|---|---|
+| T3 engine (`agent`, `ask`, `step`, `wait`, `sleep`, `store`, `signalAll`, `runs`, `start`) | everywhere in `cf.ts`; globals `T3`, `Effect`, `Schema` |
+| `t3` CLI | `cf.ts:902` (`workflow questions --json`); `bin/cf.py:36` (`workflow ...`, signals at 164 and 200, `project add` at 291); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
+| T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `cf.ts` `LOG_DIR` (851), `parseRegistered`/`parseLoadFailures`; `live-check.sh` |
+| GitHub via `T3.pullRequests` | `cf.ts:330, 335, 685, 727, 777-781`: `act` ready, merge, close, revert; `wait` until checks |
+| GitHub via `gh` | `cf.ts:302-345, 379-402, 659-666`: `pr view` (state, reviews, comments, mergeable), `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
+| git | `cf.ts:263-295` (fetch, rebase, push), 354-393 (worktree, revert), 819-827 (cleanup), 991-992, 1029-1037 (debt); `cf.py` `git clone` (287) |
+| Telegram | `cf.ts:855-870`: token read from a file at send time, `fetch` to `api.telegram.org` |
+| Claude transcripts | `lib/spend.ts` `readSpend`, `~/.claude/projects` |
+| shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `cf.ts:281, 288, 369` through `shellArgs` |
+| host disk and config | `statfsSync` (972), `config/repos/*.json`, `config/alerts.json`, `prompts/*.md` (181-193, 876), `process.env.PATH` |
+| docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh` (python blocks `BUSY_RUNS`, `PAUSE_STATE`, lines 28-58, run through `in_container python3 -c`) |
+
+### 1.4 Findings
+
+1. **No TypeScript type check.** `make t3.test` is `node --test` with type stripping; there is no
+   `tsconfig`, no `package.json`, no lint of `.ts`. A wrong T3 call shape fails only at run time. The
+   T3 skill says it itself: workflow files are not type-checked.
+2. **Stale import-linter references.** import-linter left `make verify` with v1 (#72); `pyproject.toml`
+   has no config for it. The stale mentions are in `docs/architecture/overview.md` (lines 52 and 56)
+   and old decision-log entries. *(The task assumed `CLAUDE.md` still lists it; it does not. Corrected
+   here; task 0 fixes `overview.md`.)*
+3. **The cf body has no tests** beyond grep checks on the source in `t3/tests/loader.test.ts` (the
+   YOLO merge is a try step, only cf@4 waits on `cf-pause`, and similar). Only `lib/` is tested.
+4. **All four YOLO bugs of the night were found by live smoke runs, not tests**: merge conflict pause,
+   `PATH` in `sh -lc`, UNKNOWN mergeability, live-check waiting for a reload. Each is now a pure
+   function with a table test (`mergeOutcome`, `shellArgs`, `registerSince`), but the code around them
+   is still untested and only a live run exercises it.
+5. **Version state today.** `t3 workflow list`: cf@2 has no unfinished run; cf@3 has one (T-0134,
+   waiting on the pause), so it cannot be removed yet; cf@4 has the run of this task. *(Corrected from
+   the brief: "cf@2 and cf@3 gone" is not true yet.)*
+6. **`gh` is not pinned.** It is installed from apt in the Dockerfile (line 18) with no version, unlike
+   `t3`, `claude`, `codex`. The fixture-version test (section 4) needs a pin or a recorded version.
+7. **The GitHub gap list in the brief is smaller than assumed.** T3 0.1.12 `pullRequests` has `list`,
+   `read` (state, checks, reviews, mergeability), `comment`, `act` (`merge`, `close`, `ready`,
+   `update-branch`, ...) and `wait` (vendored `.ai_skills/t3-workflows/SKILL.md`). So `list` and
+   comments are **not** gaps. The gap is **create PR**; check names/links and the
+   "changes requested after `since`" read are covered only if `read` returns them. ASSUMPTION: to be
+   settled by the GitHub contract recorded against the live T3 (task 7), not by this document. Today
+   cf.ts reads all of it through `gh` and uses `T3.pullRequests` only for `act` and `wait`.
+
+## 2. Target layout
+
+```
+BEFORE (t3/)                              AFTER (t3/)
+workflows/                                workflows/
+  cf.ts           1060                      cf.ts            ~130  schemas, version registration, cf-debt, wiring
+                                            cf-watch.ts       ~60  cf-watch registration + steps
+  lib/                                      lib/
+    policy.ts      801                        policy.ts       ~170  core pipeline + YOLO decisions (pure)
+                                              watch.ts        ~300  alert decisions (pure)
+                                              budget.ts       ~300  budget decisions + spend (pure)
+    spend.ts        97                        debt.ts          ~70  debt ranking (pure)
+    spend-cli.ts    14                        livecheck.ts    ~100  registration/log decisions + the node
+                                                                    script now inlined in live-check.sh
+                                              pipeline.ts     ~450  blocks + cfBody + cfEnd; engine injected
+                                              ports/
+                                                engine.ts      ~80  T3 engine interface (agent, step, wait, store, runs)
+                                                t3cli.ts       ~60  t3 CLI + server log (t3log)
+                                                github.ts     ~150  PR create/read/act/wait, checks, reviews
+                                                git.ts        ~120  fetch, rebase, push, worktree, revert
+                                                notify.ts      ~50  Telegram; the only reader of the token
+                                                transcripts.ts ~60  Claude transcripts (was spend.ts I/O)
+                                                shell.ts       ~40  configured commands, PATH handling
+                                                host.ts        ~60  disk, config, prompts
+  bin/cf.py        322                      (unchanged until task 11)
+  bin/live-check.sh 130                     bin/live-check.sh   ~90  thin: deploy, wait, call lib/livecheck
+                                          bin/cf/                   Python package (task 11)
+                                            __init__.py, cli.py, ports/{t3.py,git.py,...}
+  tests/                                  tests/
+    policy.test.ts 684                      policy.test.ts, watch.test.ts, budget.test.ts, debt.test.ts,
+    spend.test.ts  279                      livecheck.test.ts  (the old tests, split with the code)
+    loader.test.ts  53                      pipeline.test.ts   scenarios on a fake engine
+    prompts.test.ts 28                      loader.test.ts, prompts.test.ts
+                                            contract/<port>.contract.ts   one suite per port
+                                            fixtures/<system>/<version>/  recorded outputs
+                                        types/t3.d.ts        injected globals T3, Effect, Schema
+                                        package.json         devDependencies only, exact pins
+                                        tsconfig.json, .dependency-cruiser.cjs, eslint.config.js
+infra/factory/update.sh    286          infra/factory/update.sh ~250 + update_state.py ~40
+                                          (the two python blocks, mypy-checked; host-side, task 12)
+```
+
+Line counts are estimates from the line ranges in section 1; `cf.ts` is ~130 rather than ~120 because
+the cf-debt wiring (~25 lines after the git listing moves behind the port) stays beside `cf`.
+
+```
+ logic (pure, no I/O)             port interfaces                adapters                 external systems
+ ─────────────────────            ───────────────                ────────────────         ────────────────
+ policy / watch / budget /  ───►  Engine        (ports/engine) ─► T3 globals (real)    ─► T3 workflow engine
+ debt / livecheck                                                 fake engine (tests)
+                                  T3Cli, T3Log  (ports/t3cli)  ─► t3 CLI, server.trace  ─► t3 0.1.12
+ pipeline.ts (blocks, body,       GitHub        (ports/github) ─► T3.pullRequests + gh  ─► GitHub
+ cfEnd) calls ports only          Git           (ports/git)    ─► git                   ─► repos, origins
+                                  Notify        (ports/notify) ─► Telegram fetch        ─► api.telegram.org
+ cf.ts / cf-watch.ts wire         Transcripts   (ports/transcripts) ─► fs reader        ─► ~/.claude/projects
+ ports into pipeline              Shell         (ports/shell)  ─► execFile sh           ─► verify/e2e/postMerge
+                                  Host          (ports/host)   ─► fs, statfs, env       ─► disk, config, prompts
+
+ every port: typed result values, errors as values · one contract suite run on fake AND real adapter
+```
+
+## 3. Rules
+
+1. Only files under `lib/ports/` touch `T3.`, `fetch`, `execFile`/`node:child_process`, and spawn `gh`,
+   `git` or `t3`. Everything else (pipeline, policy, watch, budget, debt, livecheck, `cf.ts`,
+   `cf-watch.ts`) imports interfaces and values only.
+2. Port results are typed values. Errors are values too (`{ ok: false, reason }`-style unions), never a
+   thrown vendor error or a raw `{ code, out }`; the vendor's shape stops in the adapter.
+3. Secrets (Telegram token, `FACTORY_GH_TOKEN`, Claude token) are read only inside adapters, at call
+   time. They are never returned from a port, journaled, put in a step result, or logged.
+4. One contract suite per port, `t3/tests/contract/<port>.contract.ts`, run against **both** the fake
+   adapter and the real one. The fake is what `pipeline.test.ts` uses, so a fake that drifts from the
+   real adapter fails the contract.
+5. Pipeline decisions stay pure functions with table tests (AGENTS.md invariant); the pipeline only
+   sequences ports and steps. Replay safety is unchanged: every call to a port runs inside `step`/`agent`.
+6. The Python CLI follows the same rule once `cf.py` is a package: only `ports/` calls `subprocess`.
+
+## 4. Enforcement
+
+### Level 1: `make verify`, offline and deterministic
+
+- `tsc --noEmit --strict` over `t3/` with `t3/types/t3.d.ts` declaring `T3`, `Effect`, `Schema`.
+- `dependency-cruiser`: only `lib/ports/**` may import `node:child_process`; `lib/policy.ts`,
+  `watch.ts`, `budget.ts`, `debt.ts`, `livecheck.ts` import no port and no `node:*`; `pipeline.ts`
+  imports `ports/*` interfaces, not adapters; no cycles.
+- ESLint `no-restricted-globals` (`T3`, `fetch`, `process` outside ports and the wiring files) and
+  `no-restricted-syntax` (`import("node:child_process")`, `execFile` calls, the string `"gh"` outside
+  `ports/github.ts`).
+- Contract suites on the fakes and on **recorded fixtures**: `t3/tests/fixtures/<system>/<version>/`
+  (real outputs of `gh`, `t3 ... --json`, the server log, a Claude transcript line), replayed through
+  the real adapter's parser.
+- A test that fixture versions equal the versions pinned in `infra/factory/Dockerfile` (`T3_VERSION`,
+  `CLAUDE_CODE_VERSION`, and `gh` once pinned, finding 6). A bump of a pin without new fixtures fails.
+- Git contract on temp and bare repos (fetch, rebase conflict, push with lease, worktree, merge-commit
+  revert).
+- A committed **step-name snapshot** of the live `cf` version: the ordered list of step names and kinds
+  of a scenario run on the fake engine. A change fails the test until the snapshot is updated in the
+  same commit, which forces the "never rename, reorder or re-type a live version's steps" rule (AGENTS.md)
+  into a visible diff.
+- `mypy --strict` over the Python package and import-linter contracts for `ports/` (after task 11).
+
+### Level 2: `make contract.live`, after each merge
+
+Called from `live-check.sh` (it already runs as `postMerge.command`, L54) against the live T3:
+
+- a probe workflow on the live T3 (start, step, store, wait, signal, end);
+- a PR round trip on `code-factory-smoke`: create a draft PR, ready, read checks, wait, comment, merge,
+  revert;
+- one Telegram message to the test chat;
+- a real transcript read from `~/.claude/projects`.
+
+Bounded retries (attempt count, last error), as the project rules require. A failure is an alert (cf-watch)
+and a YOLO hold on the repo, the same path as a failed post-merge command.
+
+### Level 3: upgrades
+
+`make contract.record` on a **canary** instance re-records the fixtures; the fixture diff is in the PR;
+adapters are fixed until the contracts pass; `contract.live` runs on the canary; then the main instance
+(section 5).
+
+### What stays non-deterministic, and why it is not in `verify`
+
+Real GitHub, real Telegram, a real T3 server and real Claude transcripts depend on the network, tokens,
+rate limits and external time. `verify` runs on every commit and in worktrees with no tokens, so it must
+not. They are covered by level 2 (every merge) and level 3 (every upgrade). The fixtures cut the gap: a
+vendor format change is caught in `verify` as soon as the fixture is re-recorded.
+
+## 5. T3 upgrade runbook
+
+1. **Pause and drain.** `cf pause <minutes> "t3 upgrade"`; let runs reach a quiet point (gates are
+   safest: waiting on a person costs nothing, a running `verify`/e2e or an agent turn is cut by a
+   restart). `cf ls` shows no `running` run.
+2. **Back up** `~/.t3/userdata/statev2.sqlite` (and its `-wal`/`-shm` files while T3 is stopped). T3
+   migrations are one-way, so the copy is the only rollback of the journal.
+3. **Canary.** Start a second instance on the new T3 version (own `INSTANCE`, own `~/.t3`; the
+   existing instance mechanism from L46), with the same `cf` sources.
+4. **Record and check.** `make contract.record` on the canary; read the fixture diff; run `make verify`;
+   fix adapters (only `lib/ports/*` and `t3.d.ts` change; policy and pipeline do not). Run
+   `make contract.live` on the canary, then a smoke task end to end.
+5. **One commit** with: `T3_VERSION` in the Dockerfile, the adapter fixes, the new fixtures, and the
+   refreshed vendored `.ai_skills/t3-workflows/SKILL.md` (so the skill and the pins never disagree).
+6. **Main instance.** The image update (L52, L56) restarts T3 and redeploys `t3/`; `make contract.live`
+   runs from `live-check.sh`; check `cf ls` and `t3 workflow list`.
+7. **Unpause.** `cf unpause`. Keep the backup until a day of runs completed. **Rollback:** stop T3,
+   restore the sqlite backup, re-pin the previous `T3_VERSION` and revert the commit.
+
+## 6. Task plan
+
+Order is the dependency order. Each is one cf task, all under YOLO with the post-merge live check, one
+at a time except docs tasks. Risk: low / mid / high.
+
+| # | Task | Risk |
+|---|---|---|
+| 0 | Log L58 (section 7); add `t3/package.json` (exact pins), `tsconfig.json`, `t3/types/t3.d.ts`; put `tsc`, `dependency-cruiser`, ESLint in `make verify`; fix the stale import-linter lines in `docs/architecture/overview.md` (not in `CLAUDE.md`) | low (tooling; fix the code that type errors reveal only when trivial, file debt otherwise) |
+| 1 | `cf-watch.ts` + `lib/watch.ts` split out of `cf.ts`; remove cf@2 now (no runs) and cf@3 once its runs end; `make t3.deploy` copies and stamps every top-level workflow file; never two definitions of `cf-watch@1` at once (deploy writes the new `cf.ts` first, then `cf-watch.ts`: a short gap with no cf-watch is harmless, a double definition is not) | mid (deploy and loader behaviour) |
+| 2 | Split `policy.ts` into `policy.ts` / `budget.ts` / `debt.ts` / `livecheck.ts`, move tests with the code; move the inlined node script of `live-check.sh` into `lib/livecheck.ts` | low (pure moves, tests prove it) |
+| 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
+| 4 | `ports/git.ts`: fake, recorded fixtures, contract on temp/bare repos | mid |
+| 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
+| 6 | `ports/github.ts`: `T3.pullRequests` where it covers, `gh` for create PR and any gap from finding 7; fake, fixtures, contract | high (merge and revert path) |
+| 7 | `ports/t3cli.ts` and the t3log reader (server log parsing) | mid |
+| 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
+| 9 | `ports/transcripts.ts` (from `spend.ts`) | low |
+| 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |
+| 11 | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts; `make t3.deploy` installs the package | mid |
+| 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
+| 13 | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
+
+Each adapter task ships its fake, fixtures and contract in the same change, and a log line on the
+important branches. Any task that touches a live `cf` version bumps `version` and keeps the old body
+until its runs end (AGENTS.md), so tasks 3 and 6 are the ones that may register a new version.
+
+## 7. Draft L58 (paste into the decision log after approval; not added by this task)
+
+```markdown
+## L58 — Every external system sits behind a port with a contract; tsc, dependency-cruiser and ESLint enforce it (amends L51, L52)
+
+T3 0.1.12 and the other systems (GitHub, git, Telegram, Claude transcripts) change on their own
+schedule. cf calls them from `cf.ts` (1060 lines) and `lib/policy.ts` directly, there is no type check
+of the workflow files, and the cf body has no tests; the four YOLO bugs of 2026-11-26 were found by
+live runs.
+
+- **What.** Each external system gets one narrow typed adapter under `t3/workflows/lib/ports/`
+  (`engine`, `t3cli`, `github`, `git`, `notify`, `transcripts`, `shell`, `host`). Pipeline logic
+  (`pipeline.ts`, `policy.ts`, `watch.ts`, `budget.ts`, `debt.ts`, `livecheck.ts`) imports interfaces
+  only; `cf.ts` and `cf-watch.ts` wire them. Results and errors are values; secrets are read only inside
+  adapters. One contract suite per port runs against the fake and the real adapter. Enforced in
+  `make verify` by exactly pinned `tsc --noEmit --strict` (`t3/types/t3.d.ts`), `dependency-cruiser` and
+  ESLint (`no-restricted-globals`, `no-restricted-syntax`), plus `mypy --strict` and import-linter for
+  the Python `cf` package; `make contract.live` runs after each merge (a failure is an alert and a YOLO
+  hold). GitHub goes through `T3.pullRequests` where it covers, `gh` for the gaps. One live `cf`
+  version: an old one is removed as soon as it has no unfinished run. `cf-debt` stays next to `cf`.
+  Design and task plan: `docs/design/cf-ports.md`.
+- **Why.** An upgrade of T3 or another system then means fixing adapters and re-running contracts,
+  never touching pipeline logic; the checks are standard tools, not home-made ones.
+- **Not chosen.** B: keep the code as is and write an upgrade runbook (nothing catches a changed
+  vendor shape before a live run). C: leave the T3 engine (contradicts L51; the engine is the part we
+  do not want to rebuild).
+- **Rollback.** Per task: each adapter task is one commit and is reverted on its own; the tooling tasks
+  are removed from `make verify`. A cf version with live runs keeps its steps (AGENTS.md), so a revert
+  never needs a journal migration. Return to the layout of L51/L52 by reverting the tasks in reverse
+  order.
+```
