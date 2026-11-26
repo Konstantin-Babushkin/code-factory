@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""cf — code-factory on T3 workflows. A thin CLI over `t3 workflow`.
+Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
+
+  cf add <repo> "<title>" (--brief FILE | --brief -) [--id T-NNNN] [--set key=json ...]
+  cf ls [--all]                    tasks (cf runs), newest first
+  cf show <run|T-NNNN>             one task: steps and result
+  cf answer <run|T-NNNN> <choice> [reason]   answer the open question:
+      merge / changes / close, approve / revise, retry / stop
+  cf pause <minutes> [reason] | cf unpause | cf status
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(os.environ.get("CF_WORKFLOWS", Path.home() / ".t3" / "workflows"))
+
+
+def t3(*args: str) -> str:
+    out = subprocess.run(["t3", "workflow", *args], capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.exit(f"t3 workflow {args[0]} failed: {out.stderr.strip() or out.stdout.strip()}")
+    return out.stdout
+
+
+def runs() -> list[dict]:
+    return json.loads(t3("list", "--json"))
+
+
+def find_run(ref: str) -> str:
+    if not ref.startswith("T-"):
+        return ref
+    for r in runs():
+        if r.get("workflow") == "cf" and (r.get("title") or "").startswith(ref + " "):
+            return str(r["runId"])
+    sys.exit(f"no cf run for {ref}")
+
+
+def cmd_add(argv: list[str]) -> None:
+    if len(argv) < 2:
+        sys.exit(__doc__)
+    repo, title, rest = argv[0], argv[1], argv[2:]
+    cfg_path = ROOT / "config" / "repos" / f"{repo}.json"
+    if not cfg_path.exists():
+        sys.exit(f"no repo config {cfg_path}")
+    config = json.loads(cfg_path.read_text())
+    config.pop("debt", None)
+    brief, task_id = None, None
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--brief":
+            src = rest.pop(0)
+            brief = sys.stdin.read() if src == "-" else Path(src).read_text()
+        elif flag == "--id":
+            task_id = rest.pop(0)
+        elif flag == "--set":
+            key, _, value = rest.pop(0).partition("=")
+            config[key] = json.loads(value)
+        else:
+            sys.exit(f"unknown flag {flag}")
+    if not brief:
+        sys.exit("--brief is required")
+    payload = {"repo": repo, "title": title, "brief": brief, "config": config}
+    if task_id:
+        payload["id"] = task_id
+    digest = hashlib.sha256(f"{repo}\n{title}\n{brief}".encode()).hexdigest()[:12]
+    out = json.loads(
+        t3("start", "cf", "--input", json.dumps(payload), "--key", f"cf/{repo}/{digest}/", "--json")
+    )
+    run = out["run"]
+    print(f"{run['runId']}  {run['status']}  {title}")
+
+
+def cmd_ls(argv: list[str]) -> None:
+    rows = [r for r in runs() if r.get("workflow") == "cf"]
+    if "--all" not in argv:
+        rows = [
+            r
+            for r in rows
+            if r.get("status") not in ("completed", "stopped", "cancelled", "skipped")
+        ]
+    for r in rows:
+        rid = r.get("runId")
+        print(
+            f"{rid}  v{r.get('version', '?')}  {r.get('status', ''):9}  "
+            f"{(r.get('detail') or '')[:28]:28}  {r.get('title', '')}"
+        )
+
+
+def cmd_show(argv: list[str]) -> None:
+    d = json.loads(t3("show", find_run(argv[0]), "--json"))
+    r = d["run"]
+    print(f"{r['title']}  [{r['status']}]  {r.get('detail') or ''}")
+    for s in d["steps"]:
+        print(f"  {s.get('status', ''):10} {s.get('kind', ''):6} {s.get('name')}")
+    if r.get("result") is not None:
+        print(json.dumps(r["result"], indent=2))
+
+
+def cmd_answer(argv: list[str]) -> None:
+    run_id, choice = find_run(argv[0]), argv[1]
+    reason = " ".join(argv[2:]) or None
+    d = json.loads(t3("show", run_id, "--json"))
+    open_asks = [
+        s["name"] for s in d["steps"] if s.get("kind") == "ask" and s.get("status") == "running"
+    ]
+    if not open_asks:
+        sys.exit("no open question on that run")
+    value = {"choice": choice, **({"reason": reason} if reason else {})}
+    print(t3("signal", json.dumps(value), "--run", run_id, "--wait", open_asks[-1]).strip())
+
+
+def cmd_pause(argv: list[str]) -> None:
+    minutes = int(argv[0])
+    until = (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat()
+    value = {"until": until, "reason": " ".join(argv[1:]) or "manual"}
+    t3("store", "set", "cf/pause", json.dumps(value))
+    print(f"paused until {until}")
+
+
+def cmd_unpause(_: list[str]) -> None:
+    t3("store", "delete", "cf/pause")
+    print("unpaused")
+
+
+def cmd_status(_: list[str]) -> None:
+    print(t3("store", "list", "cf/").strip() or "(store empty)")
+
+
+COMMANDS = {
+    "add": cmd_add,
+    "ls": cmd_ls,
+    "show": cmd_show,
+    "answer": cmd_answer,
+    "pause": cmd_pause,
+    "unpause": cmd_unpause,
+    "status": cmd_status,
+}
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        sys.exit(__doc__)
+    COMMANDS[sys.argv[1]](sys.argv[2:])
