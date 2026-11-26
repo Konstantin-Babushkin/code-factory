@@ -7,6 +7,8 @@
 #   4. a manual cf-watch and a manual cf-debt run end completed or skipped
 # Idempotent: a deploy reloads the T3 runtime, which interrupts the cf step running this script and
 # runs it again; the second run finds the deploy done and the runs under the same key.
+# The T3 loader reloads only when cf.ts's bytes change: a deploy that leaves them equal (only bin/cf or
+# prompts differ) gets no new event, so the latest one is used instead of waiting for one.
 # No T3 restart: lib/ hot-reloads (T-0105). Overrides for tests: T3_WORKFLOWS, LIVE_CHECK_LOGS,
 # LIVE_CHECK_REGISTER_WAIT (s, 90), LIVE_CHECK_RUN_WAIT (s, 300).
 set -u
@@ -43,6 +45,8 @@ if (cmd === "expected") {
   console.log(p.missingWorkflows(a[0].split("\n").filter(Boolean), a[1].split("\n").filter(Boolean)).join("\n"));
 } else if (cmd === "load-failures") {
   console.log(p.parseLoadFailures(logs(a[0]), Number(a[1])).map((f) => `${f.file}: ${f.reason}`).join("\n"));
+} else if (cmd === "since") {
+  console.log(p.registerSince(a[0], a[1], Number(a[2])));
 } else if (cmd === "field") {
   console.log(a[1].split(".").reduce((o, k) => (o == null ? o : o[k]), JSON.parse(a[0])) ?? "");
 }
@@ -61,14 +65,18 @@ same_as_tree() {
   for f in "$SRC"/workflows/prompts/*.md; do cmp -s "$f" "$W/prompts/$(basename "$f")" || return 1; done
   cmp -s "$SRC/bin/cf.py" "$W/bin/cf" || return 1
 }
+cf_hash() { sha256sum "$W/cf.ts" 2>/dev/null | cut -d" " -f1; }
 SINCE=0
 if same_as_tree; then
   echo "1. deploy: skipped, the deployed cf.ts, lib/, prompts and bin/cf equal this tree's"
   make -C "$ROOT" t3.mark || fail "make t3.mark"
 else
-  SINCE=$(now_ms)
+  DEPLOY_MS=$(now_ms)
+  before=$(cf_hash)
   echo "1. deploy: files differ, running make t3.deploy"
   make -C "$ROOT" t3.deploy >/dev/null || fail "make t3.deploy"
+  SINCE=$(policy since "$before" "$(cf_hash)" "$DEPLOY_MS")
+  [ "$SINCE" -gt 0 ] || echo "   deployed cf.ts is byte-identical: the server will not reload, the latest registration stands"
 fi
 
 # 2. the registration event of that load

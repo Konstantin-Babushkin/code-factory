@@ -10,7 +10,7 @@ import {
   branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, gateDecision,
   parseDebtItem,
   isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, liveDirName, liveTail, LIVE_TAIL_LIMIT,
+  checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, registerSince, liveDirName, liveTail, LIVE_TAIL_LIMIT,
   mergeOutcome, missingWorkflows, parseRegistered, pickRevertPr, shellArgs, revertArgs, workflowVersions, yoloSettings,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
@@ -610,6 +610,13 @@ test("parseRegistered / latestRegistered / missingWorkflows", () => {
   assert.deepEqual(parseRegistered(""), []);
   assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
   assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
+});
+
+test("registerSince: only a changed cf.ts makes the loader reload, so only then an event must be newer", () => {
+  assert.equal(registerSince("aaa", "aaa", 1000), 0);
+  assert.equal(registerSince("aaa", "bbb", 1000), 1000);
+  assert.equal(registerSince("", "bbb", 1000), 1000);
+  assert.equal(registerSince("", "", 1000), 1000);
 });
 
 test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {

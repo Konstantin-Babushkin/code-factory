@@ -100,7 +100,9 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
   "Workflows registered" log event, fails if a `name@version` of `t3/workflows/*.ts` is missing or a
   file "was not loaded", then starts a manual `cf-watch` and `cf-debt` run (key
   `live-check/<sha>/<name>/`) and waits up to 5 min for both to end `completed` or `skipped`. A manual
-  `cf-debt` run feeds debt as usual. No T3 restart. **After the PR that introduces cf@3 merges, run
+  `cf-debt` run feeds debt as usual. The T3 loader reloads only when `cf.ts` changes: a deploy that
+  leaves the deployed `cf.ts` byte-identical (only `bin/cf` or prompts changed) gets no new event, so
+  live-check uses the latest one instead of waiting. No T3 restart. **After the PR that introduces cf@3 merges, run
   `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
   deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the
   live factory.
