@@ -54,6 +54,7 @@ echo "live-check: tree $(git -C "$ROOT" rev-parse --short HEAD), deployed files 
 
 # 1. deploy unless the deployed files already equal this tree's
 same_as_tree() {
+  [ -f "$W/cf.ts" ] || return 1
   cmp -s <(grep -v '^// lib [0-9a-f]\{16\}$' "$W/cf.ts") "$SRC/workflows/cf.ts" || return 1
   local f
   for f in "$SRC"/workflows/lib/*.ts; do cmp -s "$f" "$W/lib/$(basename "$f")" || return 1; done
