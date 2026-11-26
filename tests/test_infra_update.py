@@ -3,6 +3,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -60,13 +61,28 @@ esac
 
 FAKE_T3 = """\
 echo "t3 $*" >> "$FAKE_DIR/calls.log"
-[ -e "$FAKE_DIR/t3_fails" ] && exit 1
-cat "$FAKE_DIR/runs.json" 2>/dev/null || echo "[]"
+case "$*" in
+  "workflow store list cf/pause --json")
+    [ -e "$FAKE_DIR/store_fails" ] && exit 1
+    cat "$FAKE_DIR/pause.json" 2>/dev/null || echo "[]" ;;
+  *)
+    [ -e "$FAKE_DIR/t3_fails" ] && exit 1
+    [ -e "$FAKE_DIR/swap_pause" ] && cp "$FAKE_DIR/swap_pause" "$FAKE_DIR/pause.json"
+    cat "$FAKE_DIR/runs.json" 2>/dev/null || echo "[]" ;;
+esac
 """
 
 FAKE_CF = """\
 echo "cf $*" >> "$FAKE_DIR/calls.log"
-exit "${FAKE_CF_RC:-0}"
+case "$1" in
+  pause)
+    [ "${FAKE_CF_PAUSE_RC:-0}" = 0 ] || exit "$FAKE_CF_PAUSE_RC"
+    until=$(date -u -d "+$2 minutes" +%Y-%m-%dT%H:%M:%SZ)
+    echo "[{\\"key\\": \\"cf/pause\\", \\"value\\": {\\"until\\": \\"$until\\", \\"reason\\": \\"$3\\"}}]" \
+      > "$FAKE_DIR/pause.json" ;;
+  unpause) rm -f "$FAKE_DIR/pause.json" ;;
+  *) exit "${FAKE_CF_RC:-0}" ;;
+esac
 """
 
 
@@ -93,6 +109,15 @@ class Host:
 
     def runs(self, *runs: dict[str, object]) -> None:
         (self.root / "runs.json").write_text(json.dumps(list(runs)), encoding="utf-8")
+
+    def pause(self, reason: str, minutes: int = 10) -> None:
+        until = (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat()
+        row = {"key": "cf/pause", "value": {"until": until, "reason": reason}}
+        (self.root / "pause.json").write_text(json.dumps([row]), encoding="utf-8")
+
+    def pause_reason(self) -> str | None:
+        path = self.root / "pause.json"
+        return json.loads(path.read_text(encoding="utf-8"))[0]["value"]["reason"] if path.exists() else None
 
     def diff(self, *paths: str) -> None:
         (self.root / "diff.txt").write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
@@ -191,10 +216,13 @@ def test_update_happy_path_builds_then_waits_for_quiet_then_restarts(host: Host)
         "git fetch -q origin main",
         f"docker tag {RUNNING_IMAGE} code-factory/factory:previous",
         f"make factory.build REF={NEW_SHA}",
+        "docker exec factory-radar cf pause ",
         "t3 workflow list --json",
         "make factory.up INSTANCE=radar",
         "cf status",
+        "cf unpause",
     )
+    assert host.pause_reason() is None
     assert_log_format(result)
 
 
@@ -214,7 +242,13 @@ def test_update_does_not_restart_while_a_cf_run_is_busy(
     assert "skip: a cf run is still busy" in result.stdout
     assert "quiet: retag :previous as :dev" in result.stdout
     assert "make factory.up INSTANCE=radar" not in host.calls()
-    assert host.calls()[-1] == "docker tag code-factory/factory:previous code-factory/factory:dev"
+    assert in_order(
+        host.calls(),
+        "docker exec factory-radar cf pause ",
+        "docker tag code-factory/factory:previous code-factory/factory:dev",
+        "cf unpause",
+    )
+    assert host.pause_reason() is None
 
 
 @pytest.mark.parametrize(
@@ -236,6 +270,88 @@ def test_update_restarts_past_runs_that_replay(host: Host, idle: dict[str, objec
     assert result.returncode == 0, result.stdout + result.stderr
     assert "no cf run busy" in result.stdout
     assert "make factory.up INSTANCE=radar" in host.calls()
+
+
+def test_update_pauses_agent_turns_with_its_own_reason_before_the_quiet_check(
+    host: Host,
+) -> None:
+    result = host.update()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cf pause 5 factory-update" in host.calls()
+    assert "paused agent turns" in result.stdout
+    assert "unpaused agent turns" in result.stdout
+    calls = host.calls()
+    assert calls.index("cf pause 5 factory-update") < calls.index("t3 workflow list --json")
+
+
+def test_update_leaves_an_operator_pause_alone(host: Host) -> None:
+    host.pause("holiday")
+
+    result = host.update()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "another pause is active; left as is" in result.stdout
+    assert not any(c.startswith(("cf pause", "cf unpause")) for c in host.calls())
+    assert host.pause_reason() == "holiday"
+    assert "make factory.up INSTANCE=radar" in host.calls()
+    assert_log_format(result)
+
+
+def test_update_replaces_an_expired_pause_with_its_own(host: Host) -> None:
+    host.pause("holiday", minutes=-5)
+
+    result = host.update()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cf pause 5 factory-update" in host.calls()
+    assert in_order(host.calls(), "cf pause ", "make factory.up", "cf unpause")
+
+
+def test_update_does_not_unpause_a_pause_that_replaced_its_own(host: Host) -> None:
+    host.runs(cf_run("running"))
+    row = {"key": "cf/pause", "value": {"until": "2999-01-01T00:00:00Z", "reason": "usage limit"}}
+    (host.root / "swap_pause").write_text(json.dumps([row]), encoding="utf-8")
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "skip: a cf run is still busy" in result.stdout
+    assert "unpause skipped: the pause is not ours (other)" in result.stdout
+    assert not any(c.startswith("cf unpause") for c in host.calls())
+    assert host.pause_reason() == "usage limit"
+
+
+def test_update_unpauses_after_a_rollback(host: Host) -> None:
+    result = host.update(FAKE_CF_RC="1")
+
+    assert result.returncode != 0
+    assert "rollback: not healthy" in result.stdout
+    assert in_order(host.calls(), "cf pause ", "make factory.up", "make factory.up", "cf unpause")
+    assert host.pause_reason() is None
+
+
+def test_update_does_not_pause_when_the_build_fails(host: Host) -> None:
+    result = host.update(FAKE_BUILD_RC="1")
+
+    assert result.returncode != 0
+    assert not any(c.startswith(("cf pause", "cf unpause")) for c in host.calls())
+
+
+@pytest.mark.parametrize("failure", ["store_fails", "cf_pause_fails"])
+def test_update_skips_when_it_cannot_pause_agent_turns(host: Host, failure: str) -> None:
+    if failure == "store_fails":
+        host.flag("store_fails")
+        result = host.update()
+    else:
+        result = host.update(FAKE_CF_PAUSE_RC="1")
+
+    assert result.returncode == 0
+    assert "skip: cannot pause agent turns" in result.stdout
+    assert "make factory.up INSTANCE=radar" not in host.calls()
+    assert not any(c.startswith("cf unpause") for c in host.calls())
+    assert host.pause_reason() is None
+    assert_log_format(result)
 
 
 def test_update_treats_an_unreadable_run_list_as_busy(host: Host) -> None:
@@ -359,7 +475,7 @@ def test_update_script_never_rewrites_the_host_checkout() -> None:
 def test_update_script_never_stops_or_signals_a_workflow_run() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
 
-    assert not re.search(r"workflow +(cancel|signal|stop|resume)|cf +(pause|answer)", text)
+    assert not re.search(r"workflow +(cancel|signal|stop|resume)|cf +answer", text)
 
 
 def test_update_takes_the_pin_from_the_running_container_not_the_dev_tag(host: Host) -> None:
