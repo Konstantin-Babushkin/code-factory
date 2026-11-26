@@ -42,7 +42,7 @@ Mapping from the Python runner:
 | `run_checks` / `run_e2e` (L48) | `verify-*` / `e2e-*` steps run by the pipeline, never trusted to the agent |
 | `publish_pr` + PR polling | `publish-pr` step (idempotent) + 2-hourly poll for merged/closed/changes requested |
 | usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
-| debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two) |
+| debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` |
 | watchdog alerts | `cf-watch`: paused runs, questions open ≥ N hours, Telegram or store log |
 | dashboard | T3 app → Workflows |
 | `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`) |
