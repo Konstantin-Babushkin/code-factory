@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.daemon factory.update instance.guard debt.list ideas.list t3.deploy t3.test
+.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.test
 
 install:
 	uv sync
@@ -55,7 +55,7 @@ ideas.list: ## list ideas; the directory is the index (L35)
 DEFAULT_INSTANCE := radar
 CF_INSTANCE := $(if $(filter command line,$(origin INSTANCE)),$(INSTANCE),$(DEFAULT_INSTANCE))
 ENV_FILE := instances/$(CF_INSTANCE)/.env
-FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FACTORY_TASKS_DIR docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml
+FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml
 
 instance.guard:
 	@test "$(origin INSTANCE)" != "command line" || test -n "$(INSTANCE)" || { echo "INSTANCE= is empty"; exit 1; }
@@ -63,21 +63,19 @@ instance.guard:
 	@test -f "$(ENV_FILE)" || { echo "$(ENV_FILE) is missing: copy instances/example (see its README)"; exit 1; }
 	@grep -qx "INSTANCE_NAME=$(CF_INSTANCE)" "$(ENV_FILE)" || { echo "INSTANCE_NAME in $(ENV_FILE) must be $(CF_INSTANCE)"; exit 1; }
 
-RUNNER_ARCHIVE := infra/factory/runner/code-factory.tar
+CF_ARCHIVE := infra/factory/cf/cf.tar
 
-factory.build: ## make factory.build [REF=<commit>] : bake the runner at that commit (default HEAD) into the image (L28)
+factory.build: ## make factory.build [REF=<commit>] : bake cf@2 (Makefile + t3/) at that commit (default HEAD) into the image (L28, L52)
 	@sha=$$(git rev-parse --verify --quiet "$(or $(REF),HEAD)^{commit}") || { echo "REF $(or $(REF),HEAD) is not a commit"; exit 1; }; \
-	echo "factory.build: runner at $$sha ($(or $(REF),HEAD))"; \
-	mkdir -p "$$(dirname "$(RUNNER_ARCHIVE)")" && \
-	git archive --format=tar -o "$(RUNNER_ARCHIVE)" "$$sha" && \
+	echo "factory.build: cf at $$sha ($(or $(REF),HEAD))"; \
+	mkdir -p "$$(dirname "$(CF_ARCHIVE)")" && \
+	git archive --format=tar -o "$(CF_ARCHIVE)" "$$sha" Makefile t3 && \
 	CODE_FACTORY_REF=$$sha $(FACTORY_COMPOSE) build
 
 factory.up: instance.guard
 	@set -a; . ./$(ENV_FILE) 2>/dev/null; set +a; \
 	  test -n "$$FACTORY_GH_TOKEN" || { echo "FACTORY_GH_TOKEN is not set in $(ENV_FILE)"; exit 1; }; \
-	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in $(ENV_FILE) (claude setup-token)"; exit 1; }; \
-	  test -n "$$CODE_FACTORY_TASKS_DIR" || { echo "CODE_FACTORY_TASKS_DIR is not set in $(ENV_FILE); without it the daemon does not start"; exit 1; }
-	@mkdir -p customizations/templates
+	  test -n "$$FACTORY_CLAUDE_TOKEN" || { echo "FACTORY_CLAUDE_TOKEN is not set in $(ENV_FILE) (claude setup-token)"; exit 1; }
 	$(FACTORY_COMPOSE) up -d
 
 factory.down: instance.guard
@@ -95,11 +93,8 @@ factory.pair: instance.guard ## one-time pairing code for linking the container 
 factory.codex-login: instance.guard ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
 
-factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned runner from origin/main when quiet (L31)
+factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf@2 from origin/main when no cf run is busy (L31, L52)
 	@infra/factory/update.sh $(CF_INSTANCE)
-
-factory.daemon: instance.guard ## start the scheduler by hand; logs go to docker logs factory
-	$(FACTORY_COMPOSE) exec -d factory sh -c 'exec factory-daemon >/proc/1/fd/1 2>/proc/1/fd/2'
 
 # --- Worktrees: isolated, parallel agent work ---
 

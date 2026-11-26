@@ -15,9 +15,8 @@ From the repo root:
 3. Fill in `.env`:
    - `INSTANCE_NAME` is the folder name `<name>`. It is also the compose project
      name and the container suffix.
-   - `INSTANCE_T3_PORT`, `INSTANCE_DASHBOARD_PORT`: host ports on `127.0.0.1`, a
-     pair no other instance uses (the default setup keeps 7331/7332).
-   - `CODE_FACTORY_TASKS_DIR`: the store path inside the instance's own volume.
+   - `INSTANCE_T3_PORT`: the T3 host port on `127.0.0.1`, one no other instance
+     uses (the default setup keeps 7331).
    - `FACTORY_GH_TOKEN`, `FACTORY_CLAUDE_TOKEN`: this project's tokens.
    - `TELEGRAM_BOT_TOKEN`: may stay empty (alerts off).
 4. Fill in `project.env` with the project's own credentials. It is mounted
@@ -31,9 +30,14 @@ From the repo root:
 make factory.up INSTANCE=<name>
 ```
 
+7. Inside the container, tell cf@2 about each repo: copy
+   `t3/workflows/config.example/repos/example.json` to
+   `~/.t3/workflows/config/repos/<repo>.json` and fill it in (guide:
+   `docs/guides/t3-workflows.md`). The configs live on the `t3-home` volume, so a rebuild keeps them.
+
 Every `factory.*` target takes `INSTANCE=<name>` (command line only): `factory.up`,
 `factory.down` (keeps the volumes), `factory.logs`, `factory.shell`, `factory.pair`,
-`factory.codex-login`, `factory.daemon`. Editing `.env` or `project.env`, or building a
+`factory.codex-login`. Editing `.env` or `project.env`, or building a
 new image, needs a recreate (`up -d` alone does not remount secrets, L27): run
 `make factory.down INSTANCE=<name>` then `make factory.up INSTANCE=<name>`. Without `INSTANCE=`, the targets drive
 `DEFAULT_INSTANCE` from the `Makefile` (`radar`). `INSTANCE=` is refused if empty, not lowercase
@@ -57,12 +61,11 @@ docker compose -p <name> --env-file .env -f ../../infra/factory/compose.yaml -f 
   run in a clean shell or unset them:
 
 ```
-env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN -u CODE_FACTORY_TASKS_DIR \
+env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN \
   docker compose -p <name> --env-file .env -f ../../infra/factory/compose.yaml -f ../../infra/factory/instance.override.yml up -d
 ```
 
 - Volumes (`<name>_factory-data`, `_t3-home`, `_claude-projects`, `_codex-state`)
   and the network belong to the project name, so no instance sees another's
-  store, sessions or secrets. The read-only `customizations/` mount is shared by
-  design (L14); it holds no secrets.
+  workflow runs, sessions or secrets.
 - `make factory.update` (and its host timer) updates `DEFAULT_INSTANCE` only.

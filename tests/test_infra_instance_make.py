@@ -17,13 +17,11 @@ FACTORY_GOALS = (
     "factory.shell",
     "factory.pair",
     "factory.codex-login",
-    "factory.daemon",
 )
 UNSET_VARIABLES = (
     "FACTORY_GH_TOKEN",
     "FACTORY_CLAUDE_TOKEN",
     "TELEGRAM_BOT_TOKEN",
-    "CODE_FACTORY_TASKS_DIR",
 )
 
 
