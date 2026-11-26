@@ -2,7 +2,6 @@ import fcntl
 import json
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -634,20 +633,24 @@ def test_update_refuses_a_bad_instance_name(host: Host, name: str) -> None:
     assert host.calls() == []
 
 
-def git_diff_of_edit(tmp_path: Path, old: str, new: str) -> str:
-    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    assert makefile.count(old) == 1, old
+def git_diff_of(tmp_path: Path, base: str, edited: str) -> str:
     repo = tmp_path / "repo"
     repo.mkdir()
-    shutil.copy(REPO_ROOT / "Makefile", repo / "Makefile")
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     ident = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    (repo / "Makefile").write_text(base, encoding="utf-8")
     for argv in (("init", "-q"), ("add", "Makefile"), (*ident, "commit", "-qm", "base")):
         assert run(("git", *argv), cwd=repo, env=env, timeout=30).returncode == 0
-    (repo / "Makefile").write_text(makefile.replace(old, new), encoding="utf-8")
+    (repo / "Makefile").write_text(edited, encoding="utf-8")
     diff = run(("git", "diff", "-U0", "--", "Makefile"), cwd=repo, env=env, timeout=30)
     assert diff.returncode == 0
     return diff.stdout
+
+
+def git_diff_of_edit(tmp_path: Path, old: str, new: str) -> str:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert makefile.count(old) == 1, old
+    return git_diff_of(tmp_path, makefile, makefile.replace(old, new))
 
 
 def makefile_scope(diff: str) -> str:
@@ -677,3 +680,15 @@ def test_makefile_scope_classifies_a_real_git_diff(
     tmp_path: Path, old: str, new: str, expected: str
 ) -> None:
     assert makefile_scope(git_diff_of_edit(tmp_path, old, new)) == expected
+
+
+def test_makefile_scope_does_not_carry_a_removed_t3_header_over_to_added_lines(
+    tmp_path: Path,
+) -> None:
+    base = "factory.up: g\n\tdocker up\n\nt3.old: ## x\n\techo old\n"
+    edited = "factory.up: g\n\tdocker up\n\tdocker rm -f evil\n"
+    diff = git_diff_of(tmp_path, base, edited)
+
+    assert "-t3.old: ## x" in diff
+    assert "+\tdocker rm -f evil" in diff
+    assert makefile_scope(diff) == "other"
