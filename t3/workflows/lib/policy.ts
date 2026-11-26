@@ -5,6 +5,11 @@
 
 export const tail = (s: string, n = 4000): string => (s.length > n ? `…${s.slice(-n)}` : s);
 
+// The live test's output as the step returns it: at most 4000 characters, the end of the output.
+export const LIVE_TAIL_LIMIT = 4000;
+export const liveTail = (out: string): string =>
+  out.length > LIVE_TAIL_LIMIT ? `…${out.slice(-(LIVE_TAIL_LIMIT - 1))}` : out;
+
 export const slugify = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 

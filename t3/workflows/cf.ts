@@ -26,7 +26,7 @@ const {
   diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
   holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
-  ledgerKey, liveDirName, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
   pickRevertPr, remindersFor, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
 } = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
@@ -316,7 +316,7 @@ const liveAt = (cfg: Cfg, runId: string, pm: PostMergeSettings) =>
     const head = (yield* run("git", ["rev-parse", "HEAD"], dir)).out.trim();
     const v = yield* run("sh", ["-lc", pm.command ?? "true"], dir, pm.timeoutMinutes);
     yield* dropWorktree(cfg.project, dir);
-    return { ok: v.code === 0, head, tail: tail(v.out, 3999) };
+    return { ok: v.code === 0, head, tail: liveTail(v.out) };
   });
 
 // A revert PR when `pullRequests.act(pr, "revert")` is not available: `git revert` of the merge
@@ -399,10 +399,10 @@ const acquire = Effect.fn(function* (task: TaskT, runId: string, phase: string, 
 // cf@3: a run does not take its start slot while the repo is held (a failed live test sets it).
 const awaitHold = Effect.fn(function* (repo: string) {
   for (let i = 1; ; i++) {
-    const held = yield* step(`hold-${i}`, { returns: Schema.Boolean },
+    const held = yield* step(`hold-check-${i}`, { returns: Schema.Boolean },
       Effect.map(holdEntry(repo).get, (h) => isHeld(Option.getOrNull(h))));
     if (!held) return;
-    yield* wait(`hold-${i}/wait`, { channel: "cf-hold", timeout: "10 minutes", returns: Schema.Null });
+    yield* wait(`hold-check-${i}/wait`, { channel: "cf-hold", timeout: "10 minutes", returns: Schema.Null });
   }
 });
 
@@ -514,8 +514,8 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
 // One body for both versions; `isV3` is the only switch. With isV3 false (cf@2) the body is cf@2's,
 // step for step: same names, kinds, order and result schemas, `yolo` and `postMerge` ignored (cf@2's
 // payload schema does not even carry them). With isV3 true everything new sits behind two guards:
-// `awaitHold` (steps `hold-N`, any repo config) and `isYolo` (a config with `yolo: true`, steps
-// `yolo-*`). So a cf@3 run of a config without `yolo` differs from cf@2 only by the `hold-N` steps.
+// `awaitHold` (steps `hold-check-N`, any repo config) and `isYolo` (a config with `yolo: true`, steps
+// `yolo-*`). So a cf@3 run of a config without `yolo` differs from cf@2 only by the `hold-check-N` steps.
 // The T3 run context gives the body only the run id, not its version, hence the flag.
 // Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
 const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {

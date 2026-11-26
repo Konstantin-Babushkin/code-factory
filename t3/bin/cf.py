@@ -33,15 +33,16 @@ def t3(*args: str) -> str:
     return out.stdout
 
 
-def runs() -> list[dict]:
-    return json.loads(t3("list", "--json"))
+def runs() -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = json.loads(t3("list", "--json"))
+    return rows
 
 
 def find_run(ref: str) -> str:
     if not ref.startswith("T-"):
         return ref
     for r in runs():
-        if r.get("workflow") == "cf" and (r.get("title") or "").startswith(ref + " "):
+        if r.get("workflow") == "cf" and str(r.get("title") or "").startswith(ref + " "):
             return str(r["runId"])
     sys.exit(f"no cf run for {ref}")
 
@@ -92,8 +93,8 @@ def cmd_ls(argv: list[str]) -> None:
     for r in rows:
         rid = r.get("runId")
         print(
-            f"{rid}  v{r.get('version', '?')}  {r.get('status', ''):9}  "
-            f"{(r.get('detail') or '')[:28]:28}  {r.get('title', '')}"
+            f"{rid}  v{r.get('version', '?')}  {r.get('status', '')!s:9}  "
+            f"{str(r.get('detail') or '')[:28]:28}  {r.get('title', '')}"
         )
 
 
@@ -169,7 +170,7 @@ def cmd_unhold(argv: list[str]) -> None:
     print(f"{repo} released")
 
 
-def holds() -> list[tuple[str, dict]]:
+def holds() -> list[tuple[str, dict[str, object]]]:
     rows = json.loads(t3("store", "list", HOLD_PREFIX, "--json"))
     return [(row["key"].removeprefix(HOLD_PREFIX), row["value"]) for row in rows]
 

@@ -2652,7 +2652,7 @@ merge. `cf` becomes workflow version 3 and ports YOLO to it.
   Why: after a failed live test the next task would build on a broken main.
 - **Versions.** cf@3 and cf@2 share one body behind a flag (the run context carries only the run
   id, not the version). cf@2 keeps exactly its steps and payload schema; a cf@3 run of a config
-  without `yolo` differs from it only by the `hold-N` steps. New steps exist only on the
+  without `yolo` differs from it only by the `hold-check-N` steps. New steps exist only on the
   `yolo: true` path. Remove version 2 from `cf.ts` once `cf ls --all` shows no unfinished v2 run.
 - **Live test of code-factory itself.** `t3/bin/live-check.sh` (deploy if the deployed files differ,
   wait for the "Workflows registered" log event, every `name@version` of `t3/workflows/*.ts` is

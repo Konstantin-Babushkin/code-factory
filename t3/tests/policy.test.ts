@@ -9,7 +9,7 @@ import {
   branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, gateDecision,
   parseDebtItem,
   isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, liveDirName,
+  checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, liveDirName, liveTail, LIVE_TAIL_LIMIT,
   missingWorkflows, parseRegistered, pickRevertPr, revertArgs, workflowVersions, yoloSettings,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
@@ -545,6 +545,18 @@ test("liveDirName: one per run, safe characters", () => {
   assert.match(a, /^cf-live-[A-Za-z0-9]+$/);
   assert.notEqual(a, liveDirName("run:thread:workflow%3Aabd:ordinal:1"));
   assert.equal(a, liveDirName("run:thread:workflow%3Aabc:ordinal:1"));
+});
+
+test("liveTail keeps the end and never exceeds 4000 characters", () => {
+  assert.equal(liveTail("short"), "short");
+  assert.equal(liveTail(""), "");
+  const exact = "x".repeat(LIVE_TAIL_LIMIT);
+  assert.equal(liveTail(exact), exact);
+  const long = `${"a".repeat(5000)}END`;
+  const cutOff = liveTail(long);
+  assert.equal(cutOff.length, LIVE_TAIL_LIMIT);
+  assert.ok(cutOff.startsWith("…") && cutOff.endsWith("END"));
+  assert.equal(liveTail("y".repeat(LIVE_TAIL_LIMIT + 1)).length, LIVE_TAIL_LIMIT);
 });
 
 test("pickRevertPr: by the Reverts line in the body, else by title", () => {
