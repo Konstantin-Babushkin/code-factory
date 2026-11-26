@@ -2746,3 +2746,32 @@ had only the pause switch. With API-key billing nothing bounded a loop of agent 
 
 Reason: operator request (T-0110) for an opt-in guard against runaway spend on per-token billing,
 with no change for anyone who does not set a limit.
+
+## L56 — A container start deploys the image's commit only over no deploy or an older one (amends L52)
+
+L52 had the entrypoint run `make t3.deploy` from the image's commit at every start. `~/.t3` is a
+volume, so after a deploy from a newer `main` (post-merge, T-0105 hot reload) a T3 restart replaced
+the newer `cf.ts`, `lib/` and prompts with the image's, and a cf version that exists only on newer
+`main` was missing at boot.
+
+- **Marker.** `make t3.mark` (run last by `make t3.deploy`, and by `live-check.sh` when it skips a
+  deploy because the files already equal the tree) writes `~/.t3/workflows/DEPLOYED`: one line
+  `<full sha> <commit unix time>`. Source: `git rev-parse HEAD` and `git log -1 --format=%ct` in a
+  checkout; in the image (a `git archive`, no history) the export-subst files `t3/REVISION` and
+  `t3/REVISION_TIME`. The marker is rewritten only when it changes. A deploy that fails before the
+  marker leaves the old marker, so the next start deploys again.
+- **Rule.** The entrypoint deploys when the marker is missing, empty or unparseable, or the image's
+  commit time is strictly greater than the deployed one. Equal time (even another sha) and older
+  skip. Each start logs one line `factory-entrypoint deploy: <verdict> (image <sha> <time>,
+  deployed <sha> <time>)`; verdicts: `deploy-no-marker`, `deploy-bad-marker`, `deploy-older`,
+  `deploy-bad-image-time`, `skip-equal`, `skip-newer`.
+- **Why commit time, not ancestry.** The image has no git history, so ancestry cannot be asked.
+  Limitation: a commit with an older committer time (rebase, revert with a skewed clock) does not
+  override a newer deploy; run `make t3.deploy` by hand or delete `DEPLOYED`.
+- **Update path.** `update.sh` builds an image of a newer `origin/main`, whose commit time is not
+  older than any deploy from main, so the restart redeploys it as before. A `main` checkout deployed
+  by hand moves the marker to that checkout's commit, older or not.
+- **Rollback.** Delete `~/.t3/workflows/DEPLOYED` to force the next start to deploy the image's
+  commit, or revert the commit and rebuild the image to return to L52's deploy at every start.
+
+Reason: tech debt `entrypoint-redeploys-image-commit` (T-0105 follow-up); T-0122.

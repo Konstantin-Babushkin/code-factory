@@ -64,6 +64,7 @@ same_as_tree() {
 SINCE=0
 if same_as_tree; then
   echo "1. deploy: skipped, the deployed cf.ts, lib/, prompts and bin/cf equal this tree's"
+  make -C "$ROOT" t3.mark || fail "make t3.mark"
 else
   SINCE=$(now_ms)
   echo "1. deploy: files differ, running make t3.deploy"

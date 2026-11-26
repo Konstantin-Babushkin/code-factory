@@ -22,10 +22,14 @@ make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
 
-At every start the entrypoint runs `make t3.deploy` from the image's copy of the
-commit (`/home/factory/code-factory`) before `exec t3 serve`. `~/.t3` is the `t3-home`
+At every start the entrypoint compares the image's commit time (`t3/REVISION_TIME` in
+`/home/factory/code-factory`) with `~/.t3/workflows/DEPLOYED` (`<sha> <commit time>`, written by
+`make t3.deploy`). It runs `make t3.deploy` from the image's copy before `exec t3 serve` only when
+that marker is missing or unreadable or older (L56); a deploy from a newer `main` stays. The
+decision is logged (`factory-entrypoint deploy: <verdict> ...`). Delete `DEPLOYED` to force the
+image's commit. `~/.t3` is the `t3-home`
 volume, so repo configs (`~/.t3/workflows/config/repos/*.json`) and the T3 DB are kept;
-`cf.ts`, `lib/`, prompts and `bin/cf` are replaced by the image's version.
+when it deploys, `cf.ts`, `lib/`, prompts and `bin/cf` are replaced by the image's version.
 `~/.t3/workflows/bin` is on PATH, so `docker exec factory-radar cf ls` works.
 
 Check a fresh container:

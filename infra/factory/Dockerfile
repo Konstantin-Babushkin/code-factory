@@ -64,7 +64,8 @@ ARG CODE_FACTORY_REF
 COPY --chown=factory:factory infra/factory/cf/cf.tar /tmp/cf.tar
 RUN test -n "$CODE_FACTORY_REF" || { echo "CODE_FACTORY_REF is empty: build with make factory.build REF=<commit>"; exit 1; } \
  && mkdir /home/factory/code-factory && tar -xf /tmp/cf.tar -C /home/factory/code-factory && rm /tmp/cf.tar \
- && { test "$(cat /home/factory/code-factory/t3/REVISION)" = "$CODE_FACTORY_REF" || { echo "archive is not CODE_FACTORY_REF"; exit 1; }; }
+ && { test "$(cat /home/factory/code-factory/t3/REVISION)" = "$CODE_FACTORY_REF" || { echo "archive is not CODE_FACTORY_REF"; exit 1; }; } \
+ && { grep -qx '[0-9]\+' /home/factory/code-factory/t3/REVISION_TIME || { echo "archive has no commit time"; exit 1; }; }
 LABEL org.opencontainers.image.revision=$CODE_FACTORY_REF
 ENV PATH=/home/factory/.t3/workflows/bin:$PATH
 

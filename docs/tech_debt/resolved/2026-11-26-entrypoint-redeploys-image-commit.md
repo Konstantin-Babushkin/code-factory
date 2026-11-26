@@ -3,7 +3,8 @@
 Severity: must
 Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: T-0122 commit "fix(infra): container start deploys the image only over no deploy or an older one"
 Date: 2026-11-26
 Source: T-0105 (lib hot reload)
 Related files:
