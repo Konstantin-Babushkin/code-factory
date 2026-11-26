@@ -9,7 +9,9 @@ import {
   branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, gateDecision,
   parseDebtItem,
   isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  type GateMode,
+  checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, liveDirName,
+  missingWorkflows, parseRegistered, pickRevertPr, revertArgs, workflowVersions, yoloSettings,
+  type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
 
 test("slugify and branchFor", () => {
@@ -466,4 +468,133 @@ test("parseLoadFailures reads the T3 log event", () => {
   ]);
   assert.deepEqual(parseLoadFailures(text, Date.parse("2026-11-26T10:05:00Z")), [{ file: "cf-b.ts", reason: "later" }]);
   assert.deepEqual(parseLoadFailures("", 0), []);
+});
+
+test("effectiveGateMode: YOLO turns human into auto, never touches none", () => {
+  const cases: ReadonlyArray<[GateMode, boolean, GateMode]> = [
+    ["human", false, "human"], ["human", true, "auto"], ["auto", false, "auto"], ["auto", true, "auto"],
+    ["none", false, "none"], ["none", true, "none"],
+  ];
+  for (const [mode, yolo, want] of cases) assert.equal(effectiveGateMode(mode, yolo), want, `${mode} ${yolo}`);
+  // the auto gate still asks on open questions or high ambiguity, so YOLO never guesses an answer
+  assert.equal(gateDecision(effectiveGateMode("human", true), 0.1, ["which db?"], 0.2), "ask");
+  assert.equal(gateDecision(effectiveGateMode("human", true), 0.5, [], 0.2), "ask");
+  assert.equal(gateDecision(effectiveGateMode("human", true), 0.1, [], 0.2), "pass");
+});
+
+test("yoloSettings: missing or mistyped fields take the defaults", () => {
+  const off = { isYolo: false, postMerge: { command: null, timeoutMinutes: 30 } };
+  assert.deepEqual(yoloSettings({}), off);
+  assert.deepEqual(yoloSettings(undefined), off);
+  assert.deepEqual(yoloSettings({ yolo: false }), off);
+  assert.deepEqual(yoloSettings({ yolo: "true", postMerge: "ls" }), off);
+  assert.deepEqual(yoloSettings({ yolo: true }), { isYolo: true, postMerge: { command: null, timeoutMinutes: 30 } });
+  assert.deepEqual(yoloSettings({ yolo: true, postMerge: { command: "t3/bin/live-check.sh", timeoutMinutes: 12 } }),
+    { isYolo: true, postMerge: { command: "t3/bin/live-check.sh", timeoutMinutes: 12 } });
+  assert.deepEqual(yoloSettings({ postMerge: { command: "x" } }).postMerge, { command: "x", timeoutMinutes: 30 });
+  assert.deepEqual(yoloSettings({ postMerge: { command: "", timeoutMinutes: 0 } }).postMerge, { command: null, timeoutMinutes: 30 });
+  assert.deepEqual(yoloSettings({ postMerge: { command: null, timeoutMinutes: -5 } }).postMerge, { command: null, timeoutMinutes: 30 });
+});
+
+test("checksVerdict: state first, then checks; a timeout asks a person", () => {
+  const kinds = (state: string, checks: string) => checksVerdict({ state, checks }).kind;
+  for (const checks of ["passing", "none"]) assert.equal(kinds("open", checks), "merge", checks);
+  assert.equal(kinds("open", "failing"), "fix");
+  assert.equal(kinds("open", "pending"), "ask");
+  assert.equal(kinds("open", "something-new"), "ask");
+  for (const checks of ["passing", "none", "failing", "pending"]) {
+    assert.equal(kinds("merged", checks), "merged", `merged ${checks}`);
+    assert.equal(kinds("closed", checks), "closed", `closed ${checks}`);
+  }
+  assert.equal(kinds("OPEN", "passing"), "merge");
+  assert.deepEqual(checksVerdict({ state: "closed", checks: "passing" }), { kind: "closed", reason: "PR closed on GitHub" });
+  assert.equal(checksVerdict({ state: "", checks: "passing" }).kind, "closed");
+  assert.deepEqual(checksVerdict(null), { kind: "ask" });
+});
+
+const HOLD: Hold = { since: "2026-11-26T10:00:00.000Z", reason: "live test failed", pr: "https://x/pull/7", revertPr: "https://x/pull/8", runId: "r1" };
+
+test("isHeld", () => {
+  assert.equal(isHeld(null), false);
+  assert.equal(isHeld(HOLD), true);
+  assert.equal(isHeld({ ...HOLD, pr: null, revertPr: null, runId: null }), true);
+});
+
+test("holdTransition: on once per hold, off once, a replaced hold is on again", () => {
+  assert.equal(holdRecord(null), "off");
+  assert.equal(holdRecord(HOLD), `on:${HOLD.since}`);
+  assert.equal(holdTransition(null, null), "none");
+  assert.equal(holdTransition("off", null), "none");
+  assert.equal(holdTransition(null, HOLD), "on");
+  assert.equal(holdTransition("off", HOLD), "on");
+  assert.equal(holdTransition(holdRecord(HOLD), HOLD), "none");
+  assert.equal(holdTransition(holdRecord(HOLD), null), "off");
+  assert.equal(holdTransition("on:2026-11-25T00:00:00.000Z", HOLD), "on");
+});
+
+test("formatHold names the repo, reason and revert PR", () => {
+  const on = formatHold("on", "radar", HOLD, null);
+  for (const part of ["radar", "live test failed", "revert PR https://x/pull/8", "PR https://x/pull/7", "cf unhold radar"]) assert.ok(on.includes(part), part);
+  assert.ok(formatHold("on", "radar", { ...HOLD, pr: null, revertPr: null }, null).includes("no revert PR"));
+  const off = formatHold("off", "radar", null, holdRecord(HOLD));
+  assert.ok(off.includes("radar") && off.includes("off") && off.includes(HOLD.since));
+});
+
+test("liveDirName: one per run, safe characters", () => {
+  const a = liveDirName("run:thread:workflow%3Aabc:ordinal:1");
+  assert.match(a, /^cf-live-[A-Za-z0-9]+$/);
+  assert.notEqual(a, liveDirName("run:thread:workflow%3Aabd:ordinal:1"));
+  assert.equal(a, liveDirName("run:thread:workflow%3Aabc:ordinal:1"));
+});
+
+test("pickRevertPr: by the Reverts line in the body, else by title", () => {
+  const list = JSON.stringify([
+    { url: "https://x/pull/9", title: 'Revert "Other"', body: "Reverts org/repo#70" },
+    { url: "https://x/pull/10", title: 'Revert "T-0108: yolo"', body: "Reverts org/repo#7" },
+  ]);
+  assert.equal(pickRevertPr(list, "7", "T-0108: yolo"), "https://x/pull/10");
+  assert.equal(pickRevertPr(list, "70", "x"), "https://x/pull/9");
+  assert.equal(pickRevertPr(JSON.stringify([{ url: "https://x/pull/11", title: 'Revert "T-0108: yolo"', body: "" }]), "7", "T-0108: yolo"), "https://x/pull/11");
+  assert.equal(pickRevertPr(list, "71", "nothing"), null);
+  assert.equal(pickRevertPr("[]", "7", "t"), null);
+  assert.equal(pickRevertPr("not json", "7", "t"), null);
+  assert.equal(pickRevertPr(list, "7|.*", "t"), null);
+});
+
+test("revertArgs: -m 1 only for a merge commit", () => {
+  assert.deepEqual(revertArgs("abc", 2), ["revert", "--no-edit", "-m", "1", "abc"]);
+  assert.deepEqual(revertArgs("abc", 1), ["revert", "--no-edit", "abc"]);
+});
+
+test("workflowVersions reads name@version from the definitions", () => {
+  const src = [
+    'const a = workflow("cf", {', "  version: 2,", "  payload: Task,", "}, body);",
+    'const b = workflow("cf", { version: 3, payload: T }, body);',
+    'workflow("cf-watch", { version: 1, payload: Tick });',
+    '// workflow("not-this") is not a definition',
+    'workflow("cf-watch", { version: 1, payload: Tick });',
+  ].join("\n");
+  assert.deepEqual(workflowVersions(src), ["cf-watch@1", "cf@2", "cf@3"]);
+  assert.deepEqual(workflowVersions(""), []);
+});
+
+test("parseRegistered / latestRegistered / missingWorkflows", () => {
+  const ev = (iso: string, list: string[]) => ({
+    name: JSON.stringify(["Workflows registered", { directory: "/w", workflows: list }], null, 2),
+    timeUnixNano: `${BigInt(Date.parse(iso)) * 1000000n}`,
+  });
+  const span = (events: unknown[]) => JSON.stringify({ type: "effect-span", events });
+  const text = [
+    span([ev("2026-11-26T10:00:00Z", ["cf@2"]), ev("2026-11-26T11:00:00Z", ["cf@2", "cf@3", "cf-watch@1"])]),
+    span([{ name: JSON.stringify(["Workflows registered later"]), timeUnixNano: "1" }]),
+    "not json Workflows registered",
+  ].join("\n");
+  const all = parseRegistered(text);
+  assert.equal(all.length, 2);
+  assert.deepEqual(latestRegistered(all, Date.parse("2026-11-26T09:00:00Z"))?.workflows, ["cf@2", "cf@3", "cf-watch@1"]);
+  assert.equal(latestRegistered(all, Date.parse("2026-11-26T10:30:00Z"))?.workflows.length, 3);
+  assert.equal(latestRegistered(all, Date.parse("2026-11-26T12:00:00Z")), null);
+  assert.deepEqual(parseRegistered(""), []);
+  assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
+  assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
 });

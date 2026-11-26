@@ -25,6 +25,125 @@ const LIMIT = /usage limit|rate[ -]?limit|\b429\b|overloaded|quota|too many requ
 export const isUsageLimit = (reason: string): boolean => LIMIT.test(reason);
 
 export type GateMode = "human" | "auto" | "none";
+// YOLO (L54) turns a human gate into an auto gate: it still asks on questions or high ambiguity.
+export const effectiveGateMode = (mode: GateMode, isYolo: boolean): GateMode =>
+  isYolo && mode === "human" ? "auto" : mode;
+
+export type PostMerge = { readonly command: string | null; readonly timeoutMinutes: number };
+export type YoloSettings = { readonly isYolo: boolean; readonly postMerge: PostMerge };
+const DEFAULT_POST_MERGE_MINUTES = 30;
+// `yolo` and `postMerge` of a repo config; a missing or mistyped field takes its default, so the
+// configs written before cf@3 keep working. Only `yolo: true` turns YOLO on.
+export const yoloSettings = (raw: unknown): YoloSettings => {
+  const o = asRecord(raw);
+  const pm = asRecord(o.postMerge);
+  const minutes = pm.timeoutMinutes;
+  return {
+    isYolo: o.yolo === true,
+    postMerge: {
+      command: str(pm.command),
+      timeoutMinutes: typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_POST_MERGE_MINUTES,
+    },
+  };
+};
+
+export type Standing = { readonly state: string; readonly checks: string };
+export type ChecksVerdict =
+  | { readonly kind: "merge" | "fix" | "ask" | "merged" }
+  | { readonly kind: "closed"; readonly reason: string };
+// What a YOLO run does once `pullRequests.wait` returned `standing` (null = the wait timed out).
+// Merged or closed ends the wait whatever the checks say, so the state is read first.
+export const checksVerdict = (standing: Standing | null): ChecksVerdict => {
+  if (standing === null) return { kind: "ask" };
+  const state = standing.state.toLowerCase();
+  if (state === "merged") return { kind: "merged" };
+  if (state !== "open") return { kind: "closed", reason: `PR ${state || "state unknown"} on GitHub` };
+  if (standing.checks === "passing" || standing.checks === "none") return { kind: "merge" };
+  return { kind: standing.checks === "failing" ? "fix" : "ask" };
+};
+
+export type Hold = {
+  readonly since: string;
+  readonly reason: string;
+  readonly pr: string | null;
+  readonly revertPr: string | null;
+  readonly runId: string | null;
+};
+export const isHeld = (hold: Hold | null): boolean => hold !== null;
+
+// What cf/alerts/hold/<repo> records: "on:<since>" while that hold is set, else "off".
+export const holdRecord = (hold: Hold | null): string => (hold === null ? "off" : `on:${hold.since}`);
+export const holdTransition = (prevRecorded: string | null, hold: Hold | null): "on" | "off" | "none" => {
+  if (hold !== null) return prevRecorded === holdRecord(hold) ? "none" : "on";
+  return prevRecorded?.startsWith("on:") ? "off" : "none";
+};
+
+// The fresh worktree of origin/<base> that the post-merge command runs in: one per run.
+export const liveDirName = (runId: string): string => `cf-live-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
+
+type PrListItem = { readonly url: string; readonly title: string; readonly body: string };
+// The open revert PR of PR `number` (GitHub titles it `Revert "<title>"` and says `Reverts <repo>#<n>`).
+export const pickRevertPr = (listJson: string, number: string, prTitle: string): string | null => {
+  if (!/^\d+$/.test(number)) return null;
+  let list: unknown;
+  try {
+    list = JSON.parse(listJson);
+  } catch {
+    return null;
+  }
+  const items = (Array.isArray(list) ? list : []).map(asRecord)
+    .map((x): PrListItem => ({ url: str(x.url) ?? "", title: str(x.title) ?? "", body: str(x.body) ?? "" }));
+  const byBody = new RegExp(`\\bReverts\\s+\\S*#${number}\\b`);
+  const hit = items.find((x) => x.url !== "" && byBody.test(x.body))
+    ?? items.find((x) => x.url !== "" && x.title.startsWith("Revert") && x.title.includes(prTitle));
+  return hit?.url ?? null;
+};
+
+// `git revert` arguments for a merge commit with `parents` parents: a merge commit needs `-m 1`.
+export const revertArgs = (sha: string, parents: number): ReadonlyArray<string> =>
+  parents > 1 ? ["revert", "--no-edit", "-m", "1", sha] : ["revert", "--no-edit", sha];
+
+// `name@version` of every `workflow("<name>", { version: <n>` in the sources, sorted, no repeats.
+export const workflowVersions = (source: string): ReadonlyArray<string> => {
+  const found = [...source.matchAll(/\bworkflow\(\s*"([^"]+)"\s*,\s*\{\s*version:\s*(\d+)/g)].map((m) => `${m[1]}@${m[2]}`);
+  return [...new Set(found)].sort();
+};
+
+export type Registered = { readonly atMs: number; readonly workflows: ReadonlyArray<string> };
+// T3 0.1.12 logs `Workflows registered` ({directory, workflows: ["cf@2", ...]}) on every (re)load, as a span
+// event of server.trace.ndjson; the event name is the pretty-printed JSON array of the log arguments.
+export const parseRegistered = (ndjson: string): ReadonlyArray<Registered> => {
+  const out: Registered[] = [];
+  for (const line of ndjson.split("\n")) {
+    if (!line.includes("Workflows registered")) continue;
+    let events: unknown;
+    try {
+      events = asRecord(JSON.parse(line)).events;
+    } catch {
+      continue;
+    }
+    for (const ev of Array.isArray(events) ? events : []) {
+      const e = asRecord(ev);
+      if (typeof e.name !== "string") continue;
+      try {
+        const args: unknown = JSON.parse(e.name);
+        const [msg, detail] = Array.isArray(args) ? args : [];
+        if (msg !== "Workflows registered") continue;
+        out.push({ atMs: Number(e.timeUnixNano) / 1e6, workflows: strings(asRecord(detail).workflows) });
+      } catch {
+        continue;
+      }
+    }
+  }
+  return out.sort((a, b) => a.atMs - b.atMs);
+};
+
+// The newest registration at or after `sinceMs`, else null.
+export const latestRegistered = (events: ReadonlyArray<Registered>, sinceMs: number): Registered | null =>
+  events.filter((e) => e.atMs >= sinceMs).pop() ?? null;
+
+export const missingWorkflows = (expected: ReadonlyArray<string>, registered: ReadonlyArray<string>): ReadonlyArray<string> =>
+  expected.filter((w) => !registered.includes(w));
 // "pass" goes on without a person; "ask" puts the stage's output to one.
 export const gateDecision = (
   mode: GateMode, ambiguity: number, questions: ReadonlyArray<string>, maxAmbiguity: number,
@@ -422,3 +541,12 @@ export const formatLoadFailure = (f: LoadFailure): string =>
 
 export const formatImageStale = (count: number, sha: string): string =>
   `cf: the image lags origin/main by ${count} commit(s) on t3, infra or Makefile (origin/main ${sha.slice(0, 7)}), the oldest over 2 h old`;
+
+export const formatHold = (kind: "on" | "off", repo: string, hold: Hold | null, prevRecorded: string | null): string => {
+  if (kind === "off") {
+    return `cf: hold on ${repo} is off${prevRecorded?.startsWith("on:") ? ` (was since ${prevRecorded.slice(3)})` : ""}; waiting runs go on`;
+  }
+  const h = hold as Hold;
+  const links = [h.pr === null ? null : `PR ${h.pr}`, h.revertPr === null ? "no revert PR" : `revert PR ${h.revertPr}`].filter((x) => x !== null);
+  return cut(`cf: hold on ${repo}: ${h.reason} (${links.join(", ")}). New runs wait. cf unhold ${repo}`, TELEGRAM_LIMIT);
+};
