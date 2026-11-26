@@ -1,11 +1,7 @@
 # cf@2 has no per-project stage list (v1 `lifecycle:` override)
 
-Severity: nice
-Effort: high
-<!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
 Date: 2026-11-26
-Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
+Source: v1 runner removal (L52); dropped from the cf@2 backlog by the operator on 2026-11-26
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):
 - src/code_factory/default_pipeline.yaml (the default stage list)
 - src/code_factory/models.py:426 (`lifecycle` override in the project config), src/code_factory/pipeline.py:66

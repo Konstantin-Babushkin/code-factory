@@ -18,4 +18,4 @@ v1 YOLO projects had no human gates: the runner merged a PR once its checks pass
 A project that wants unattended merges cannot get them. Low cost while one operator reviews every PR.
 
 ## Next step
-Revisit with the manager agent (2026-11-26-cf-manager-agent). A pure `decideMerge(checks, waited)` in `lib/policy.ts` with table tests is the smallest port.
+Revisit with the manager agent (docs/ideas/2026-11-26-cf-manager-agent.md). A pure `decideMerge(checks, waited)` in `lib/policy.ts` with table tests is the smallest port.
