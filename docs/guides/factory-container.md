@@ -78,8 +78,9 @@ host timer runs it every 5 minutes. Each run:
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
 as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
 tree or a workflow run and sends no Telegram (L27). `cf-watch` alerts when the image
-stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Two limits: a run that already
-slept on the pause wakes at the pause's expiry, not at the unpause, so it idles up to that long;
+stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Two limits: a cf@2 or cf@3 run that already
+slept on the pause wakes at the pause's expiry, not at the unpause, so it idles up to that long
+(a cf@4 run waits on the pause and `cf unpause` wakes it at once, L57);
 and a run that read "no pause" just before the pause was set can still start a turn in the gap
 between its pause check and the agent start.
 
