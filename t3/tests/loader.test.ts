@@ -19,16 +19,3 @@ test("the example repo config sets yolo off and no post-merge command", () => {
   assert.equal(cfg.yolo, false);
   assert.equal(cfg.postMerge.command, null);
 });
-
-test("the example repo config has both spend limits off", () => {
-  const cfg = JSON.parse(readFileSync(new URL("../workflows/config.example/repos/example.json", import.meta.url), "utf8"));
-  assert.deepEqual(cfg.budgetUsd, { perTask: null, perDay: null });
-});
-
-test("cf.ts imports lib/spend.ts dynamically and adds the budget step only on cf@3 with a limit", () => {
-  const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
-  assert.match(src, /await import\(`\.\/lib\/spend\.ts\?v=/);
-  assert.match(src, /const budget = isV3 \? budgetSettings\(cfg\) : null;/);
-  assert.match(src, /budget: budget !== null && isBudgetOn\(budget\) \? budget : null/);
-  assert.match(src, /if \(who\.budget !== null\) \{\n\s+const b = yield\* step\(`\$\{n\}\/budget\?`/);
-});

@@ -8,8 +8,6 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
   cf answer <run|T-NNNN> <choice> [reason]   answer the open question:
       merge / changes / close, approve / revise, retry / stop
   cf pause <minutes> [reason] | cf unpause | cf status
-  cf spend [T-NNNN ...]            USD spent today and by each task (default: live tasks), from the
-      Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
   cf hold <repo> "<reason>" | cf unhold <repo>   new cf@3 runs of <repo> wait while it is held
       (a failed post-merge live test sets the hold itself); status lists holds
 """
@@ -24,7 +22,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
 
 ROOT = Path(os.environ.get("CF_WORKFLOWS", Path.home() / ".t3" / "workflows"))
 
@@ -189,42 +186,6 @@ def cmd_status(_: list[str]) -> None:
         )
 
 
-TASK_ID = re.compile(r"^[A-Z]-\d+$")
-ENDED = ("completed", "stopped", "cancelled", "skipped")
-
-
-def live_task_ids() -> list[str]:
-    ids = [
-        str(r.get("title") or "").split(" ")[0]
-        for r in runs()
-        if r.get("workflow") == "cf" and r.get("status") not in ENDED
-    ]
-    return sorted(i for i in ids if TASK_ID.match(i))
-
-
-def cmd_spend(argv: list[str]) -> None:
-    ids = argv or live_task_ids()
-    if not all(TASK_ID.match(i) for i in ids):
-        sys.exit(__doc__)
-    script = ROOT / "lib" / "spend-cli.ts"
-    try:
-        out = subprocess.run(
-            ["node", str(script), str(ROOT / "config"), *ids], capture_output=True, text=True
-        )
-    except FileNotFoundError:
-        sys.exit("cf spend needs node on PATH")
-    if out.returncode != 0:
-        sys.exit(f"spend failed: {out.stderr.strip() or out.stdout.strip()}")
-    data = json.loads(out.stdout)
-    tasks = cast(dict[str, float], data["tasks"])
-    print(f"today ({data['timeZone']}): ${cast(float, data['dayUsd']):.2f}")
-    for task_id in ids:
-        print(f"  {task_id}  ${tasks[task_id]:.2f}")
-    unknown = cast(list[str], data["unknownModels"])
-    if unknown:
-        print(f"unpriced models counted at the dearest known price: {', '.join(unknown)}")
-
-
 COMMANDS = {
     "add": cmd_add,
     "ls": cmd_ls,
@@ -233,7 +194,6 @@ COMMANDS = {
     "pause": cmd_pause,
     "unpause": cmd_unpause,
     "status": cmd_status,
-    "spend": cmd_spend,
     "hold": cmd_hold,
     "unhold": cmd_unhold,
 }
