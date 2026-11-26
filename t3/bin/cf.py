@@ -7,7 +7,8 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
   cf show <run|T-NNNN>             one task: steps and result
   cf answer <run|T-NNNN> <choice> [reason]   answer the open question:
       merge / changes / close, approve / revise, retry / stop
-  cf pause <minutes> [reason] | cf unpause | cf status
+  cf pause <minutes> [reason] | cf unpause | cf status   (unpause wakes cf@4 runs waiting on the
+      pause at once; cf@2/cf@3 runs sleep out their timer)
   cf spend [T-NNNN ...]            USD spent today and by each task (default: live tasks), from the
       Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
   cf init <repo-url> [<name>]      new repo: clone to /factory/repos/<name> ($CF_REPOS),
@@ -134,9 +135,38 @@ def cmd_pause(argv: list[str]) -> None:
     print(f"paused until {until}")
 
 
+PAUSE_WAIT = re.compile(r"/pause-wait-\d+$")
+
+
+def pause_waits() -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for r in runs():
+        if r.get("workflow") != "cf" or r.get("status") != "waiting":
+            continue
+        run_id = str(r["runId"])
+        for s in json.loads(t3("show", run_id, "--json"))["steps"]:
+            is_open_wait = s.get("kind") == "wait" and s.get("status") == "running"
+            if is_open_wait and PAUSE_WAIT.search(s["name"]):
+                found.append((run_id, str(s["name"])))
+    return found
+
+
 def cmd_unpause(_: list[str]) -> None:
     t3("store", "delete", "cf/pause")
-    print("unpaused")
+    # cf@4 runs wait on the pause (L57) and are woken one by one: a channel signal wakes only one.
+    # A failure here is not an error: a waiting run re-reads the pause within 10 minutes anyway.
+    try:
+        waits = pause_waits()
+    except SystemExit as e:
+        print(f"could not list runs waiting on the pause: {e}", file=sys.stderr)
+        waits = []
+    for run_id, name in waits:
+        subprocess.run(
+            ["t3", "workflow", "signal", "null", "--run", run_id, "--wait", name],
+            capture_output=True,
+            text=True,
+        )
+    print(f"unpaused ({len(waits)} waiting runs woken)")
 
 
 REPO_NAME = re.compile(r"^[A-Za-z0-9._-]+$")

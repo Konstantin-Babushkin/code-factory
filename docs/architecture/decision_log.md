@@ -2775,3 +2775,28 @@ the newer `cf.ts`, `lib/` and prompts with the image's, and a cf version that ex
   commit, or revert the commit and rebuild the image to return to L52's deploy at every start.
 
 Reason: tech debt `entrypoint-redeploys-image-commit` (T-0105 follow-up); T-0122.
+
+## L57 — cf@4: the pause is a `cf-pause` wait that `cf unpause` signals (amends L55)
+
+In cf@2 and cf@3, `runAgent` read the pause in a `<n>/pause?` step and then ran
+`sleep("<n>/paused", "<minutes> minutes")`. The sleep is sized when the step starts, so
+`cf unpause` (which only deletes `cf/pause`) did not wake it: after an operator rebuild unpaused, a
+run idled ~45 min with free slots and queued work (T-0134).
+
+- **What.** cf@4 is cf@3 with one change. Before each agent step `runAgent` loops: step
+  `<n>/pause-check-K` returns the whole minutes left of the pause (0 = off); while above 0, `wait`
+  `<n>/pause-wait-K` on channel `cf-pause`, timeout `min(left, 10)` minutes (`pauseWaitMinutes`), then
+  check again with K+1. A log line says whether the wait was woken or timed out. The 10-minute cap
+  makes a pause that was extended or shortened noticed with no signal, like `cf-slot` and `cf-hold`.
+- **Wake.** `cf unpause` deletes `cf/pause`, then signals every run waiting on a `.../pause-wait-K`
+  step by `--run <id> --wait <name>` (found through `t3 workflow list` and `show`): the CLI's
+  `--workflow --channel` form wakes one waiter only. A failing signal or listing does not fail
+  `cf unpause`. A run between its check and the opening of its wait is not woken and notices within
+  the cap.
+- **Versions.** cf@2 and cf@3 keep `<n>/pause?` and `<n>/paused` exactly (a live run may sit on that
+  sleep); they sleep out their timer. Keep both registered until `cf ls --all` shows none of their
+  runs unfinished (L54). New runs, `cf add` and the `cf-debt` feeder start on cf@4.
+- **Rollback.** Remove the cf@4 registration (no run may be unfinished on it) or start on `cf@3`;
+  `cf unpause` then wakes nothing and prints `0 waiting runs woken`.
+
+Reason: tech debt `unpause-does-not-wake-sleeping-runs`; T-0137.

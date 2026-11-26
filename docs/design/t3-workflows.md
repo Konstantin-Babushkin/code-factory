@@ -1,4 +1,4 @@
-# code-factory on T3 workflows (cf@2, cf@3)
+# code-factory on T3 workflows (cf@2, cf@3, cf@4)
 
 Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
 `docs/guides/t3-workflows.md`.

@@ -9,7 +9,7 @@ change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mt
 
 | Path | What |
 |---|---|
-| `cf.ts` | `cf@3` and `cf@2` pipeline, `cf-watch` (alerts), `cf-debt` (debt feeder) |
+| `cf.ts` | `cf@4`, `cf@3` and `cf@2` pipeline, `cf-watch` (alerts), `cf-debt` (debt feeder) |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -33,7 +33,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@2, cf@3)
+## Pipeline (cf@2, cf@3, cf@4)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -62,7 +62,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` shows `v2`/`v3`).
+questions. New runs start on cf@4 (cf@3 plus the wakeable pause, L57); unfinished cf@2 and cf@3 runs finish on their version (`cf ls` shows `v2`/`v3`/`v4`).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -129,7 +129,8 @@ verdict, note }`, see `cf show`):
   alerts on stopped runs).
 - **`perDay` reached:** `cf/pause` is set until the next 00:00 in `config/alerts.json` `timezone`
   (default `Asia/Singapore`), reason with spend and limit (cf-watch alerts on pause on/off); every
-  agent step sleeps until then. `cf unpause` ends it early (the next step checks again).
+  agent step waits until then. `cf unpause` ends it early: cf@4 runs waiting on the pause wake at
+  once (L57); a cf@2 or cf@3 run that already sleeps on it sleeps out its timer.
 - **Checked before a step, not during it:** one long step can overshoot.
 
 How spend is computed: Claude Code writes `~/.claude/projects/<cwd>/<session>.jsonl`; a cf agent
@@ -204,7 +205,7 @@ Rollback: set both limits to `null`.
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@2 and cf@3 share one body behind a flag, `cfBodyFor`). Never rename, reorder or
+  shows none of its runs unfinished (cf@2, cf@3 and cf@4 share one body behind a version switch, `cfBodyFor`). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes

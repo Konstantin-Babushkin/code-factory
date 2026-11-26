@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0137 (cf@4 waits on `cf-pause`, `cf unpause` signals each waiting run; L57)
 Date: 2026-11-26
 Source: T-0135; T-0134 stayed asleep ~45 min after an operator rebuild unpaused (checked live 2026-11-26)
 Related files:

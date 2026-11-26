@@ -1,4 +1,4 @@
-// code-factory on T3 workflows — cf@2 and cf@3. Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows — cf@2, cf@3 and cf@4. Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
@@ -13,7 +13,9 @@
 //   - `budgetUsd` in the repo config (L55): with a limit set, a `<n>/budget?` step before each agent
 //     step stops the run over `perTask` or pauses everything until local midnight over `perDay`.
 //     Both null (default): no such step.
-// cf@2 stays registered until its runs end, with exactly its old steps; see `cfBodyFor`.
+// cf@4 is cf@3 with one change (L57): the pause is a `cf-pause` wait that `cf unpause` signals, not a
+// sized sleep (steps `<n>/pause-check-K`, `<n>/pause-wait-K` instead of `<n>/pause?`, `<n>/paused`).
+// cf@2 and cf@3 stay registered until their runs end, with exactly their old steps; see `cfBodyFor`.
 //
 // Also here: cf-watch (alerts and reminders) and cf-debt (debt feeder).
 import { execFile } from "node:child_process";
@@ -30,7 +32,7 @@ const {
   diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
   holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
-  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseRemainingMinutes, pauseTransition, pauseWaitMinutes,
   mergeOutcome, pickRevertPr, remindersFor, shellArgs, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
   budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
 } = policyModule;
@@ -230,11 +232,7 @@ const markReviewing = (repo: string, runId: string, on: boolean) =>
     if (!on) yield* signalAll({ channel: "cf-slot" }, null);
   });
 
-const pauseMinutes = Effect.map(pauseEntry.get, (p) =>
-  Option.match(p, {
-    onNone: () => 0,
-    onSome: (v) => Math.max(0, Math.ceil((Date.parse(v.until) - Date.now()) / 60000)),
-  }));
+const pauseMinutes = Effect.map(pauseEntry.get, (p) => pauseRemainingMinutes(Option.getOrNull(p), Date.now()));
 const setPause = (minutes: number, reason: string) =>
   pauseEntry.set({ until: new Date(Date.now() + minutes * 60000).toISOString(), reason });
 
@@ -418,7 +416,24 @@ type AgentOpts = Parameters<typeof agent>[1];
 // a global pause + retry, and asks a person (retry / stop) on any other failure.
 // `budget` is set only on cf@3 with a limit in the repo config: then each agent step is preceded by
 // a `<n>/budget?` step. Without it the steps are cf@2's.
-type Who = { label: string; id: string; budget: BudgetSettings | null };
+// `isPauseWakeable` (cf@4, L57): the pause is a `cf-pause` wait that `cf unpause` signals; cf@2 and cf@3
+// keep their sized sleep.
+type Who = { label: string; id: string; budget: BudgetSettings | null; isPauseWakeable: boolean };
+
+// cf@4 (L57): while the pause is on, wait on `cf-pause` (at most PAUSE_RECHECK_MINUTES) and re-read it.
+// `cf unpause` signals every run waiting here, so a sleeping run goes on at once.
+const awaitPauseEnd = Effect.fn(function* (n: string) {
+  for (let i = 1; ; i++) {
+    const left = yield* step(`${n}/pause-check-${i}`, { returns: Schema.Number }, pauseMinutes);
+    if (left === 0) return;
+    const woke = yield* wait(`${n}/pause-wait-${i}`, {
+      channel: "cf-pause", timeout: `${pauseWaitMinutes(left)} minutes`, returns: Schema.Null,
+    });
+    yield* Effect.logInfo(Option.isSome(woke)
+      ? `${n}: pause wait woken by a signal, re-checking`
+      : `${n}: pause wait timed out, re-checking`);
+  }
+});
 const runAgent = Effect.fn(function* <A>(who: Who, name: string, opts: AgentOpts & { returns?: Schema.Schema<A> }) {
   const { label } = who;
   let current: AgentOpts = opts;
@@ -428,8 +443,11 @@ const runAgent = Effect.fn(function* <A>(who: Who, name: string, opts: AgentOpts
       const b = yield* step(`${n}/budget?`, { returns: BudgetCheck }, checkBudget(who.id, who.budget));
       if (b.verdict === "stop-task") return yield* stop(budgetStopReason(b.taskUsd, who.budget.perTask as number));
     }
-    const pausedFor = yield* step(`${n}/pause?`, { returns: Schema.Number }, pauseMinutes);
-    if (pausedFor > 0) yield* sleep(`${n}/paused`, `${pausedFor} minutes`);
+    if (who.isPauseWakeable) yield* awaitPauseEnd(n);
+    else {
+      const pausedFor = yield* step(`${n}/pause?`, { returns: Schema.Number }, pauseMinutes);
+      if (pausedFor > 0) yield* sleep(`${n}/paused`, `${pausedFor} minutes`);
+    }
     const res = yield* agent.try(n, current);
     if (res.outcome === "done") return { value: res.value as A, thread: res.thread };
     // Continue the thread that failed rather than open a second one (a new worktree would clash).
@@ -572,16 +590,18 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
   return { handoff: h, review: review as ReviewT, accept, rounds };
 });
 
-// ---------- cf@2 and cf@3 ----------
+// ---------- cf@2, cf@3 and cf@4 ----------
 
-// One body for both versions; `isV3` is the only switch. With isV3 false (cf@2) the body is cf@2's,
+// One body for all versions; `version` is the only switch: `isV3` (cf@3 and later) and, for the pause
+// wait, `isPauseWakeable` (cf@4 only, L57); cf@4 is cf@3 except for those pause steps. With isV3 false (cf@2) the body is cf@2's,
 // step for step: same names, kinds, order and result schemas, `yolo` and `postMerge` ignored (cf@2's
 // payload schema does not even carry them). With isV3 true everything new sits behind two guards:
 // `awaitHold` (steps `hold-check-N`, any repo config) and `isYolo` (a config with `yolo: true`, steps
 // `yolo-*`). So a cf@3 run of a config without `yolo` differs from cf@2 only by the `hold-check-N` steps.
 // The T3 run context gives the body only the run id, not its version, hence the flag.
 // Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
-const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
+const cfBodyFor = (version: 2 | 3 | 4) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
+  const isV3 = version >= 3;
   const cfg = task.config;
   const runId = runCtx.id;
   const { isYolo: yoloOn, postMerge } = yoloSettings(cfg);
@@ -589,7 +609,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   const id = task.id ?? (yield* step("id", { returns: Schema.String }, allocateId));
   const label = `${id} ${task.title}`;
   const budget = isV3 ? budgetSettings(cfg) : null;
-  const who: Who = { label, id, budget: budget !== null && isBudgetOn(budget) ? budget : null };
+  const who: Who = { label, id, budget: budget !== null && isBudgetOn(budget) ? budget : null, isPauseWakeable: version === 4 };
   yield* title(label);
   yield* tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
   if (isSameModel(cfg.implementer, cfg.reviewer)) return yield* stop("reviewer must use a different model than the implementer");
@@ -639,7 +659,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
     const existing = yield* run("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], h.worktreePath);
     if (existing.code === 0 && existing.out.trim().startsWith("http")) return { url: existing.out.trim(), created: false };
     const acc = done.accept ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}` : "";
-    const body = [`code-factory task ${id} (T3 workflow \`cf@${isV3 ? 3 : 2}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
+    const body = [`code-factory task ${id} (T3 workflow \`cf@${version}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
       `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
       `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
       "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
@@ -809,9 +829,10 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// Keep version 2 registered until `cf ls` shows no unfinished v2 run (L54).
-workflow("cf", { version: 2, payload: Task, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(false));
-const cf = workflow("cf", { version: 3, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(true));
+// Keep versions 2 and 3 registered until `cf ls` shows no unfinished run of them (L54, L57).
+workflow("cf", { version: 2, payload: Task, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(2));
+workflow("cf", { version: 3, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(3));
+const cf = workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(4));
 
 // ---------- cf-watch: alerts ----------
 // Every 5 min: a new cf question alerts at once; open ones are reminded every `reminderEvery` inside
@@ -1020,7 +1041,7 @@ const debtOnce = Effect.gen(function* () {
     for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);
       const body = texts.get(f) ?? "";
-      // `cf` is the version-3 definition: fed runs start on v3.
+      // `cf` is the version-4 definition: fed runs start on v4.
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,
