@@ -561,7 +561,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
       project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
       runtimeMode: "full-access", timeout: "1 hour", returns: Acceptance,
       workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
-      brief: fill(prompts.acceptance, { id: ctx.id, title: ctx.task.title, branch, acceptance: bullets(ctx.spec.acceptance) }),
+      brief: fill(prompts.acceptance, { id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: bullets(ctx.spec.acceptance) }),
     })).value as AcceptanceT;
     if (accept.passed) break;
     if (r === cfg.maxReviewRounds) return yield* stop(`acceptance still failing after ${r} rounds`);
