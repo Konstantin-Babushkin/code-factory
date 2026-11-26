@@ -577,9 +577,13 @@ workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("15 minutes")
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
-// fewer than debt.maxQueued fed runs are live. The run key makes each item start at most once.
+// fewer than debt.maxQueued fed runs are live, best-ranked first (Severity, Effort, filed date, path;
+// debt.prefer: "effort" swaps the first two). The run key makes each item start at most once.
 
-const DebtCfg = Schema.Struct({ enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number });
+const DebtCfg = Schema.Struct({
+  enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number,
+  prefer: Schema.optional(Schema.Literal("severity", "effort")),
+});
 
 const debtOnce = Effect.gen(function* () {
   const started: string[] = [];
@@ -596,9 +600,15 @@ const debtOnce = Effect.gen(function* () {
     const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
     const queued = all.filter((r) => live.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length;
     const startedKeys = new Set(all.map((r) => r.key ?? ""));
-    for (const f of debtToStart(files, startedKeys, keyOf, queued, debt.maxQueued)) {
+    const texts = new Map<string, string>();
+    for (const f of files.filter((f) => !startedKeys.has(keyOf(f)))) {
+      const shown = yield* run("git", ["show", `origin/${cfgv.baseRef}:${f}`], cfgv.project);
+      if (shown.code === 0) texts.set(f, shown.out);
+      else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.out, 200)}`);
+    }
+    for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);
-      const body = (yield* run("git", ["show", `origin/${cfgv.baseRef}:${f}`], cfgv.project)).out;
+      const body = texts.get(f) ?? "";
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,

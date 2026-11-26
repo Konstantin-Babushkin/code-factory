@@ -24,6 +24,7 @@
   "debt": {
     "enabled": false,
     "dir": "docs/tech_debt/active",
-    "maxQueued": 1
+    "maxQueued": 1,
+    "prefer": "severity"
   }
 }
