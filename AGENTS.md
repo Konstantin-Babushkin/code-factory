@@ -19,26 +19,27 @@ Global requirements: `docs/requirements/`. How the human drives this: `docs/HOW_
 
 ## Stack
 
-Python 3.14 + uv. Dev-only CLI tool, no database. Task state lives in files.
-Runs inside the `factory` Docker container with `t3 serve`; each task is a T3
-Code thread driven by `code-factory tick` via the `t3` CLI. Review via GitHub
-draft PRs, alerts via Telegram.
+A T3 Code workflow (TypeScript, Node type stripping) plus a stdlib Python CLI (`cf`), Python
+3.14 + uv for the CLI and the checks. Dev-only, no database of our own: run state lives in
+T3's workflow journal. The `factory` Docker container runs only `t3 serve` with cf@2 deployed
+(L52); each task is one workflow run. Review via GitHub draft PRs, alerts from `cf-watch`.
 
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
 
 ## The T3 workflow pipeline (cf@2, L51)
 
-The pipeline now runs as a T3 workflow; the Python runner is drained and new work goes through
-cf@2. Source: `t3/` — `workflows/cf.ts` (pipeline, `cf-watch`, `cf-debt`), pure
-`workflows/lib/policy.ts` with table tests in `t3/tests/` (`make t3.test`), prompts, the `cf`
-CLI in `bin/cf.py`. `make t3.deploy` installs it into `~/.t3/workflows` (inside the container).
+The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
+`workflows/cf.ts` (pipeline, `cf-watch`, `cf-debt`), pure `workflows/lib/policy.ts` with table
+tests in `t3/tests/` (`make t3.test`), prompts, the `cf` CLI in `bin/cf.py`. `make t3.deploy`
+installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
 Read `docs/design/t3-workflows.md` and `docs/guides/t3-workflows.md` first; the T3 workflow API
 is in `.ai_skills/t3-workflows/SKILL.md`.
 
 - Changing a workflow body that has live runs (`cf ls`): bump `version`, keep the old body until
   its runs end; never rename, reorder or re-type a live version's steps.
 - A `lib/` change takes effect only after a T3 server restart; `cf.ts` and prompts reload live.
+  An image update restarts T3 and redeploys `t3/` from that commit (L52).
 - New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.
 
 ## How to verify (the gate)
@@ -49,8 +50,8 @@ Nothing is "done", "fixed", or "working" until checks pass. The one command:
 make verify
 ```
 
-`verify` = ruff lint + format check + mypy strict + import-linter + fake-done
-marker scan + pytest. State the command you ran and the result line in your
+`verify` = ruff lint + format check (`t3/bin`, `tests`) + mypy strict (`tests`) +
+fake-done marker scan + pytest (infra and debt-label tests) + `t3.test` (cf policy). State the command you ran and the result line in your
 reply. Predicting that tests pass is not the same as running them.
 
 ## Stop and ask first
@@ -90,14 +91,15 @@ Ask format: the trigger, 2-3 options, your recommendation, then wait.
 
 ## Project invariants
 
-- The runner (`code-factory tick` and operator commands) is the only writer of
-  task state (`task.yaml`). Agents write only their stage artifacts.
-- Lifecycle rules are pure functions with table tests; I/O (git, subprocess,
-  files) lives behind intent-named boundaries.
-- Agent CLI flags and output formats stop at their client module; the rest of
-  the code sees typed results.
-- Every stage run is replay-safe: re-running `tick` after a crash must not
-  double-dispatch or lose a result.
+- The T3 workflow journal is the only task state; only cf@2 steps and `cf` (through
+  `t3 workflow`) change it. Agents write only their stage artifacts in the worktree.
+- Every step is replay-safe: the body replays from the top after a wait or restart, so side
+  effects, I/O, clock reads and store reads live inside `step` or `agent`, and code between
+  them is deterministic.
+- Pipeline decisions are pure functions in `t3/workflows/lib/policy.ts` with table tests;
+  `cf.ts` only wires steps.
+- Agents, models and commands come from the repo config (`config/repos/<repo>.json`); the
+  workflow picks no agent or model itself.
 
 ## Finishing work properly
 

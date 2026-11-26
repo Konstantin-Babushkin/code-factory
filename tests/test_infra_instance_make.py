@@ -5,9 +5,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from shell import ProcessResult, run
 from stubs import write_script
-
-from code_factory.process import ProcessResult, run
 
 REPO_ROOT = Path(__file__).parents[1]
 INSTANCES = REPO_ROOT / "instances"
@@ -18,13 +17,11 @@ FACTORY_GOALS = (
     "factory.shell",
     "factory.pair",
     "factory.codex-login",
-    "factory.daemon",
 )
 UNSET_VARIABLES = (
     "FACTORY_GH_TOKEN",
     "FACTORY_CLAUDE_TOKEN",
     "TELEGRAM_BOT_TOKEN",
-    "CODE_FACTORY_TASKS_DIR",
 )
 
 

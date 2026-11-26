@@ -1,2 +1,0 @@
-a pull request for branch "cf-smoke-gh-117579dd" into branch "main" already exists:
-https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/4

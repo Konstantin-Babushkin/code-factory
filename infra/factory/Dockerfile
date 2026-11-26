@@ -52,25 +52,18 @@ RUN mkdir -p /home/factory/.claude/projects
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state
 
-# The runner is the archive of one commit, never the working tree it will modify (L06, L28).
+# cf@2 is the archive of one commit, never the working tree it will modify (L06, L28, L52):
+# `make factory.build REF=<commit>` archives `Makefile` and `t3/`; the entrypoint deploys them.
 ARG CODE_FACTORY_REF
-COPY --chown=factory:factory infra/factory/runner/code-factory.tar /tmp/code-factory.tar
+COPY --chown=factory:factory infra/factory/cf/cf.tar /tmp/cf.tar
 RUN test -n "$CODE_FACTORY_REF" || { echo "CODE_FACTORY_REF is empty: build with make factory.build REF=<commit>"; exit 1; } \
- && mkdir /tmp/code-factory && tar -xf /tmp/code-factory.tar -C /tmp/code-factory \
- && { test "$(cat /tmp/code-factory/src/code_factory/runner_sha.txt)" = "$CODE_FACTORY_REF" || { echo "archive is not CODE_FACTORY_REF"; exit 1; }; } \
- && cd /tmp/code-factory \
- && uv export --frozen --no-dev --no-emit-project --no-hashes -o constraints.txt \
- && uv build --wheel --out-dir dist \
- && python3 -c "import glob, sys, zipfile; wheel = zipfile.ZipFile(glob.glob('dist/code_factory-*.whl')[0]); sys.exit(0 if wheel.read('code_factory/runner_sha.txt').decode().strip() == sys.argv[1] else 1)" "$CODE_FACTORY_REF" \
- && uv tool install --constraints /tmp/code-factory/constraints.txt dist/code_factory-*.whl \
- && cd /home/factory && rm -rf /tmp/code-factory /tmp/code-factory.tar \
- && code-factory --help > /dev/null
+ && mkdir /home/factory/code-factory && tar -xf /tmp/cf.tar -C /home/factory/code-factory && rm /tmp/cf.tar \
+ && { test "$(cat /home/factory/code-factory/t3/REVISION)" = "$CODE_FACTORY_REF" || { echo "archive is not CODE_FACTORY_REF"; exit 1; }; }
 LABEL org.opencontainers.image.revision=$CODE_FACTORY_REF
+ENV PATH=/home/factory/.t3/workflows/bin:$PATH
 
 COPY --chown=factory:factory infra/factory/entrypoint.sh /usr/local/bin/factory-entrypoint
-COPY --chown=factory:factory infra/factory/start-daemon.sh /usr/local/bin/factory-daemon
-COPY --chown=factory:factory infra/factory/start-dashboard.sh /usr/local/bin/factory-dashboard
 
-EXPOSE 7331 7332
+EXPOSE 7331
 ENTRYPOINT ["tini", "--", "factory-entrypoint"]
 CMD ["t3", "serve", "--host", "0.0.0.0", "--port", "7331", "--no-browser", "/factory/repos"]

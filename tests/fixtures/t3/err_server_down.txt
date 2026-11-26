@@ -1,1 +1,0 @@
-No running T3 Code server uses /home/factory/.t3. Start T3 Code, then retry.

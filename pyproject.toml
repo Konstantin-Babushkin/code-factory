@@ -1,31 +1,26 @@
 [project]
 name = "code-factory"
 version = "0.1.0"
-description = "Task conveyor for AI coding agents: human-aligned specs, worktree execution, cross-model verification."
+description = "Task conveyor for AI coding agents on T3 workflows (cf@2): human-aligned specs, worktree execution, cross-model verification."
 readme = "README.md"
 authors = [
     { name = "Konstantin Babushkin", email = "konstantin.b@maddevs.io" }
 ]
 requires-python = ">=3.14"
-dependencies = [
-    "pydantic>=2.14.3",
-    "pyyaml>=6.0.3",
-]
+dependencies = []
 
-[project.scripts]
-code-factory = "code_factory:main"
-
-[build-system]
-requires = ["uv_build>=0.12.21,<0.13.0"]
-build-backend = "uv_build"
+# No Python package since the v1 runner was removed (L52): t3/bin/cf.py is stdlib only, and the
+# dev group runs the checks in `make verify`.
+[tool.uv]
+package = false
 
 [dependency-groups]
 dev = [
-    "import-linter>=2.15",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
+    "pydantic>=2.14.3",
     "pytest>=9.2.0",
-    "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.3",
     "ruff>=0.17.4",
     "types-pyyaml>=6.0.12.20261103",
 ]
@@ -65,7 +60,7 @@ strict = true
 warn_unreachable = true
 disallow_any_explicit = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]
-files = ["src", "tests"]
+files = ["tests"]
 exclude = ["^\\.claude/worktrees/"]
 plugins = ["pydantic.mypy"]
 
@@ -74,298 +69,7 @@ init_forbid_extra = true
 init_typed = true
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers --strict-config -m 'not smoke'"
-markers = ["smoke: operator-run, needs the factory container, costs an agent run"]
+addopts = "--strict-markers --strict-config"
 testpaths = ["tests"]
 xfail_strict = true
 filterwarnings = ["error"]
-
-[tool.coverage.run]
-branch = true
-
-[tool.importlinter]
-root_package = "code_factory"
-include_external_packages = true
-
-[[tool.importlinter.contracts]]
-name = "App does not import tests"
-type = "forbidden"
-source_modules = ["code_factory"]
-forbidden_modules = ["tests"]
-
-[[tool.importlinter.contracts]]
-name = "lifecycle imports no code_factory module but models and the leaf status (ARCH-01, L22)"
-type = "forbidden"
-source_modules = ["code_factory.lifecycle"]
-forbidden_modules = [
-    "code_factory.cli",
-    "code_factory.operations",
-    "code_factory.pipeline",
-    "code_factory.reports",
-    "code_factory.task_store",
-]
-
-[[tool.importlinter.contracts]]
-name = "pure core and store make no subprocess or network calls (ARCH-02)"
-type = "forbidden"
-source_modules = [
-    "code_factory.models",
-    "code_factory.lifecycle",
-    "code_factory.alerts",
-    "code_factory.debt_feeder",
-    "code_factory.e2e",
-    "code_factory.fsutil",
-    "code_factory.health",
-    "code_factory.pipeline",
-    "code_factory.pipeline_rules",
-    "code_factory.manager",
-    "code_factory.manager_store",
-    "code_factory.ports",
-    "code_factory.redaction",
-    "code_factory.render",
-    "code_factory.reports",
-    "code_factory.scoring",
-    "code_factory.stats",
-    "code_factory.task_store",
-    "code_factory.thread_status",
-    "code_factory.usage",
-    "code_factory.usage_pause",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-    "code_factory.yolo",
-]
-forbidden_modules = [
-    "subprocess",
-    "multiprocessing",
-    "socket",
-    "ssl",
-    "http",
-    "urllib",
-    "smtplib",
-    "ftplib",
-    "asyncio",
-]
-
-[[tool.importlinter.contracts]]
-name = "clients are independent of each other (ARCH-03)"
-type = "independence"
-modules = ["code_factory.clients.*"]
-
-[[tool.importlinter.contracts]]
-name = "clients import no app layer (ARCH-03)"
-type = "forbidden"
-source_modules = ["code_factory.clients.*"]
-forbidden_modules = [
-    "code_factory.lifecycle",
-    "code_factory.tick",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.task_store",
-    "code_factory.pipeline",
-    "code_factory.reports",
-    "code_factory.stages",
-]
-
-[[tool.importlinter.contracts]]
-name = "core modules import neither clients nor process (ARCH-03, P2-D17)"
-type = "forbidden"
-source_modules = [
-    "code_factory.models",
-    "code_factory.lifecycle",
-    "code_factory.alerts",
-    "code_factory.debt_feeder",
-    "code_factory.e2e",
-    "code_factory.health",
-    "code_factory.pipeline",
-    "code_factory.pipeline_rules",
-    "code_factory.manager",
-    "code_factory.manager_store",
-    "code_factory.ports",
-    "code_factory.render",
-    "code_factory.reports",
-    "code_factory.operations",
-    "code_factory.scoring",
-    "code_factory.stats",
-    "code_factory.task_store",
-    "code_factory.thread_status",
-    "code_factory.usage",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-]
-forbidden_modules = ["code_factory.clients", "code_factory.process"]
-
-[[tool.importlinter.contracts]]
-name = "health imports no rules, store or client (L18, ROADMAP SC6)"
-type = "forbidden"
-source_modules = ["code_factory.health"]
-forbidden_modules = [
-    "code_factory.lifecycle",
-    "code_factory.task_store",
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.tick",
-    "code_factory.stages",
-]
-
-[[tool.importlinter.contracts]]
-name = "pipeline_rules imports only models and reports (L18)"
-type = "forbidden"
-source_modules = ["code_factory.pipeline_rules"]
-forbidden_modules = [
-    "code_factory.pipeline",
-    "code_factory.task_store",
-    "code_factory.lifecycle",
-    "code_factory.tick",
-    "code_factory.stages",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.render",
-    "code_factory.health",
-]
-
-[[tool.importlinter.contracts]]
-name = "stages import no store, rules, app layer or client (L18, ROADMAP SC1)"
-type = "forbidden"
-source_modules = ["code_factory.stages"]
-forbidden_modules = [
-    "code_factory.task_store",
-    "code_factory.lifecycle",
-    "code_factory.tick",
-    "code_factory.cli",
-    "code_factory.operations",
-    "code_factory.pipeline",
-    "code_factory.render",
-    "code_factory.clients",
-]
-
-[[tool.importlinter.contracts]]
-name = "tick composes nothing: no client, cli, operations or alert path (L23, D-01)"
-type = "forbidden"
-source_modules = ["code_factory.tick"]
-forbidden_modules = [
-    "code_factory.clients",
-    "code_factory.cli",
-    "code_factory.operations",
-    "code_factory.alerts",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-]
-
-[[tool.importlinter.contracts]]
-name = "debt feeder imports no client, process, app layer, stages, watchdog or alerts (D-15)"
-type = "forbidden"
-source_modules = ["code_factory.debt_feeder"]
-forbidden_modules = [
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.stages",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-    "code_factory.alerts",
-]
-
-[[tool.importlinter.contracts]]
-name = "alerts imports only models and ports (D-02)"
-type = "forbidden"
-source_modules = ["code_factory.alerts"]
-forbidden_modules = [
-    "code_factory.lifecycle",
-    "code_factory.task_store",
-    "code_factory.health",
-    "code_factory.pipeline",
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.tick",
-    "code_factory.stages",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-]
-
-[[tool.importlinter.contracts]]
-name = "watchdog checks are pure: no store, client, process or tick (L18, L19)"
-type = "forbidden"
-source_modules = ["code_factory.watchdog_checks"]
-forbidden_modules = [
-    "code_factory.task_store",
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.tick",
-    "code_factory.stages",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.watchdog",
-]
-
-[[tool.importlinter.contracts]]
-name = "scoring and stats are pure: no store, client, process, tick, stages, operations or cli (L03, D-16)"
-type = "forbidden"
-source_modules = ["code_factory.scoring", "code_factory.stats"]
-forbidden_modules = [
-    "code_factory.task_store",
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.tick",
-    "code_factory.stages",
-    "code_factory.operations",
-    "code_factory.cli",
-    "code_factory.watchdog",
-    "code_factory.alerts",
-    "code_factory.daemon",
-    "code_factory.debt_feeder",
-    "code_factory.e2e",
-]
-
-[[tool.importlinter.contracts]]
-name = "watchdog composes nothing: no client, process, tick, stages or operations (L19, L03)"
-type = "forbidden"
-source_modules = ["code_factory.watchdog"]
-forbidden_modules = [
-    "code_factory.clients",
-    "code_factory.process",
-    "code_factory.tick",
-    "code_factory.stages",
-    "code_factory.operations",
-    "code_factory.cli",
-]
-
-[[tool.importlinter.contracts]]
-name = "fsutil is a leaf: imports no code_factory module (T-0014)"
-type = "forbidden"
-source_modules = ["code_factory.fsutil"]
-forbidden_modules = [
-    "code_factory.alerts",
-    "code_factory.build_info",
-    "code_factory.cli",
-    "code_factory.clients",
-    "code_factory.daemon",
-    "code_factory.debt_feeder",
-    "code_factory.e2e",
-    "code_factory.health",
-    "code_factory.lifecycle",
-    "code_factory.models",
-    "code_factory.operations",
-    "code_factory.pipeline",
-    "code_factory.manager",
-    "code_factory.manager_store",
-    "code_factory.manager_run",
-    "code_factory.manager_desk",
-    "code_factory.ports",
-    "code_factory.process",
-    "code_factory.render",
-    "code_factory.reports",
-    "code_factory.scoring",
-    "code_factory.stages",
-    "code_factory.stats",
-    "code_factory.status",
-    "code_factory.task_store",
-    "code_factory.tick",
-    "code_factory.usage",
-    "code_factory.watchdog",
-    "code_factory.watchdog_checks",
-]

@@ -6,15 +6,14 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-
-from code_factory.process import run
+from shell import run
 
 REPO_ROOT = Path(__file__).parents[1]
 INFRA = REPO_ROOT / "infra" / "factory"
 COMPOSE = INFRA / "compose.yaml"
 OVERRIDE = INFRA / "instance.override.yml"
 EXAMPLE = REPO_ROOT / "instances" / "example"
-DEFAULT_HOST_PORTS = {"7331", "7332"}
+DEFAULT_HOST_PORTS = {"7331"}
 SECRET_VARIABLES = ("FACTORY_GH_TOKEN", "FACTORY_CLAUDE_TOKEN", "TELEGRAM_BOT_TOKEN")
 VARIABLE = re.compile(r"\$\{(?P<name>[A-Z0-9_]+)")
 
@@ -80,12 +79,11 @@ class Compose:
         assert result.returncode == 0, result.stderr
         return result.stdout
 
-    def instance(self, name: str, ports: tuple[int, int], secrets: dict[str, str]) -> str:
+    def instance(self, name: str, port: int, secrets: dict[str, str]) -> str:
         template = (EXAMPLE / ".env.example").read_text(encoding="utf-8")
         values = {
             "INSTANCE_NAME": name,
-            "INSTANCE_T3_PORT": str(ports[0]),
-            "INSTANCE_DASHBOARD_PORT": str(ports[1]),
+            "INSTANCE_T3_PORT": str(port),
             **secrets,
         }
         lines: list[str] = []
@@ -117,18 +115,18 @@ def compose(tmp_path: Path) -> Compose:
 
 def test_two_instances_get_distinct_container_names_ports_and_resources(compose: Compose) -> None:
     secrets = {name: f"sentinel-{name}-value" for name in SECRET_VARIABLES}
-    alpha = compose.instance("alpha", (7341, 7342), secrets)
-    beta = compose.instance("beta", (7351, 7352), secrets)
+    alpha = compose.instance("alpha", 7341, secrets)
+    beta = compose.instance("beta", 7351, secrets)
 
     first, second = Rendered.model_validate_json(alpha), Rendered.model_validate_json(beta)
     default = Rendered.model_validate_json(compose.render(COMPOSE))
     assert default.factory.container_name == "factory"
     assert first.factory.container_name == "factory-alpha"
     assert second.factory.container_name == "factory-beta"
-    assert first.published_ports == {"7341", "7342"}
-    assert second.published_ports == {"7351", "7352"}
+    assert first.published_ports == {"7341"}
+    assert second.published_ports == {"7351"}
     assert first.published_ports.isdisjoint(DEFAULT_HOST_PORTS | second.published_ports)
-    assert {port.target for port in first.factory.ports} == {7331, 7332}
+    assert {port.target for port in first.factory.ports} == {7331}
     assert first.name == "alpha"
     assert first.resource_names.isdisjoint(default.resource_names | second.resource_names)
 
@@ -136,7 +134,7 @@ def test_two_instances_get_distinct_container_names_ports_and_resources(compose:
 def test_rendered_instance_holds_no_secret_value(compose: Compose) -> None:
     secrets = {name: f"sentinel-{name}-value" for name in SECRET_VARIABLES}
 
-    rendered = compose.instance("alpha", (7341, 7342), secrets)
+    rendered = compose.instance("alpha", 7341, secrets)
 
     assert "sentinel" not in rendered
     for name in SECRET_VARIABLES:
@@ -146,7 +144,7 @@ def test_rendered_instance_holds_no_secret_value(compose: Compose) -> None:
 def test_rendered_instance_mounts_its_own_project_file_read_only(compose: Compose) -> None:
     secrets = dict.fromkeys(SECRET_VARIABLES, "unused")
 
-    rendered = Rendered.model_validate_json(compose.instance("alpha", (7341, 7342), secrets))
+    rendered = Rendered.model_validate_json(compose.instance("alpha", 7341, secrets))
 
     [mount] = [item for item in rendered.factory.volumes if item.target == "/run/project.env"]
     assert mount.type == "bind"
@@ -172,7 +170,7 @@ def test_override_variables_are_all_in_the_example_env() -> None:
 
     assert wanted
     assert wanted <= offered
-    assert {*SECRET_VARIABLES, "CODE_FACTORY_TASKS_DIR"} <= offered
+    assert set(SECRET_VARIABLES) <= offered
 
 
 def git_check_ignore(path: str, *flags: str) -> tuple[bool, str]:

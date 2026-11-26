@@ -2533,6 +2533,54 @@ steps in worktrees, human questions, PR waits, triggers, a shared store.
   (alerts go to the store only).
 - **Rollback.** Remove `~/.t3/workflows/cf.ts`; keep the Python runner. Do not roll the T3 pin
   back against a migrated DB.
+- **Amended by L52.** The Python runner is removed; "until cutover" is over.
 
 Reason: drop ~6k LOC of orchestration that T3 now provides, keep cf's policy in one file.
 Operator decision (2026-11-26).
+
+## L52 — v1 Python runner removed
+
+The v1 runner was drained (`/factory/tasks/radar` holds `DRAIN` and no task) and cf@2 (L51) has
+merged real PRs. The operator chose to drop v1 now rather than port its remaining features
+first.
+
+- **What.** `src/code_factory/` and its tests are deleted. The image installs no Python package:
+  `make factory.build` archives `Makefile` and `t3/` at one commit, the entrypoint runs
+  `make t3.deploy` from that copy at every start (`~/.t3` is a volume) and then `exec t3 serve`.
+  `~/.t3/workflows/bin` is on PATH. `factory-daemon`, `factory-dashboard`, port 7332,
+  `CODE_FACTORY_TASKS_DIR` and the `customizations/` mount are gone. `make verify` is ruff
+  (`t3/bin`, `tests`), mypy (`tests`), the fake-done marker scan over `t3` and `infra`, the
+  INDEX check, pytest over the infra and debt-label tests, and `t3.test`.
+- **Pin kept (L28 D-01).** The image is still one commit, labelled
+  `org.opencontainers.image.revision`, and the Dockerfile checks the archive against
+  `CODE_FACTORY_REF` through the export-subst file `t3/REVISION`. Not chosen: copying `t3/` from
+  the build context, which would bake the host working tree and break the L31 pin.
+- **Update (amends L31).** `update.sh` triggers on a diff under `t3/` (still skipping
+  `infra/factory/` and `Makefile` diffs), builds first, then waits until no `cf` run is
+  `running` or `waiting` on an agent turn, then `factory.up`. Healthy = the container runs the
+  new revision and `t3 workflow list` and `cf status` answer within 10 minutes. No drain:
+  cf@2 runs replay after a restart. Rollback to `:previous` and the failed-sha marker are kept.
+  ASSUMPTION (unverified): T3 shows an agent wait as `waiting` with detail `agent <step>`, and a
+  turn cut by a restart is not safe to rely on. Known race: tech debt
+  `2026-11-26-update-sh-quiet-race`.
+- **A restart reloads `cf.ts` from the image.** Live runs survive only if their workflow
+  version is still in that file, so the AGENTS.md rule (bump `version`, keep the old body)
+  now also guards image updates.
+- **Supersedes** the runner parts of L03, L07, L08, L11, L13–L26, L29, L30, L33, L34,
+  L36–L38, L40, L41, L43–L45 and L48–L50 (file task store, tick, clients, watchdog, dashboard,
+  daemon, manager, `factory.yaml`, runtime deps). Their policy lives on only where cf@2 ports
+  it (L51). **Amends** L01 (stack: a TypeScript T3 workflow plus a stdlib Python CLI; Python
+  and uv stay for the CLI and the checks), L10 (the container runs only `t3 serve`), L27 (the
+  Telegram secret now feeds cf-watch, L51 "Alerts"), L28 and L31 (above), L39 and L47 (not
+  ported). L02, L04–L06, L09, L12, L32, L35, L42 and L46 stand.
+- **Not ported.** One tech-debt item each in `docs/tech_debt/active/2026-11-26-*.md`: USD spend
+  limits (L24), manager agent (L49), YOLO merge (L47), base-owned paths (L39), stats/export,
+  watchdog disk/T3-token/image-stale checks, custom stage list, init creating the T3 project.
+  The 34 open v1 debt items are closed as won't fix (L32). The dashboard (L30, L36, L40) is
+  replaced by `cf ls` and the T3 UI.
+- **Rollback.** Revert the PR that made this change and rebuild the image
+  (`make factory.build && make factory.up`); the v1 store is untouched on the volume. Do not
+  roll the T3 pin back (L51).
+
+Reason: v1 was drained and duplicated what T3 now does; ~56k lines go. Operator decision
+(2026-11-26).

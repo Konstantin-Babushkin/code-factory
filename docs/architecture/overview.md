@@ -1,5 +1,11 @@
 # Architecture overview
 
+> **Superseded (L52, 2026-11-26).** This map describes the removed v1 Python runner
+> (tick, task store, clients, daemon, dashboard). Today the container runs only `t3 serve`
+> and the pipeline is the T3 workflow cf@2: `t3/workflows/cf.ts` (pipeline, `cf-watch`,
+> `cf-debt`), pure policy in `t3/workflows/lib/policy.ts`, the `cf` CLI in `t3/bin/cf.py`.
+> Read `docs/design/t3-workflows.md` instead. Kept as history.
+
 One-page map of the system. Grows as the project does.
 
 ## What it is
