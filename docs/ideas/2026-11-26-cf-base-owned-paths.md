@@ -1,11 +1,7 @@
 # cf@2 does not keep base-owned paths at the base version (L39)
 
-Severity: nice
-Effort: low
-<!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
 Date: 2026-11-26
-Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
+Source: v1 runner removal (L52); dropped from the cf@2 backlog by the operator on 2026-11-26
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):
 - src/code_factory/stages/publish_pr.py:78 (`_restore_base_owned`)
 - src/code_factory/clients/git.py:338 (`restore_paths`)
