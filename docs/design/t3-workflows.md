@@ -1,0 +1,95 @@
+# code-factory on T3 workflows (cf@2)
+
+Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
+`docs/guides/t3-workflows.md`.
+
+## Why
+
+cf already runs every agent turn as a T3 thread (`clients/t3.py`), so the T3 server is a hard
+dependency today. T3 0.1.12 ships a durable workflow engine (Effect workflows, SQLite journal,
+replay after restart) with agent steps in worktrees, human questions, PR waits, triggers and a
+shared store. That covers the generic half of cf — daemon, tick, lifecycle reducer, task store,
+thread adapter, about 6k of cf's 15.5k LOC — leaving cf's policy as one workflow file.
+
+Options considered (2026-11-26):
+
+| Option | For | Against |
+|---|---|---|
+| Keep the Python runner | proven, 50 logged decisions | keeps ~6k LOC of orchestration T3 now does; polling tick |
+| **Port the pipeline to a T3 workflow** (chosen) | durable replay, event-driven waits, T3 UI for runs and questions, one file of policy | TypeScript under T3's replay rules; T3 feature is "Labs"; one server process per DB |
+| Drive T3 workflows from Python (Python decides, TS executes steps) | keeps Python policy code | two engines and two state stores for one pipeline |
+
+## Pipeline
+
+```
+slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
+  → cycle [rebase → verify (+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+  → draft PR → human gate: merge | changes (ask or GitHub "changes requested") | close
+onEnd: release slots, remove reviewer/acceptance worktrees; implementer tree only after merge
+```
+
+Mapping from the Python runner:
+
+| Python runner | cf@2 |
+|---|---|
+| daemon + tick + jobguard (2-min poll) | T3 engine, event-driven waits, `every` triggers |
+| lifecycle reducer + `task.yaml`/journal | run journal; run states running/waiting/paused/… |
+| `clients/t3.py`, adopt/nudge | `agent()` (step-keyed thread ids, 2 correction prompts for typed output) |
+| `max_running`, WIP review cap (L37-style) | per-repo slots in the store, released at the human gate |
+| human / auto gates (ambiguity ≤ 0.2) | `ask()` / pure check on the spec's `ambiguity` + `questions` |
+| verifier must differ from implementer | same rule, checked at start |
+| rebase with conflict handoff | `rebase-*` step, conflicts → implementer thread |
+| `run_checks` / `run_e2e` (L48) | `verify-*` / `e2e-*` steps run by the pipeline, never trusted to the agent |
+| `publish_pr` + PR polling | `publish-pr` step (idempotent) + 2-hourly poll for merged/closed/changes requested |
+| usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
+| debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once |
+| watchdog alerts | `cf-watch`: paused runs, questions open ≥ N hours, Telegram or store log |
+| dashboard | T3 app → Workflows |
+| `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`) |
+
+## Checked live (2026-11-26, enji-guard-radar)
+
+| Run | What it proved |
+|---|---|
+| spike, S-0001 → radar PR #63 | implement → pipeline `make verify` → Opus review → draft PR → checks wait, 15 min, no pauses |
+| cf@1, T-0101 → radar PR #64, merged | rebase, reviewer in its own worktree, human `changes` round (fix → full cycle → force-with-lease push), `merge` (ready + squash), onEnd removed 3 worktrees + branches |
+| cf@2, T-0102 | id from the store, slot, manual pause (run slept, resumed), discuss + plan with auto gates, implement, review, acceptance, draft PR (see guide for result) |
+| probes | slot contention (run waits, cancel frees it), cleanup for stopped vs completed, cf-watch alert (logged mode), cf-debt feed pass |
+
+Not exercised yet: a real provider usage limit (ASSUMPTION: its failure reason matches
+`/usage limit|rate limit|429|overloaded|quota/`), Telegram delivery, an `e2eCommand`, a GitHub
+"changes requested" review, a rebase conflict.
+
+## Plan
+
+1. ~~Core pipeline parity~~ (cf@1). 2. ~~Front of the pipeline~~: discuss/plan gates, e2e,
+acceptance, prompts as files. 3. ~~Intake and queue~~: `cf` CLI, store ids, slots.
+4. ~~Operations~~: pause switch, cf-watch, cf-debt, PR feedback loop. 5. **Cutover** (below).
+
+## Cutover (operator)
+
+1. Rebuild the image (this change pins `T3_VERSION=0.1.12`; the T3 DB is migrated and 0.1.9
+   will not open it). In the container, `workflowsEnabled: true` must be in
+   `~/.t3/userdata/settings.json` (Labs; set once, on the volume).
+2. `make t3.deploy` in the container; add `config/repos/<repo>.json` from
+   `t3/workflows/config.example/repos/example.json`.
+3. Drain the Python runner: `touch $CODE_FACTORY_TASKS_DIR/DRAIN`; when nothing is in flight, stop
+   the daemon. Remove `factory-daemon`/`factory-dashboard` from the entrypoint in a later change.
+4. Telegram from cf-watch needs a token **file** readable by `t3 serve` — this widens L26 D-14
+   (token only in the daemon's env). Decide before enabling.
+
+## Not ported
+
+| Python runner feature | Status |
+|---|---|
+| USD budgets per task/day, cost from `~/.claude` (L24) | not ported; pause switch only (see idea 2026-11-10-drop-cost-tracking) |
+| GSD version pin, `/gsd-quick --validate` in the implement prompt | not ported; prompts are plain |
+| manager agent (L49), YOLO auto-merge (L47) | not ported; merge is a human choice |
+| watchdog disk / T3-token / runner-stale checks | not ported; T3 durability + cf-watch only |
+| base-owned paths (L39), stats/export | not ported |
+
+## Rollback
+
+Delete `~/.t3/workflows/cf.ts` (no new runs start; live runs keep the last loaded version until
+the server restarts) and keep using the Python runner. Reverting this change also reverts the T3
+pin — do not rebuild with 0.1.9 against the migrated DB; restore the pre-upgrade backup instead.
