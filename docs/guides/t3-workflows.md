@@ -57,11 +57,42 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 ## Alerts and debt
 
-- `cf-watch` every 15 min: paused runs, and questions open ≥ `questionStaleHours`. One alert per
-  (run, state). Ledger: `t3 workflow store list cf/alerts/`.
-  Telegram: set `telegramTokenFile` to `/run/secrets/telegram_token` and `chatId` (the bot must be
-  in that chat). The token is read at send time and never journaled (L51 "Alerts", amends L26).
-  Set `telegramTokenFile` to null to go back to store-only alerts.
+- `cf-watch` every 5 min, one `watch` step. Its result lists what it sent, retried or skipped.
+  - **New question: at once, at any hour.** Run title, question, choices, an excerpt (≤ 600
+    chars) and the PR link. Questions come from `t3 workflow questions --json`, cf runs only; if
+    that command fails the pass sends no question alerts and says so. One question is one
+    identity: PR-gate re-asks (`human-1`, `human-2`, …) for the same commit are the same
+    question; a new commit, a revised spec (`spec-gate-2`) or a re-failed step is a new one.
+  - **Reminders** for a question still open, every `reminderEvery`, only inside `workHours` in
+    `timezone` (any IANA zone, DST included). The first pass inside working hours after one
+    outside sends one digest of every open question, which counts as each one's reminder; other
+    due reminders share one message. An answered question is never reminded; its state stays
+    until its run ends (a PR-gate timeout briefly closes `human-K` before `human-K+1` opens).
+  - **Once each, any hour:** a `cf` run stopped in the last 24 h (with its reason), a paused run
+    (`detail`, once per run and detail), the usage pause `cf/pause` turning on or off, a
+    workflow file that failed to load, `diskPath` below `diskMinFreeGb` (and again when back
+    above), and an image that lags `origin/main` on `t3`, `infra` or `Makefile` for over 2 h
+    (once per `origin/main` sha; needs `~/code-factory/t3/REVISION`, else the step result says
+    the check was skipped). The step never runs `git fetch`: it compares with the local
+    `origin/<base>` ref as it is (cf steps and `cf-debt` fetch it often, and a fetch every 5 min
+    could take the ref lock from a cf rebase step), so lag shows up a little late.
+  - **Load failures:** T3 0.1.12 has no API for them. T3 logs `A workflow definitions file was not
+    loaded` as an event in `~/.t3/userdata/logs/server.trace.ndjson` (rotated into `.1`); the
+    step scans those two files.
+  - **Delivery.** A send counts when Telegram answers 2xx with `ok: true`; with no token file or
+    chat it is only logged, which also counts. Only a counted send is written to the ledger, so a
+    refused or failed one is sent again on the next pass. A thrown `fetch` never fails the step.
+  - **Config** `config/alerts.json` (missing fields take these defaults): `telegramTokenFile`
+    (`/run/secrets/telegram_token`) and `chatId` (the bot must be in that chat), `reminderEvery`
+    `"30 minutes"`, `workHours` `"09:00-21:00"` (`"22:00-06:00"` crosses midnight; start
+    inclusive, end exclusive), `timezone` `"Asia/Singapore"`, `diskMinFreeGb` `1`, `diskPath`
+    `"/factory"`. `questionStaleHours` is gone. The token is read at send time and never
+    journaled, logged or returned (L51 "Alerts", amends L26). Set `telegramTokenFile` to null for
+    store-only alerts.
+  - **Ledger** `t3 workflow store list cf/alerts/`: `q/<identity>` (question state), `run/<id>/…`,
+    `pause`, `disk`, `image/<sha>`, `load/…`, `last-pass`. The old flat `cf/alerts/<run>/<status>/<slug>`
+    and `cf/seen/*` rows are no longer read or written; delete them by hand
+    (`t3 workflow store delete <key>`) when you like.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
   at `origin/<base>` while fewer than `debt.maxQueued` fed runs are live. Best-ranked item first,
   like the Python feeder: `Severity:` (blocker, must, nice, missing), then `Effort:` (low, high,

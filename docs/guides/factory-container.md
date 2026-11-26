@@ -68,9 +68,8 @@ host timer runs it every 5 minutes. Each run:
 
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
 as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
-tree or a workflow run and sends no Telegram (L27). Nothing alerts when the image
-stays behind `origin/main` (tech debt `2026-11-26-cf-watchdog-disk-token-stale`); read
-the log. Known gap: a turn can start between the quiet check and the restart (tech
+tree or a workflow run and sends no Telegram (L27). `cf-watch` alerts when the image
+stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Known gap: a turn can start between the quiet check and the restart (tech
 debt `2026-11-26-update-sh-quiet-race`).
 
 ### Install the timer (once)

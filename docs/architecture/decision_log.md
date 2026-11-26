@@ -2531,6 +2531,16 @@ steps in worktrees, human questions, PR waits, triggers, a shared store.
   memory, not only the daemon's environment. The residual L26 already names is unchanged: agents
   run as the same uid and could always read that file. Rollback: set `telegramTokenFile` to null
   (alerts go to the store only).
+- **Alerts, T-0106 (2026-11-26).** `cf-watch` runs every 5 min and alerts at once, at any hour, on a
+  new question (one identity per PR commit: `human-K` re-asks are not new), a stopped or paused run,
+  the usage pause turning on or off, a workflow file that failed to load, `/factory` below 1 GB and
+  an image more than 2 h behind `origin/main` on `t3`, `infra` or `Makefile`. An open question is
+  reminded every `reminderEvery` only inside `workHours` in `timezone` (default 09:00-21:00
+  Asia/Singapore), with one digest on the first pass of the day. Only an accepted Telegram send is
+  recorded, so a refused one is retried. `questionStaleHours` is dropped. This closes the v1
+  disk and image-stale checks "not ported yet" above (the token, tick and daemon checks are moot).
+  The step reads `~/.t3/userdata/logs/server.trace.ndjson` (T3 has no load-error API) and the
+  image's `t3/REVISION`; no new secret or privilege. Rollback: revert the commit and redeploy.
 - **Rollback.** Remove `~/.t3/workflows/cf.ts`; keep the Python runner. Do not roll the T3 pin
   back against a migrated DB.
 - **Amended by L52.** The Python runner is removed; "until cutover" is over.

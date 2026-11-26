@@ -5,20 +5,26 @@
 //     → cycle [rebase → verify(+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → human gate: merge | changes (ask or GitHub "changes requested") | close
 //
-// Also here: cf-watch (alerts on paused runs and stale questions) and cf-debt (debt feeder).
+// Also here: cf-watch (alerts and reminders) and cf-debt (debt feeder).
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 // Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
 // a lib/ change would need a server restart. `make t3.deploy` stamps cf.ts so the loader re-runs it.
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const {
-  branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, FIRST_ID_COUNTER, gateDecision,
-  isAlertDue, isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId,
-  withoutId,
+  alertSettings, attemptNote, branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, deliveryOutcome,
+  diskRecord, diskTransition, fill, FIRST_ID_COUNTER, formatDisk, formatImageStale, formatLoadFailure, formatNewQuestion,
+  formatPause, formatPaused, formatReminders, formatStopped, gateDecision, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached,
+  isSameModel, isSha, isUsageLimit, ledgerKey, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord,
+  pauseTransition, remindersFor, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId,
 } = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
+type Attempt = import("./lib/policy.ts").Attempt;
+type AlertSettings = import("./lib/policy.ts").AlertSettings;
+type OpenQuestion = import("./lib/policy.ts").OpenQuestion;
 
 const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
   pullRequests, every, Tick } = T3;
@@ -151,7 +157,7 @@ const allocateId = idCounter.update((cur) => Option.getOrElse(cur, () => FIRST_I
 
 // Live cf runs (anything not ended), used to drop slots held by runs that are gone.
 const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
-  new Set(rs.filter((r) => ["running", "waiting", "paused"].includes(String(r.status))).map((r) => r.id)));
+  new Set(rs.filter((r) => isLiveStatus(r.status)).map((r) => r.id)));
 
 const tryAcquire = (repo: string, runId: string, cfg: Cfg, checkReview: boolean) =>
   Effect.gen(function* () {
@@ -531,49 +537,157 @@ const cf = workflow("cf", {
 }, cfBody);
 
 // ---------- cf-watch: alerts ----------
-// Paused runs and questions open longer than questionStaleHours. Telegram when a token file is
-// configured (read at send time, never journaled); otherwise the alert only lands in the store
-// under cf/alerts/ (visible with `t3 workflow store list cf/alerts/`).
+// Every 5 min: a new cf question alerts at once; open ones are reminded every `reminderEvery` inside
+// `workHours` (first pass of the day = one digest); stopped and paused runs, the usage pause, a
+// workflow file that failed to load, low disk and a lagging image alert once. Telegram when a token
+// file is configured (read at send time, never journaled or returned); otherwise alerts only land in
+// the ledger under cf/alerts/ (`t3 workflow store list cf/alerts/`). Only an accepted send is
+// recorded, so a refused or failed one is retried on the next pass. Decisions: lib/policy.ts.
 
-const AlertsCfg = Schema.Struct({ telegramTokenFile: Schema.NullOr(Schema.String), chatId: Schema.NullOr(Schema.String), questionStaleHours: Schema.Number });
-const seenEntry = (key: string) => store.entry(`cf/seen/${key}`, Schema.String);
-const alertedEntry = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
+const QState = Schema.Struct({ runId: Schema.String, firstSentAt: Schema.String, lastSentAt: Schema.String, title: Schema.String });
+const Q_PREFIX = "cf/alerts/q/";
+const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState);
+const ledger = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
+const LOG_DIR = `${homedir()}/.t3/userdata/logs/`;
+const STOPPED_WINDOW_MS = 24 * 3600000;
+const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
 
-const sendTelegram = (cfg: typeof AlertsCfg.Type, text: string) =>
-  Effect.promise(async () => {
-    if (!cfg.telegramTokenFile || !cfg.chatId) return "logged";
-    const token = readFileSync(cfg.telegramTokenFile, "utf8").trim();
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: cfg.chatId, text, disable_web_page_preview: true }),
-    });
-    return res.ok ? "sent" : `telegram ${res.status}`;
+const sendTelegram = (cfg: AlertSettings, text: string) =>
+  Effect.promise(async (): Promise<Attempt> => {
+    if (!cfg.telegramTokenFile || !cfg.chatId) return { kind: "logged" };
+    try {
+      const token = readFileSync(cfg.telegramTokenFile, "utf8").trim();
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({ chat_id: cfg.chatId, text: cut(text, TELEGRAM_LIMIT), disable_web_page_preview: true }),
+      });
+      const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
+      return { kind: "response", status: res.status, ok: body?.ok === true };
+    } catch {
+      return { kind: "error" };
+    }
   });
 
+const readOr = (path: string): string => {
+  try { return readFileSync(path, "utf8"); } catch { return ""; }
+};
+
 const watchOnce = Effect.gen(function* () {
-  const cfg = JSON.parse(readFileSync(`${DIR}config/alerts.json`, "utf8")) as typeof AlertsCfg.Type;
+  const cfg = alertSettings(JSON.parse(readFileSync(`${DIR}config/alerts.json`, "utf8")));
   const now = Date.now();
+  const iso = new Date(now).toISOString();
   const lines: string[] = [];
-  for (const r of yield* runs({ workflow: "cf" })) {
-    const status = String(r.status);
-    if (!["paused", "waiting"].includes(status)) continue;
-    const detail = String(r.detail ?? "");
-    const key = `${r.id}/${status}/${slugify(detail)}`;
-    const first = Option.getOrElse(yield* seenEntry(key).get, () => "");
-    if (!first) { yield* seenEntry(key).set(new Date(now).toISOString()); }
-    const ageH = first ? (now - Date.parse(first)) / 3600000 : 0;
-    if (!isAlertDue(status, detail, ageH, cfg.questionStaleHours) || Option.isSome(yield* alertedEntry(key).get)) continue;
-    const msg = status === "paused"
-      ? `cf: ${r.title} is paused (${detail}). t3 workflow show ${r.id}`
-      : `cf: ${r.title} has waited ${Math.floor(ageH)}h on ${detail}.`;
-    const how = yield* sendTelegram(cfg, msg);
-    yield* alertedEntry(key).set(`${new Date(now).toISOString()} ${how}: ${msg}`);
-    lines.push(`${how}: ${msg}`);
+
+  // Sends `text`; true when accepted (recorded), false when the next pass should retry.
+  const deliver = (text: string) =>
+    Effect.gen(function* () {
+      const attempt = yield* sendTelegram(cfg, text);
+      const accepted = deliveryOutcome(attempt) === "recorded";
+      const how = accepted ? (attempt.kind === "logged" ? "logged" : "sent") : `retry (${attemptNote(attempt)})`;
+      lines.push(`${how}: ${cut(text.split("\n")[0] ?? "", 160)}`);
+      return accepted;
+    });
+  const once = (key: string, text: string) =>
+    Effect.gen(function* () {
+      if (Option.isSome(yield* ledger(key).get)) return;
+      if (yield* deliver(text)) yield* ledger(key).set(`${iso} ${cut(text.split("\n")[0] ?? "", 200)}`);
+    });
+
+  const all = yield* runs({ workflow: "cf" });
+  const byId = new Map(all.map((r) => [String(r.id), r]));
+  const titleOf = (id: string) => String(byId.get(id)?.title ?? id);
+  const prevPass = Option.getOrNull(yield* ledger("last-pass").get);
+
+  // Questions
+  const asked = yield* run("t3", ["workflow", "questions", "--json"], DIR, 2);
+  const parsed = asked.code === 0 ? parseQuestions(asked.out) : null;
+  if (parsed === null) {
+    lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.out.trim(), 120)}); no question alerts this pass`);
+  } else {
+    const open = new Map(parsed.filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
+    const reminding: Array<{ q: OpenQuestion; state: typeof QState.Type }> = [];
+    for (const q of open.values()) {
+      const state = yield* qEntry(q.id).get;
+      if (Option.isNone(state)) {
+        if (yield* deliver(formatNewQuestion(titleOf(q.runId), q))) {
+          yield* qEntry(q.id).set({ runId: q.runId, firstSentAt: iso, lastSentAt: iso, title: q.title });
+        }
+      } else reminding.push({ q, state: state.value });
+    }
+    const plan = remindersFor(reminding.map((r) => ({ id: r.q.id, lastSentAt: r.state.lastSentAt })), {
+      now: new Date(now), prevPass, everyMs: parseEvery(cfg.reminderEvery), workHours: cfg.workHours, timeZone: cfg.timezone,
+    });
+    const due = reminding.filter((r) => plan.ids.includes(r.q.id));
+    if (plan.mode !== "none" && (yield* deliver(formatReminders(due.map((r) => ({ runTitle: titleOf(r.q.runId), q: r.q })), plan.mode === "digest")))) {
+      for (const r of due) yield* qEntry(r.q.id).set({ ...r.state, lastSentAt: iso });
+    }
+    // An answered question keeps its state until its run ends: a PR-gate timeout closes human-K briefly.
+    for (const e of yield* store.entries(Q_PREFIX, QState)) {
+      if (!isLiveStatus(byId.get(e.value.runId)?.status)) {
+        yield* store.entry(e.key, QState).delete;
+      }
+    }
   }
+
+  // Stopped (last 24 h) and paused runs
+  for (const r of all) {
+    const id = String(r.id);
+    const status = String(r.status);
+    const detail = String(r.detail ?? "");
+    if (status === "stopped" && isRecentlyEnded(r.endedAt, now, STOPPED_WINDOW_MS)) {
+      yield* once(`run/${id}/stopped`, formatStopped(String(r.title), id, detail));
+    } else if (status === "paused") {
+      yield* once(`run/${id}/paused-${slugify(detail)}`, formatPaused(String(r.title), id, detail));
+    }
+  }
+
+  // Usage pause
+  const pause = Option.getOrNull(yield* pauseEntry.get);
+  const prevPause = Option.getOrNull(yield* ledger("pause").get);
+  const change = pauseTransition(prevPause, pause, now);
+  const pauseNow = pauseRecord(pause, now);
+  if (change === "none") { if (prevPause !== pauseNow) yield* ledger("pause").set(pauseNow); }
+  else if (yield* deliver(formatPause(change, pause, prevPause))) yield* ledger("pause").set(pauseNow);
+
+  // A workflow file that failed to load
+  const since = (prevPass === null ? now : Date.parse(prevPass)) - LOAD_SCAN_OVERLAP_MS;
+  const failures = parseLoadFailures(`${readOr(`${LOG_DIR}server.trace.ndjson`)}\n${readOr(`${LOG_DIR}server.trace.ndjson.1`)}`, since);
+  for (const f of failures) yield* once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
+
+  // Disk
+  try {
+    const fs = statfsSync(cfg.diskPath);
+    const freeGb = (fs.bavail * fs.bsize) / 1024 ** 3;
+    const prevDisk = Option.getOrNull(yield* ledger("disk").get);
+    const move = diskTransition(prevDisk, freeGb, cfg.diskMinFreeGb);
+    const diskNow = diskRecord(freeGb, cfg.diskMinFreeGb);
+    if (move === "none") { if (prevDisk !== diskNow) yield* ledger("disk").set(diskNow); }
+    else if (yield* deliver(formatDisk(move, cfg.diskPath, freeGb, cfg.diskMinFreeGb))) yield* ledger("disk").set(diskNow);
+  } catch {
+    lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
+  }
+
+  // Image behind origin/main
+  const revision = readOr(`${homedir()}/code-factory/t3/REVISION`).trim();
+  const home = (yield* loadRepos).find((r) => r.repo === "code-factory")?.raw;
+  if (!isSha(revision) || home === undefined) {
+    lines.push("image: no REVISION or no code-factory repo config; lag check skipped");
+  } else {
+    const project = String(home.project);
+    const base = `origin/${String(home.baseRef ?? "main")}`;
+    const head = (yield* run("git", ["rev-parse", base], project)).out.trim();
+    const missed = yield* run("git", ["log", "--format=%ct", `${revision}..${base}`, "--", "t3", "infra", "Makefile"], project);
+    if (missed.code !== 0 || !isSha(head)) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
+    else if (isImageStale(missed.out, now, 2 * 3600000)) {
+      yield* once(`image/${head}`, formatImageStale(missed.out.split("\n").filter(Boolean).length, head));
+    }
+  }
+
+  yield* ledger("last-pass").set(iso);
   return lines;
 });
 
-workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("15 minutes")] },
+workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("5 minutes")] },
   Effect.fn(function* (tick) {
     const sent = yield* step("watch", { returns: Schema.Array(Schema.String) }, watchOnce);
     if (sent.length === 0) return yield* skip("nothing to alert");
