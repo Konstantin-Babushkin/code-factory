@@ -1,5 +1,9 @@
 {
   "telegramTokenFile": null,
   "chatId": null,
-  "questionStaleHours": 8
+  "reminderEvery": "30 minutes",
+  "workHours": "09:00-21:00",
+  "timezone": "Asia/Singapore",
+  "diskMinFreeGb": 1,
+  "diskPath": "/factory"
 }
