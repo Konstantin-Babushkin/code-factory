@@ -60,8 +60,11 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
   in that chat). The token is read at send time and never journaled (L51 "Alerts", amends L26).
   Set `telegramTokenFile` to null to go back to store-only alerts.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
-  at `origin/<base>` while fewer than `debt.maxQueued` fed runs are live. Run key
-  `cf/<repo>/debt/<path>/` makes each item start at most once.
+  at `origin/<base>` while fewer than `debt.maxQueued` fed runs are live. Best-ranked item first,
+  like the Python feeder: `Severity:` (blocker, must, nice, missing), then `Effort:` (low, high,
+  missing), then `Date:` (older first, missing last), then path. `debt.prefer: "effort"` swaps
+  the first two keys (default `"severity"`). Run key `cf/<repo>/debt/<path>/` makes each item
+  start at most once.
 
 ## Troubleshooting
 
