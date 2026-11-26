@@ -1,13 +1,13 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.0
-current_phase: 5
-current_phase_name: Dogfood
+milestone: v2.0
+current_phase: 6
+current_phase_name: Dogfood on cf@2
 status: executing
 stopped_at: Completed 05-05-PLAN.md
 last_updated: "2026-11-14T06:39:31.000Z"
-last_activity: 2026-11-13
-last_activity_desc: Phase 4 complete, transitioned to Phase 5
+last_activity: 2026-11-26
+last_activity_desc: Milestone v2.0 (T3-native cf, L51) opened; Phase 6 started
 state_head: aec09bda54d07153cd4f3f2e42486ff45798d221
 progress:
   total_phases: 5
@@ -24,7 +24,7 @@ milestone_name: milestone
 See: .planning/PROJECT.md (updated 2026-11-11)
 
 **Core value:** Queued tasks come back as verified, spec-matching draft PRs ready for human review, with every state transition decided by deterministic code and never by an LLM.
-**Current focus:** Phase 5 — Dogfood
+**Current focus:** Milestone v2.0, Phase 6 — Dogfood on cf@2 (ROADMAP "Milestone v2.0")
 
 ## Current Position
 

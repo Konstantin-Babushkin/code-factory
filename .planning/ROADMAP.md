@@ -271,3 +271,33 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 3. Full Tick | 20/20 | Complete    | 2026-11-10 |
 | 4. Watchdog, Alerts and Debt Feeder | 5/5 | Complete    | 2026-11-11 |
 | 5. Dogfood | 5/6 | In Progress|  |
+
+## Milestone v2.0: T3-native cf (opened 2026-11-26)
+
+Decision L51: the pipeline runs as a T3 workflow (`t3/workflows/cf.ts`, `cf@2`), next to the
+Python runner until cutover. Design, mapping and live-check record:
+`docs/design/t3-workflows.md`. Phase 5's open plan (05-06, operator dogfood run of the Python
+runner) is superseded by Phase 6: the dogfood now runs on cf@2.
+
+Shipped before the milestone opened (PR #68): cf@2 pipeline with gates, e2e, acceptance, slots,
+pause, cf-watch, cf-debt, `t3/bin/cf`, `make t3.deploy` / `t3.test`, T3 pin 0.1.12.
+
+- [ ] **Phase 6: Dogfood on cf@2** - code-factory's own backlog goes through cf@2: repo config
+  for code-factory, debt ranking parity with the Python feeder (Severity/Effort/date/path,
+  `prefer`), `lib/` changes picked up without a T3 restart, then debt tasks from queued to merged
+  PRs. Done when 3 debt tasks merge through cf@2 with no operator edit to a run.
+- [ ] **Phase 7: Parity gaps** - what cf@2 does not port yet, each as its own task through cf@2:
+  base-owned paths at publish (L39), per-task/per-day spend limits from T3 thread usage (L24, or
+  drop per idea 2026-11-10-drop-cost-tracking), YOLO merge after checks (L47), manager agent at
+  gates (L49), watchdog disk and runner-stale checks. Done when each is ported or closed with a
+  logged decision.
+- [ ] **Phase 8: Cutover** - drain the Python runner, drop `factory-daemon` / `factory-dashboard`
+  from the entrypoint, delete the orchestration modules cf@2 replaced (tick, lifecycle reducer,
+  task store, `clients/t3.py`, daemon, jobguard, watchdog), keep `code-factory` as `t3/bin/cf`.
+  Done when `make verify` passes on the smaller tree and the container runs only `t3 serve`.
+
+| Phase | Status | Started |
+|-------|--------|---------|
+| 6. Dogfood on cf@2 | In Progress | 2026-11-26 |
+| 7. Parity gaps | Not started | |
+| 8. Cutover | Not started | |
