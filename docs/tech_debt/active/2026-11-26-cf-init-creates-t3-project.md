@@ -3,8 +3,7 @@
 Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: resolved
-Resolved in: ed77a63, T-0126 commit "feat(cf): cf init clones a new repo, adds the T3 project and writes its config (L17)" (`cf init <repo-url> [<name>]` in t3/bin/cf.py; `make t3.deploy` installs config.example)
+Status: active
 Date: 2026-11-26
 Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):

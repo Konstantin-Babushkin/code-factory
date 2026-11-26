@@ -131,8 +131,7 @@ t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping)
 	node --test t3/tests/*.test.ts
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
-	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos
-	cp t3/workflows/config.example/repos/example.json $(T3_WORKFLOWS)/config.example/repos/
+	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos
 	cp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
 	cp t3/workflows/prompts/*.md $(T3_WORKFLOWS)/prompts/
 	install -m 0755 t3/bin/cf.py $(T3_WORKFLOWS)/bin/cf

@@ -10,8 +10,6 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
   cf pause <minutes> [reason] | cf unpause | cf status
   cf spend [T-NNNN ...]            USD spent today and by each task (default: live tasks), from the
       Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
-  cf init <repo-url> [<name>]      new repo: clone to /factory/repos/<name> ($CF_REPOS),
-      `t3 project add`, write config/repos/<name>.json from config.example; safe to re-run
   cf hold <repo> "<reason>" | cf unhold <repo>   new cf@3 runs of <repo> wait while it is held
       (a failed post-merge live test sets the hold itself); status lists holds
 """
@@ -227,53 +225,7 @@ def cmd_spend(argv: list[str]) -> None:
         print(f"unpriced models counted at the dearest known price: {', '.join(unknown)}")
 
 
-def repo_name_from_url(url: str) -> str:
-    return re.split(r"[/:]", url.rstrip("/").removesuffix(".git"))[-1]
-
-
-def run_step(step: str, argv: list[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(argv, capture_output=True, text=True)
-    except FileNotFoundError:
-        sys.exit(f"cf init: {step} failed: {argv[0]} not on PATH")
-
-
-def cmd_init(argv: list[str]) -> None:
-    if not 1 <= len(argv) <= 2:
-        sys.exit(__doc__)
-    url = argv[0]
-    name = argv[1] if len(argv) == 2 else repo_name_from_url(url)
-    if not REPO_NAME.match(name):
-        sys.exit(__doc__)
-    checkout = Path(os.environ.get("CF_REPOS", "/factory/repos")) / name
-    example = ROOT / "config.example" / "repos" / "example.json"
-    cfg_path = ROOT / "config" / "repos" / f"{name}.json"
-    if not example.exists():
-        sys.exit(f"cf init: no example config {example}; run make t3.deploy")
-    if checkout.exists():
-        print(f"checkout {checkout} exists, not cloning")
-    else:
-        checkout.parent.mkdir(parents=True, exist_ok=True)
-        clone = run_step("git clone", ["git", "clone", url, str(checkout)])
-        if clone.returncode != 0:
-            sys.exit(f"cf init: git clone failed: {clone.stderr.strip() or clone.stdout.strip()}")
-        print(f"cloned {url} to {checkout}")
-    added = run_step("t3 project add", ["t3", "project", "add", str(checkout)])
-    if added.returncode != 0 and "ProjectAlreadyExistsError" not in added.stdout + added.stderr:
-        sys.exit(f"cf init: t3 project add failed: {added.stderr.strip() or added.stdout.strip()}")
-    print(f"t3 project {checkout} ready")
-    if cfg_path.exists():
-        print(f"{cfg_path} exists, kept")
-        return
-    config = json.loads(example.read_text())
-    config["project"] = str(checkout)
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"wrote {cfg_path}")
-
-
 COMMANDS = {
-    "init": cmd_init,
     "add": cmd_add,
     "ls": cmd_ls,
     "show": cmd_show,

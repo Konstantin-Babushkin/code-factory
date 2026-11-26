@@ -120,5 +120,4 @@ def test_make_t3_deploy_marks_the_deployed_commit_last(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "cf.ts").exists()
-    assert (tmp_path / "config.example" / "repos" / "example.json").exists()
     assert (tmp_path / "DEPLOYED").read_text(encoding="utf-8") == f"{head_sha()} {head_time()}\n"
