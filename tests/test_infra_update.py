@@ -357,10 +357,11 @@ def test_update_unpauses_after_a_failed_up(host: Host) -> None:
 
     assert result.returncode != 0
     assert "rollback: up failed" in result.stdout
+    calls = host.calls()
+    assert in_order(calls, "docker exec factory-radar cf pause ", "make factory.up")
+    first_up = calls.index("make factory.up INSTANCE=radar")
     assert in_order(
-        host.calls(),
-        "cf pause ",
-        "make factory.up",
+        calls[first_up + 1 :],
         "docker tag code-factory/factory:previous code-factory/factory:dev",
         "make factory.up",
         "cf unpause",
