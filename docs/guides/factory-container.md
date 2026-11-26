@@ -59,9 +59,13 @@ host timer runs it every 5 minutes. Each run:
    for quiet.
 2. Fetches `origin/main` and reads the revision label of the image the container
    `factory-<instance>` runs (`docker inspect`, not the `:dev` tag). It skips when the label is
-   already `origin/main`, when the diff has nothing under `t3/`, or when the diff touches
-   `infra/factory/` or `Makefile`. Compose and the Makefile come from this host checkout,
-   which the script never changes: pull the checkout and update by hand (below).
+   already `origin/main`, when the diff has nothing under `t3/`, when the diff touches
+   `infra/factory/`, or when the `Makefile` diff changes anything beyond the `t3.*` targets
+   (their recipe lines, `.PHONY` names and `##` help; `infra/factory/makefile_scope.awk`
+   decides, and anything it cannot read counts as beyond). The `t3.*` targets run in the
+   container from the image's own archive, so a new image carries them. Compose and the
+   `factory.*` targets come from this host checkout, which the script never changes: pull the
+   checkout and update by hand (below).
 3. Tags the image the container runs `code-factory/factory:previous` and runs
    `make factory.build REF=<origin/main sha>` while runs go on.
 4. Pauses new agent turns (`cf pause`, reason `factory-update`, a backstop expiry of the
@@ -130,7 +134,8 @@ Or cron (`crontab -e`):
 `<UTC time> factory-update <step>: <detail>`:
 
 - `skip: ...`: nothing changed. Covers the image being current, no cf change,
-  an infra or Makefile diff, a cf run still busy after 60 minutes, another run holding
+  an `infra/factory/` diff (`rule infra/factory/`), a `Makefile` diff beyond the `t3.*`
+  targets (`rule Makefile`), a cf run still busy after 60 minutes, another run holding
   the lock, or a sha that failed before.
 - `done: image at <sha>, ...`: the new image is up and answers.
 - `rollback: ...`: the update failed and the old image runs again; the line says
@@ -149,7 +154,7 @@ docker tag code-factory/factory:previous code-factory/factory:dev
 make factory.up
 ```
 
-To pin any commit (also after an `infra/factory/` or `Makefile` change: pull the
+To pin any commit (also after an `infra/factory/` or non-`t3.*` `Makefile` change: pull the
 host checkout first):
 
 1. Wait until `docker exec factory-radar t3 workflow list` shows no `cf` run `running`

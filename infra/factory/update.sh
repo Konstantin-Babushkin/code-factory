@@ -217,9 +217,23 @@ if ! changed=$(git diff --name-only "$pin" "$new"); then
   log decide "error: cannot diff $pin..$new"
   exit 1
 fi
-if printf '%s\n' "$changed" | grep -qE '^(infra/factory/|Makefile$)'; then
-  log decide "skip: diff touches infra/factory/ or Makefile; update by hand"
+if printf '%s\n' "$changed" | grep -qE '^infra/factory/'; then
+  log decide "skip: rule infra/factory/: diff touches infra/factory/; update by hand"
   exit 0
+fi
+# The t3.* targets run inside the container from the image's own archive; the factory.* ones
+# run here from this checkout, so only a Makefile change beyond the t3.* targets needs a person.
+if printf '%s\n' "$changed" | grep -qx Makefile; then
+  if ! makefile_diff=$(git diff -U0 "$pin" "$new" -- Makefile); then
+    log decide "error: cannot diff Makefile $pin..$new"
+    exit 1
+  fi
+  makefile_scope=$(printf '%s\n' "$makefile_diff" | awk -f infra/factory/makefile_scope.awk)
+  if [ "$makefile_scope" != t3-only ]; then
+    log decide "skip: rule Makefile: diff changes more than the t3.* targets; update by hand"
+    exit 0
+  fi
+  log decide "Makefile diff touches only t3.* targets"
 fi
 if ! printf '%s\n' "$changed" | grep -qE '^t3/'; then
   log decide "skip: no cf change"
