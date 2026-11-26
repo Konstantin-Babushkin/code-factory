@@ -70,8 +70,9 @@ export const checksVerdict = (standing: Standing | null): ChecksVerdict => {
 export type MergeOutcome = "merged" | "conflict" | "other";
 // What a refused YOLO merge means, from `gh pr view --json mergeable,mergeStateStatus,state` read after
 // the refusal. conflict (the PR conflicts with the base, or the base moved): rebase in a fix round.
-// other (blocked, unknown, closed, unreadable): a person decides at the human PR gate.
-export const mergeOutcome = (prJson: string): MergeOutcome => {
+// GitHub computes mergeability lazily: a read still UNKNOWN after polling counts as a conflict when the
+// refusal text says "merge conflicts". other (blocked, unknown, closed, unreadable): a person decides.
+export const mergeOutcome = (prJson: string, refusal: string): MergeOutcome => {
   let d: { state?: unknown; mergeable?: unknown; mergeStateStatus?: unknown };
   try {
     d = JSON.parse(prJson) as typeof d;
@@ -81,7 +82,9 @@ export const mergeOutcome = (prJson: string): MergeOutcome => {
   if (d === null || typeof d !== "object") return "other";
   if (String(d.state ?? "").toUpperCase() === "MERGED") return "merged";
   if (String(d.state ?? "").toUpperCase() !== "OPEN") return "other";
-  if (String(d.mergeable ?? "").toUpperCase() === "CONFLICTING") return "conflict";
+  const mergeable = String(d.mergeable ?? "").toUpperCase();
+  if (mergeable === "CONFLICTING") return "conflict";
+  if (mergeable === "UNKNOWN" && /merge conflicts/i.test(refusal)) return "conflict";
   return ["DIRTY", "BEHIND"].includes(String(d.mergeStateStatus ?? "").toUpperCase()) ? "conflict" : "other";
 };
 
