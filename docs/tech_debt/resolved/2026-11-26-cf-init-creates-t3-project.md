@@ -3,7 +3,8 @@
 Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: T-0126 (`cf init <repo-url> [<name>]` in t3/bin/cf.py; `make t3.deploy` installs config.example)
 Date: 2026-11-26
 Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):

@@ -43,15 +43,16 @@ worktree и ветку. Откажет, если что-то не закомми
 Задачи гоняет T3-воркфлоу `cf@2` из `t3/`; Python-раннер удалён (L52). В контейнере
 работает только `t3 serve`, entrypoint сам ставит cf@2 (`make t3.deploy`), но только если на томе нет деплоя или он старше образа (L56).
 
-- **Новый репозиторий.** `t3 project add`, клон в `/factory/repos/<repo>`, конфиг
-  `~/.t3/workflows/config/repos/<repo>.json` из `t3/workflows/config.example/repos/example.json`.
+- **Новый репозиторий.** `cf init <repo-url> [<имя>]`: клон в `/factory/repos/<repo>`, `t3 project add`,
+  конфиг `~/.t3/workflows/config/repos/<repo>.json` из `config.example/repos/example.json`; повторный
+  запуск безопасен, существующее не трогает.
 - **Задачи.** `cf add <repo> "<заголовок>" --brief FILE`, `cf ls`, `cf show <id>`,
   `cf answer <id> <выбор>`, `cf pause <минуты>` / `cf unpause`. Вопросы гейтов видны и в
   UI T3. Подробно: `docs/guides/t3-workflows.md`.
 - **Алерты.** `cf-watch`: новые вопросы сразу, напоминания в рабочие часы, остановленные прогоны, диск, образ; в Telegram через
   `config/alerts.json` (`docs/guides/t3-workflows.md`, L51 «Alerts»).
 - **Чего больше нет.** Демон, `tick`, `task.yaml`, дашборд на 7332, бюджеты в USD,
-  YOLO, менеджер, свой список стадий, `stats`/`export`, `init`. Каждый пункт записан в
+  YOLO, менеджер, свой список стадий, `stats`/`export`. Каждый пункт записан в
   `docs/tech_debt/active/2026-11-26-*.md`. Старый текст этого раздела (алерты демона,
   YOLO, менеджер, E2E-гейт раннера): `git show cacac3d:docs/HOW_TO_DEVELOP.md`.
 
