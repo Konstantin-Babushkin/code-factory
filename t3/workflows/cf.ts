@@ -646,7 +646,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   let changes = 0;
   for (let k = 1; k <= 400; k++) {
     const answer = yield* ask(`human-${k}`, {
-      title: `${label}: review the draft PR`, kind: "review",
+      title: `${label}: review the ${isYolo ? "PR" : "draft PR"}`, kind: "review",
       choices: [
         { value: "merge", description: "Mark ready and merge" },
         { value: "changes", description: "Send feedback back to the implementer", requireReason: true },

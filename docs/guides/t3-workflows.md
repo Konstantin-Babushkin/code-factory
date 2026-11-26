@@ -80,14 +80,18 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
   `cf/hold/<repo>` and stops, naming the PR, the revert PR and the hold. The workflow never merges the
   revert PR: merge it yourself after its own live test, then `cf unhold <repo>`.
 - **Hold:** every cf@3 run, `yolo` or not, waits before its start slot while `cf/hold/<repo>` is set
-  (re-check every 10 min; `cf unhold` wakes them at once). `cf hold <repo> "reason"` sets one by
+  (re-check every 10 min; `cf unhold` sends one signal, which wakes one waiting run at once, the
+  others notice within 10 min). `cf hold <repo> "reason"` sets one by
   hand; `cf status` lists holds (`t3 workflow store list cf/hold/`).
 - **code-factory itself:** `"postMerge": { "command": "t3/bin/live-check.sh" }`. It deploys
   (`make t3.deploy`) unless the deployed files already equal the tree, waits up to 90 s for the
   "Workflows registered" log event, fails if a `name@version` of `t3/workflows/*.ts` is missing or a
   file "was not loaded", then starts a manual `cf-watch` and `cf-debt` run (key
   `live-check/<sha>/<name>/`) and waits up to 5 min for both to end `completed` or `skipped`. A manual
-  `cf-debt` run feeds debt as usual. No T3 restart.
+  `cf-debt` run feeds debt as usual. No T3 restart. **After the PR that introduces cf@3 merges, run
+  `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
+  deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the
+  live factory.
 - **Turn it on:** add `"yolo": true` (and `postMerge`) to the live config by hand; the next `cf add`
   or fed task starts YOLO. **Off:** `"yolo": false`; runs already started keep their payload's value.
 - Residuals: a repo with no CI merges on `none` after the settle; a run waiting on checks keeps its
