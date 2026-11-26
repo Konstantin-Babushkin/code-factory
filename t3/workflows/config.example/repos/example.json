@@ -1,0 +1,29 @@
+{
+  "project": "/factory/repos/<repo>",
+  "baseRef": "main",
+  "verifyCommand": "make verify",
+  "e2eCommand": null,
+  "implementer": {
+    "instanceId": "claudeAgent",
+    "model": "claude-sonnet-5-5"
+  },
+  "reviewer": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5"
+  },
+  "specGate": "auto",
+  "planGate": "none",
+  "autoGateMaxAmbiguity": 0.2,
+  "acceptance": true,
+  "maxVerifyFixes": 2,
+  "maxReviewRounds": 3,
+  "maxHumanRounds": 5,
+  "maxRunning": 3,
+  "wipReviewCap": 5,
+  "mergeMethod": "squash",
+  "debt": {
+    "enabled": false,
+    "dir": "docs/tech_debt/active",
+    "maxQueued": 1
+  }
+}

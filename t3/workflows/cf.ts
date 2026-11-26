@@ -1,0 +1,617 @@
+// code-factory on T3 workflows — cf@2. Design, plan, status: docs/design/t3-workflows.md.
+// Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
+//
+//   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
+//     → cycle [rebase → verify(+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+//     → draft PR → human gate: merge | changes (ask or GitHub "changes requested") | close
+//
+// Also here: cf-watch (alerts on paused runs and stale questions) and cf-debt (debt feeder).
+import { execFile } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, FIRST_ID_COUNTER, gateDecision,
+  isAlertDue, isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId,
+  withoutId, type PrReview,
+} from "./lib/policy.ts";
+
+const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
+  pullRequests, every, Tick } = T3;
+
+const DIR = fileURLToPath(new URL(".", import.meta.url));
+
+// ---------- schemas ----------
+
+const ModelRef = Schema.Struct({ instanceId: Schema.String, model: Schema.String });
+
+const RepoConfig = Schema.Struct({
+  project: Schema.String,
+  baseRef: Schema.String,
+  verifyCommand: Schema.String,
+  e2eCommand: Schema.NullOr(Schema.String),
+  implementer: ModelRef,
+  reviewer: ModelRef,
+  specGate: Schema.Literals(["human", "auto"]),
+  planGate: Schema.Literals(["human", "auto", "none"]),
+  autoGateMaxAmbiguity: Schema.Number,
+  acceptance: Schema.Boolean,
+  maxVerifyFixes: Schema.Number,
+  maxReviewRounds: Schema.Number,
+  maxHumanRounds: Schema.Number,
+  maxRunning: Schema.Number,
+  wipReviewCap: Schema.Number,
+  mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
+});
+
+// The payload carries the full repo config, so a run keeps the settings it started with.
+const Task = Schema.Struct({
+  repo: Schema.String,
+  id: Schema.optional(Schema.String), // allocated from the store when missing
+  title: Schema.String,
+  brief: Schema.String,
+  source: Schema.optional(Schema.String), // "debt:<path>" for fed tasks
+  config: RepoConfig,
+});
+type TaskT = typeof Task.Type;
+type Cfg = typeof RepoConfig.Type;
+
+const Spec = Schema.Struct({
+  goal: Schema.String,
+  acceptance: Schema.Array(Schema.String),
+  ambiguity: Schema.Number,
+  questions: Schema.Array(Schema.String),
+  e2e: Schema.String,
+});
+type SpecT = typeof Spec.Type;
+const Plan = Schema.Struct({
+  steps: Schema.Array(Schema.String),
+  files: Schema.Array(Schema.String),
+  risks: Schema.Array(Schema.String),
+  ambiguity: Schema.Number,
+});
+const Handoff = Schema.Struct({
+  worktreePath: Schema.String,
+  branch: Schema.String,
+  commit: Schema.String,
+  summary: Schema.String,
+});
+type HandoffT = typeof Handoff.Type;
+const Rebase = Schema.Struct({ ok: Schema.Boolean, onto: Schema.String, detail: Schema.String });
+const Check = Schema.Struct({ ok: Schema.Boolean, reason: Schema.String, head: Schema.String, tail: Schema.String });
+type CheckT = typeof Check.Type;
+const Review = Schema.Struct({
+  verdict: Schema.Literals(["approve", "changes"]),
+  goalMet: Schema.Boolean,
+  issues: Schema.Array(Schema.String),
+});
+type ReviewT = typeof Review.Type;
+const Acceptance = Schema.Struct({
+  passed: Schema.Boolean,
+  results: Schema.Array(Schema.Struct({ criterion: Schema.String, met: Schema.Boolean, evidence: Schema.String })),
+});
+type AcceptanceT = typeof Acceptance.Type;
+const Pr = Schema.Struct({ url: Schema.String, created: Schema.Boolean });
+const Pushed = Schema.Struct({ at: Schema.String, log: Schema.String });
+const PrPoll = Schema.Struct({ state: Schema.String, changesRequested: Schema.NullOr(Schema.String) });
+const Prompts = Schema.Record(Schema.String, Schema.String);
+
+// ---------- pure helpers (the rest are in lib/policy.ts) ----------
+
+const specText = (s: SpecT) =>
+  [`Goal: ${s.goal}`, "Acceptance:", bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
+
+// ---------- I/O helpers (only ever run inside step / onEnd) ----------
+
+type Out = { code: number; out: string };
+const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin = 45) =>
+  Effect.promise(
+    () =>
+      new Promise<Out>((resolve) => {
+        execFile(cmd, [...args], { cwd, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMin * 60 * 1000 },
+          (error, stdout, stderr) => {
+            const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+            resolve({ code, out: `${stdout}${stderr}` });
+          });
+      }),
+  );
+const must = (what: string, o: Out) =>
+  o.code === 0 ? Effect.succeed(o.out) : Effect.die(new Error(`${what} failed: ${tail(o.out, 800)}`));
+
+const loadPrompts = Effect.sync(() => {
+  const dir = `${DIR}prompts/`;
+  const out: Record<string, string> = {};
+  for (const f of readdirSync(dir)) if (f.endsWith(".md")) out[f.slice(0, -3)] = readFileSync(dir + f, "utf8");
+  return out;
+});
+const loadRepos = Effect.sync(() => {
+  const dir = `${DIR}config/repos/`;
+  return readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => ({
+    repo: f.slice(0, -5),
+    raw: JSON.parse(readFileSync(dir + f, "utf8")) as Record<string, unknown>,
+  }));
+});
+
+// Store layout (all under cf/): ids counter, pause switch, per-repo slot sets, alert ledger, debt ledger.
+const idCounter = store.entry("cf/next-id", Schema.Number);
+const pauseEntry = store.entry("cf/pause", Schema.Struct({ until: Schema.String, reason: Schema.String }));
+const RunIds = Schema.Array(Schema.String);
+const runningEntry = (repo: string) => store.entry(`cf/slots/${repo}/running`, RunIds);
+const reviewingEntry = (repo: string) => store.entry(`cf/slots/${repo}/reviewing`, RunIds);
+const orEmpty = (cur: Option.Option<ReadonlyArray<string>>) => Option.getOrElse(cur, () => [] as ReadonlyArray<string>);
+const without = (id: string) => (cur: Option.Option<ReadonlyArray<string>>) => withoutId(orEmpty(cur), id);
+
+const allocateId = idCounter.update((cur) => Option.getOrElse(cur, () => FIRST_ID_COUNTER) + 1).pipe(
+  Effect.map((n) => taskId(Option.getOrElse(n, () => FIRST_ID_COUNTER + 1) - 1)),
+);
+
+// Live cf runs (anything not ended), used to drop slots held by runs that are gone.
+const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
+  new Set(rs.filter((r) => ["running", "waiting", "paused"].includes(String(r.status))).map((r) => r.id)));
+
+const tryAcquire = (repo: string, runId: string, cfg: Cfg, checkReview: boolean) =>
+  Effect.gen(function* () {
+    const live = yield* liveCfRuns;
+    const reviewing = orEmpty(yield* reviewingEntry(repo).get);
+    if (checkReview && isReviewCapReached(reviewing, live, runId, cfg.wipReviewCap)) return false;
+    const next = yield* runningEntry(repo).update((cur) => nextRunning(orEmpty(cur), live, runId, cfg.maxRunning));
+    return orEmpty(next).includes(runId);
+  });
+
+const releaseSlot = (repo: string, runId: string) =>
+  Effect.gen(function* () {
+    yield* runningEntry(repo).update(without(runId));
+    yield* signalAll({ channel: "cf-slot" }, null);
+  });
+const markReviewing = (repo: string, runId: string, on: boolean) =>
+  Effect.gen(function* () {
+    yield* reviewingEntry(repo).update((cur) => (on ? withId : withoutId)(orEmpty(cur), runId));
+    if (!on) yield* signalAll({ channel: "cf-slot" }, null);
+  });
+
+const pauseMinutes = Effect.map(pauseEntry.get, (p) =>
+  Option.match(p, {
+    onNone: () => 0,
+    onSome: (v) => Math.max(0, Math.ceil((Date.parse(v.until) - Date.now()) / 60000)),
+  }));
+const setPause = (minutes: number, reason: string) =>
+  pauseEntry.set({ until: new Date(Date.now() + minutes * 60000).toISOString(), reason });
+
+const rebaseAt = (cfg: Cfg, h: HandoffT) =>
+  Effect.gen(function* () {
+    const cwd = h.worktreePath;
+    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cwd));
+    const onto = (yield* run("git", ["rev-parse", `origin/${cfg.baseRef}`], cwd)).out.trim();
+    const r = yield* run("git", ["rebase", `origin/${cfg.baseRef}`], cwd);
+    if (r.code === 0) return { ok: true, onto, detail: tail(r.out, 400) };
+    const conflicts = (yield* run("git", ["diff", "--name-only", "--diff-filter=U"], cwd)).out.trim();
+    yield* run("git", ["rebase", "--abort"], cwd);
+    return { ok: false, onto, detail: conflicts || tail(r.out, 1500) };
+  });
+
+const verifyAt = (cfg: Cfg, h: HandoffT) =>
+  Effect.gen(function* () {
+    const cwd = h.worktreePath;
+    const head = (yield* run("git", ["rev-parse", "HEAD"], cwd)).out.trim();
+    const dirty = yield* run("git", ["status", "--porcelain"], cwd);
+    if (dirty.code !== 0) return { ok: false, reason: "not a git worktree", head, tail: tail(dirty.out) };
+    if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: tail(dirty.out) };
+    const ahead = yield* run("git", ["rev-list", "--count", `origin/${cfg.baseRef}..HEAD`], cwd);
+    if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
+    const v = yield* run("sh", ["-lc", cfg.verifyCommand], cwd);
+    return { ok: v.code === 0, reason: v.code === 0 ? "verify passed" : `verify exit ${v.code}`, head, tail: tail(v.out) };
+  });
+
+const e2eAt = (cfg: Cfg, h: HandoffT) =>
+  Effect.gen(function* () {
+    const head = (yield* run("git", ["rev-parse", "HEAD"], h.worktreePath)).out.trim();
+    const v = yield* run("sh", ["-lc", cfg.e2eCommand ?? "true"], h.worktreePath, 60);
+    return { ok: v.code === 0, reason: v.code === 0 ? "e2e passed" : `e2e exit ${v.code}`, head, tail: tail(v.out) };
+  });
+
+const pushAt = (branch: string, h: HandoffT) =>
+  Effect.gen(function* () {
+    const out = yield* must("push",
+      yield* run("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], h.worktreePath));
+    return { at: new Date().toISOString(), log: tail(out, 400) };
+  });
+
+const prNumber = (url: string) => url.split("/").pop() ?? "";
+const prFeedback = (cfg: Cfg, url: string) =>
+  Effect.gen(function* () {
+    const conv = yield* run("gh", ["pr", "view", url, "--comments"], cfg.project);
+    const inline = yield* run("gh", ["api", `repos/{owner}/{repo}/pulls/${prNumber(url)}/comments`,
+      "--jq", '.[] | "\\(.path):\\(.line // .original_line) \\(.user.login): \\(.body)"'], cfg.project);
+    return tail(`${conv.out}\n--- inline ---\n${inline.out}`, 6000);
+  });
+// PR state plus the newest "changes requested" review submitted after `since`, if any.
+const pollPr = (cfg: Cfg, url: string, since: string) =>
+  Effect.gen(function* () {
+    const o = yield* run("gh", ["pr", "view", url, "--json", "state,reviews"], cfg.project);
+    if (o.code !== 0) return { state: "unknown", changesRequested: null };
+    const d = JSON.parse(o.out) as { state: string; reviews: ReadonlyArray<PrReview> };
+    return { state: d.state.toLowerCase(), changesRequested: changesRequestedSince(d.reviews, since) };
+  });
+
+// ---------- body building blocks ----------
+
+type Thread = Parameters<typeof agent>[1] extends { thread?: infer T } ? T : never;
+type AgentOpts = Parameters<typeof agent>[1];
+
+// Every agent call goes through here: honours the pause switch, turns a usage-limit failure into
+// a global pause + retry, and asks a person (retry / stop) on any other failure.
+const runAgent = Effect.fn(function* <A>(label: string, name: string, opts: AgentOpts & { returns?: Schema.Schema<A> }) {
+  let current: AgentOpts = opts;
+  for (let a = 1; ; a++) {
+    const n = a === 1 ? name : `${name}#${a}`;
+    const pausedFor = yield* step(`${n}/pause?`, { returns: Schema.Number }, pauseMinutes);
+    if (pausedFor > 0) yield* sleep(`${n}/paused`, `${pausedFor} minutes`);
+    const res = yield* agent.try(n, current);
+    if (res.outcome === "done") return { value: res.value as A, thread: res.thread };
+    // Continue the thread that failed rather than open a second one (a new worktree would clash).
+    if (res.thread) current = { thread: res.thread, brief: opts.brief, returns: opts.returns, timeout: opts.timeout } as AgentOpts;
+    if (isUsageLimit(res.reason)) {
+      yield* step(`${n}/limit`, { returns: Schema.Void }, setPause(60, `${label}: ${res.reason}`.slice(0, 300)));
+      continue;
+    }
+    const ans = yield* ask(`${n}/failed`, {
+      title: `${label}: agent step ${name} failed`,
+      kind: "failure",
+      choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
+      data: { reason: res.reason },
+      timeout: "3 days",
+    });
+    if (Option.isNone(ans) || ans.value.choice === "stop") return yield* stop(`agent ${name} failed: ${res.reason}`);
+  }
+});
+
+const acquire = Effect.fn(function* (task: TaskT, runId: string, phase: string, checkReview: boolean) {
+  for (let i = 1; ; i++) {
+    const got = yield* step(`slot-${phase}-${i}`, { returns: Schema.Boolean },
+      tryAcquire(task.repo, runId, task.config, checkReview));
+    if (got) return;
+    yield* wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes", returns: Schema.Null });
+  }
+});
+
+// A gate on a stage's output: auto passes when ambiguity is low and nothing is asked; otherwise a
+// person approves, answers (revise), or closes. Returns the final value and the answers given.
+const gate = Effect.fn(function* <A extends { ambiguity: number; questions?: ReadonlyArray<string> }>(
+  label: string, stage: string, mode: "human" | "auto" | "none", maxAmbiguity: number,
+  first: A, thread: Thread, returns: Schema.Schema<A>, show: (a: A) => string,
+) {
+  let value = first;
+  const answers: string[] = [];
+  for (let n = 1; n <= 5; n++) {
+    if (gateDecision(mode, value.ambiguity, value.questions ?? [], maxAmbiguity) === "pass") return { value, answers };
+    const ans = yield* ask(`${stage}-gate-${n}`, {
+      title: `${label}: approve the ${stage}?`,
+      kind: stage,
+      choices: [
+        { value: "approve", description: `Go on with this ${stage}` },
+        { value: "revise", description: "Answer the questions / ask for changes", requireReason: true },
+        { value: "close", description: "Drop the task" },
+      ],
+      data: { [stage]: value, text: show(value) },
+      timeout: "7 days",
+    });
+    if (Option.isNone(ans)) return yield* stop(`${stage} gate: no answer in 7 days`);
+    if (ans.value.choice === "approve") return { value, answers };
+    if (ans.value.choice === "close") return yield* stop(`closed at the ${stage} gate: ${ans.value.reason ?? ""}`);
+    answers.push(ans.value.reason ?? "");
+    value = (yield* runAgent(label, `${stage}-revise-${n}`, {
+      thread, returns, timeout: "1 hour",
+      brief: `A human answered at the ${stage} gate:\n\n${ans.value.reason ?? ""}\n\nRevise the ${stage} and submit it again.`,
+    })).value as A;
+    mode = "auto"; // after a human answer, a clear revision passes without asking again
+  }
+  return yield* stop(`${stage} gate: no approval after 5 rounds`);
+});
+
+type Ctx = { task: TaskT; cfg: Cfg; id: string; label: string; branch: string; spec: SpecT; prompts: Record<string, string> };
+
+// One cycle: rebase → verify (+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
+const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c: number) {
+  const { cfg, label, branch, prompts } = ctx;
+  let h = start;
+  let review: ReviewT | undefined;
+  let accept: AcceptanceT | null = null;
+  let rounds = 0;
+  const fix = (name: string, brief: string) =>
+    Effect.map(runAgent(label, name, { thread, returns: Handoff, timeout: "1 hour", brief }), (r) => r.value as HandoffT);
+
+  for (let r = 1; r <= cfg.maxReviewRounds; r++) {
+    rounds = r;
+    for (let i = 1; ; i++) {
+      const k = `${c}-${r}-${i}`;
+      const rb = yield* step(`rebase-${k}`, { returns: Rebase }, rebaseAt(cfg, h));
+      let failed: CheckT | null = null;
+      if (rb.ok) {
+        const v = yield* step(`verify-${k}`, { returns: Check }, verifyAt(cfg, h));
+        failed = v.ok ? null : v;
+        if (v.ok && cfg.e2eCommand) {
+          const e = yield* step(`e2e-${k}`, { returns: Check }, e2eAt(cfg, h));
+          failed = e.ok ? null : e;
+        }
+        if (!failed) break;
+      }
+      if (i > cfg.maxVerifyFixes) return yield* stop(`still failing after ${cfg.maxVerifyFixes} fixes: ${rb.ok ? failed?.reason : `rebase conflicts ${rb.detail}`}`);
+      h = rb.ok
+        ? yield* fix(`fix-check-${k}`, [
+          `The pipeline's gate failed (${failed?.reason}) at ${failed?.head}. Output tail:`,
+          "```", failed?.tail ?? "", "```", "Fix it, commit, re-run verify, and submit the output again."].join("\n"))
+        : yield* fix(`fix-rebase-${k}`, [
+          `Rebasing onto origin/${cfg.baseRef} (${rb.onto}) conflicts in:`, "```", rb.detail, "```",
+          `Run \`git fetch origin && git rebase origin/${cfg.baseRef}\`, resolve keeping both sides' intent,`,
+          "finish the rebase, re-run verify, and submit the output again."].join("\n"));
+    }
+
+    review = (yield* runAgent(label, `review-${c}-${r}`, {
+      project: cfg.project, title: `${ctx.id} review ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+      runtimeMode: "full-access", timeout: "1 hour", returns: Review,
+      workspace: { type: "worktree", baseRef: branch, branch: `${branch}--review-${c}-${r}` },
+      brief: fill(prompts.review, {
+        id: ctx.id, title: ctx.task.title, brief: ctx.task.brief, spec: specText(ctx.spec), branch,
+        baseRef: cfg.baseRef, verifyCommand: cfg.verifyCommand, summary: h.summary,
+      }),
+    })).value as ReviewT;
+    if (review.verdict !== "approve") {
+      if (r === cfg.maxReviewRounds) return yield* stop(`review still requests changes after ${r} rounds: ${review.issues.join("; ")}`);
+      h = yield* fix(`fix-review-${c}-${r}`, ["An independent reviewer requested changes:", bullets(review.issues),
+        "Address them (or explain in the summary why one is wrong), commit, re-run verify, submit again."].join("\n"));
+      continue;
+    }
+    if (!cfg.acceptance) break;
+    accept = (yield* runAgent(label, `accept-${c}-${r}`, {
+      project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+      runtimeMode: "full-access", timeout: "1 hour", returns: Acceptance,
+      workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
+      brief: fill(prompts.acceptance, { id: ctx.id, title: ctx.task.title, branch, acceptance: bullets(ctx.spec.acceptance) }),
+    })).value as AcceptanceT;
+    if (accept.passed) break;
+    if (r === cfg.maxReviewRounds) return yield* stop(`acceptance still failing after ${r} rounds`);
+    h = yield* fix(`fix-accept-${c}-${r}`, ["Acceptance checks failed:",
+      bullets(accept.results.filter((x) => !x.met).map((x) => `${x.criterion} — ${x.evidence}`)),
+      "Fix them, commit, re-run verify, and submit the output again."].join("\n"));
+  }
+  return { handoff: h, review: review as ReviewT, accept, rounds };
+});
+
+// ---------- cf@2 ----------
+
+const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
+  const cfg = task.config;
+  const runId = runCtx.id;
+  const id = task.id ?? (yield* step("id", { returns: Schema.String }, allocateId));
+  const label = `${id} ${task.title}`;
+  yield* title(label);
+  yield* tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
+  if (isSameModel(cfg.implementer, cfg.reviewer)) return yield* stop("reviewer must use a different model than the implementer");
+  const branch = branchFor(id, task.title);
+  const prompts = yield* step("prompts", { returns: Prompts }, loadPrompts); // pinned per run, like cf
+  const rules = prompts.rules;
+
+  yield* acquire(task, runId, "start", true);
+
+  // discuss → spec gate
+  const disc = yield* runAgent(label, "discuss", {
+    project: cfg.project, title: `${id} ${task.title}`, model: cfg.implementer, runtimeMode: "full-access",
+    workspace: { type: "worktree", baseRef: `origin/${cfg.baseRef}`, branch, startFromOrigin: true },
+    timeout: "1 hour", returns: Spec,
+    brief: fill(prompts.discuss, { id, title: task.title, brief: task.brief, maxAmbiguity: String(cfg.autoGateMaxAmbiguity), rules }),
+  });
+  const thread = disc.thread;
+  const specGate = yield* gate(label, "spec", cfg.specGate, cfg.autoGateMaxAmbiguity, disc.value as SpecT, thread, Spec,
+    (s: SpecT) => [specText(s), "Questions:", bullets(s.questions), `Ambiguity: ${s.ambiguity}`].join("\n"));
+  const spec = specGate.value as SpecT;
+  const answers = specGate.answers.length ? `\nHuman answers so far:\n${bullets(specGate.answers)}\n` : "";
+
+  // plan → plan gate
+  let planAnswers: string[] = [];
+  if (cfg.planGate !== "none") {
+    const plan = yield* runAgent(label, "plan", { thread, returns: Plan, timeout: "1 hour", brief: fill(prompts.plan, { answers, rules }) });
+    const pg = yield* gate(label, "plan", cfg.planGate, cfg.autoGateMaxAmbiguity, plan.value as typeof Plan.Type, thread, Plan,
+      (p: typeof Plan.Type) => ["Steps:", bullets(p.steps), "Files:", bullets(p.files), "Risks:", bullets(p.risks)].join("\n"));
+    planAnswers = pg.answers;
+  }
+  const allAnswers = [...specGate.answers, ...planAnswers];
+
+  const impl = yield* runAgent(label, "implement", {
+    thread, returns: Handoff, timeout: "2 hours",
+    brief: fill(prompts.implement, {
+      id, title: task.title, verifyCommand: cfg.verifyCommand, rules,
+      answers: allAnswers.length ? `\nHuman answers:\n${bullets(allAnswers)}\n` : "",
+    }),
+  });
+  const ctx: Ctx = { task, cfg, id, label, branch, spec, prompts };
+  let done = yield* cycle(ctx, thread, impl.value as HandoffT, 1);
+
+  const pr = yield* step("publish-pr", { returns: Pr }, Effect.gen(function* () {
+    const h = done.handoff;
+    yield* pushAt(branch, h);
+    const existing = yield* run("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], h.worktreePath);
+    if (existing.code === 0 && existing.out.trim().startsWith("http")) return { url: existing.out.trim(), created: false };
+    const acc = done.accept ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}` : "";
+    const body = [`code-factory task ${id} (T3 workflow \`cf@2\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
+      `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
+      `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
+      "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
+    const made = yield* must("gh pr create", yield* run("gh", ["pr", "create", "--draft", "--base", cfg.baseRef,
+      "--head", branch, "--title", `${id}: ${task.title}`, "--body", body], h.worktreePath));
+    const url = made.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? made.trim();
+    return { url, created: true };
+  }));
+  const prRef = { project: cfg.project, url: pr.url };
+  let since = yield* step("pushed-at-0", { returns: Schema.String }, Effect.sync(() => new Date().toISOString()));
+
+  // The PR waits on a person, not on compute: give the run slot back, count it as in review.
+  yield* step("slot-release-0", { returns: Schema.Void }, Effect.andThen(releaseSlot(task.repo, runId), markReviewing(task.repo, runId, true)));
+
+  // Human gate: an ask, polled every 2 hours against GitHub (merged / closed / changes requested).
+  let changes = 0;
+  for (let k = 1; k <= 400; k++) {
+    const answer = yield* ask(`human-${k}`, {
+      title: `${label}: review the draft PR`, kind: "review",
+      choices: [
+        { value: "merge", description: "Mark ready and merge" },
+        { value: "changes", description: "Send feedback back to the implementer", requireReason: true },
+        { value: "close", description: "Close the PR and drop the task" },
+      ],
+      links: [{ label: "Pull request", url: pr.url }],
+      data: { summary: done.handoff.summary, commit: done.handoff.commit, review: done.review, acceptance: done.accept },
+      timeout: "2 hours",
+    });
+    let feedback: string | null = null;
+    if (Option.isNone(answer)) {
+      const p = yield* step(`pr-poll-${k}`, { returns: PrPoll }, pollPr(cfg, pr.url, since));
+      if (p.state === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes };
+      if (p.state === "closed") return yield* stop("PR closed on GitHub");
+      if (!p.changesRequested) continue;
+      feedback = `GitHub review requested changes — ${p.changesRequested}`;
+    } else if (answer.value.choice === "merge") {
+      yield* step(`ready-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "ready"));
+      yield* step(`merge-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "merge", { mergeMethod: cfg.mergeMethod }));
+      return { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
+    } else if (answer.value.choice === "close") {
+      yield* step(`close-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "close"));
+      return yield* stop(`closed by reviewer: ${answer.value.reason ?? ""}`);
+    } else {
+      feedback = answer.value.reason ?? "";
+    }
+    changes++;
+    if (changes > cfg.maxHumanRounds) return yield* stop(`more than ${cfg.maxHumanRounds} change rounds`);
+    yield* acquire(task, runId, `h${k}`, false);
+    const comments = yield* step(`feedback-${k}`, { returns: Schema.String }, prFeedback(cfg, pr.url));
+    const fixed = yield* runAgent(label, `fix-human-${k}`, {
+      thread, returns: Handoff, timeout: "2 hours",
+      brief: ["A human reviewed the draft PR and requested changes:", "", feedback, "",
+        "PR conversation and inline comments (may be empty):", "```", comments, "```",
+        "Address them, commit, re-run verify, and submit the output again."].join("\n"),
+    });
+    done = yield* cycle(ctx, thread, fixed.value as HandoffT, k + 1);
+    since = (yield* step(`push-${k}`, { returns: Pushed }, pushAt(branch, done.handoff))).at;
+    yield* step(`slot-release-${k}`, { returns: Schema.Void }, releaseSlot(task.repo, runId));
+  }
+  return yield* stop("human gate: too many polls");
+});
+
+// Slots are always released. Worktrees: reviewer/acceptance ones always go; the implementer's only
+// when the run completed (merged), so a stopped or cancelled run keeps its tree for inspection.
+const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
+  Effect.gen(function* () {
+    yield* runningEntry(task.repo).update(without(end.id));
+    yield* reviewingEntry(task.repo).update(without(end.id));
+    yield* signalAll({ channel: "cf-slot" }, null);
+    // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
+    const me = (yield* runs({ workflow: "cf" })).find((r) => r.id === end.id);
+    const id = task.id ?? me?.tags.find((t) => /^T-\d+$/.test(t));
+    if (!id) return;
+    const base = branchFor(id, task.title);
+    const prefix = `refs/heads/${end.outcome === "completed" ? base : `${base}--`}`;
+    const list = (yield* run("git", ["worktree", "list", "--porcelain"], task.config.project)).out;
+    for (const block of list.split("\n\n")) {
+      const path = /^worktree (.+)$/m.exec(block)?.[1];
+      const ref = /^branch (.+)$/m.exec(block)?.[1];
+      if (path && ref?.startsWith(prefix)) yield* run("git", ["worktree", "remove", "--force", path], task.config.project);
+    }
+    yield* run("git", ["worktree", "prune"], task.config.project);
+    const branches = (yield* run("git", ["for-each-ref", "--format=%(refname:short)", `${prefix}*`], task.config.project)).out;
+    for (const b of branches.split("\n").filter(Boolean)) yield* run("git", ["branch", "-D", b], task.config.project);
+  });
+
+const cf = workflow("cf", {
+  version: 2,
+  payload: Task,
+  asks: { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" },
+  onEnd: cfEnd,
+}, cfBody);
+
+// ---------- cf-watch: alerts ----------
+// Paused runs and questions open longer than questionStaleHours. Telegram when a token file is
+// configured (read at send time, never journaled); otherwise the alert only lands in the store
+// under cf/alerts/ (visible with `t3 workflow store list cf/alerts/`).
+
+const AlertsCfg = Schema.Struct({ telegramTokenFile: Schema.NullOr(Schema.String), chatId: Schema.NullOr(Schema.String), questionStaleHours: Schema.Number });
+const seenEntry = (key: string) => store.entry(`cf/seen/${key}`, Schema.String);
+const alertedEntry = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
+
+const sendTelegram = (cfg: typeof AlertsCfg.Type, text: string) =>
+  Effect.promise(async () => {
+    if (!cfg.telegramTokenFile || !cfg.chatId) return "logged";
+    const token = readFileSync(cfg.telegramTokenFile, "utf8").trim();
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: cfg.chatId, text, disable_web_page_preview: true }),
+    });
+    return res.ok ? "sent" : `telegram ${res.status}`;
+  });
+
+const watchOnce = Effect.gen(function* () {
+  const cfg = JSON.parse(readFileSync(`${DIR}config/alerts.json`, "utf8")) as typeof AlertsCfg.Type;
+  const now = Date.now();
+  const lines: string[] = [];
+  for (const r of yield* runs({ workflow: "cf" })) {
+    const status = String(r.status);
+    if (!["paused", "waiting"].includes(status)) continue;
+    const detail = String(r.detail ?? "");
+    const key = `${r.id}/${status}/${slugify(detail)}`;
+    const first = Option.getOrElse(yield* seenEntry(key).get, () => "");
+    if (!first) { yield* seenEntry(key).set(new Date(now).toISOString()); }
+    const ageH = first ? (now - Date.parse(first)) / 3600000 : 0;
+    if (!isAlertDue(status, detail, ageH, cfg.questionStaleHours) || Option.isSome(yield* alertedEntry(key).get)) continue;
+    const msg = status === "paused"
+      ? `cf: ${r.title} is paused (${detail}). t3 workflow show ${r.id}`
+      : `cf: ${r.title} has waited ${Math.floor(ageH)}h on ${detail}.`;
+    const how = yield* sendTelegram(cfg, msg);
+    yield* alertedEntry(key).set(`${new Date(now).toISOString()} ${how}: ${msg}`);
+    lines.push(`${how}: ${msg}`);
+  }
+  return lines;
+});
+
+workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("15 minutes")] },
+  Effect.fn(function* (tick) {
+    const sent = yield* step("watch", { returns: Schema.Array(Schema.String) }, watchOnce);
+    if (sent.length === 0) return yield* skip("nothing to alert");
+    return sent;
+  }));
+
+// ---------- cf-debt: debt feeder ----------
+// For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
+// fewer than debt.maxQueued fed runs are live. The run key makes each item start at most once.
+
+const DebtCfg = Schema.Struct({ enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number });
+
+const debtOnce = Effect.gen(function* () {
+  const started: string[] = [];
+  const live = yield* liveCfRuns;
+  const all = yield* runs({ workflow: "cf" });
+  for (const { repo, raw } of yield* loadRepos) {
+    const debt = raw.debt as typeof DebtCfg.Type | undefined;
+    if (!debt?.enabled) continue;
+    const { debt: _d, ...config } = raw;
+    const cfgv = config as unknown as Cfg;
+    yield* run("git", ["fetch", "origin", cfgv.baseRef], cfgv.project);
+    const files = (yield* run("git", ["ls-tree", "-r", "--name-only", `origin/${cfgv.baseRef}`, "--", debt.dir], cfgv.project)).out
+      .split("\n").filter((f) => f.endsWith(".md")).sort();
+    const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
+    const queued = all.filter((r) => live.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length;
+    const startedKeys = new Set(all.map((r) => r.key ?? ""));
+    for (const f of debtToStart(files, startedKeys, keyOf, queued, debt.maxQueued)) {
+      const key = keyOf(f);
+      const body = (yield* run("git", ["show", `origin/${cfgv.baseRef}:${f}`], cfgv.project)).out;
+      yield* start(cf, {
+        repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
+        brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,
+      }, { key });
+      started.push(`${repo}: ${f}`);
+    }
+  }
+  return started;
+});
+
+workflow("cf-debt", { version: 1, payload: Tick, triggers: [every("1 hour")] },
+  Effect.fn(function* () {
+    const started = yield* step("feed", { returns: Schema.Array(Schema.String) }, debtOnce);
+    if (started.length === 0) return yield* skip("nothing to feed");
+    return started;
+  }));

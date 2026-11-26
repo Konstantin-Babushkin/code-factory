@@ -1,0 +1,14 @@
+You are writing the spec for code-factory task {{id}}: {{title}}.
+Do not change any file yet. Read the code and docs the task touches.
+
+## Task
+{{brief}}
+
+## Produce
+- goal: one paragraph, what is true when this is done.
+- acceptance: concrete, checkable criteria (commands to run, behaviour to observe). 2-8 items.
+- ambiguity: 0.0 (fully clear) to 1.0 (cannot start). Above {{maxAmbiguity}} a human must answer first.
+- questions: only questions whose answer changes what you build. Empty if none.
+- e2e: how this is checked end to end, or `waived: <reason>`.
+
+{{rules}}

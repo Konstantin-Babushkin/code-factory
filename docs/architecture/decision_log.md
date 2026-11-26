@@ -2502,3 +2502,31 @@ refused any unpriced model).
 
 Reason: a new store should run after `init` without edits to the agents and prices.
 Operator decision (2026-11-17).
+
+## L51 — The pipeline runs as a T3 workflow (cf@2), next to the Python runner until cutover
+
+cf drove T3 threads from its own daemon, tick, lifecycle reducer and file task store. T3 0.1.12
+ships a durable workflow engine that does that part: a journal with replay after restart, agent
+steps in worktrees, human questions, PR waits, triggers, a shared store.
+
+- **What.** The pipeline is one TypeScript workflow, `t3/workflows/cf.ts` (`cf@2`, plus
+  `cf-watch` and `cf-debt`), installed into `~/.t3/workflows` by `make t3.deploy`. Policy is kept:
+  spec/plan gates with the 0.2 ambiguity auto-gate, verify and e2e run by the pipeline (L48),
+  reviewer model differs from the implementer, rebase-conflict handoff, draft PR, human merge,
+  usage-limit pause (L44), WIP review cap. Tasks start with `t3/bin/cf add`. Design, mapping and
+  what was checked live: `docs/design/t3-workflows.md`.
+- **Pin.** `T3_VERSION=0.1.12` in the image. Workflows are a T3 Labs feature
+  (`workflowsEnabled`); T3 DB migrations are one-way, so the pin only moves forward.
+- **Amends.** L07 (deterministic tick) and L08 (one task = one T3 thread, tick sends stages): for
+  cf@2 the T3 engine replaces tick, and a task is one workflow run whose stages share one
+  implementer thread, with separate reviewer/acceptance threads. The Python runner and its
+  decisions stay valid until cutover; both can run at once.
+- **Not chosen.** Keeping all orchestration in Python (duplicates the engine); Python policy over
+  a T3 executor (two state stores for one pipeline).
+- **Not ported yet.** USD budgets (L24), manager agent (L49), YOLO merge (L47), base-owned paths
+  (L39), GSD pin, watchdog disk/token checks.
+- **Rollback.** Remove `~/.t3/workflows/cf.ts`; keep the Python runner. Do not roll the T3 pin
+  back against a migrated DB.
+
+Reason: drop ~6k LOC of orchestration that T3 now provides, keep cf's policy in one file.
+Operator decision (2026-11-26).
