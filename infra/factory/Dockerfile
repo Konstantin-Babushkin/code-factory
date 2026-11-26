@@ -10,13 +10,19 @@ ARG UV_VERSION=0.12.21
 ARG PYTHON_VERSION=3.14
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git gnupg make tini \
+ && apt-get install -y --no-install-recommends ca-certificates chromium curl git gnupg make tini \
  && install -d -m 0755 /etc/apt/keyrings \
  && curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
+
+# Agents drive chromium headless. The container drops every capability, so chromium's own sandbox
+# cannot start; the container is the sandbox (L53). The Debian wrapper sources /etc/chromium.d/*.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/factory-container
+ENV CHROME_BIN=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # node image ships uid 1000 as `node`; rename it so paths read as the factory user.
 RUN usermod -l factory -d /home/factory -m node \
