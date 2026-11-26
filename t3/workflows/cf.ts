@@ -608,7 +608,8 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
         brief: ["The PR's CI checks failed (name, state, link):", "```", failing, "```",
           "Find the cause (open the links with `gh` if you can), fix it, commit, re-run verify, and submit the output again."].join("\n"),
       });
-      done = yield* cycle(ctx, thread, fixed.value as HandoffT, 100 + k);
+      // 10000 + k stays clear of the human gate's k + 1 (at most ~400 polls), so cycle step names never repeat
+      done = yield* cycle(ctx, thread, fixed.value as HandoffT, 10000 + k);
       since = (yield* step(`yolo-push-${k}`, { returns: Pushed }, pushAt(branch, done.handoff))).at;
       yield* sleep(`yolo-settle-${k}`, "2 minutes");
     }
@@ -621,7 +622,8 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
 
     const viaAct = yield* step.try("yolo-revert", { returns: Schema.Void }, pullRequests.act(prRef, "revert"));
     let revertPr: string | null = null;
-    if (viaAct.outcome === "done") {
+    const isRequested = viaAct.outcome === "done";
+    if (isRequested) {
       revertPr = yield* step("yolo-revert-find", { returns: Schema.NullOr(Schema.String) }, findRevertPr(cfg, pr.url, `${id}: ${task.title}`));
     } else {
       const viaGit = yield* step.try("yolo-revert-git", { returns: Schema.String }, revertByGit(cfg, runId, pr.url, id, task.title));
@@ -631,7 +633,10 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
     yield* step("yolo-hold", { returns: Schema.Void }, Effect.gen(function* () {
       yield* holdEntry(task.repo).set({ since: new Date().toISOString(), reason, pr: pr.url, revertPr, runId });
     }));
-    return yield* stop(`live test failed: ${pr.url} merged, revert PR ${revertPr ?? "not opened (open one by hand)"}, ${task.repo} on hold (cf unhold ${task.repo})`);
+    const revertNote = revertPr !== null ? `revert PR ${revertPr}`
+      : isRequested ? "revert requested via GitHub; PR not found yet, check open PRs"
+      : "revert PR not opened (open one by hand)";
+    return yield* stop(`live test failed: ${pr.url} merged, ${revertNote}, ${task.repo} on hold (cf unhold ${task.repo})`);
   });
 
   if (isYolo) {
