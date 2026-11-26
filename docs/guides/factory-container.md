@@ -68,7 +68,7 @@ host timer runs it every 5 minutes. Each run:
    later run. If the pause cannot be set or read, it skips the same way.
 5. `make factory.up INSTANCE=<instance>`, then waits up to 10 minutes until the container
    runs the new revision and `t3 workflow list` and `cf status` answer. Then `cf unpause`,
-   only if the pause is still the script's own; every exit path (timeout, rollback, signal)
+   only if the pause is still the script's own (same reason and same expiry); every exit path (timeout, rollback, signal)
    does the same.
 
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`

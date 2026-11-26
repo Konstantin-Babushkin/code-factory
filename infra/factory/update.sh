@@ -38,8 +38,9 @@ busy = [
 print("busy: " + " ".join(busy) if busy else "quiet")
 '
 
-# The global pause (`cf pause`) makes every agent call sleep before its turn, so with it set the
-# busy set only shrinks. none = no live pause, ours = set by this script, other = anyone else's.
+# The global pause makes every agent call sleep before its turn, so with it set the
+# busy set only shrinks. none = no live pause; "ours <until>" = the reason is ours, with its expiry;
+# other = anyone else's.
 PAUSE_STATE='
 import json, subprocess, sys
 from datetime import datetime, timezone
@@ -50,7 +51,8 @@ for row in json.loads(out.stdout):
         continue
     until = datetime.fromisoformat(row["value"]["until"].replace("Z", "+00:00"))
     if until > datetime.now(timezone.utc):
-        state = "ours" if row["value"].get("reason") == sys.argv[1] else "other"
+        is_ours = row["value"].get("reason") == sys.argv[1]
+        state = "ours " + row["value"]["until"] if is_ours else "other"
 print(state)
 '
 
@@ -86,36 +88,53 @@ pause_state() {
 }
 
 # Idempotent; run before every quiet check. Never overwrites a live pause that is not ours:
-# `cf pause` would replace it and could shorten a later one (usage limit, budget, operator).
+# setting ours would replace it and could shorten a later one (usage limit, budget, operator).
 fence_agents() {
   state=$(pause_state) || return 1
   case $state in
     none)
       owns_pause=1
       in_container cf pause "$PAUSE_MINUTES" "$PAUSE_REASON" >/dev/null || return 1
-      log pause "paused agent turns for $PAUSE_MINUTES min"
+      state=$(pause_state) || return 1
+      case $state in
+        "ours "*) own_until=${state#ours } ;;
+        *) return 1 ;;
+      esac
+      log pause "paused agent turns for $PAUSE_MINUTES min, until $own_until"
       ;;
-    ours) owns_pause=1 ;;
-    other)
-      if [ "$fenced_by_other" -eq 0 ]; then
-        log pause "another pause is active; left as is"
-        fenced_by_other=1
+    "ours "*)
+      # A leftover of a crashed run with our reason is adopted; once we hold one, a different
+      # expiry means someone replaced it.
+      if [ -z "$own_until" ]; then
+        owns_pause=1
+        own_until=${state#ours }
+      elif [ "${state#ours }" != "$own_until" ]; then
+        note_other_pause
       fi
       ;;
+    other) note_other_pause ;;
     *) return 1 ;;
   esac
 }
 
-# Removes only a pause this script set; one set or replaced by someone else stays.
+note_other_pause() {
+  if [ "$fenced_by_other" -eq 0 ]; then
+    log pause "another pause is active; left as is"
+    fenced_by_other=1
+  fi
+}
+
+# Removes only the pause this script set (same reason and same expiry); one set or replaced by
+# someone else stays.
 release_pause() {
   [ "$owns_pause" -eq 1 ] || return 0
   owns_pause=0
   state=$(pause_state) || state=unknown
-  if [ "$state" = ours ]; then
+  if [ "$state" = "ours $own_until" ]; then
     if in_container cf unpause >/dev/null; then
       log pause "unpaused agent turns"
     else
-      log pause "error: cf unpause failed; the pause ends by itself within $PAUSE_MINUTES min"
+      log pause "error: unpause failed; the pause ends by itself within $PAUSE_MINUTES min"
     fi
   else
     log pause "unpause skipped: the pause is not ours ($state)"
@@ -154,6 +173,7 @@ rollback() {
 }
 
 owns_pause=0
+own_until=
 fenced_by_other=0
 trap release_pause EXIT
 trap 'exit 1' HUP INT TERM
@@ -220,7 +240,7 @@ fi
 deadline=$(($(date +%s) + QUIET_TIMEOUT))
 while :; do
   if ! fence_agents; then
-    log pause "skip: cannot pause agent turns (pause store unreadable or cf pause failed)"
+    log pause "skip: cannot pause agent turns (pause store unreadable or pause failed)"
     restore_previous_tag pause
     exit 0
   fi

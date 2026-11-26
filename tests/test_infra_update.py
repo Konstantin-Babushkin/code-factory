@@ -324,6 +324,20 @@ def test_update_does_not_unpause_a_pause_that_replaced_its_own(host: Host) -> No
     assert host.pause_reason() == "usage limit"
 
 
+def test_update_does_not_unpause_a_pause_with_its_reason_but_another_expiry(host: Host) -> None:
+    host.runs(cf_run("running"))
+    value = {"until": "2999-01-01T00:00:00Z", "reason": "factory-update"}
+    row = {"key": "cf/pause", "value": value}
+    (host.root / "swap_pause").write_text(json.dumps([row]), encoding="utf-8")
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "unpause skipped: the pause is not ours (ours 2999-01-01T00:00:00Z)" in result.stdout
+    assert not any(c.startswith("cf unpause") for c in host.calls())
+    assert host.pause_reason() == "factory-update"
+
+
 def test_update_unpauses_after_a_rollback(host: Host) -> None:
     result = host.update(FAKE_CF_RC="1")
 
