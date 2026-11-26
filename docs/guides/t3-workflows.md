@@ -71,8 +71,17 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
   names and links, fixes, full cycle, force-with-lease push, wait again (at most
   `maxReviewRounds` rounds, then the run stops); `pending` or timeout: the normal human PR gate;
   merged elsewhere: completed; closed: stopped.
+- **Conflict at merge:** if GitHub refuses the merge (step `yolo-merge-N`, a try, so the run does
+  not pause) the run reads the PR's `mergeable`/`mergeStateStatus` (`yolo-merge-state-N`). A conflict
+  with the base, or a base that moved (`BEHIND`), is a fix round: the cycle rebases first and hands
+  rebase conflicts to the implementer, then verify, review, acceptance, force-with-lease push,
+  settle, checks wait, merge again. It counts with the failing-checks rounds toward
+  `maxReviewRounds`, then the run stops. Any other refusal (blocked, unknown, ...) goes to the human PR
+  gate, with the GitHub error in the question data (`mergeRefused`). Runs that passed the old
+  `yolo-merge` step before this change replay onto `yolo-merge-N`, which finds the PR merged.
 - **`postMerge`:** `{ "command": "<sh>", "timeoutMinutes": 30 }`, default `command: null` (no live
-  test). After the merge the command runs with `sh -lc` in a fresh detached worktree of
+  test). After the merge the command runs with `sh -lc` (the server's PATH is put in front, since a login
+  shell resets it and drops `t3`; the same for `verifyCommand` and `e2eCommand`) in a fresh detached worktree of
   `origin/<baseRef>` (`/tmp/cf-live-<run>`, removed after the step and in `onEnd`). The step is safe
   to run twice: a deploy inside the command reloads the runtime, which re-runs the step.
 - **Live test failed:** the run opens a revert PR (`pullRequests.act(pr, "revert")`; fallback:
@@ -92,6 +101,8 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
   `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
   deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the
   live factory.
+- **PATH:** commands run as `sh -lc 'PATH=<server PATH>:"$PATH"; export PATH; <command>'`. A hand-written
+  `PATH=...` prefix in the live config's `verifyCommand`/`e2eCommand`/`postMerge.command` can be dropped.
 - **Turn it on:** add `"yolo": true` (and `postMerge`) to the live config by hand; the next `cf add`
   or fed task starts YOLO. **Off:** `"yolo": false`; runs already started keep their payload's value.
 - Residuals: a repo with no CI merges on `none` after the settle; a run waiting on checks keeps its

@@ -32,3 +32,12 @@ test("cf.ts imports lib/spend.ts dynamically and adds the budget step only on cf
   assert.match(src, /budget: budget !== null && isBudgetOn\(budget\) \? budget : null/);
   assert.match(src, /if \(who\.budget !== null\) \{\n\s+const b = yield\* step\(`\$\{n\}\/budget\?`/);
 });
+
+test("cf.ts: the YOLO merge is a try step, the old yolo-merge step is not called, the conflict round has its own cycle range", () => {
+  const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
+  assert.match(src, /step\.try\(`yolo-merge-\$\{k\}`/);
+  assert.doesNotMatch(src, /step\("yolo-merge"/);
+  assert.match(src, /cycle\(ctx, thread, done\.handoff, 20000 \+ k\)/);
+  assert.match(src, /cycle\(ctx, thread, fixed\.value as HandoffT, 10000 \+ k\)/);
+  assert.doesNotMatch(src, /\["-lc",/);
+});

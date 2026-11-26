@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 import {
@@ -10,7 +11,7 @@ import {
   parseDebtItem,
   isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, formatHold, holdRecord, holdTransition, isHeld, latestRegistered, liveDirName, liveTail, LIVE_TAIL_LIMIT,
-  missingWorkflows, parseRegistered, pickRevertPr, revertArgs, workflowVersions, yoloSettings,
+  mergeOutcome, missingWorkflows, parseRegistered, pickRevertPr, shellArgs, revertArgs, workflowVersions, yoloSettings,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
 
@@ -609,4 +610,41 @@ test("parseRegistered / latestRegistered / missingWorkflows", () => {
   assert.deepEqual(parseRegistered(""), []);
   assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
   assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
+});
+
+test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {
+  const pr = (state: string, mergeable: string, mergeStateStatus: string) => JSON.stringify({ state, mergeable, mergeStateStatus });
+  const cases: ReadonlyArray<[string, string, string]> = [
+    [pr("MERGED", "UNKNOWN", "UNKNOWN"), "merged", "merged elsewhere"],
+    [pr("OPEN", "CONFLICTING", "DIRTY"), "conflict", "conflicts with the base"],
+    [pr("OPEN", "CONFLICTING", "BLOCKED"), "conflict", "mergeable alone decides"],
+    [pr("OPEN", "MERGEABLE", "DIRTY"), "conflict", "dirty alone decides"],
+    [pr("OPEN", "MERGEABLE", "BEHIND"), "conflict", "base moved"],
+    [pr("open", "conflicting", "dirty"), "conflict", "case does not matter"],
+    [pr("OPEN", "MERGEABLE", "BLOCKED"), "other", "blocked by a rule"],
+    [pr("OPEN", "MERGEABLE", "UNSTABLE"), "other", "unstable"],
+    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "other", "GitHub has not computed it"],
+    [pr("OPEN", "MERGEABLE", "CLEAN"), "other", "refused though clean"],
+    [pr("CLOSED", "CONFLICTING", "DIRTY"), "other", "closed PR"],
+    [JSON.stringify({}), "other", "no fields"],
+    ["null", "other", "null"],
+    ["", "other", "empty output"],
+    ["not json", "other", "gh error text"],
+  ];
+  for (const [json, want, why] of cases) assert.equal(mergeOutcome(json), want, why);
+});
+
+test("shellArgs puts the server PATH back in front of a login shell's PATH", () => {
+  assert.deepEqual(shellArgs("make verify", undefined), ["-lc", "make verify"]);
+  assert.deepEqual(shellArgs("make verify", ""), ["-lc", "make verify"]);
+  const args = shellArgs("echo hi", "/a b:/c");
+  assert.equal(args[0], "-lc");
+  assert.ok(args[1]!.endsWith("; echo hi"));
+  assert.ok(args[1]!.startsWith(`PATH='/a b:/c':"$PATH"`));
+  // a quote in the PATH cannot end the quoting
+  const out = execFileSync("sh", shellArgs('printf %s "$PATH"', "/it's:/x"), { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+  assert.ok(out.startsWith("/it's:/x:"), out);
+  // the server PATH wins over what the shell had, and the shell's own entries stay
+  const out2 = execFileSync("sh", ["-c", shellArgs("printf %s \"$PATH\"", "/srv/bin")[1]!], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+  assert.equal(out2, "/srv/bin:/usr/bin:/bin");
 });
