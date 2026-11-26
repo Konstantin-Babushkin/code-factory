@@ -1,4 +1,4 @@
-# code-factory on T3 workflows (cf@2)
+# code-factory on T3 workflows (cf@2, cf@3)
 
 Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
 `docs/guides/t3-workflows.md`.
@@ -45,7 +45,8 @@ Mapping from the Python runner:
 | debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` |
 | watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
 | dashboard | T3 app → Workflows |
-| `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`) |
+| `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`, `hold`, `unhold`) |
+| YOLO mode (L47): no human gates, runner merges on green checks | cf@3 `yolo: true` (L54): gates `auto`, ready → checks wait → merge / fix round / human fallback, `postMerge` live test, revert PR + `cf/hold/<repo>` on failure; pure `checksVerdict` |
 
 ## Checked live (2026-11-26, enji-guard-radar)
 
@@ -84,7 +85,8 @@ acceptance, prompts as files. 3. ~~Intake and queue~~: `cf` CLI, store ids, slot
 |---|---|
 | USD budgets per task/day, cost from `~/.claude` (L24) | not ported; pause switch only (see idea 2026-11-10-drop-cost-tracking) |
 | GSD version pin, `/gsd-quick --validate` in the implement prompt | not ported; prompts are plain |
-| manager agent (L49), YOLO auto-merge (L47) | not ported; merge is a human choice |
+| manager agent (L49) | not ported |
+| YOLO auto-merge (L47) | ported as cf@3 `yolo: true` (L54) |
 | watchdog T3-token / runner-stale checks | moot: cf@2 mints no token and has no daemon (disk and image-lag checks are in cf-watch) |
 | base-owned paths (L39), stats/export | not ported |
 

@@ -2232,6 +2232,7 @@ and lets the runner merge the PR. One flag per project; no per-task switch.
   exception is separate and not promoted.
 - **Rollback.** Remove `yolo: true`; behavior returns to human gates and human
   merge. Merged work stays merged.
+- **Superseded by L54** for the T3 workflow (cf@3); the v1 runner this describes is gone (L52).
 
 Reason: operator decision (2026-11-17); some projects are low-risk enough that
 review bandwidth is the only cost of the gates.
@@ -2620,3 +2621,58 @@ Playwright browsers must exist in the image.
 
 Reason: operator decision (2026-11-26): agents should have the tools a developer has inside the
 container; the machine behind it stays out of reach.
+
+## L54 — YOLO for cf@2/cf@3: merge on green checks, live test after the merge, revert and hold (supersedes L47 for the T3 workflow)
+
+L47 gave the v1 runner a YOLO mode; the runner is gone (L52) and cf@2 always waits for a human
+merge. `cf` becomes workflow version 3 and ports YOLO to it.
+
+- **What.** `yolo: true` in `config/repos/<repo>.json` (default `false`, missing = false) and
+  `postMerge: { command, timeoutMinutes }` (default `{ null, 30 }`). Both are optional, so every
+  existing config keeps working. With `yolo: true`:
+  - spec and plan gates act as `auto` (`planGate: "none"` stays none). An auto gate still asks when
+    the agent has open questions or ambiguity is above `autoGateMaxAmbiguity`, and cf-watch alerts
+    and reminds as for any question: YOLO never guesses an answer.
+  - after `publish-pr` the human gate is replaced by: mark the PR ready, settle 2 min (CI must have
+    registered its checks, or "none" would mean "not started"), `pullRequests.wait` for checks
+    (30 min), then the pure `checksVerdict`: `passing`/`none` → merge; `failing` → a fix round
+    (failing check names and links to the implementer thread, full cycle, force-with-lease push, wait
+    again; at most `maxReviewRounds` rounds, then the run stops); still `pending` or timed out → the
+    existing human PR gate, so a person decides; merged elsewhere → completed; closed → stopped.
+  - after the merge, if `postMerge.command` is set: a fresh detached worktree of `origin/<base>`
+    runs it (`sh -lc`, `timeoutMinutes`). On failure the run opens a revert PR
+    (`pullRequests.act(pr, "revert")`; if that fails, `git revert` of the merge commit on
+    `cf/<id>-revert` and `gh pr create`), sets the repo hold and stops, naming the PR, the revert PR
+    and the hold. The workflow never merges the revert PR: the operator merges it after its own live
+    test.
+- **Repo hold.** `cf/hold/<repo>` = `{ since, reason, pr, revertPr, runId }` in the store. Every cf@3
+  run (any `yolo` value) waits on it before taking its start slot (re-check every 10 min, or at
+  once on `cf unhold`). `cf hold <repo> "<reason>"` and `cf unhold <repo>` set and clear it by
+  hand; cf-watch alerts once when it turns on and once when it turns off (`cf/alerts/hold/<repo>`).
+  Why: after a failed live test the next task would build on a broken main.
+- **Versions.** cf@3 and cf@2 share one body behind a flag (the run context carries only the run
+  id, not the version). cf@2 keeps exactly its steps and payload schema; a cf@3 run of a config
+  without `yolo` differs from it only by the `hold-N` steps. New steps exist only on the
+  `yolo: true` path. Remove version 2 from `cf.ts` once `cf ls --all` shows no unfinished v2 run.
+- **Live test of code-factory itself.** `t3/bin/live-check.sh` (deploy if the deployed files differ,
+  wait for the "Workflows registered" log event, every `name@version` of `t3/workflows/*.ts` is
+  registered, no "not loaded" event, a manual cf-watch and cf-debt run end completed or skipped).
+  It is idempotent because its own deploy reloads the runtime, which re-runs the step.
+- **Not chosen.** Merging on pending checks (L47 did after a settle time: here pending asks a
+  person). Merging the revert PR by the workflow (an unverified revert on a broken main is the
+  operator's call). A per-task switch (one flag per repo, as L47). Pinning the head commit at
+  merge (`act` has no `--match-head-commit`; only the run pushes the task branch). A separate v2
+  file (the shared body is the smaller change).
+- **Residuals.** A repo with no CI merges on `none` after the 2-minute settle, on the reviewer's
+  verdict alone. A PR with required checks the token cannot read looks like `none`. A run in the
+  checks wait keeps its run slot (it is not at a human gate). The `act` call `revert` is verified
+  only on the first live run (ASSUMPTION: works with the project's credentials). The revert fallback
+  handles squash and merge commits; for `rebase` it reverts only the last commit. The debt feeder
+  plus YOLO is a closed loop with no human in it, bounded by `maxQueued`, `maxRunning` and the
+  provider limits: the operator keeps or removes `debt`.
+- **Rollback.** Set `yolo: false` (or remove it): the next run has human gates and a human merge. A
+  held repo: `cf unhold <repo>`. Merged work stays merged. Removing cf@3 from `cf.ts` is only safe
+  with no unfinished v3 run.
+
+Reason: operator decision (2026-11-26): some repos are low-risk enough that review bandwidth is the
+only cost of the gates; the live test and the hold bound the damage of a bad merge.
