@@ -55,7 +55,12 @@ FAKE_MAKE = """\
 echo "make $*" >> "$FAKE_DIR/calls.log"
 case "$1" in
   factory.build) exit "${FAKE_BUILD_RC:-0}" ;;
-  factory.up) echo "$NEW_IMAGE" > "$FAKE_DIR/running_image" ;;
+  factory.up)
+    if [ -n "${FAKE_UP_FAILS_ONCE:-}" ] && [ ! -e "$FAKE_DIR/up_failed" ]; then
+      touch "$FAKE_DIR/up_failed"
+      exit 1
+    fi
+    echo "$NEW_IMAGE" > "$FAKE_DIR/running_image" ;;
 esac
 """
 
@@ -344,6 +349,22 @@ def test_update_unpauses_after_a_rollback(host: Host) -> None:
     assert result.returncode != 0
     assert "rollback: not healthy" in result.stdout
     assert in_order(host.calls(), "cf pause ", "make factory.up", "make factory.up", "cf unpause")
+    assert host.pause_reason() is None
+
+
+def test_update_unpauses_after_a_failed_up(host: Host) -> None:
+    result = host.update(FAKE_UP_FAILS_ONCE="1")
+
+    assert result.returncode != 0
+    assert "rollback: up failed" in result.stdout
+    assert in_order(
+        host.calls(),
+        "cf pause ",
+        "make factory.up",
+        "docker tag code-factory/factory:previous code-factory/factory:dev",
+        "make factory.up",
+        "cf unpause",
+    )
     assert host.pause_reason() is None
 
 
