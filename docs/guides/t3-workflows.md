@@ -20,6 +20,7 @@ change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mt
 
 ```sh
 export PATH="$HOME/.t3/workflows/bin:$PATH"
+cf init <repo-url> [<name>]   # new repo: clone to /factory/repos/<name>, t3 project add, config/repos/<name>.json
 cf add enji-guard-radar "Title" --brief brief.md [--set 'specGate="human"'] [--id T-0200]
 cf ls [--all]            # live tasks
 cf show T-0102           # steps, result
