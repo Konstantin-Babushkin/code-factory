@@ -3,7 +3,8 @@
 Severity: nice
 Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: PR "T-0108: cf@3: YOLO mode (auto gates, merge on green, live test, revert + hold)"
 Date: 2026-11-26
 Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):

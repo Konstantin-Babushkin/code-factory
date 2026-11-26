@@ -9,7 +9,8 @@ change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mt
 
 | Path | What |
 |---|---|
-| `cf.ts` | `cf@2` pipeline, `cf-watch` (alerts), `cf-debt` (debt feeder) |
+| `cf.ts` | `cf@3` and `cf@2` pipeline, `cf-watch` (alerts), `cf-debt` (debt feeder) |
+| `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
 | `prompts/*.md` | stage prompts, `{{var}}` placeholders; pinned per run at start (`prompts` step) |
@@ -25,12 +26,13 @@ cf show T-0102           # steps, result
 cf answer T-0102 merge | changes "what to fix" | close "why"   # human gate
 cf answer T-0102 approve | revise "answers"                     # spec/plan gates
 cf answer T-0102 retry | stop                                   # failed agent step
-cf pause 60 "reason" | cf unpause | cf status                    # global pause switch, store dump
+cf pause 60 "reason" | cf unpause | cf status                    # global pause switch, store dump, holds
+cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new runs of <repo> wait
 ```
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@2)
+## Pipeline (cf@2, cf@3)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -55,6 +57,46 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **End:** slots released; reviewer/acceptance worktrees removed; the implementer worktree and
   branch are removed only when the run completed (merged).
 
+## YOLO mode (cf@3, L54)
+
+`yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
+lets a task go from brief to merged and live-tested with no human, unless the agent has open
+questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` shows `v2`/`v3`).
+`yolo: false` is cf@2's pipeline step for step (plus the hold check below).
+
+- **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
+  on open questions or ambiguity > `autoGateMaxAmbiguity`: `cf answer` and cf-watch work as always.
+- **PR:** ready → 2 min settle → wait for checks (30 min) →
+  `passing`/`none`: merge (`mergeMethod`); `failing`: the implementer gets the failing check
+  names and links, fixes, full cycle, force-with-lease push, wait again (at most
+  `maxReviewRounds` rounds, then the run stops); `pending` or timeout: the normal human PR gate;
+  merged elsewhere: completed; closed: stopped.
+- **`postMerge`:** `{ "command": "<sh>", "timeoutMinutes": 30 }`, default `command: null` (no live
+  test). After the merge the command runs with `sh -lc` in a fresh detached worktree of
+  `origin/<baseRef>` (`/tmp/cf-live-<run>`, removed after the step and in `onEnd`). The step is safe
+  to run twice: a deploy inside the command reloads the runtime, which re-runs the step.
+- **Live test failed:** the run opens a revert PR (`pullRequests.act(pr, "revert")`; fallback:
+  `git revert` of the merge commit on `cf/<id>-revert` and `gh pr create`), sets the hold
+  `cf/hold/<repo>` and stops, naming the PR, the revert PR and the hold. The workflow never merges the
+  revert PR: merge it yourself after its own live test, then `cf unhold <repo>`.
+- **Hold:** every cf@3 run, `yolo` or not, waits before its start slot while `cf/hold/<repo>` is set
+  (re-check every 10 min; `cf unhold` sends one signal, which wakes one waiting run at once, the
+  others notice within 10 min). `cf hold <repo> "reason"` sets one by
+  hand; `cf status` lists holds (`t3 workflow store list cf/hold/`).
+- **code-factory itself:** `"postMerge": { "command": "t3/bin/live-check.sh" }`. It deploys
+  (`make t3.deploy`) unless the deployed files already equal the tree, waits up to 90 s for the
+  "Workflows registered" log event, fails if a `name@version` of `t3/workflows/*.ts` is missing or a
+  file "was not loaded", then starts a manual `cf-watch` and `cf-debt` run (key
+  `live-check/<sha>/<name>/`) and waits up to 5 min for both to end `completed` or `skipped`. A manual
+  `cf-debt` run feeds debt as usual. No T3 restart. **After the PR that introduces cf@3 merges, run
+  `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
+  deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the
+  live factory.
+- **Turn it on:** add `"yolo": true` (and `postMerge`) to the live config by hand; the next `cf add`
+  or fed task starts YOLO. **Off:** `"yolo": false`; runs already started keep their payload's value.
+- Residuals: a repo with no CI merges on `none` after the settle; a run waiting on checks keeps its
+  run slot; the `revert` action is first proven on a live run.
+
 ## Alerts and debt
 
 - `cf-watch` every 5 min, one `watch` step. Its result lists what it sent, retried or skipped.
@@ -69,7 +111,8 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
     due reminders share one message. An answered question is never reminded; its state stays
     until its run ends (a PR-gate timeout briefly closes `human-K` before `human-K+1` opens).
   - **Once each, any hour:** a `cf` run stopped in the last 24 h (with its reason), a paused run
-    (`detail`, once per run and detail), the usage pause `cf/pause` turning on or off, a
+    (`detail`, once per run and detail), the usage pause `cf/pause` turning on or off, a repo hold
+    `cf/hold/<repo>` turning on (repo, reason, PR, revert PR) or off, a
     workflow file that failed to load, `diskPath` below `diskMinFreeGb` (and again when back
     above), and an image that lags `origin/main` on `t3`, `infra` or `Makefile` for over 2 h
     (once per `origin/main` sha; needs `~/code-factory/t3/REVISION`, else the step result says
@@ -90,7 +133,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
     journaled, logged or returned (L51 "Alerts", amends L26). Set `telegramTokenFile` to null for
     store-only alerts.
   - **Ledger** `t3 workflow store list cf/alerts/`: `q/<identity>` (question state), `run/<id>/…`,
-    `pause`, `disk`, `image/<sha>`, `load/…`, `last-pass`. The old flat `cf/alerts/<run>/<status>/<slug>`
+    `pause`, `hold/<repo>` (`on:<since>` / `off`), `disk`, `image/<sha>`, `load/…`, `last-pass`. The old flat `cf/alerts/<run>/<status>/<slug>`
     and `cf/seen/*` rows are no longer read or written; delete them by hand
     (`t3 workflow store delete <key>`) when you like.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
@@ -104,8 +147,8 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
-- Changing `cf.ts` while runs are live: bump `version` and keep the old body in a second file
-  (`cf-v2.ts` defining `cf@2`) until `cf ls` shows none of its runs. Never rename, reorder or
+- Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
+  shows none of its runs unfinished (cf@2 and cf@3 share one body behind a flag, `cfBodyFor`). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes

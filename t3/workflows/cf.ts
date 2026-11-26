@@ -1,14 +1,21 @@
-// code-factory on T3 workflows — cf@2. Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows — cf@2 and cf@3. Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
 //     → cycle [rebase → verify(+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → human gate: merge | changes (ask or GitHub "changes requested") | close
 //
+// cf@3 adds, on top of that, only these (L54):
+//   - before its start slot, every run waits while `cf/hold/<repo>` is set;
+//   - `yolo: true` in the repo config: spec/plan gates act as auto, and instead of the human gate
+//     draft PR → ready → checks wait → merge | fix round | human gate (pending) → live test
+//     (`postMerge.command`) → on failure revert PR + repo hold + stop.
+// cf@2 stays registered until its runs end, with exactly its old steps; see `cfBodyFor`.
+//
 // Also here: cf-watch (alerts and reminders) and cf-debt (debt feeder).
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, statfsSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 // Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
@@ -16,15 +23,17 @@ import { fileURLToPath } from "node:url";
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const {
   alertSettings, attemptNote, branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, deliveryOutcome,
-  diskRecord, diskTransition, fill, FIRST_ID_COUNTER, formatDisk, formatImageStale, formatLoadFailure, formatNewQuestion,
-  formatPause, formatPaused, formatReminders, formatStopped, gateDecision, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached,
-  isSameModel, isSha, isUsageLimit, ledgerKey, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord,
-  pauseTransition, remindersFor, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId,
+  diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
+  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
+  holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
+  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  pickRevertPr, remindersFor, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
 } = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
 type Attempt = import("./lib/policy.ts").Attempt;
 type AlertSettings = import("./lib/policy.ts").AlertSettings;
 type OpenQuestion = import("./lib/policy.ts").OpenQuestion;
+type PostMergeSettings = import("./lib/policy.ts").PostMerge;
 
 const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
   pullRequests, every, Tick } = T3;
@@ -35,7 +44,7 @@ const DIR = fileURLToPath(new URL(".", import.meta.url));
 
 const ModelRef = Schema.Struct({ instanceId: Schema.String, model: Schema.String });
 
-const RepoConfig = Schema.Struct({
+const repoFields = {
   project: Schema.String,
   baseRef: Schema.String,
   verifyCommand: Schema.String,
@@ -52,19 +61,30 @@ const RepoConfig = Schema.Struct({
   maxRunning: Schema.Number,
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
+};
+// cf@2's payload, unchanged. cf@3 adds two optional fields (a config without them is cf@2's).
+const RepoConfig = Schema.Struct(repoFields);
+const RepoConfigV3 = Schema.Struct({
+  ...repoFields,
+  yolo: Schema.optional(Schema.Boolean),
+  postMerge: Schema.optional(Schema.Struct({
+    command: Schema.optional(Schema.NullOr(Schema.String)),
+    timeoutMinutes: Schema.optional(Schema.Number),
+  })),
 });
 
 // The payload carries the full repo config, so a run keeps the settings it started with.
-const Task = Schema.Struct({
+const taskFields = {
   repo: Schema.String,
   id: Schema.optional(Schema.String), // allocated from the store when missing
   title: Schema.String,
   brief: Schema.String,
   source: Schema.optional(Schema.String), // "debt:<path>" for fed tasks
-  config: RepoConfig,
-});
-type TaskT = typeof Task.Type;
-type Cfg = typeof RepoConfig.Type;
+};
+const Task = Schema.Struct({ ...taskFields, config: RepoConfig });
+const TaskV3 = Schema.Struct({ ...taskFields, config: RepoConfigV3 });
+type TaskT = typeof TaskV3.Type;
+type Cfg = typeof RepoConfigV3.Type;
 
 const Spec = Schema.Struct({
   goal: Schema.String,
@@ -105,6 +125,14 @@ const Pr = Schema.Struct({ url: Schema.String, created: Schema.Boolean });
 const Pushed = Schema.Struct({ at: Schema.String, log: Schema.String });
 const PrPoll = Schema.Struct({ state: Schema.String, changesRequested: Schema.NullOr(Schema.String) });
 const Prompts = Schema.Record(Schema.String, Schema.String);
+const Live = Schema.Struct({ ok: Schema.Boolean, head: Schema.String, tail: Schema.String });
+const Hold = Schema.Struct({
+  since: Schema.String,
+  reason: Schema.String,
+  pr: Schema.NullOr(Schema.String),
+  revertPr: Schema.NullOr(Schema.String),
+  runId: Schema.NullOr(Schema.String),
+});
 
 // ---------- pure helpers (the rest are in lib/policy.ts) ----------
 
@@ -150,6 +178,9 @@ const runningEntry = (repo: string) => store.entry(`cf/slots/${repo}/running`, R
 const reviewingEntry = (repo: string) => store.entry(`cf/slots/${repo}/reviewing`, RunIds);
 const orEmpty = (cur: Option.Option<ReadonlyArray<string>>) => Option.getOrElse(cur, () => [] as ReadonlyArray<string>);
 const without = (id: string) => (cur: Option.Option<ReadonlyArray<string>>) => withoutId(orEmpty(cur), id);
+
+const HOLD_PREFIX = "cf/hold/";
+const holdEntry = (repo: string) => store.entry(`${HOLD_PREFIX}${repo}`, Hold);
 
 const allocateId = idCounter.update((cur) => Option.getOrElse(cur, () => FIRST_ID_COUNTER) + 1).pipe(
   Effect.map((n) => taskId(Option.getOrElse(n, () => FIRST_ID_COUNTER + 1) - 1)),
@@ -243,6 +274,87 @@ const pollPr = (cfg: Cfg, url: string, since: string) =>
     return { state: d.state.toLowerCase(), changesRequested: changesRequestedSince(d.reviews, since) };
   });
 
+// Names and links of the PR's checks that are not green, for the implementer's fix brief.
+const failingChecks = (cfg: Cfg, url: string) =>
+  Effect.gen(function* () {
+    const o = yield* run("gh", ["pr", "checks", url, "--json", "name,state,link"], cfg.project);
+    if (o.out.trim() === "") return "(gh pr checks gave no output)";
+    return tail(o.out, 4000);
+  });
+
+// `ready` and `merge` re-run after a replay; GitHub refuses both a second time, so look first.
+const prField = (cfg: Cfg, url: string, field: string, jq: string = field) =>
+  Effect.map(run("gh", ["pr", "view", url, "--json", field, "-q", `.${jq}`], cfg.project), (o) => o.out.trim());
+const readyIfDraft = (cfg: Cfg, pr: { project: string; url: string }) =>
+  Effect.gen(function* () {
+    if ((yield* prField(cfg, pr.url, "isDraft")) === "false") return;
+    yield* pullRequests.act(pr, "ready");
+  });
+const mergeIfOpen = (cfg: Cfg, pr: { project: string; url: string }) =>
+  Effect.gen(function* () {
+    if ((yield* prField(cfg, pr.url, "state")) === "MERGED") return;
+    yield* pullRequests.act(pr, "merge", { mergeMethod: cfg.mergeMethod });
+  });
+
+const liveDir = (runId: string) => `${tmpdir()}/${liveDirName(runId)}`;
+const dropWorktree = (project: string, dir: string) =>
+  Effect.gen(function* () {
+    yield* run("git", ["worktree", "remove", "--force", dir], project);
+    yield* Effect.sync(() => rmSync(dir, { recursive: true, force: true }));
+    yield* run("git", ["worktree", "prune"], project);
+  });
+
+// The post-merge command in a fresh detached worktree of origin/<base>. Safe to run twice: the
+// directory is derived from the run id and removed first (the command's own deploy may reload T3,
+// which interrupts this step and runs it again).
+const liveAt = (cfg: Cfg, runId: string, pm: PostMergeSettings) =>
+  Effect.gen(function* () {
+    const dir = liveDir(runId);
+    yield* dropWorktree(cfg.project, dir);
+    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
+    yield* must("worktree add", yield* run("git", ["worktree", "add", "--detach", dir, `origin/${cfg.baseRef}`], cfg.project));
+    const head = (yield* run("git", ["rev-parse", "HEAD"], dir)).out.trim();
+    const v = yield* run("sh", ["-lc", pm.command ?? "true"], dir, pm.timeoutMinutes);
+    yield* dropWorktree(cfg.project, dir);
+    return { ok: v.code === 0, head, tail: liveTail(v.out) };
+  });
+
+// A revert PR when `pullRequests.act(pr, "revert")` is not available: `git revert` of the merge
+// commit on cf/<id>-revert, then a ready (not draft) PR. A re-run finds the PR it made.
+const revertByGit = (cfg: Cfg, runId: string, prUrl: string, id: string, title: string) =>
+  Effect.gen(function* () {
+    const branch = `cf/${id}-revert`;
+    const existing = yield* run("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], cfg.project);
+    if (existing.code === 0 && existing.out.trim().startsWith("http")) return existing.out.trim();
+    const sha = yield* prField(cfg, prUrl, "mergeCommit", "mergeCommit.oid");
+    if (!isSha(sha)) return yield* Effect.die(new Error("revert: the PR has no merge commit"));
+    const dir = `${liveDir(runId)}-revert`;
+    yield* dropWorktree(cfg.project, dir);
+    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
+    yield* must("worktree add", yield* run("git", ["worktree", "add", "-B", branch, dir, `origin/${cfg.baseRef}`], cfg.project));
+    const parents = (yield* run("git", ["rev-list", "--parents", "-n", "1", sha], dir)).out.trim().split(/\s+/).length - 1;
+    yield* must("git revert", yield* run("git", [...revertArgs(sha, parents)], dir));
+    yield* must("push", yield* run("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], dir));
+    const made = yield* must("gh pr create", yield* run("gh", ["pr", "create", "--base", cfg.baseRef, "--head", branch,
+      "--title", `Revert ${id}: ${title}`, "--body", `Reverts ${prUrl} (code-factory live test failed after the merge).`], dir));
+    yield* dropWorktree(cfg.project, dir);
+    yield* run("git", ["branch", "-D", branch], cfg.project);
+    return made.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? made.trim();
+  });
+
+// GitHub creates the revert PR asynchronously: look a few times for the open one that reverts `prUrl`.
+const findRevertPr = (cfg: Cfg, prUrl: string, prTitle: string) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) yield* run("sleep", ["10"], cfg.project);
+      const o = yield* run("gh", ["pr", "list", "--state", "open", "--search", "Revert in:title", "--limit", "30",
+        "--json", "url,title,body"], cfg.project);
+      const url = o.code === 0 ? pickRevertPr(o.out, prNumber(prUrl), prTitle) : null;
+      if (url !== null) return url;
+    }
+    return null;
+  });
+
 // ---------- body building blocks ----------
 
 type Thread = Parameters<typeof agent>[1] extends { thread?: infer T } ? T : never;
@@ -281,6 +393,16 @@ const acquire = Effect.fn(function* (task: TaskT, runId: string, phase: string, 
       tryAcquire(task.repo, runId, task.config, checkReview));
     if (got) return;
     yield* wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes", returns: Schema.Null });
+  }
+});
+
+// cf@3: a run does not take its start slot while the repo is held (a failed live test sets it).
+const awaitHold = Effect.fn(function* (repo: string) {
+  for (let i = 1; ; i++) {
+    const held = yield* step(`hold-check-${i}`, { returns: Schema.Boolean },
+      Effect.map(holdEntry(repo).get, (h) => isHeld(Option.getOrNull(h))));
+    if (!held) return;
+    yield* wait(`hold-check-${i}/wait`, { channel: "cf-hold", timeout: "10 minutes", returns: Schema.Null });
   }
 });
 
@@ -387,11 +509,20 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
   return { handoff: h, review: review as ReviewT, accept, rounds };
 });
 
-// ---------- cf@2 ----------
+// ---------- cf@2 and cf@3 ----------
 
-const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
+// One body for both versions; `isV3` is the only switch. With isV3 false (cf@2) the body is cf@2's,
+// step for step: same names, kinds, order and result schemas, `yolo` and `postMerge` ignored (cf@2's
+// payload schema does not even carry them). With isV3 true everything new sits behind two guards:
+// `awaitHold` (steps `hold-check-N`, any repo config) and `isYolo` (a config with `yolo: true`, steps
+// `yolo-*`). So a cf@3 run of a config without `yolo` differs from cf@2 only by the `hold-check-N` steps.
+// The T3 run context gives the body only the run id, not its version, hence the flag.
+// Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
+const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
   const cfg = task.config;
   const runId = runCtx.id;
+  const { isYolo: yoloOn, postMerge } = yoloSettings(cfg);
+  const isYolo = isV3 && yoloOn;
   const id = task.id ?? (yield* step("id", { returns: Schema.String }, allocateId));
   const label = `${id} ${task.title}`;
   yield* title(label);
@@ -401,6 +532,7 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
   const prompts = yield* step("prompts", { returns: Prompts }, loadPrompts); // pinned per run, like cf
   const rules = prompts.rules;
 
+  if (isV3) yield* awaitHold(task.repo);
   yield* acquire(task, runId, "start", true);
 
   // discuss → spec gate
@@ -411,7 +543,7 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
     brief: fill(prompts.discuss, { id, title: task.title, brief: task.brief, maxAmbiguity: String(cfg.autoGateMaxAmbiguity), rules }),
   });
   const thread = disc.thread;
-  const specGate = yield* gate(label, "spec", cfg.specGate, cfg.autoGateMaxAmbiguity, disc.value as SpecT, thread, Spec,
+  const specGate = yield* gate(label, "spec", effectiveGateMode(cfg.specGate, isYolo), cfg.autoGateMaxAmbiguity, disc.value as SpecT, thread, Spec,
     (s: SpecT) => [specText(s), "Questions:", bullets(s.questions), `Ambiguity: ${s.ambiguity}`].join("\n"));
   const spec = specGate.value as SpecT;
   const answers = specGate.answers.length ? `\nHuman answers so far:\n${bullets(specGate.answers)}\n` : "";
@@ -420,7 +552,7 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
   let planAnswers: string[] = [];
   if (cfg.planGate !== "none") {
     const plan = yield* runAgent(label, "plan", { thread, returns: Plan, timeout: "1 hour", brief: fill(prompts.plan, { answers, rules }) });
-    const pg = yield* gate(label, "plan", cfg.planGate, cfg.autoGateMaxAmbiguity, plan.value as typeof Plan.Type, thread, Plan,
+    const pg = yield* gate(label, "plan", effectiveGateMode(cfg.planGate, isYolo), cfg.autoGateMaxAmbiguity, plan.value as typeof Plan.Type, thread, Plan,
       (p: typeof Plan.Type) => ["Steps:", bullets(p.steps), "Files:", bullets(p.files), "Risks:", bullets(p.risks)].join("\n"));
     planAnswers = pg.answers;
   }
@@ -442,7 +574,7 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
     const existing = yield* run("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], h.worktreePath);
     if (existing.code === 0 && existing.out.trim().startsWith("http")) return { url: existing.out.trim(), created: false };
     const acc = done.accept ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}` : "";
-    const body = [`code-factory task ${id} (T3 workflow \`cf@2\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
+    const body = [`code-factory task ${id} (T3 workflow \`cf@${isV3 ? 3 : 2}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
       `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
       `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
       "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
@@ -454,6 +586,64 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
   const prRef = { project: cfg.project, url: pr.url };
   let since = yield* step("pushed-at-0", { returns: Schema.String }, Effect.sync(() => new Date().toISOString()));
 
+  // YOLO (L54), instead of the human gate. Returns the run's result when it ended here (merged,
+  // merged elsewhere), null to fall back to the human gate (checks still pending, or timed out).
+  // Stops the run on closed PR, no more fix rounds, or a failed live test (revert PR + hold).
+  const yoloMerge = Effect.fn(function* () {
+    yield* step("yolo-ready", { returns: Schema.Void }, readyIfDraft(cfg, prRef));
+    yield* sleep("yolo-settle-0", "2 minutes"); // let CI register its checks: "none" must not mean "not started"
+    let fixes = 0;
+    for (let k = 1; ; k++) {
+      const at = yield* pullRequests.wait(`yolo-checks-${k}`, prRef, { until: "checks", timeout: "30 minutes" });
+      const verdict = checksVerdict(Option.isNone(at) ? null : at.value);
+      if (verdict.kind === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes: 0 };
+      if (verdict.kind === "closed") return yield* stop(verdict.reason);
+      if (verdict.kind === "ask") return null;
+      if (verdict.kind === "merge") break;
+      fixes++;
+      if (fixes > cfg.maxReviewRounds) return yield* stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
+      const failing = yield* step(`yolo-checks-read-${k}`, { returns: Schema.String }, failingChecks(cfg, pr.url));
+      const fixed = yield* runAgent(label, `fix-checks-${k}`, {
+        thread, returns: Handoff, timeout: "2 hours",
+        brief: ["The PR's CI checks failed (name, state, link):", "```", failing, "```",
+          "Find the cause (open the links with `gh` if you can), fix it, commit, re-run verify, and submit the output again."].join("\n"),
+      });
+      // 10000 + k stays clear of the human gate's k + 1 (at most ~400 polls), so cycle step names never repeat
+      done = yield* cycle(ctx, thread, fixed.value as HandoffT, 10000 + k);
+      since = (yield* step(`yolo-push-${k}`, { returns: Pushed }, pushAt(branch, done.handoff))).at;
+      yield* sleep(`yolo-settle-${k}`, "2 minutes");
+    }
+    yield* step("yolo-merge", { returns: Schema.Void }, mergeIfOpen(cfg, prRef));
+    const result = { pr: pr.url, outcome: "merged", changes: 0, commit: done.handoff.commit };
+    if (postMerge.command === null) return result;
+
+    const live = yield* step("yolo-live", { returns: Live }, liveAt(cfg, runId, postMerge));
+    if (live.ok) return { ...result, outcome: "merged, live test passed" };
+
+    const viaAct = yield* step.try("yolo-revert", { returns: Schema.Void }, pullRequests.act(prRef, "revert"));
+    let revertPr: string | null = null;
+    const isRequested = viaAct.outcome === "done";
+    if (isRequested) {
+      revertPr = yield* step("yolo-revert-find", { returns: Schema.NullOr(Schema.String) }, findRevertPr(cfg, pr.url, `${id}: ${task.title}`));
+    } else {
+      const viaGit = yield* step.try("yolo-revert-git", { returns: Schema.String }, revertByGit(cfg, runId, pr.url, id, task.title));
+      revertPr = viaGit.outcome === "done" ? viaGit.value : null;
+    }
+    const reason = `live test failed after merging ${pr.url} (${postMerge.command}): ${cut(live.tail.trim().split("\n").slice(-3).join(" | "), 240)}`;
+    yield* step("yolo-hold", { returns: Schema.Void }, Effect.gen(function* () {
+      yield* holdEntry(task.repo).set({ since: new Date().toISOString(), reason, pr: pr.url, revertPr, runId });
+    }));
+    const revertNote = revertPr !== null ? `revert PR ${revertPr}`
+      : isRequested ? "revert requested via GitHub; PR not found yet, check open PRs"
+      : "revert PR not opened (open one by hand)";
+    return yield* stop(`live test failed: ${pr.url} merged, ${revertNote}, ${task.repo} on hold (cf unhold ${task.repo})`);
+  });
+
+  if (isYolo) {
+    const merged = yield* yoloMerge();
+    if (merged !== null) return merged;
+  }
+
   // The PR waits on a person, not on compute: give the run slot back, count it as in review.
   yield* step("slot-release-0", { returns: Schema.Void }, Effect.andThen(releaseSlot(task.repo, runId), markReviewing(task.repo, runId, true)));
 
@@ -461,7 +651,7 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
   let changes = 0;
   for (let k = 1; k <= 400; k++) {
     const answer = yield* ask(`human-${k}`, {
-      title: `${label}: review the draft PR`, kind: "review",
+      title: `${label}: review the ${isYolo ? "PR" : "draft PR"}`, kind: "review",
       choices: [
         { value: "merge", description: "Mark ready and merge" },
         { value: "changes", description: "Send feedback back to the implementer", requireReason: true },
@@ -479,8 +669,8 @@ const cfBody = Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
       if (!p.changesRequested) continue;
       feedback = `GitHub review requested changes — ${p.changesRequested}`;
     } else if (answer.value.choice === "merge") {
-      yield* step(`ready-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "ready"));
-      yield* step(`merge-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "merge", { mergeMethod: cfg.mergeMethod }));
+      yield* step(`ready-${k}`, { returns: Schema.Void }, isV3 ? readyIfDraft(cfg, prRef) : pullRequests.act(prRef, "ready"));
+      yield* step(`merge-${k}`, { returns: Schema.Void }, isV3 ? mergeIfOpen(cfg, prRef) : pullRequests.act(prRef, "merge", { mergeMethod: cfg.mergeMethod }));
       return { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
     } else if (answer.value.choice === "close") {
       yield* step(`close-${k}`, { returns: Schema.Void }, pullRequests.act(prRef, "close"));
@@ -512,6 +702,9 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
     yield* runningEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* signalAll({ channel: "cf-slot" }, null);
+    for (const dir of [liveDir(end.id), `${liveDir(end.id)}-revert`]) {
+      if (existsSync(dir)) yield* dropWorktree(task.config.project, dir);
+    }
     // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
     const me = (yield* runs({ workflow: "cf" })).find((r) => r.id === end.id);
     const id = task.id ?? me?.tags.find((t) => /^T-\d+$/.test(t));
@@ -529,12 +722,11 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
     for (const b of branches.split("\n").filter(Boolean)) yield* run("git", ["branch", "-D", b], task.config.project);
   });
 
-const cf = workflow("cf", {
-  version: 2,
-  payload: Task,
-  asks: { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" },
-  onEnd: cfEnd,
-}, cfBody);
+const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
+
+// Keep version 2 registered until `cf ls` shows no unfinished v2 run (L54).
+workflow("cf", { version: 2, payload: Task, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(false));
+const cf = workflow("cf", { version: 3, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(true));
 
 // ---------- cf-watch: alerts ----------
 // Every 5 min: a new cf question alerts at once; open ones are reminded every `reminderEvery` inside
@@ -548,6 +740,8 @@ const QState = Schema.Struct({ runId: Schema.String, firstSentAt: Schema.String,
 const Q_PREFIX = "cf/alerts/q/";
 const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState);
 const ledger = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
+const HOLD_LEDGER_KEY = "hold/";
+const HOLD_LEDGER = `cf/alerts/${HOLD_LEDGER_KEY}`;
 const LOG_DIR = `${homedir()}/.t3/userdata/logs/`;
 const STOPPED_WINDOW_MS = 24 * 3600000;
 const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
@@ -649,6 +843,19 @@ const watchOnce = Effect.gen(function* () {
   if (change === "none") { if (prevPause !== pauseNow) yield* ledger("pause").set(pauseNow); }
   else if (yield* deliver(formatPause(change, pause, prevPause))) yield* ledger("pause").set(pauseNow);
 
+  // Repo holds (cf@3 live test failed, or `cf hold`): one alert when a hold turns on, one when it turns off
+  const holds = yield* store.entries(HOLD_PREFIX, Hold);
+  const recorded = yield* store.entries(HOLD_LEDGER, Schema.String);
+  const heldRepos = new Set([...holds.map((e) => e.key.slice(HOLD_PREFIX.length)), ...recorded.map((e) => e.key.slice(HOLD_LEDGER.length))]);
+  for (const repo of heldRepos) {
+    const hold = holds.find((e) => e.key === `${HOLD_PREFIX}${repo}`)?.value ?? null;
+    const prevHold = Option.getOrNull(yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).get);
+    const move = holdTransition(prevHold, hold);
+    const holdNow = holdRecord(hold);
+    if (move === "none") { if (prevHold !== holdNow) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow); }
+    else if (yield* deliver(formatHold(move, repo, hold, prevHold))) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow);
+  }
+
   // A workflow file that failed to load
   const since = (prevPass === null ? now : Date.parse(prevPass)) - LOAD_SCAN_OVERLAP_MS;
   const failures = parseLoadFailures(`${readOr(`${LOG_DIR}server.trace.ndjson`)}\n${readOr(`${LOG_DIR}server.trace.ndjson.1`)}`, since);
@@ -728,6 +935,7 @@ const debtOnce = Effect.gen(function* () {
     for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);
       const body = texts.get(f) ?? "";
+      // `cf` is the version-3 definition: fed runs start on v3.
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,

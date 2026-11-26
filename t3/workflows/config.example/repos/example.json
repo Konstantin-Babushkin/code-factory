@@ -21,6 +21,11 @@
   "maxRunning": 3,
   "wipReviewCap": 5,
   "mergeMethod": "squash",
+  "yolo": false,
+  "postMerge": {
+    "command": null,
+    "timeoutMinutes": 30
+  },
   "debt": {
     "enabled": false,
     "dir": "docs/tech_debt/active",
