@@ -2525,6 +2525,12 @@ steps in worktrees, human questions, PR waits, triggers, a shared store.
   a T3 executor (two state stores for one pipeline).
 - **Not ported yet.** USD budgets (L24), manager agent (L49), YOLO merge (L47), base-owned paths
   (L39), GSD pin, watchdog disk/token checks.
+- **Alerts (amends L26 D-14, 2026-11-26).** `cf-watch` sends Telegram itself: `config/alerts.json`
+  names the token file (`/run/secrets/telegram_token`) and the chat. The token is read at send time
+  inside the `watch` step and is never journaled or logged, but it now passes through `t3 serve`'s
+  memory, not only the daemon's environment. The residual L26 already names is unchanged: agents
+  run as the same uid and could always read that file. Rollback: set `telegramTokenFile` to null
+  (alerts go to the store only).
 - **Rollback.** Remove `~/.t3/workflows/cf.ts`; keep the Python runner. Do not roll the T3 pin
   back against a migrated DB.
 
