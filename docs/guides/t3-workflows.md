@@ -56,9 +56,9 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 - `cf-watch` every 15 min: paused runs, and questions open ≥ `questionStaleHours`. One alert per
   (run, state). Ledger: `t3 workflow store list cf/alerts/`.
-  To enable Telegram, set `telegramTokenFile` (mode 0600, readable by the T3 server user) and
-  `chatId`. The token is read at send time and never journaled. Note the container entrypoint keeps
-  the Telegram token away from `t3 serve` on purpose; giving the server a token file changes that.
+  Telegram: set `telegramTokenFile` to `/run/secrets/telegram_token` and `chatId` (the bot must be
+  in that chat). The token is read at send time and never journaled (L51 "Alerts", amends L26).
+  Set `telegramTokenFile` to null to go back to store-only alerts.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
   at `origin/<base>` while fewer than `debt.maxQueued` fed runs are live. Run key
   `cf/<repo>/debt/<path>/` makes each item start at most once.
