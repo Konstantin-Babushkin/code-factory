@@ -2,6 +2,8 @@ import fcntl
 import json
 import os
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,12 +14,45 @@ from stubs import write_script
 
 REPO_ROOT = Path(__file__).parents[1]
 SCRIPT = REPO_ROOT / "infra" / "factory" / "update.sh"
+SCOPE = REPO_ROOT / "infra" / "factory" / "makefile_scope.awk"
 PIN_SHA = "1" * 40
 RUNNING_IMAGE = "sha256:" + "a" * 64
 NEW_IMAGE = "sha256:" + "b" * 64
 NEW_SHA = "2" * 40
 MARKER = "factory-update.failed"
 LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ factory-update [a-z]+: ")
+
+T3_RECIPE_DIFF = """\
+diff --git a/Makefile b/Makefile
+index 1111111..2222222 100644
+--- a/Makefile
++++ b/Makefile
+@@ -136 +136 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow
+-\tcp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
++\tcp -p t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
+"""
+T3_PHONY_DIFF = """\
+diff --git a/Makefile b/Makefile
+index 1111111..2222222 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1 +1 @@
+-.PHONY: verify test factory.up t3.deploy
++.PHONY: verify test factory.up t3.deploy t3.lint
+@@ -150,0 +151,2 @@ t3.mark: ## record this tree's commit
++t3.lint: ## lint the cf policy
++\tnode --check t3/workflows/cf.ts
+"""
+FACTORY_DIFF = """\
+diff --git a/Makefile b/Makefile
+index 1111111..2222222 100644
+--- a/Makefile
++++ b/Makefile
+@@ -74 +74 @@ factory.down: instance.guard
+-\t$(FACTORY_COMPOSE) down
++\t$(FACTORY_COMPOSE) down --remove-orphans
+"""
+MIXED_DIFF = T3_RECIPE_DIFF + FACTORY_DIFF.split("+++ b/Makefile\n")[1]
 
 FAKE_GIT = """\
 echo "git $*" >> "$FAKE_DIR/calls.log"
@@ -26,6 +61,7 @@ case "$1 $2" in
   "fetch -q") exit "${FAKE_FETCH_RC:-0}" ;;
   "rev-parse origin/main") echo "$NEW_SHA" ;;
   "diff --name-only") cat "$FAKE_DIR/diff.txt" ;;
+  "diff -U0") cat "$FAKE_DIR/makefile.diff" ;;
   *) echo "fake git: unexpected $*" >&2; exit 2 ;;
 esac
 """
@@ -129,6 +165,9 @@ class Host:
     def diff(self, *paths: str) -> None:
         (self.root / "diff.txt").write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
 
+    def makefile_diff(self, text: str) -> None:
+        (self.root / "makefile.diff").write_text(text, encoding="utf-8")
+
     def update(self, instance: str = "radar", **env: str) -> ProcessResult:
         command = ("sh", str(SCRIPT), instance)
         return run(command, cwd=REPO_ROOT, env={**self.env, **env}, timeout=30)
@@ -202,15 +241,65 @@ def test_update_skips_build_without_a_cf_change(host: Host, paths: tuple[str, ..
     assert_untouched(host)
 
 
-@pytest.mark.parametrize("infra_path", ["infra/factory/Dockerfile", "Makefile"])
-def test_update_skips_and_logs_on_infra_diff(host: Host, infra_path: str) -> None:
-    host.diff("t3/workflows/cf.ts", infra_path)
+def test_update_skips_and_logs_on_infra_diff(host: Host) -> None:
+    host.diff("t3/workflows/cf.ts", "infra/factory/Dockerfile")
 
     result = host.update()
 
     assert result.returncode == 0
-    assert "skip: diff touches infra/factory/ or Makefile" in result.stdout
+    assert "skip: rule infra/factory/:" in result.stdout
     assert_untouched(host)
+    assert_log_format(result)
+
+
+def test_update_skips_on_infra_diff_even_when_the_makefile_diff_is_t3_only(host: Host) -> None:
+    host.diff("t3/workflows/cf.ts", "infra/factory/compose.yaml", "Makefile")
+    host.makefile_diff(T3_RECIPE_DIFF)
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "skip: rule infra/factory/:" in result.stdout
+    assert_untouched(host)
+
+
+@pytest.mark.parametrize(
+    "makefile_diff", [T3_RECIPE_DIFF, T3_PHONY_DIFF], ids=["recipe", "phony-name"]
+)
+def test_update_goes_on_when_the_makefile_diff_touches_only_t3_targets(
+    host: Host, makefile_diff: str
+) -> None:
+    host.diff("t3/workflows/cf.ts", "Makefile")
+    host.makefile_diff(makefile_diff)
+
+    result = host.update()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Makefile diff touches only t3.* targets" in result.stdout
+    assert f"done: image at {NEW_SHA}" in result.stdout
+    assert in_order(
+        host.calls(), "git diff -U0 ", f"make factory.build REF={NEW_SHA}", "make factory.up"
+    )
+    assert_log_format(result)
+
+
+@pytest.mark.parametrize(
+    "makefile_diff",
+    [FACTORY_DIFF, MIXED_DIFF, "", "not a diff at all\n"],
+    ids=["factory", "mixed", "empty", "unparsable"],
+)
+def test_update_skips_when_the_makefile_diff_changes_more_than_t3_targets(
+    host: Host, makefile_diff: str
+) -> None:
+    host.diff("t3/workflows/cf.ts", "Makefile")
+    host.makefile_diff(makefile_diff)
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "skip: rule Makefile:" in result.stdout
+    assert_untouched(host)
+    assert_log_format(result)
 
 
 def test_update_happy_path_builds_then_waits_for_quiet_then_restarts(host: Host) -> None:
@@ -543,3 +632,48 @@ def test_update_refuses_a_bad_instance_name(host: Host, name: str) -> None:
     assert result.returncode == 2
     assert "bad instance name" in result.stderr
     assert host.calls() == []
+
+
+def git_diff_of_edit(tmp_path: Path, old: str, new: str) -> str:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert makefile.count(old) == 1, old
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    shutil.copy(REPO_ROOT / "Makefile", repo / "Makefile")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    ident = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    for argv in (("init", "-q"), ("add", "Makefile"), (*ident, "commit", "-qm", "base")):
+        assert run(("git", *argv), cwd=repo, env=env, timeout=30).returncode == 0
+    (repo / "Makefile").write_text(makefile.replace(old, new), encoding="utf-8")
+    diff = run(("git", "diff", "-U0", "--", "Makefile"), cwd=repo, env=env, timeout=30)
+    assert diff.returncode == 0
+    return diff.stdout
+
+
+def makefile_scope(diff: str) -> str:
+    done = subprocess.run(
+        ("awk", "-f", str(SCOPE)), input=diff, capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("\tcp t3/workflows/lib/*.ts", "\tcp -p t3/workflows/lib/*.ts", "t3-only"),
+        ("\tnode --test t3/tests", "\tnode --test --x t3/tests", "t3-only"),
+        ("t3.mark: ## record", "t3.mark: ## Record", "t3-only"),
+        (" t3.mark t3.test\n", " t3.mark t3.test t3.lint\n", "t3-only"),
+        (" t3.deploy t3.mark t3.test\n", " t3.deploy t3.test\n", "t3-only"),
+        ("\tuv sync", "\tuv sync --frozen", "other"),
+        ("\t$(FACTORY_COMPOSE) down", "\t$(FACTORY_COMPOSE) down -v", "other"),
+        ("factory.shell: instance.guard", "factory.shell: ## shell", "other"),
+        (" debt.list ideas.list", " ideas.list", "other"),
+        ("T3_WORKFLOWS ?= ", "T3_WORKFLOWS ?= /x", "other"),
+        ("verify: lint typecheck", "verify: lint", "other"),
+    ],
+)
+def test_makefile_scope_classifies_a_real_git_diff(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    assert makefile_scope(git_diff_of_edit(tmp_path, old, new)) == expected
