@@ -43,7 +43,7 @@ Mapping from the Python runner:
 | `publish_pr` + PR polling | `publish-pr` step (idempotent) + 2-hourly poll for merged/closed/changes requested |
 | usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
 | debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` |
-| watchdog alerts | `cf-watch`: paused runs, questions open ≥ N hours, Telegram or store log |
+| watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
 | dashboard | T3 app → Workflows |
 | `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`) |
 
@@ -85,7 +85,7 @@ acceptance, prompts as files. 3. ~~Intake and queue~~: `cf` CLI, store ids, slot
 | USD budgets per task/day, cost from `~/.claude` (L24) | not ported; pause switch only (see idea 2026-11-10-drop-cost-tracking) |
 | GSD version pin, `/gsd-quick --validate` in the implement prompt | not ported; prompts are plain |
 | manager agent (L49), YOLO auto-merge (L47) | not ported; merge is a human choice |
-| watchdog disk / T3-token / runner-stale checks | not ported; T3 durability + cf-watch only |
+| watchdog T3-token / runner-stale checks | moot: cf@2 mints no token and has no daemon (disk and image-lag checks are in cf-watch) |
 | base-owned paths (L39), stats/export | not ported |
 
 ## Rollback

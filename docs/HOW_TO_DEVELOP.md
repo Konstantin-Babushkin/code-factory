@@ -48,7 +48,7 @@ worktree и ветку. Откажет, если что-то не закомми
 - **Задачи.** `cf add <repo> "<заголовок>" --brief FILE`, `cf ls`, `cf show <id>`,
   `cf answer <id> <выбор>`, `cf pause <минуты>` / `cf unpause`. Вопросы гейтов видны и в
   UI T3. Подробно: `docs/guides/t3-workflows.md`.
-- **Алерты.** `cf-watch`: остановленные прогоны и долгие вопросы, в Telegram через
+- **Алерты.** `cf-watch`: новые вопросы сразу, напоминания в рабочие часы, остановленные прогоны, диск, образ; в Telegram через
   `config/alerts.json` (`docs/guides/t3-workflows.md`, L51 «Alerts»).
 - **Чего больше нет.** Демон, `tick`, `task.yaml`, дашборд на 7332, бюджеты в USD,
   YOLO, менеджер, свой список стадий, `stats`/`export`, `init`. Каждый пункт записан в
