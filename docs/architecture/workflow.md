@@ -1,5 +1,9 @@
 # Workflow diagrams
 
+> **Superseded (L52, 2026-11-26).** These diagrams show the removed v1 Python runner
+> (tick, `task.yaml`, daemon, watchdog). cf@2 runs as a T3 workflow; its stages and
+> gates are in `docs/design/t3-workflows.md`. Kept as history.
+
 How code-factory works once the roadmap phases are done (`.planning/ROADMAP.md`). Source of truth for rules and
 fields: `docs/design/v0.md`; decisions: `decision_log.md`. Diagrams are Mermaid
 (rendered by GitHub and most editors).

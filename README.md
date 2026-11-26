@@ -5,14 +5,17 @@ on a spec, implement in git worktrees, get verified by a different model, and
 hand finished work back for human review — around the clock, falling back to
 tech debt when the queue is empty.
 
-Status: design stage. See `docs/design/v0.md`.
+The pipeline is a T3 Code workflow, cf@2 (`t3/`, L51); the factory container runs
+only `t3 serve` (L52). Design: `docs/design/t3-workflows.md`. Operator guide:
+`docs/guides/t3-workflows.md`. Container: `docs/guides/factory-container.md`.
 
 ## Develop
 
 ```
-make install      # uv sync
+make install      # uv sync (dev tools only)
 make hooks        # pre-commit install
-make verify       # the gate: lint + format + mypy + import-linter + markers + tests
+make verify       # the gate: ruff + mypy (tests) + markers + pytest (infra, debt labels) + t3.test
+make t3.deploy    # inside the container: install cf@2 into ~/.t3/workflows
 ```
 
 Agents: start at `AGENTS.md`. Humans: `docs/HOW_TO_DEVELOP.md`.

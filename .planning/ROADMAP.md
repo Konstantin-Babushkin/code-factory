@@ -286,18 +286,31 @@ pause, cf-watch, cf-debt, `t3/bin/cf`, `make t3.deploy` / `t3.test`, T3 pin 0.1.
   for code-factory, debt ranking parity with the Python feeder (Severity/Effort/date/path,
   `prefer`), `lib/` changes picked up without a T3 restart, then debt tasks from queued to merged
   PRs. Done when 3 debt tasks merge through cf@2 with no operator edit to a run.
-- [ ] **Phase 7: Parity gaps** - what cf@2 does not port yet, each as its own task through cf@2:
-  base-owned paths at publish (L39), per-task/per-day spend limits from T3 thread usage (L24, or
-  drop per idea 2026-11-10-drop-cost-tracking), YOLO merge after checks (L47), manager agent at
-  gates (L49), watchdog disk and runner-stale checks. Done when each is ported or closed with a
-  logged decision.
-- [ ] **Phase 8: Cutover** - drain the Python runner, drop `factory-daemon` / `factory-dashboard`
+- [ ] **Phase 7: Parity gaps** - what cf@2 does not port yet, each as its own task through cf@2,
+  one tech-debt item each (filed by Phase 8, L52):
+  - base-owned paths at publish (L39): `docs/tech_debt/active/2026-11-26-cf-base-owned-paths.md`
+  - spend limits (L24, or drop per idea 2026-11-10-drop-cost-tracking):
+    `docs/tech_debt/active/2026-11-26-cf-usd-spend-limits.md`
+  - YOLO merge after checks (L47): `docs/tech_debt/active/2026-11-26-cf-yolo-merge.md`
+  - manager agent at gates (L49): `docs/tech_debt/active/2026-11-26-cf-manager-agent.md`
+  - watchdog disk, T3-token and image-stale checks:
+    `docs/tech_debt/active/2026-11-26-cf-watchdog-disk-token-stale.md`
+  - stats/export: `docs/tech_debt/active/2026-11-26-cf-stats-export.md`
+  - per-project stage list: `docs/tech_debt/active/2026-11-26-cf-custom-stage-list.md`
+  - `cf init` creating the T3 project: `docs/tech_debt/active/2026-11-26-cf-init-creates-t3-project.md`
+  - update without a drain: `docs/tech_debt/active/2026-11-26-update-sh-quiet-race.md`
+
+  Done when each is ported or closed with a logged decision.
+- [x] **Phase 8: Cutover** - drain the Python runner, drop `factory-daemon` / `factory-dashboard`
   from the entrypoint, delete the orchestration modules cf@2 replaced (tick, lifecycle reducer,
   task store, `clients/t3.py`, daemon, jobguard, watchdog), keep `code-factory` as `t3/bin/cf`.
   Done when `make verify` passes on the smaller tree and the container runs only `t3 serve`.
+  Done 2026-11-26 (L52): all of `src/code_factory/` went, not only the orchestration modules;
+  the image deploys cf@2 at start. The container check runs after the operator rebuilds the
+  image.
 
 | Phase | Status | Started |
 |-------|--------|---------|
 | 6. Dogfood on cf@2 | In Progress | 2026-11-26 |
 | 7. Parity gaps | Not started | |
-| 8. Cutover | Not started | |
+| 8. Cutover | Done (L52) | 2026-11-26 |

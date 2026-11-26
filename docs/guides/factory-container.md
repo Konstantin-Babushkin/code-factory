@@ -1,32 +1,40 @@
 # Factory container: setup and linking
 
-The `factory` container (L10) runs `t3 serve` with Claude Code, Codex and gsd.
-Agents and worktrees live only inside it.
+The `factory` container (L10) runs `t3 serve` with Claude Code, Codex and gsd, and
+nothing else: the pipeline is the T3 workflow cf@2 (L51, L52), deployed by the
+entrypoint. Agents and worktrees live only inside it. Running tasks:
+`docs/guides/t3-workflows.md`.
 
 ## Secrets (once)
 
 Files under `infra/factory/secrets/` (gitignored, mode 600):
 
 - `gh_token` — fine-grained GitHub token, only the target repos, Contents +
-  Pull requests read/write. YOLO (L47) also needs the token to read check runs
-  and commit statuses and to merge; the exact fine-grained permission names are
-  unverified, so run the smoke test (`make smoke`, `tests/test_smoke_gh.py`)
-  with the real token before enabling `yolo: true`.
+  Pull requests read/write.
 - `claude_token` — output of `claude setup-token` (subscription OAuth token,
   valid ~1 year).
 
 ## Run
 
 ```
-make factory.build   # runner = HEAD of this checkout; REF=<commit> picks another
+make factory.build   # cf@2 (Makefile + t3/) at HEAD of this checkout; REF=<commit> picks another
 make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
 
-`factory-daemon` restarts `code-factory daemon` when it dies (30 s pause, at most 5
-fast restarts in a row) and the watchdog sends one `daemon_restarted` alert per
-restart. After `factory-daemon: ... giving up` in `make factory.logs`, nothing runs
-tick or the watchdog: fix the cause and run `make factory.daemon` (L41).
+At every start the entrypoint runs `make t3.deploy` from the image's copy of the
+commit (`/home/factory/code-factory`) before `exec t3 serve`. `~/.t3` is the `t3-home`
+volume, so repo configs (`~/.t3/workflows/config/repos/*.json`) and the T3 DB are kept;
+`cf.ts`, `lib/`, prompts and `bin/cf` are replaced by the image's version.
+`~/.t3/workflows/bin` is on PATH, so `docker exec factory-radar cf ls` works.
+
+Check a fresh container:
+
+```
+docker top factory-radar          # tini, t3 serve and its children; no factory-daemon or dashboard
+docker exec factory-radar t3 workflow list
+docker exec factory-radar cf ls
+```
 
 ## Several projects (one container each)
 
@@ -36,57 +44,34 @@ Run a separate container per project with `infra/factory/instance.override.yml`
 `make factory.update` included, drive this host's one instance, `DEFAULT_INSTANCE` in
 the `Makefile` (`radar`, container `factory-radar`).
 
-## Personal customizations (all stores)
+## Update the pinned image
 
-`customizations/templates/<name>.md` in the repo root (git-ignored) overrides a
-shipped prompt for every store; a store's own `templates/` still wins (L14). The
-dir is mounted read-only, so edit it on the host. A change applies to tasks created
-after it: templates are pinned per task. Example, gate notes in short Russian:
-
-```
-mkdir -p customizations/templates
-cat > customizations/templates/gate.md <<'EOF'
-Сделано: <одна строка: что ты сделал>
-Решения: <до 3 пунктов, по строке>
-Риски: <до 2 пунктов или «нет»>
-Файл: <путь к файлу>
-
-Пиши по-русски, коротко и простыми словами. Без id, названий полей и жаргона. Не больше 6 строк.
-EOF
-```
-
-A new bind mount needs a container recreate: `make factory.up` after `make factory.down`.
-
-## Update the pinned runner
-
-The runner in the image is the `git archive` of one commit (L28), never the
-working tree. `make factory.update` (`infra/factory/update.sh`, L31) moves the pin
-by itself; a host timer runs it every 5 minutes. Each run:
+The image carries the `git archive` of one commit (L28), never the working tree.
+`make factory.update` (`infra/factory/update.sh`, L31, L52) moves the pin by itself; a
+host timer runs it every 5 minutes. Each run:
 
 1. Takes a lock in the repo's `.git` dir. A run that finds it held exits at once
    (`skip: another update is running`). This is normal while an earlier run waits
    for quiet.
 2. Fetches `origin/main` and reads the revision label of the image the container
    `factory-<instance>` runs (`docker inspect`, not the `:dev` tag). It skips when the label is
-   already `origin/main`, when the diff has no runner path (`src/`,
-   `pyproject.toml`, `uv.lock`), or when the diff touches `infra/factory/` or
-   `Makefile`. Compose and the Makefile come from this host checkout, which the
-   script never changes: pull the checkout and run the update by hand (below).
-3. `code-factory drain` (L33: started tasks finish, nothing new starts). If the
-   conveyor was already draining, the run skips and leaves it draining.
-4. Waits up to 60 minutes until no task is `running`. On timeout it runs
-   `code-factory undrain` and tries again on a later run.
-5. Tags the image the container runs `code-factory/factory:previous`, then runs `make
-   factory.build REF=<origin/main sha>`, `make factory.up INSTANCE=<instance>` and
-   `code-factory undrain`.
-6. Waits up to 10 minutes for a tick from the new image (`status --json` shows the
-   new `runner_sha` and a new `last_tick_at`).
+   already `origin/main`, when the diff has nothing under `t3/`, or when the diff touches
+   `infra/factory/` or `Makefile`. Compose and the Makefile come from this host checkout,
+   which the script never changes: pull the checkout and update by hand (below).
+3. Tags the image the container runs `code-factory/factory:previous` and runs
+   `make factory.build REF=<origin/main sha>` while runs go on.
+4. Waits up to 60 minutes until no `cf` run is busy: `running` (a code step) or `waiting`
+   on an agent turn. Runs waiting on a person, a PR or a sleep replay after the restart.
+   On timeout it retags `:previous` as `:dev` and tries again on a later run.
+5. `make factory.up INSTANCE=<instance>`, then waits up to 10 minutes until the container
+   runs the new revision and `t3 workflow list` and `cf status` answer.
 
-A failed build, a failed `up` or no healthy tick rolls back: retag `:previous` as
-`:dev`, `make factory.up`, `code-factory undrain`, exit non-zero. The script never
-touches the working tree or the task store and sends no Telegram (L27). If the pin
-stays behind `origin/main` runner changes for over 2 hours, the container watchdog
-check `runner_stale` sends one alert.
+A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
+as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
+tree or a workflow run and sends no Telegram (L27). Nothing alerts when the image
+stays behind `origin/main` (tech debt `2026-11-26-cf-watchdog-disk-token-stale`); read
+the log. Known gap: a turn can start between the quiet check and the restart (tech
+debt `2026-11-26-update-sh-quiet-race`).
 
 ### Install the timer (once)
 
@@ -94,7 +79,7 @@ systemd user timer, `~/.config/systemd/user/factory-update.service`:
 
 ```
 [Unit]
-Description=code-factory pinned runner update (L31)
+Description=code-factory pinned image update (L31)
 
 [Service]
 Type=oneshot
@@ -133,10 +118,10 @@ Or cron (`crontab -e`):
 `~/.local/state/factory-update.log` (cron). Each step prints one line,
 `<UTC time> factory-update <step>: <detail>`:
 
-- `skip: ...`: nothing changed. Covers the image being current, no runner change,
-  an infra or Makefile diff, a conveyor drained by hand, a conveyor not quiet
-  within 60 minutes, another run holding the lock, or a sha that failed before.
-- `done: runner at <sha>`: the new image is up and ticking.
+- `skip: ...`: nothing changed. Covers the image being current, no cf change,
+  an infra or Makefile diff, a cf run still busy after 60 minutes, another run holding
+  the lock, or a sha that failed before.
+- `done: image at <sha>, ...`: the new image is up and answers.
 - `rollback: ...`: the update failed and the old image runs again; the line says
   why. The run exits non-zero and records the sha in `.git/factory-update.failed`;
   later runs log `skip: <sha> failed before` until `origin/main` moves. To retry
@@ -151,42 +136,30 @@ Back to the image before the last update:
 ```
 docker tag code-factory/factory:previous code-factory/factory:dev
 make factory.up
-docker exec factory-radar code-factory undrain
 ```
 
 To pin any commit (also after an `infra/factory/` or `Makefile` change: pull the
 host checkout first):
 
-1. `docker exec factory-radar code-factory drain`
-2. Wait until `code-factory status` shows no running task.
-3. `make factory.build REF=<sha>`
-4. `make factory.up`
-5. `code-factory undrain`
+1. Wait until `docker exec factory-radar t3 workflow list` shows no `cf` run `running`
+   or waiting on an `agent` step. To hold new turns meanwhile, `cf pause <minutes>`
+   (then `cf unpause`).
+2. `make factory.build REF=<sha>`
+3. `make factory.up`
 
 Disable the timer (`systemctl --user disable --now factory-update.timer`, or
 comment the cron line) while you hold a pin by hand, or the next run moves it
 back to `origin/main`.
 
-After an upgrade that renames stages (L28), rename the stage keys in
-factory.yaml `stage_caps` and `stage_timeout_minutes`; `code-factory lifecycle
-check` names any key it does not know. Tasks created before the upgrade keep
-their pinned stage names (L21).
-
-Skipping the drain is safe (reconcile, L24) but costs a retry attempt.
+A restart reloads `cf.ts` from the image. Live runs keep their workflow version only
+if that version is still in `cf.ts` (AGENTS.md: bump `version`, keep the old body), so
+never pin a commit whose `cf.ts` dropped a version that still has live runs.
 
 Read the pin from the image label:
 
 ```
 docker image inspect code-factory/factory:dev --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
 ```
-
-Every journal line written by a tick carries `runner_sha`.
-
-Warning: `make smoke` installs the working-tree build over the pinned runner in
-the running container (`install_build`). Restore the pin afterwards with
-`docker compose -f infra/factory/compose.yaml up -d --force-recreate factory`,
-and never run the smoke during a dogfood run. See tech debt
-`2026-11-11-smoke-replaces-pinned-runner`.
 
 ## Claude sessions survive recreation
 
@@ -210,25 +183,6 @@ IP replaced by `127.0.0.1:7331`. Container projects and task threads then show
 in the sidebar (environment badge). This is separate from "Linked
 environments" below, which only grants host agents access.
 
-## Task dashboard
-
-Open `http://127.0.0.1:7332/` in a host browser or a T3 preview tab (L30). One row
-per task: id, stage, status, time in stage, attempt, last error, thread title, PR.
-Each tick rewrites `<tasks_dir>/dashboard.html`; an open page swaps in the new
-table every 30 s. Done and cancelled tasks are hidden by default; the view lives in
-the URL, so bookmark it (L40):
-
-- `http://127.0.0.1:7332/`: ongoing tasks only.
-- `?show=all`: every task. `&sort=<column index from 0>&desc=1`: the sort.
-
-"STALE" next to the render time means no tick rendered the page for two tick
-intervals: the daemon is stopped, stuck, or the server is unreachable. A "page code
-updated, reload" line means a new runner changed the page; reload to get it.
-A `503` means no tick has rendered it yet. The port is published on host localhost
-only, the server answers `/` and nothing else, and its process gets no token.
-Check it runs with `docker exec factory pgrep -af "code-factory dashboard"`; a
-dead server comes back with the container (`make factory.up`).
-
 ## Link into the host T3 desktop (agent access)
 
 Both sides need Settings → Labs → Linked environments. The container side is
@@ -246,4 +200,5 @@ pairing codes with `docker exec factory t3 auth pairing list` / `revoke <id>`.
 ## Codex (deferred)
 
 `make factory.codex-login` — ChatGPT device auth, persisted in the
-`codex-state` volume. See tech debt `2026-11-06-codex-verifier-deferred`.
+`codex-state` volume. A repo config names its agents by T3 `instanceId` and model;
+a Codex agent in cf@2 is not checked yet.
