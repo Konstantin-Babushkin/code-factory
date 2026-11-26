@@ -31,7 +31,7 @@ const {
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
   holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
   ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
-  pickRevertPr, remindersFor, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
+  mergeOutcome, pickRevertPr, remindersFor, shellArgs, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
   budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
 } = policyModule;
 // The transcript reader gets the policy module as an argument, so one reload covers both files.
@@ -280,14 +280,14 @@ const verifyAt = (cfg: Cfg, h: HandoffT) =>
     if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: tail(dirty.out) };
     const ahead = yield* run("git", ["rev-list", "--count", `origin/${cfg.baseRef}..HEAD`], cwd);
     if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
-    const v = yield* run("sh", ["-lc", cfg.verifyCommand], cwd);
+    const v = yield* run("sh", shellArgs(cfg.verifyCommand, process.env.PATH), cwd);
     return { ok: v.code === 0, reason: v.code === 0 ? "verify passed" : `verify exit ${v.code}`, head, tail: tail(v.out) };
   });
 
 const e2eAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
     const head = (yield* run("git", ["rev-parse", "HEAD"], h.worktreePath)).out.trim();
-    const v = yield* run("sh", ["-lc", cfg.e2eCommand ?? "true"], h.worktreePath, 60);
+    const v = yield* run("sh", shellArgs(cfg.e2eCommand ?? "true", process.env.PATH), h.worktreePath, 60);
     return { ok: v.code === 0, reason: v.code === 0 ? "e2e passed" : `e2e exit ${v.code}`, head, tail: tail(v.out) };
   });
 
@@ -337,6 +337,10 @@ const mergeIfOpen = (cfg: Cfg, pr: { project: string; url: string }) =>
     yield* pullRequests.act(pr, "merge", { mergeMethod: cfg.mergeMethod });
   });
 
+// The PR as GitHub sees it after a refused merge: input of `mergeOutcome`.
+const mergeStateOf = (cfg: Cfg, url: string) =>
+  Effect.map(run("gh", ["pr", "view", url, "--json", "mergeable,mergeStateStatus,state"], cfg.project), (o) => o.out.trim());
+
 const liveDir = (runId: string) => `${tmpdir()}/${liveDirName(runId)}`;
 const dropWorktree = (project: string, dir: string) =>
   Effect.gen(function* () {
@@ -355,7 +359,7 @@ const liveAt = (cfg: Cfg, runId: string, pm: PostMergeSettings) =>
     yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
     yield* must("worktree add", yield* run("git", ["worktree", "add", "--detach", dir, `origin/${cfg.baseRef}`], cfg.project));
     const head = (yield* run("git", ["rev-parse", "HEAD"], dir)).out.trim();
-    const v = yield* run("sh", ["-lc", pm.command ?? "true"], dir, pm.timeoutMinutes);
+    const v = yield* run("sh", shellArgs(pm.command ?? "true", process.env.PATH), dir, pm.timeoutMinutes);
     yield* dropWorktree(cfg.project, dir);
     return { ok: v.code === 0, head, tail: liveTail(v.out) };
   });
@@ -639,8 +643,11 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   let since = yield* step("pushed-at-0", { returns: Schema.String }, Effect.sync(() => new Date().toISOString()));
 
   // YOLO (L54), instead of the human gate. Returns the run's result when it ended here (merged,
-  // merged elsewhere), null to fall back to the human gate (checks still pending, or timed out).
+  // merged elsewhere), null to fall back to the human gate (checks still pending, or timed out, or
+  // GitHub refused the merge for a reason other than a conflict: `mergeRefusal` holds its message).
+  // A merge that conflicts with the base is a fix round, counted with the failing-checks rounds.
   // Stops the run on closed PR, no more fix rounds, or a failed live test (revert PR + hold).
+  let mergeRefusal: string | null = null;
   const yoloMerge = Effect.fn(function* () {
     yield* step("yolo-ready", { returns: Schema.Void }, readyIfDraft(cfg, prRef));
     yield* sleep("yolo-settle-0", "2 minutes"); // let CI register its checks: "none" must not mean "not started"
@@ -651,7 +658,24 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
       if (verdict.kind === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes: 0 };
       if (verdict.kind === "closed") return yield* stop(verdict.reason);
       if (verdict.kind === "ask") return null;
-      if (verdict.kind === "merge") break;
+      if (verdict.kind === "merge") {
+        // `yolo-merge-<k>` is a try: a refused merge is data. The old `yolo-merge` step stays out of the body.
+        const tried = yield* step.try(`yolo-merge-${k}`, { returns: Schema.Void }, mergeIfOpen(cfg, prRef));
+        if (tried.outcome === "done") break;
+        const outcome = mergeOutcome(yield* step(`yolo-merge-state-${k}`, { returns: Schema.String }, mergeStateOf(cfg, pr.url)));
+        if (outcome === "merged") break;
+        if (outcome === "other") {
+          mergeRefusal = tried.reason;
+          return null;
+        }
+        fixes++;
+        if (fixes > cfg.maxReviewRounds) return yield* stop(`merge still conflicts after ${cfg.maxReviewRounds} fix rounds: ${cut(tried.reason, 300)}`);
+        // 20000 + k is clear of the failing-checks rounds (10000 + k) and the human gate (k + 1)
+        done = yield* cycle(ctx, thread, done.handoff, 20000 + k);
+        since = (yield* step(`yolo-merge-push-${k}`, { returns: Pushed }, pushAt(branch, done.handoff))).at;
+        yield* sleep(`yolo-merge-settle-${k}`, "2 minutes");
+        continue;
+      }
       fixes++;
       if (fixes > cfg.maxReviewRounds) return yield* stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
       const failing = yield* step(`yolo-checks-read-${k}`, { returns: Schema.String }, failingChecks(cfg, pr.url));
@@ -665,7 +689,6 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
       since = (yield* step(`yolo-push-${k}`, { returns: Pushed }, pushAt(branch, done.handoff))).at;
       yield* sleep(`yolo-settle-${k}`, "2 minutes");
     }
-    yield* step("yolo-merge", { returns: Schema.Void }, mergeIfOpen(cfg, prRef));
     const result = { pr: pr.url, outcome: "merged", changes: 0, commit: done.handoff.commit };
     if (postMerge.command === null) return result;
 
@@ -710,7 +733,8 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
         { value: "close", description: "Close the PR and drop the task" },
       ],
       links: [{ label: "Pull request", url: pr.url }],
-      data: { summary: done.handoff.summary, commit: done.handoff.commit, review: done.review, acceptance: done.accept },
+      data: { summary: done.handoff.summary, commit: done.handoff.commit, review: done.review, acceptance: done.accept,
+        ...(mergeRefusal !== null ? { mergeRefused: mergeRefusal } : {}) },
       timeout: "2 hours",
     });
     let feedback: string | null = null;

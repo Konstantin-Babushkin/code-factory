@@ -2674,6 +2674,21 @@ merge. `cf` becomes workflow version 3 and ports YOLO to it.
   held repo: `cf unhold <repo>`. Merged work stays merged. Removing cf@3 from `cf.ts` is only safe
   with no unfinished v3 run.
 
+- **Amendment (T-0113): a conflict at merge is a fix round; commands keep the server PATH.** Found
+  live: two YOLO tasks edited one line; the first merged, GitHub refused the second
+  (`yolo-merge` failed, the run paused, `resumeAfter` retried a merge that cannot succeed). Now the
+  merge is `step.try` `yolo-merge-<k>`; after a refusal `yolo-merge-state-<k>` reads
+  `mergeable,mergeStateStatus,state` and the pure `mergeOutcome` gives `merged | conflict | other`.
+  `conflict` (also `BEHIND`) runs `cycle` (rebase first, conflict handed to the implementer) as cycle
+  `20000 + k`, then `yolo-merge-push-<k>`, a settle, a checks wait and the merge again; it shares the
+  `maxReviewRounds` counter with failing checks. `other` goes to the human PR gate with the error in
+  the ask data; it never pauses. No new version: the old `yolo-merge` step is no longer called and
+  the new steps have new names, as T-0110 did for `budget?` (ASSUMPTION: the engine looks journal
+  entries up by name and ignores unused ones; if a replay of a run that passed `yolo-merge` fails,
+  register cf version 4 and keep v3). Also `verifyCommand`, `e2eCommand` and `postMerge.command`
+  run as `sh -lc` with the server's PATH put back in front: a login shell resets PATH and dropped
+  `t3` from `live-check.sh`, which reverted T-0110's merge.
+
 Reason: operator decision (2026-11-26): some repos are low-risk enough that review bandwidth is the
 only cost of the gates; the live test and the hold bound the damage of a bad merge.
 
