@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from shell import ProcessResult, run
 from stubs import write_script
-
-from code_factory.process import ProcessResult, run
 
 REPO_ROOT = Path(__file__).parents[1]
 DOCKERFILE = REPO_ROOT / "infra" / "factory" / "Dockerfile"

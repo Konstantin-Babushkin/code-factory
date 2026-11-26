@@ -5,9 +5,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from shell import ProcessResult, run
 from stubs import write_script
-
-from code_factory.process import ProcessResult, run
 
 REPO_ROOT = Path(__file__).parents[1]
 INSTANCES = REPO_ROOT / "instances"

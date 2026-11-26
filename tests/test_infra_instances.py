@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-
-from code_factory.process import run
+from shell import run
 
 REPO_ROOT = Path(__file__).parents[1]
 INFRA = REPO_ROOT / "infra" / "factory"

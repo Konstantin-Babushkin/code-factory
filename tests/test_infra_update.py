@@ -5,9 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from shell import ProcessResult, run
 from stubs import write_script
-
-from code_factory.process import ProcessResult, run
 
 REPO_ROOT = Path(__file__).parents[1]
 SCRIPT = REPO_ROOT / "infra" / "factory" / "update.sh"
