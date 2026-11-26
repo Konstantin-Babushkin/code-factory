@@ -337,9 +337,18 @@ const mergeIfOpen = (cfg: Cfg, pr: { project: string; url: string }) =>
     yield* pullRequests.act(pr, "merge", { mergeMethod: cfg.mergeMethod });
   });
 
-// The PR as GitHub sees it after a refused merge: input of `mergeOutcome`.
+// The PR as GitHub sees it after a refused merge: input of `mergeOutcome`. GitHub computes
+// mergeability lazily, so read until `mergeable` is known (6 reads, 10 s apart) and return the last read.
 const mergeStateOf = (cfg: Cfg, url: string) =>
-  Effect.map(run("gh", ["pr", "view", url, "--json", "mergeable,mergeStateStatus,state"], cfg.project), (o) => o.out.trim());
+  Effect.gen(function* () {
+    let last = "";
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) yield* run("sleep", ["10"], cfg.project);
+      last = (yield* run("gh", ["pr", "view", url, "--json", "mergeable,mergeStateStatus,state"], cfg.project)).out.trim();
+      if (!/"mergeable"\s*:\s*"UNKNOWN"/i.test(last)) return last;
+    }
+    return last;
+  });
 
 const liveDir = (runId: string) => `${tmpdir()}/${liveDirName(runId)}`;
 const dropWorktree = (project: string, dir: string) =>
@@ -662,7 +671,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
         // `yolo-merge-<k>` is a try: a refused merge is data. The old `yolo-merge` step stays out of the body.
         const tried = yield* step.try(`yolo-merge-${k}`, { returns: Schema.Void }, mergeIfOpen(cfg, prRef));
         if (tried.outcome === "done") break;
-        const outcome = mergeOutcome(yield* step(`yolo-merge-state-${k}`, { returns: Schema.String }, mergeStateOf(cfg, pr.url)));
+        const outcome = mergeOutcome(yield* step(`yolo-merge-state-${k}`, { returns: Schema.String }, mergeStateOf(cfg, pr.url)), tried.reason);
         if (outcome === "merged") break;
         if (outcome === "other") {
           mergeRefusal = tried.reason;

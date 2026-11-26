@@ -614,24 +614,30 @@ test("parseRegistered / latestRegistered / missingWorkflows", () => {
 
 test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {
   const pr = (state: string, mergeable: string, mergeStateStatus: string) => JSON.stringify({ state, mergeable, mergeStateStatus });
-  const cases: ReadonlyArray<[string, string, string]> = [
-    [pr("MERGED", "UNKNOWN", "UNKNOWN"), "merged", "merged elsewhere"],
-    [pr("OPEN", "CONFLICTING", "DIRTY"), "conflict", "conflicts with the base"],
-    [pr("OPEN", "CONFLICTING", "BLOCKED"), "conflict", "mergeable alone decides"],
-    [pr("OPEN", "MERGEABLE", "DIRTY"), "conflict", "dirty alone decides"],
-    [pr("OPEN", "MERGEABLE", "BEHIND"), "conflict", "base moved"],
-    [pr("open", "conflicting", "dirty"), "conflict", "case does not matter"],
-    [pr("OPEN", "MERGEABLE", "BLOCKED"), "other", "blocked by a rule"],
-    [pr("OPEN", "MERGEABLE", "UNSTABLE"), "other", "unstable"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "other", "GitHub has not computed it"],
-    [pr("OPEN", "MERGEABLE", "CLEAN"), "other", "refused though clean"],
-    [pr("CLOSED", "CONFLICTING", "DIRTY"), "other", "closed PR"],
-    [JSON.stringify({}), "other", "no fields"],
-    ["null", "other", "null"],
-    ["", "other", "empty output"],
-    ["not json", "other", "gh error text"],
+  const conflictText = "Pull Request has merge conflicts";
+  const cases: ReadonlyArray<[string, string, string, string]> = [
+    [pr("MERGED", "UNKNOWN", "UNKNOWN"), "", "merged", "merged elsewhere"],
+    [pr("OPEN", "CONFLICTING", "DIRTY"), "", "conflict", "conflicts with the base"],
+    [pr("OPEN", "CONFLICTING", "BLOCKED"), "", "conflict", "mergeable alone decides"],
+    [pr("OPEN", "MERGEABLE", "DIRTY"), "", "conflict", "dirty alone decides"],
+    [pr("OPEN", "MERGEABLE", "BEHIND"), "", "conflict", "base moved"],
+    [pr("open", "conflicting", "dirty"), "", "conflict", "case does not matter"],
+    [pr("OPEN", "UNKNOWN", "UNKNOWN"), conflictText, "conflict", "still unknown, refusal says merge conflicts"],
+    [pr("open", "unknown", "unknown"), "Merge Conflicts!", "conflict", "refusal text case does not matter"],
+    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "base branch policy prohibits the merge", "other", "unknown, other refusal"],
+    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "", "other", "unknown, no refusal text"],
+    [pr("OPEN", "MERGEABLE", "BLOCKED"), "", "other", "blocked by a rule"],
+    [pr("OPEN", "MERGEABLE", "BLOCKED"), conflictText, "other", "conflict text only counts while mergeable is unknown"],
+    [pr("OPEN", "MERGEABLE", "UNSTABLE"), "", "other", "unstable"],
+    [pr("OPEN", "MERGEABLE", "CLEAN"), "", "other", "refused though clean"],
+    [pr("CLOSED", "CONFLICTING", "DIRTY"), "", "other", "closed PR"],
+    [pr("CLOSED", "UNKNOWN", "UNKNOWN"), conflictText, "other", "closed PR with conflict text"],
+    [JSON.stringify({}), conflictText, "other", "no fields"],
+    ["null", "", "other", "null"],
+    ["", conflictText, "other", "empty output"],
+    ["not json", conflictText, "other", "gh error text"],
   ];
-  for (const [json, want, why] of cases) assert.equal(mergeOutcome(json), want, why);
+  for (const [json, refusal, want, why] of cases) assert.equal(mergeOutcome(json, refusal), want, why);
 });
 
 test("shellArgs puts the server PATH back in front of a login shell's PATH", () => {

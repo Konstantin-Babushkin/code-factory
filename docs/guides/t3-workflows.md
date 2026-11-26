@@ -72,7 +72,9 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
   `maxReviewRounds` rounds, then the run stops); `pending` or timeout: the normal human PR gate;
   merged elsewhere: completed; closed: stopped.
 - **Conflict at merge:** if GitHub refuses the merge (step `yolo-merge-N`, a try, so the run does
-  not pause) the run reads the PR's `mergeable`/`mergeStateStatus` (`yolo-merge-state-N`). A conflict
+  not pause) the run reads the PR's `mergeable`/`mergeStateStatus` (`yolo-merge-state-N`; GitHub computes
+  this lazily, so it reads up to 6 times, 10 s apart, until `mergeable` is known, and a read still `UNKNOWN`
+  counts as a conflict when the refusal says "merge conflicts"). A conflict
   with the base, or a base that moved (`BEHIND`), is a fix round: the cycle rebases first and hands
   rebase conflicts to the implementer, then verify, review, acceptance, force-with-lease push,
   settle, checks wait, merge again. It counts with the failing-checks rounds toward
