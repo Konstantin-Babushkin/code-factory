@@ -2569,11 +2569,13 @@ first.
 - **Update (amends L31).** `update.sh` triggers on a diff under `t3/` (still skipping
   `infra/factory/` and `Makefile` diffs), builds first, then waits until no `cf` run is
   `running` or `waiting` on an agent turn, then `factory.up`. Healthy = the container runs the
-  new revision and `t3 workflow list` and `cf status` answer within 10 minutes. No drain:
-  cf@2 runs replay after a restart. Rollback to `:previous` and the failed-sha marker are kept.
-  ASSUMPTION (unverified): T3 shows an agent wait as `waiting` with detail `agent <step>`, and a
-  turn cut by a restart is not safe to rely on. Known race: tech debt
-  `2026-11-26-update-sh-quiet-race`.
+  new revision and `t3 workflow list` and `cf status` answer within 10 minutes. The drain is
+  `cf pause` (reason `factory-update`) set before the quiet wait and removed after the health
+  check or on any exit, only when it is still the script's own; another live pause is never
+  touched. cf@2 runs replay after a restart. Rollback to `:previous` and the failed-sha marker
+  are kept. ASSUMPTION (unverified): T3 shows an agent wait as `waiting` with detail
+  `agent <step>`, and a turn cut by a restart is not safe to rely on. Residual gap: a run
+  between its `pause?` step and its agent start when the pause is set.
 - **A restart reloads `cf.ts` from the image.** Live runs survive only if their workflow
   version is still in that file, so the AGENTS.md rule (bump `version`, keep the old body)
   now also guards image updates.
