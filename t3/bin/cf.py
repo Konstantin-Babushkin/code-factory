@@ -9,7 +9,7 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
       merge / changes / close, approve / revise, retry / stop
   cf pause <minutes> [reason] | cf unpause | cf status
   cf spend [T-NNNN ...]            USD spent today and by each task (default: live tasks), from the
-      Claude transcripts; the same numbers the `budgetUsd` limits use (Claude only, other providers unpriced)
+      Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
   cf hold <repo> "<reason>" | cf unhold <repo>   new cf@3 runs of <repo> wait while it is held
       (a failed post-merge live test sets the hold itself); status lists holds
 """
