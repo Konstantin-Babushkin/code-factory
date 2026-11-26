@@ -1,6 +1,0 @@
-{
-  "access_token": "access-token-placeholder",
-  "token_type": "Bearer",
-  "expires_in": 2592000,
-  "scope": "orchestration:read orchestration:operate settings:write source-control:write"
-}

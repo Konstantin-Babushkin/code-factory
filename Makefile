@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports check-markers check-no-index fmt smoke install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.test
+.PHONY: verify test lint typecheck check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.test
 
 install:
 	uv sync
@@ -6,7 +6,8 @@ install:
 hooks:
 	uv run pre-commit install
 
-verify: lint typecheck lint-imports check-markers check-no-index test t3.test
+# ruff covers t3/bin and tests; pytest runs the infra and debt-label tests; t3.test the cf policy.
+verify: lint typecheck check-markers check-no-index test t3.test
 
 test:
 	uv run pytest
@@ -18,11 +19,8 @@ lint:
 typecheck:
 	uv run mypy
 
-lint-imports:
-	uv run lint-imports
-
 check-markers: ## fail on fake-done markers in shipped code
-	@! grep -rnE '\b(TODO|FIXME|XXX)\b|NotImplementedError' src || { echo "fake-done marker found"; exit 1; }
+	@! grep -rnE '\b(TODO|FIXME|XXX)\b|NotImplementedError' t3 infra || { echo "fake-done marker found"; exit 1; }
 
 check-no-index: ## fail if a tech-debt or ideas INDEX.md comes back (L35)
 	@! find docs/tech_debt docs/ideas -name INDEX.md | grep . || { echo "INDEX.md is dropped (L35); the directories are the index"; exit 1; }
@@ -30,9 +28,6 @@ check-no-index: ## fail if a tech-debt or ideas INDEX.md comes back (L35)
 fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
-
-smoke: ## operator-run; needs `make factory.up`; runs only tests marked smoke
-	uv run $(if $(wildcard .env),--env-file .env) pytest -m smoke -rP
 
 debt.list: ## list tech-debt items by severity; the directories are the index (L35)
 	@for dir in active resolved; do \
