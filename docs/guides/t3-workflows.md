@@ -73,7 +73,9 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
     workflow file that failed to load, `diskPath` below `diskMinFreeGb` (and again when back
     above), and an image that lags `origin/main` on `t3`, `infra` or `Makefile` for over 2 h
     (once per `origin/main` sha; needs `~/code-factory/t3/REVISION`, else the step result says
-    the check was skipped).
+    the check was skipped). The step never runs `git fetch`: it compares with the local
+    `origin/<base>` ref as it is (cf steps and `cf-debt` fetch it often, and a fetch every 5 min
+    could take the ref lock from a cf rebase step), so lag shows up a little late.
   - **Load failures:** T3 0.1.12 has no API for them. T3 logs `A workflow definitions file was not
     loaded` as an event in `~/.t3/userdata/logs/server.trace.ndjson` (rotated into `.1`); the
     step scans those two files.

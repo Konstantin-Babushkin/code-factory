@@ -675,7 +675,6 @@ const watchOnce = Effect.gen(function* () {
   } else {
     const project = String(home.project);
     const base = `origin/${String(home.baseRef ?? "main")}`;
-    yield* run("git", ["fetch", "origin", String(home.baseRef ?? "main")], project, 2);
     const head = (yield* run("git", ["rev-parse", base], project)).out.trim();
     const missed = yield* run("git", ["log", "--format=%ct", `${revision}..${base}`, "--", "t3", "infra", "Makefile"], project);
     if (missed.code !== 0 || !isSha(head)) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
