@@ -78,7 +78,7 @@ case "$1" in
   pause)
     [ "${FAKE_CF_PAUSE_RC:-0}" = 0 ] || exit "$FAKE_CF_PAUSE_RC"
     until=$(date -u -d "+$2 minutes" +%Y-%m-%dT%H:%M:%SZ)
-    echo "[{\\"key\\": \\"cf/pause\\", \\"value\\": {\\"until\\": \\"$until\\", \\"reason\\": \\"$3\\"}}]" \
+    printf '[{"key": "cf/pause", "value": {"until": "%s", "reason": "%s"}}]' "$until" "$3" \\
       > "$FAKE_DIR/pause.json" ;;
   unpause) rm -f "$FAKE_DIR/pause.json" ;;
   *) exit "${FAKE_CF_RC:-0}" ;;
@@ -117,7 +117,9 @@ class Host:
 
     def pause_reason(self) -> str | None:
         path = self.root / "pause.json"
-        return json.loads(path.read_text(encoding="utf-8"))[0]["value"]["reason"] if path.exists() else None
+        if not path.exists():
+            return None
+        return str(json.loads(path.read_text(encoding="utf-8"))[0]["value"]["reason"])
 
     def diff(self, *paths: str) -> None:
         (self.root / "diff.txt").write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
