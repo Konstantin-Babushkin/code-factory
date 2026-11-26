@@ -5,7 +5,7 @@ import { test } from "node:test";
 import {
   alertSettings, attemptNote, cut, deliveryOutcome, diskTransition, formatNewQuestion, formatPause, formatReminders,
   formatStopped, formatPaused, isDigestDue, isImageStale, isInWorkHours, isLiveStatus, isRecentlyEnded, isReminderDue,
-  isSha, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition, questionId,
+  isSha, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseRemainingMinutes, pauseTransition, pauseWaitMinutes, PAUSE_RECHECK_MINUTES, questionId,
   remindersFor, TELEGRAM_LIMIT, type OpenQuestion, type Timing,
   branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, gateDecision,
   parseDebtItem,
@@ -660,4 +660,25 @@ test("shellArgs puts the server PATH back in front of a login shell's PATH", () 
   // the server PATH wins over what the shell had, and the shell's own entries stay
   const out2 = execFileSync("sh", ["-c", shellArgs("printf %s \"$PATH\"", "/srv/bin")[1]!], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
   assert.equal(out2, "/srv/bin:/usr/bin:/bin");
+});
+
+test("pauseRemainingMinutes: whole minutes left, rounded up, 0 with no entry or an expired one", () => {
+  const now = Date.parse("2026-11-26T10:00:00.000Z");
+  const at = (ms: number) => ({ until: new Date(now + ms).toISOString(), reason: "x" });
+  const cases: ReadonlyArray<[string, ReturnType<typeof at> | null, number]> = [
+    ["no entry", null, 0],
+    ["expired", at(-60000), 0],
+    ["ends now", at(0), 0],
+    ["one second left", at(1000), 1],
+    ["exactly 5 min", at(5 * 60000), 5],
+    ["5 min and 1 s", at(5 * 60000 + 1000), 6],
+    ["45 min", at(45 * 60000), 45],
+  ];
+  for (const [name, pause, want] of cases) assert.equal(pauseRemainingMinutes(pause, now), want, name);
+});
+
+test("pauseWaitMinutes: the whole pause when shorter than the re-check, else the re-check", () => {
+  assert.equal(PAUSE_RECHECK_MINUTES, 10);
+  const cases: ReadonlyArray<[number, number]> = [[1, 1], [3, 3], [10, 10], [11, 10], [45, 10]];
+  for (const [left, want] of cases) assert.equal(pauseWaitMinutes(left), want, `${left} min left`);
 });

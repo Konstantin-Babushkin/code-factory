@@ -8,10 +8,10 @@ test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () =>
   assert.match(src, /await import\(`\.\/lib\/policy\.ts\?v=/);
 });
 
-test("cf.ts registers cf@2 (live runs) and cf@3, cf-watch and cf-debt stay at 1", async () => {
+test("cf.ts registers cf@2 and cf@3 (live runs) and cf@4, cf-watch and cf-debt stay at 1", async () => {
   const { workflowVersions } = await import("../workflows/lib/policy.ts");
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
-  assert.deepEqual(workflowVersions(src), ["cf-debt@1", "cf-watch@1", "cf@2", "cf@3"]);
+  assert.deepEqual(workflowVersions(src), ["cf-debt@1", "cf-watch@1", "cf@2", "cf@3", "cf@4"]);
 });
 
 test("the example repo config sets yolo off and no post-merge command", () => {
@@ -40,4 +40,14 @@ test("cf.ts: the YOLO merge is a try step, the old yolo-merge step is not called
   assert.match(src, /cycle\(ctx, thread, done\.handoff, 20000 \+ k\)/);
   assert.match(src, /cycle\(ctx, thread, fixed\.value as HandoffT, 10000 \+ k\)/);
   assert.doesNotMatch(src, /\["-lc",/);
+});
+
+test("cf.ts: only cf@4 waits on cf-pause; cf@2 and cf@3 keep the sized sleep and their step names (L57)", () => {
+  const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
+  assert.match(src, /isPauseWakeable: version === 4/);
+  assert.match(src, /if \(who\.isPauseWakeable\) yield\* awaitPauseEnd\(n\);\n\s+else \{\n\s+const pausedFor = yield\* step\(`\$\{n\}\/pause\?`/);
+  assert.match(src, /yield\* sleep\(`\$\{n\}\/paused`, `\$\{pausedFor\} minutes`\)/);
+  assert.match(src, /step\(`\$\{n\}\/pause-check-\$\{i\}`/);
+  assert.match(src, /wait\(`\$\{n\}\/pause-wait-\$\{i\}`, \{\n\s+channel: "cf-pause"/);
+  assert.match(src, /cfBodyFor\(2\)\);\nworkflow\("cf", \{ version: 3, .*cfBodyFor\(3\)\);\nconst cf = workflow\("cf", \{ version: 4, /);
 });
