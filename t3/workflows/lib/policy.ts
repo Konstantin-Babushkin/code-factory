@@ -176,6 +176,12 @@ export const parseRegistered = (ndjson: string): ReadonlyArray<Registered> => {
 export const latestRegistered = (events: ReadonlyArray<Registered>, sinceMs: number): Registered | null =>
   events.filter((e) => e.atMs >= sinceMs).pop() ?? null;
 
+// From when a registration event counts after a deploy. The T3 loader reloads only when cf.ts's bytes
+// change (cf.ts carries the lib stamp); a deploy that leaves them equal (bin/cf, prompts) gets no
+// event, so 0 = the latest one stands. Unknown before-bytes (first deploy) count as changed.
+export const registerSince = (beforeHash: string, afterHash: string, deployMs: number): number =>
+  beforeHash !== "" && beforeHash === afterHash ? 0 : deployMs;
+
 export const missingWorkflows = (expected: ReadonlyArray<string>, registered: ReadonlyArray<string>): ReadonlyArray<string> =>
   expected.filter((w) => !registered.includes(w));
 // "pass" goes on without a person; "ask" puts the stage's output to one.
