@@ -2584,3 +2584,29 @@ first.
 
 Reason: v1 was drained and duplicated what T3 now does; ~56k lines go. Operator decision
 (2026-11-26).
+
+## L53 — The factory image ships chromium; the container stays the sandbox
+
+Agents that test or inspect a web UI had no browser: the image had no chromium, and a Playwright
+download is lost on every container recreation (`~/.cache` is not on a volume). L48 already said
+Playwright browsers must exist in the image.
+
+- **What.** The image installs Debian `chromium`. `CHROME_BIN` and `PUPPETEER_EXECUTABLE_PATH` point
+  at `/usr/bin/chromium`; Playwright callers pass `executablePath`. `/etc/chromium.d/factory-container` adds `--no-sandbox`
+  to every launch through the Debian wrapper, because `cap_drop: ALL` and `no-new-privileges`
+  leave chromium no way to build its own sandbox. `compose.yaml` sets `shm_size: 1gb`; Docker's
+  64 MB `/dev/shm` crashes chromium on ordinary pages.
+- **Why the container is still the boundary.** Isolation (L10) is kept whole: the hardening set,
+  the secret mounts and the loopback-only port do not change. A page an agent opens can run code in
+  chromium without chromium's sandbox, so what it can reach is what the `factory` user can reach:
+  `/factory`, `~/.t3` and the secrets mounted for `t3 serve`. That is the same reach the agent's
+  own shell already has. Not chosen: dropping the container for the host (agents with `sudo` and
+  the docker group would hold root on the machine); a host chromium over remote debugging (an
+  unauthenticated port with the host's cookies and network); Playwright's own download (lost on
+  recreate).
+- **Update path.** The diff touches `infra/factory/`, so `update.sh` skips it (L31, L52): the
+  operator applies it by hand (`git pull`, `make factory.build`, `make factory.up`).
+- **Rollback.** Revert the commit and rebuild; `:previous` holds the image before it.
+
+Reason: operator decision (2026-11-26): agents should have the tools a developer has inside the
+container; the machine behind it stays out of reach.

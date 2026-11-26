@@ -24,6 +24,7 @@ services:
       - t3-home:/home/factory/.t3
       - claude-projects:/home/factory/.claude/projects
       - codex-state:/home/factory/.codex-state
+    shm_size: 1gb
     security_opt:
       - no-new-privileges:true
     cap_drop:
