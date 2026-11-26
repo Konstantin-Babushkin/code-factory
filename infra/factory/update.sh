@@ -18,6 +18,9 @@ container=factory-$instance
 POLL=${UPDATE_POLL_SECONDS:-30}
 QUIET_TIMEOUT=${UPDATE_QUIET_TIMEOUT_SECONDS:-3600}
 HEALTH_TIMEOUT=${UPDATE_HEALTH_TIMEOUT_SECONDS:-600}
+PAUSE_REASON=factory-update
+# Backstop only: the script unpauses itself. A run that sleeps on the pause wakes at its end.
+PAUSE_MINUTES=$(((QUIET_TIMEOUT + HEALTH_TIMEOUT) / 60 + 5))
 
 # A cf run is busy while a code step runs or while it waits on an agent turn: a restart would cut
 # either short. Runs waiting on a person, a PR or a sleep replay after the restart (L51).
@@ -33,6 +36,24 @@ busy = [
          or (run["status"] == "waiting" and (run.get("detail") or "").startswith("agent ")))
 ]
 print("busy: " + " ".join(busy) if busy else "quiet")
+'
+
+# The global pause makes every agent call sleep before its turn, so with it set the
+# busy set only shrinks. none = no live pause; "ours <until>" = the reason is ours, with its expiry;
+# other = anyone else's.
+PAUSE_STATE='
+import json, subprocess, sys
+from datetime import datetime, timezone
+out = subprocess.run(["t3", "workflow", "store", "list", "cf/pause", "--json"], check=True, capture_output=True, text=True)
+state = "none"
+for row in json.loads(out.stdout):
+    if row["key"] != "cf/pause":
+        continue
+    until = datetime.fromisoformat(row["value"]["until"].replace("Z", "+00:00"))
+    if until > datetime.now(timezone.utc):
+        is_ours = row["value"].get("reason") == sys.argv[1]
+        state = "ours " + row["value"]["until"] if is_ours else "other"
+print(state)
 '
 
 log() {
@@ -60,6 +81,64 @@ running_revision() {
 is_quiet() {
   runs=$(in_container python3 -c "$BUSY_RUNS") || return 1
   [ "$runs" = quiet ]
+}
+
+pause_state() {
+  in_container python3 -c "$PAUSE_STATE" "$PAUSE_REASON"
+}
+
+# Idempotent; run before every quiet check. Never overwrites a live pause that is not ours:
+# setting ours would replace it and could shorten a later one (usage limit, budget, operator).
+fence_agents() {
+  state=$(pause_state) || return 1
+  case $state in
+    none)
+      owns_pause=1
+      in_container cf pause "$PAUSE_MINUTES" "$PAUSE_REASON" >/dev/null || return 1
+      state=$(pause_state) || return 1
+      case $state in
+        "ours "*) own_until=${state#ours } ;;
+        *) return 1 ;;
+      esac
+      log pause "paused agent turns for $PAUSE_MINUTES min, until $own_until"
+      ;;
+    "ours "*)
+      # A leftover of a crashed run with our reason is adopted; once we hold one, a different
+      # expiry means someone replaced it.
+      if [ -z "$own_until" ]; then
+        owns_pause=1
+        own_until=${state#ours }
+      elif [ "${state#ours }" != "$own_until" ]; then
+        note_other_pause
+      fi
+      ;;
+    other) note_other_pause ;;
+    *) return 1 ;;
+  esac
+}
+
+note_other_pause() {
+  if [ "$fenced_by_other" -eq 0 ]; then
+    log pause "another pause is active; left as is"
+    fenced_by_other=1
+  fi
+}
+
+# Removes only the pause this script set (same reason and same expiry); one set or replaced by
+# someone else stays.
+release_pause() {
+  [ "$owns_pause" -eq 1 ] || return 0
+  owns_pause=0
+  state=$(pause_state) || state=unknown
+  if [ "$state" = "ours $own_until" ]; then
+    if in_container cf unpause >/dev/null; then
+      log pause "unpaused agent turns"
+    else
+      log pause "error: unpause failed; the pause ends by itself within $PAUSE_MINUTES min"
+    fi
+  else
+    log pause "unpause skipped: the pause is not ours ($state)"
+  fi
 }
 
 is_healthy() {
@@ -92,6 +171,12 @@ rollback() {
   log rollback "rollback: done, image stays at $pin"
   exit 1
 }
+
+owns_pause=0
+own_until=
+fenced_by_other=0
+trap release_pause EXIT
+trap 'exit 1' HUP INT TERM
 
 state_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 failed_marker="$state_dir/factory-update.failed"
@@ -145,7 +230,7 @@ log decide "cf changed, updating $pin -> $new"
 docker tag "$running_image" "$IMAGE:previous"
 log tag "tagged :previous at $pin"
 
-# Build while runs go on; only the restart below needs quiet, so the window for a new turn is short.
+# Build while runs go on; only the restart below needs quiet and a pause on new agent turns.
 if make factory.build REF="$new"; then
   log build "built $new"
 else
@@ -153,7 +238,13 @@ else
 fi
 
 deadline=$(($(date +%s) + QUIET_TIMEOUT))
-while ! is_quiet; do
+while :; do
+  if ! fence_agents; then
+    log pause "skip: cannot pause agent turns (pause store unreadable or pause failed)"
+    restore_previous_tag pause
+    exit 0
+  fi
+  is_quiet && break
   if [ "$(date +%s)" -ge "$deadline" ]; then
     log quiet "skip: a cf run is still busy after $QUIET_TIMEOUT s"
     restore_previous_tag quiet
@@ -176,5 +267,6 @@ while ! is_healthy; do
   fi
   sleep "$POLL"
 done
+release_pause
 rm -f "$failed_marker"
 log done "done: image at $new, t3 and cf respond"

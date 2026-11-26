@@ -60,17 +60,24 @@ host timer runs it every 5 minutes. Each run:
    which the script never changes: pull the checkout and update by hand (below).
 3. Tags the image the container runs `code-factory/factory:previous` and runs
    `make factory.build REF=<origin/main sha>` while runs go on.
-4. Waits up to 60 minutes until no `cf` run is busy: `running` (a code step) or `waiting`
-   on an agent turn. Runs waiting on a person, a PR or a sleep replay after the restart.
-   On timeout it retags `:previous` as `:dev` and tries again on a later run.
+4. Pauses new agent turns (`cf pause`, reason `factory-update`, a backstop expiry of the
+   two timeouts plus 5 minutes), then waits up to 60 minutes until no `cf` run is busy:
+   `running` (a code step) or `waiting` on an agent turn. Runs waiting on a person, a PR or a
+   sleep replay after the restart. A pause someone else set (operator, usage limit, budget) is
+   left as is and never removed. On timeout it retags `:previous` as `:dev` and tries again on a
+   later run. If the pause cannot be set or read, it skips the same way.
 5. `make factory.up INSTANCE=<instance>`, then waits up to 10 minutes until the container
-   runs the new revision and `t3 workflow list` and `cf status` answer.
+   runs the new revision and `t3 workflow list` and `cf status` answer. Then `cf unpause`,
+   only if the pause is still the script's own (same reason and same expiry); every exit path (timeout, rollback, signal)
+   does the same.
 
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
 as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
 tree or a workflow run and sends no Telegram (L27). `cf-watch` alerts when the image
-stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Known gap: a turn can start between the quiet check and the restart (tech
-debt `2026-11-26-update-sh-quiet-race`).
+stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Two limits: a run that already
+slept on the pause wakes at the pause's expiry, not at the unpause, so it idles up to that long;
+and a run that read "no pause" just before the pause was set can still start a turn in the gap
+between its pause check and the agent start.
 
 ### Install the timer (once)
 

@@ -298,7 +298,7 @@ pause, cf-watch, cf-debt, `t3/bin/cf`, `make t3.deploy` / `t3.test`, T3 pin 0.1.
   - stats/export: `docs/tech_debt/active/2026-11-26-cf-stats-export.md`
   - per-project stage list: `docs/tech_debt/active/2026-11-26-cf-custom-stage-list.md`
   - `cf init` creating the T3 project: `docs/tech_debt/active/2026-11-26-cf-init-creates-t3-project.md`
-  - update without a drain: `docs/tech_debt/active/2026-11-26-update-sh-quiet-race.md`
+  - update without a drain (resolved): `docs/tech_debt/resolved/2026-11-26-update-sh-quiet-race.md`
 
   Done when each is ported or closed with a logged decision.
 - [x] **Phase 8: Cutover** - drain the Python runner, drop `factory-daemon` / `factory-dashboard`
