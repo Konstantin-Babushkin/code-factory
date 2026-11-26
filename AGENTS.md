@@ -27,6 +27,20 @@ draft PRs, alerts via Telegram.
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
 
+## The T3 workflow pipeline (cf@2, L51)
+
+The pipeline now runs as a T3 workflow; the Python runner is drained and new work goes through
+cf@2. Source: `t3/` — `workflows/cf.ts` (pipeline, `cf-watch`, `cf-debt`), pure
+`workflows/lib/policy.ts` with table tests in `t3/tests/` (`make t3.test`), prompts, the `cf`
+CLI in `bin/cf.py`. `make t3.deploy` installs it into `~/.t3/workflows` (inside the container).
+Read `docs/design/t3-workflows.md` and `docs/guides/t3-workflows.md` first; the T3 workflow API
+is in `.ai_skills/t3-workflows/SKILL.md`.
+
+- Changing a workflow body that has live runs (`cf ls`): bump `version`, keep the old body until
+  its runs end; never rename, reorder or re-type a live version's steps.
+- A `lib/` change takes effect only after a T3 server restart; `cf.ts` and prompts reload live.
+- New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.
+
 ## How to verify (the gate)
 
 Nothing is "done", "fixed", or "working" until checks pass. The one command:
