@@ -97,6 +97,46 @@ questions. New runs start on cf@3; unfinished cf@2 runs finish on cf@2 (`cf ls` 
 - Residuals: a repo with no CI merges on `none` after the settle; a run waiting on checks keeps its
   run slot; the `revert` action is first proven on a live run.
 
+## Spend limits (cf@3, L55)
+
+Off by default. In `config/repos/<repo>.json`:
+
+```json
+"budgetUsd": { "perTask": 5, "perDay": 40 }
+```
+
+`null` (or a missing field) turns a limit off; with both off cf@3 adds no step and reads nothing.
+With a limit set, each agent step is preceded by a `<n>/budget?` step (result `{ taskUsd, dayUsd,
+verdict, note }`, see `cf show`):
+
+- **`perTask` reached:** the run stops; the reason holds the task's spend and the limit (cf-watch
+  alerts on stopped runs).
+- **`perDay` reached:** `cf/pause` is set until the next 00:00 in `config/alerts.json` `timezone`
+  (default `Asia/Singapore`), reason with spend and limit (cf-watch alerts on pause on/off); every
+  agent step sleeps until then. `cf unpause` ends it early (the next step checks again).
+- **Checked before a step, not during it:** one long step can overshoot.
+
+How spend is computed: Claude Code writes `~/.claude/projects/<cwd>/<session>.jsonl`; a cf agent
+thread runs in a worktree `cf-T-NNNN-…`, so a task's spend is every transcript in a dir containing
+`cf-T-NNNN-`, and today's spend is every message dated today (in `timezone`) in any `cf-T-` dir. A
+message repeated once per content block counts once (by `message.id`). Tokens are priced per model
+(USD per 1M tokens: input, output, cache read, cache write 5 min, cache write 1 h): defaults in
+`lib/policy.ts` (Sonnet 5.5, Opus 5.5, Haiku 5.5), overridable per model in an optional
+`config/prices.json`:
+
+```json
+{ "claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2 } }
+```
+
+A model without a price counts at the dearest known price and is named in the step's `note`.
+**Not priced:** Codex and any other provider (their usage is not read), and Claude sessions outside
+cf worktrees (they do not count towards the day figure). If the transcript layout changes, spend
+reads as zero and the limits do nothing; `cf spend` shows it.
+
+`cf spend [T-NNNN ...]` prints today's spend and each task's (default: live tasks). Check:
+T-0108 = $11.34 (10 sessions, 200 messages), the same as the sum of Claude's own `cost-state` records.
+Rollback: set both limits to `null`.
+
 ## Alerts and debt
 
 - `cf-watch` every 5 min, one `watch` step. Its result lists what it sent, retried or skipped.

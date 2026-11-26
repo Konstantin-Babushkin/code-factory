@@ -3,8 +3,9 @@
 Severity: must
 Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
 Date: 2026-11-26
+Resolved in: T-0110: Optional USD spend limits per task and per day (off by default) (L55)
 Source: v1 runner removal (L52); not ported to cf@2 (L51 "Not ported yet")
 Related files (v1, at cacac3dac5adbba4f6778e0a14eb7d65443c8785; read with `git show cacac3dac5adbba4f6778e0a14eb7d65443c8785:<path>`):
 - src/code_factory/health.py (`run_cost_usd`, `is_over_task_budget`, `is_over_day_budget`)

@@ -2524,7 +2524,7 @@ steps in worktrees, human questions, PR waits, triggers, a shared store.
   decisions stay valid until cutover; both can run at once.
 - **Not chosen.** Keeping all orchestration in Python (duplicates the engine); Python policy over
   a T3 executor (two state stores for one pipeline).
-- **Not ported yet.** USD budgets (L24), manager agent (L49), YOLO merge (L47), base-owned paths
+- **Not ported yet.** (USD budgets: ported as cf@3 `budgetUsd`, L55.) Manager agent (L49), YOLO merge (L47), base-owned paths
   (L39), GSD pin, watchdog disk/token checks.
 - **Alerts (amends L26 D-14, 2026-11-26).** `cf-watch` sends Telegram itself: `config/alerts.json`
   names the token file (`/run/secrets/telegram_token`) and the chat. The token is read at send time
@@ -2676,3 +2676,56 @@ merge. `cf` becomes workflow version 3 and ports YOLO to it.
 
 Reason: operator decision (2026-11-26): some repos are low-risk enough that review bandwidth is the
 only cost of the gates; the live test and the hold bound the damage of a bad merge.
+
+## L55 — Optional USD spend limits for cf@3, cost from the Claude transcripts, off by default (amends L24 for the workflow)
+
+L24 D-13/D-14 priced runs and stopped them over a USD budget; the v1 runner is gone (L52) and cf@2
+had only the pause switch. With API-key billing nothing bounded a loop of agent turns.
+
+- **What.** `budgetUsd: { perTask: number | null, perDay: number | null }` in `config/repos/<repo>.json`
+  (default and in every config: both `null` = off; a missing, mistyped or non-positive value is off).
+  Only cf@3 and only with a limit set: before each agent step a `<n>/budget?` step reads the spend
+  and returns `{ taskUsd, dayUsd, verdict, note }`.
+  - `stop-task` (task spend >= `perTask`): the run stops, reason = spend and limit (cf-watch alerts
+    on stopped runs).
+  - `pause-day` (today's spend over all cf tasks >= `perDay`): `cf/pause` is set until the next 00:00
+    in the alerts `timezone` (default `Asia/Singapore`; never UTC or the process zone), reason = spend
+    and limit, never replacing a later pause; the step then sleeps through the normal `pause?` path
+    (cf-watch alerts on pause on/off). The task limit wins when both trip.
+  - Both `null`: no `budget?` step exists, no I/O beyond reading the config. cf@2 keeps exactly its
+    steps (the step sits behind `isV3`).
+- **Cost source.** Claude Code transcripts `~/.claude/projects/<cwd with / and . as ->/<session>.jsonl`
+  (and `<session>/subagents/*.jsonl`). cf threads run in T3 worktrees `cf-T-NNNN-<slug>-<hash>`
+  (implementer, reviewer and acceptance alike), so a task's spend is every transcript in a dir
+  containing `cf-T-NNNN-` (the trailing `-` keeps T-0101 apart from T-01011; ids come from one
+  counter, so repos do not collide); the day's spend is every message timestamped today (in `timezone`)
+  across all `cf-T-` dirs. Verified on the T-0108 files: `assistant` lines carry `message.model`,
+  `message.usage` and a UTC `timestamp`; a message is written once per content block with the same
+  `message.id` and identical usage (378 lines = 200 messages), so lines are deduplicated by id.
+- **Prices.** USD per 1M tokens, defaults in `lib/policy.ts` (the v1 seed: Sonnet 5.5, Opus 5.5,
+  Haiku 5.5), overridden or extended by an optional `config/prices.json`
+  (`{ "<model>": { input, output, cacheWrite5m, cacheWrite1h, cacheRead } }`; only `input` and `output`
+  are required). Cache writes are priced per tier (5 minutes 1.25x input, 1 hour 2x): every cf
+  write is the 1-hour tier, so the v1 single `cache_write` (5-minute rate) would under-count by about
+  19%. Priced per tier, T-0108 costs $11.3443, equal to the sum of Claude's own `cost-state.totalCostUSD`
+  over its 10 sessions. A model with no price counts at the dearest known price and is named in the
+  step's `note`; a line without the cache tier split counts every write as 1 hour.
+- **CLI.** `cf spend [T-NNNN ...]` prints today's spend and each task's (default: live tasks) through
+  the same code (`lib/spend-cli.ts`).
+- **Not chosen.** Claude's `cost-state` record as the source (a per-session snapshot with no message
+  time, so no day split; kept as the cross-check); a limit checked inside the agent step (the pause
+  step is where all gating already sits); a hard stop for the day limit (pausing resumes by itself at
+  midnight; a task limit is the hard stop).
+- **Residuals.** Codex and other providers are not priced (their usage is not read). The day figure
+  covers only cf worktrees, not other Claude sessions on the machine (v1 counted all of them). The
+  limit is checked before an agent step, not during one: a single step can overshoot. The transcript
+  layout and the worktree naming are a Claude Code and T3 convention (ASSUMPTION: stable; a change
+  reads as zero spend, so the limits fail open, and `cf spend` shows it). Prices go stale when
+  Anthropic changes them; the operator edits `config/prices.json`. ASSUMPTION: transcripts under
+  `subagents/` hold usage not repeated in the parent file (seen only in a non-cf dir); a repeat is
+  harmless because of the dedupe.
+- **Rollback.** Set both limits to `null` (or remove `budgetUsd`): the next agent step has no check.
+  A day pause set by a limit: `cf unpause`. A stopped task: `cf add` again with higher limits.
+
+Reason: operator request (T-0110) for an opt-in guard against runaway spend on per-token billing,
+with no change for anyone who does not set a limit.
