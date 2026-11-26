@@ -582,7 +582,7 @@ workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("15 minutes")
 
 const DebtCfg = Schema.Struct({
   enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number,
-  prefer: Schema.optional(Schema.Literal("severity", "effort")),
+  prefer: Schema.optional(Schema.Literals(["severity", "effort"])),
 });
 
 const debtOnce = Effect.gen(function* () {
