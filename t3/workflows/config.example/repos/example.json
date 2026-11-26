@@ -26,6 +26,10 @@
     "command": null,
     "timeoutMinutes": 30
   },
+  "budgetUsd": {
+    "perTask": null,
+    "perDay": null
+  },
   "debt": {
     "enabled": false,
     "dir": "docs/tech_debt/active",

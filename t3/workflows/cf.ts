@@ -10,6 +10,9 @@
 //   - `yolo: true` in the repo config: spec/plan gates act as auto, and instead of the human gate
 //     draft PR → ready → checks wait → merge | fix round | human gate (pending) → live test
 //     (`postMerge.command`) → on failure revert PR + repo hold + stop.
+//   - `budgetUsd` in the repo config (L55): with a limit set, a `<n>/budget?` step before each agent
+//     step stops the run over `perTask` or pauses everything until local midnight over `perDay`.
+//     Both null (default): no such step.
 // cf@2 stays registered until its runs end, with exactly its old steps; see `cfBodyFor`.
 //
 // Also here: cf-watch (alerts and reminders) and cf-debt (debt feeder).
@@ -21,6 +24,7 @@ import { fileURLToPath } from "node:url";
 // Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
 // a lib/ change would need a server restart. `make t3.deploy` stamps cf.ts so the loader re-runs it.
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
+const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 const {
   alertSettings, attemptNote, branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, deliveryOutcome,
   diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
@@ -28,12 +32,18 @@ const {
   holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
   ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
   pickRevertPr, remindersFor, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
-} = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
+  budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
+} = policyModule;
+// The transcript reader gets the policy module as an argument, so one reload covers both files.
+const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
+const { CLAUDE_PROJECTS, readSpend, spendSettings } =
+  (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
 type Attempt = import("./lib/policy.ts").Attempt;
 type AlertSettings = import("./lib/policy.ts").AlertSettings;
 type OpenQuestion = import("./lib/policy.ts").OpenQuestion;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
+type BudgetSettings = import("./lib/policy.ts").Budget;
 
 const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
   pullRequests, every, Tick } = T3;
@@ -62,7 +72,7 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// cf@2's payload, unchanged. cf@3 adds two optional fields (a config without them is cf@2's).
+// cf@2's payload, unchanged. cf@3 adds three optional fields (a config without them is cf@2's).
 const RepoConfig = Schema.Struct(repoFields);
 const RepoConfigV3 = Schema.Struct({
   ...repoFields,
@@ -70,6 +80,10 @@ const RepoConfigV3 = Schema.Struct({
   postMerge: Schema.optional(Schema.Struct({
     command: Schema.optional(Schema.NullOr(Schema.String)),
     timeoutMinutes: Schema.optional(Schema.Number),
+  })),
+  budgetUsd: Schema.optional(Schema.Struct({
+    perTask: Schema.optional(Schema.NullOr(Schema.Number)),
+    perDay: Schema.optional(Schema.NullOr(Schema.Number)),
   })),
 });
 
@@ -126,6 +140,12 @@ const Pushed = Schema.Struct({ at: Schema.String, log: Schema.String });
 const PrPoll = Schema.Struct({ state: Schema.String, changesRequested: Schema.NullOr(Schema.String) });
 const Prompts = Schema.Record(Schema.String, Schema.String);
 const Live = Schema.Struct({ ok: Schema.Boolean, head: Schema.String, tail: Schema.String });
+const BudgetCheck = Schema.Struct({
+  taskUsd: Schema.Number,
+  dayUsd: Schema.Number,
+  verdict: Schema.Literals(["ok", "stop-task", "pause-day"]),
+  note: Schema.String,
+});
 const Hold = Schema.Struct({
   since: Schema.String,
   reason: Schema.String,
@@ -217,6 +237,27 @@ const pauseMinutes = Effect.map(pauseEntry.get, (p) =>
   }));
 const setPause = (minutes: number, reason: string) =>
   pauseEntry.set({ until: new Date(Date.now() + minutes * 60000).toISOString(), reason });
+
+// cf@3 spend limits (L55): the task's and today's spend from the Claude transcripts. A day over its
+// limit sets the global pause until the next local midnight (an existing later pause stays).
+const checkBudget = (id: string, limits: BudgetSettings) =>
+  Effect.gen(function* () {
+    const now = Date.now();
+    const { timeZone, prices } = spendSettings(policyModule, `${DIR}config`);
+    const isDayNeeded = limits.perDay !== null;
+    const spend = readSpend(policyModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
+    const taskUsd = spend.tasks[id] ?? 0;
+    const dayUsd = isDayNeeded ? spend.dayUsd : 0;
+    const verdict = budgetVerdict(limits, taskUsd, dayUsd);
+    if (verdict === "pause-day") {
+      const until = nextLocalMidnight(now, timeZone);
+      const current = Option.getOrNull(Option.map(yield* pauseEntry.get, (v) => v.until));
+      if (laterPause(current, until) === until) {
+        yield* pauseEntry.set({ until, reason: `${budgetPauseReason(dayUsd, limits.perDay as number)}; until ${until}` });
+      }
+    }
+    return { taskUsd, dayUsd, verdict, note: budgetNote(spend.unknownModels) };
+  });
 
 const rebaseAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
@@ -362,10 +403,18 @@ type AgentOpts = Parameters<typeof agent>[1];
 
 // Every agent call goes through here: honours the pause switch, turns a usage-limit failure into
 // a global pause + retry, and asks a person (retry / stop) on any other failure.
-const runAgent = Effect.fn(function* <A>(label: string, name: string, opts: AgentOpts & { returns?: Schema.Schema<A> }) {
+// `budget` is set only on cf@3 with a limit in the repo config: then each agent step is preceded by
+// a `<n>/budget?` step. Without it the steps are cf@2's.
+type Who = { label: string; id: string; budget: BudgetSettings | null };
+const runAgent = Effect.fn(function* <A>(who: Who, name: string, opts: AgentOpts & { returns?: Schema.Schema<A> }) {
+  const { label } = who;
   let current: AgentOpts = opts;
   for (let a = 1; ; a++) {
     const n = a === 1 ? name : `${name}#${a}`;
+    if (who.budget !== null) {
+      const b = yield* step(`${n}/budget?`, { returns: BudgetCheck }, checkBudget(who.id, who.budget));
+      if (b.verdict === "stop-task") return yield* stop(budgetStopReason(b.taskUsd, who.budget.perTask as number));
+    }
     const pausedFor = yield* step(`${n}/pause?`, { returns: Schema.Number }, pauseMinutes);
     if (pausedFor > 0) yield* sleep(`${n}/paused`, `${pausedFor} minutes`);
     const res = yield* agent.try(n, current);
@@ -409,9 +458,10 @@ const awaitHold = Effect.fn(function* (repo: string) {
 // A gate on a stage's output: auto passes when ambiguity is low and nothing is asked; otherwise a
 // person approves, answers (revise), or closes. Returns the final value and the answers given.
 const gate = Effect.fn(function* <A extends { ambiguity: number; questions?: ReadonlyArray<string> }>(
-  label: string, stage: string, mode: "human" | "auto" | "none", maxAmbiguity: number,
+  who: Who, stage: string, mode: "human" | "auto" | "none", maxAmbiguity: number,
   first: A, thread: Thread, returns: Schema.Schema<A>, show: (a: A) => string,
 ) {
+  const { label } = who;
   let value = first;
   const answers: string[] = [];
   for (let n = 1; n <= 5; n++) {
@@ -431,7 +481,7 @@ const gate = Effect.fn(function* <A extends { ambiguity: number; questions?: Rea
     if (ans.value.choice === "approve") return { value, answers };
     if (ans.value.choice === "close") return yield* stop(`closed at the ${stage} gate: ${ans.value.reason ?? ""}`);
     answers.push(ans.value.reason ?? "");
-    value = (yield* runAgent(label, `${stage}-revise-${n}`, {
+    value = (yield* runAgent(who, `${stage}-revise-${n}`, {
       thread, returns, timeout: "1 hour",
       brief: `A human answered at the ${stage} gate:\n\n${ans.value.reason ?? ""}\n\nRevise the ${stage} and submit it again.`,
     })).value as A;
@@ -440,17 +490,17 @@ const gate = Effect.fn(function* <A extends { ambiguity: number; questions?: Rea
   return yield* stop(`${stage} gate: no approval after 5 rounds`);
 });
 
-type Ctx = { task: TaskT; cfg: Cfg; id: string; label: string; branch: string; spec: SpecT; prompts: Record<string, string> };
+type Ctx = { task: TaskT; cfg: Cfg; id: string; who: Who; branch: string; spec: SpecT; prompts: Record<string, string> };
 
 // One cycle: rebase → verify (+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
 const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c: number) {
-  const { cfg, label, branch, prompts } = ctx;
+  const { cfg, who, branch, prompts } = ctx;
   let h = start;
   let review: ReviewT | undefined;
   let accept: AcceptanceT | null = null;
   let rounds = 0;
   const fix = (name: string, brief: string) =>
-    Effect.map(runAgent(label, name, { thread, returns: Handoff, timeout: "1 hour", brief }), (r) => r.value as HandoffT);
+    Effect.map(runAgent(who, name, { thread, returns: Handoff, timeout: "1 hour", brief }), (r) => r.value as HandoffT);
 
   for (let r = 1; r <= cfg.maxReviewRounds; r++) {
     rounds = r;
@@ -478,7 +528,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
           "finish the rebase, re-run verify, and submit the output again."].join("\n"));
     }
 
-    review = (yield* runAgent(label, `review-${c}-${r}`, {
+    review = (yield* runAgent(who, `review-${c}-${r}`, {
       project: cfg.project, title: `${ctx.id} review ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
       runtimeMode: "full-access", timeout: "1 hour", returns: Review,
       workspace: { type: "worktree", baseRef: branch, branch: `${branch}--review-${c}-${r}` },
@@ -494,7 +544,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
       continue;
     }
     if (!cfg.acceptance) break;
-    accept = (yield* runAgent(label, `accept-${c}-${r}`, {
+    accept = (yield* runAgent(who, `accept-${c}-${r}`, {
       project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
       runtimeMode: "full-access", timeout: "1 hour", returns: Acceptance,
       workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
@@ -525,6 +575,8 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   const isYolo = isV3 && yoloOn;
   const id = task.id ?? (yield* step("id", { returns: Schema.String }, allocateId));
   const label = `${id} ${task.title}`;
+  const budget = isV3 ? budgetSettings(cfg) : null;
+  const who: Who = { label, id, budget: budget !== null && isBudgetOn(budget) ? budget : null };
   yield* title(label);
   yield* tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
   if (isSameModel(cfg.implementer, cfg.reviewer)) return yield* stop("reviewer must use a different model than the implementer");
@@ -536,14 +588,14 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   yield* acquire(task, runId, "start", true);
 
   // discuss → spec gate
-  const disc = yield* runAgent(label, "discuss", {
+  const disc = yield* runAgent(who, "discuss", {
     project: cfg.project, title: `${id} ${task.title}`, model: cfg.implementer, runtimeMode: "full-access",
     workspace: { type: "worktree", baseRef: `origin/${cfg.baseRef}`, branch, startFromOrigin: true },
     timeout: "1 hour", returns: Spec,
     brief: fill(prompts.discuss, { id, title: task.title, brief: task.brief, maxAmbiguity: String(cfg.autoGateMaxAmbiguity), rules }),
   });
   const thread = disc.thread;
-  const specGate = yield* gate(label, "spec", effectiveGateMode(cfg.specGate, isYolo), cfg.autoGateMaxAmbiguity, disc.value as SpecT, thread, Spec,
+  const specGate = yield* gate(who, "spec", effectiveGateMode(cfg.specGate, isYolo), cfg.autoGateMaxAmbiguity, disc.value as SpecT, thread, Spec,
     (s: SpecT) => [specText(s), "Questions:", bullets(s.questions), `Ambiguity: ${s.ambiguity}`].join("\n"));
   const spec = specGate.value as SpecT;
   const answers = specGate.answers.length ? `\nHuman answers so far:\n${bullets(specGate.answers)}\n` : "";
@@ -551,21 +603,21 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
   // plan → plan gate
   let planAnswers: string[] = [];
   if (cfg.planGate !== "none") {
-    const plan = yield* runAgent(label, "plan", { thread, returns: Plan, timeout: "1 hour", brief: fill(prompts.plan, { answers, rules }) });
-    const pg = yield* gate(label, "plan", effectiveGateMode(cfg.planGate, isYolo), cfg.autoGateMaxAmbiguity, plan.value as typeof Plan.Type, thread, Plan,
+    const plan = yield* runAgent(who, "plan", { thread, returns: Plan, timeout: "1 hour", brief: fill(prompts.plan, { answers, rules }) });
+    const pg = yield* gate(who, "plan", effectiveGateMode(cfg.planGate, isYolo), cfg.autoGateMaxAmbiguity, plan.value as typeof Plan.Type, thread, Plan,
       (p: typeof Plan.Type) => ["Steps:", bullets(p.steps), "Files:", bullets(p.files), "Risks:", bullets(p.risks)].join("\n"));
     planAnswers = pg.answers;
   }
   const allAnswers = [...specGate.answers, ...planAnswers];
 
-  const impl = yield* runAgent(label, "implement", {
+  const impl = yield* runAgent(who, "implement", {
     thread, returns: Handoff, timeout: "2 hours",
     brief: fill(prompts.implement, {
       id, title: task.title, verifyCommand: cfg.verifyCommand, rules,
       answers: allAnswers.length ? `\nHuman answers:\n${bullets(allAnswers)}\n` : "",
     }),
   });
-  const ctx: Ctx = { task, cfg, id, label, branch, spec, prompts };
+  const ctx: Ctx = { task, cfg, id, who, branch, spec, prompts };
   let done = yield* cycle(ctx, thread, impl.value as HandoffT, 1);
 
   const pr = yield* step("publish-pr", { returns: Pr }, Effect.gen(function* () {
@@ -603,7 +655,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
       fixes++;
       if (fixes > cfg.maxReviewRounds) return yield* stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
       const failing = yield* step(`yolo-checks-read-${k}`, { returns: Schema.String }, failingChecks(cfg, pr.url));
-      const fixed = yield* runAgent(label, `fix-checks-${k}`, {
+      const fixed = yield* runAgent(who, `fix-checks-${k}`, {
         thread, returns: Handoff, timeout: "2 hours",
         brief: ["The PR's CI checks failed (name, state, link):", "```", failing, "```",
           "Find the cause (open the links with `gh` if you can), fix it, commit, re-run verify, and submit the output again."].join("\n"),
@@ -682,7 +734,7 @@ const cfBodyFor = (isV3: boolean) => Effect.fn(function* (task: TaskT, runCtx: {
     if (changes > cfg.maxHumanRounds) return yield* stop(`more than ${cfg.maxHumanRounds} change rounds`);
     yield* acquire(task, runId, `h${k}`, false);
     const comments = yield* step(`feedback-${k}`, { returns: Schema.String }, prFeedback(cfg, pr.url));
-    const fixed = yield* runAgent(label, `fix-human-${k}`, {
+    const fixed = yield* runAgent(who, `fix-human-${k}`, {
       thread, returns: Handoff, timeout: "2 hours",
       brief: ["A human reviewed the draft PR and requested changes:", "", feedback, "",
         "PR conversation and inline comments (may be empty):", "```", comments, "```",
