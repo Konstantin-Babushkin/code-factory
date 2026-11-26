@@ -38,8 +38,10 @@ is in `.ai_skills/t3-workflows/SKILL.md`.
 
 - Changing a workflow body that has live runs (`cf ls`): bump `version`, keep the old body until
   its runs end; never rename, reorder or re-type a live version's steps.
-- A `lib/` change takes effect only after a T3 server restart; `cf.ts` and prompts reload live.
-  An image update restarts T3 and redeploys `t3/` from that commit (L52).
+- `make t3.deploy` hot-reloads `cf.ts`, `lib/` and prompts, no T3 restart: `cf.ts` imports policy
+  dynamically (mtime in the URL) and deploy stamps the deployed `cf.ts` with a lib hash, since the
+  loader reloads a file only when its bytes change. A reload re-runs in-flight steps: deploy when no
+  long step runs. An image update restarts T3 and redeploys `t3/` from that commit (L52).
 - New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.
 
 ## How to verify (the gate)

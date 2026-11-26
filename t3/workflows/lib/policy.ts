@@ -1,5 +1,7 @@
 // Pure policy for cf.ts: no T3 globals, no I/O, so `node --test` covers it (t3/tests/).
-// The T3 loader caches imported modules: a change here needs a T3 server restart to take effect.
+// cf.ts imports this file dynamically with its mtime in the URL, so the T3 module cache is bypassed:
+// `make t3.deploy` hot-reloads a change here. It also stamps the deployed cf.ts with a hash of lib/,
+// because the loader re-evaluates a workflow file only when its bytes change.
 
 export const tail = (s: string, n = 4000): string => (s.length > n ? `…${s.slice(-n)}` : s);
 
