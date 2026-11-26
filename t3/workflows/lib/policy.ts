@@ -67,6 +67,32 @@ export const checksVerdict = (standing: Standing | null): ChecksVerdict => {
   return { kind: standing.checks === "failing" ? "fix" : "ask" };
 };
 
+export type MergeOutcome = "merged" | "conflict" | "other";
+// What a refused YOLO merge means, from `gh pr view --json mergeable,mergeStateStatus,state` read after
+// the refusal. conflict (the PR conflicts with the base, or the base moved): rebase in a fix round.
+// other (blocked, unknown, closed, unreadable): a person decides at the human PR gate.
+export const mergeOutcome = (prJson: string): MergeOutcome => {
+  let d: { state?: unknown; mergeable?: unknown; mergeStateStatus?: unknown };
+  try {
+    d = JSON.parse(prJson) as typeof d;
+  } catch {
+    return "other";
+  }
+  if (d === null || typeof d !== "object") return "other";
+  if (String(d.state ?? "").toUpperCase() === "MERGED") return "merged";
+  if (String(d.state ?? "").toUpperCase() !== "OPEN") return "other";
+  if (String(d.mergeable ?? "").toUpperCase() === "CONFLICTING") return "conflict";
+  return ["DIRTY", "BEHIND"].includes(String(d.mergeStateStatus ?? "").toUpperCase()) ? "conflict" : "other";
+};
+
+// `sh` arguments for a configured command. A login shell sources /etc/profile, which resets PATH and
+// drops the server's own entries (where `t3` lives): the server PATH is put back in front of the command.
+export const shellArgs = (command: string, serverPath: string | undefined): ReadonlyArray<string> => {
+  if (!serverPath) return ["-lc", command];
+  const quoted = `'${serverPath.replaceAll("'", `'\\''`)}'`;
+  return ["-lc", `PATH=${quoted}:"$PATH"; export PATH; ${command}`];
+};
+
 export type Hold = {
   readonly since: string;
   readonly reason: string;
