@@ -7,13 +7,18 @@
 //
 // Also here: cf-watch (alerts on paused runs and stale questions) and cf-debt (debt feeder).
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
+
+// Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
+// a lib/ change would need a server restart. `make t3.deploy` stamps cf.ts so the loader re-runs it.
+const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
+const {
   branchFor, bullets, changesRequestedSince, debtTitle, debtToStart, fill, FIRST_ID_COUNTER, gateDecision,
   isAlertDue, isReviewCapReached, isSameModel, isUsageLimit, nextRunning, slugify, tail, taskId, withId,
-  withoutId, type PrReview,
-} from "./lib/policy.ts";
+  withoutId,
+} = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
+type PrReview = import("./lib/policy.ts").PrReview;
 
 const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
   pullRequests, every, Tick } = T3;

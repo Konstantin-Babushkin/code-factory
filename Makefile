@@ -137,4 +137,5 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	install -m 0755 t3/bin/cf.py $(T3_WORKFLOWS)/bin/cf
 	[ -f $(T3_WORKFLOWS)/config/alerts.json ] || cp t3/workflows/config.example/alerts.json $(T3_WORKFLOWS)/config/
 	cp t3/workflows/cf.ts $(T3_WORKFLOWS)/cf.ts
-	@echo "deployed; the T3 server reloads cf.ts on its own (a lib/ change needs a T3 restart). Repos: $(T3_WORKFLOWS)/config/repos/"
+	echo "// lib $$(cat t3/workflows/lib/*.ts | sha256sum | cut -c1-16)" >> $(T3_WORKFLOWS)/cf.ts
+	@echo "deployed; the T3 server reloads cf.ts and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
