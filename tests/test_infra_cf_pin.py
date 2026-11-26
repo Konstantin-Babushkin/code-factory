@@ -43,6 +43,11 @@ def head_sha() -> str:
     return result.stdout.strip()
 
 
+def head_time() -> str:
+    result = run(("git", "log", "-1", "--format=%ct"), cwd=REPO_ROOT, env=os.environ, timeout=30)
+    return result.stdout.strip()
+
+
 @pytest.mark.parametrize("arguments", [(), ("REF=",)])
 def test_factory_build_without_a_ref_builds_head(
     tmp_path: Path, arguments: tuple[str, ...]
@@ -72,12 +77,21 @@ def test_factory_build_archives_the_commit_and_passes_its_full_sha_to_compose(
     assert record.read_text(encoding="utf-8").splitlines() == [f"{head_sha()} build"]
     with tarfile.open(archive) as bundle:
         names = set(bundle.getnames())
-    assert {"Makefile", "t3/REVISION", "t3/workflows/cf.ts", "t3/bin/cf.py"} <= names
+    assert {
+        "Makefile",
+        "t3/REVISION",
+        "t3/REVISION_TIME",
+        "t3/workflows/cf.ts",
+        "t3/bin/cf.py",
+    } <= names
     assert all(name == "Makefile" or name.startswith("t3") for name in names)
     with tarfile.open(archive) as bundle:
         revision = bundle.extractfile("t3/REVISION")
         assert revision is not None
         assert revision.read().decode().strip() == head_sha()
+        commit_time = bundle.extractfile("t3/REVISION_TIME")
+        assert commit_time is not None
+        assert commit_time.read().decode().strip() == head_time()
 
 
 def copy_sources() -> set[str]:
@@ -94,6 +108,7 @@ def test_dockerfile_checks_the_archive_against_the_ref_and_labels_it() -> None:
 
     assert "ARG CODE_FACTORY_REF" in text
     assert 'test "$(cat /home/factory/code-factory/t3/REVISION)" = "$CODE_FACTORY_REF"' in text
+    assert "t3/REVISION_TIME" in text
     assert "org.opencontainers.image.revision=$CODE_FACTORY_REF" in text
     assert "ENV PATH=/home/factory/.t3/workflows/bin:$PATH" in text
 
@@ -101,7 +116,8 @@ def test_dockerfile_checks_the_archive_against_the_ref_and_labels_it() -> None:
 def test_the_entrypoint_deploys_cf_and_starts_no_v1_process() -> None:
     text = ENTRYPOINT.read_text(encoding="utf-8")
 
-    assert "make -C /home/factory/code-factory t3.deploy\n" in text
+    assert 'make -C "$CF_DIR" t3.deploy' in text
+    assert "CF_DIR=${CF_IMAGE_DIR:-/home/factory/code-factory}" in text
     assert text.index("t3.deploy") < text.index('exec "$@"')
     assert "factory-daemon" not in text
     assert "factory-dashboard" not in text

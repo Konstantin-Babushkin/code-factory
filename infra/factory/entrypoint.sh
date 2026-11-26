@@ -32,8 +32,45 @@ EOF
 git config --global user.name "${FACTORY_GIT_NAME:-code-factory}"
 git config --global user.email "${FACTORY_GIT_EMAIL:-code-factory@localhost}"
 
-# Install cf@2 from the image's commit (L52). ~/.t3 is a volume, so this runs at every start;
-# repo configs under ~/.t3/workflows/config are kept.
-make -C /home/factory/code-factory t3.deploy
+# Install cf@2 from the image's commit (L52) unless the volume holds a deploy that is not older
+# (L56). `make t3.deploy` records "<sha> <commit time>" in DEPLOYED; ~/.t3 is a volume, so a newer
+# deploy from main survives a restart. Repo configs under ~/.t3/workflows/config are kept.
+CF_DIR=${CF_IMAGE_DIR:-/home/factory/code-factory}
+MARK=${T3_WORKFLOWS:-$HOME/.t3/workflows}/DEPLOYED
+
+is_number() {
+  case $1 in '' | *[!0-9]*) return 1 ;; *) return 0 ;; esac
+}
+
+log_deploy() {
+  echo "factory-entrypoint deploy: $1 (image ${image_sha:-?} ${image_time:-?}, deployed ${deployed_sha:-none} ${deployed_time:-none})"
+}
+
+image_sha=$(cat "$CF_DIR/t3/REVISION")
+image_time=$(cat "$CF_DIR/t3/REVISION_TIME")
+deployed_sha=
+deployed_time=
+if [ -r "$MARK" ]; then
+  read -r deployed_sha deployed_time extra < "$MARK" || true
+fi
+
+if [ -z "$deployed_sha" ] && [ -z "$deployed_time" ]; then
+  verdict=deploy-no-marker
+elif ! is_number "$deployed_time" || [ -z "$deployed_sha" ] || [ -n "${extra:-}" ]; then
+  verdict=deploy-bad-marker
+elif ! is_number "$image_time"; then
+  verdict=deploy-bad-image-time
+elif [ "$image_time" -gt "$deployed_time" ]; then
+  verdict=deploy-older
+elif [ "$image_time" -eq "$deployed_time" ]; then
+  verdict=skip-equal
+else
+  verdict=skip-newer
+fi
+
+log_deploy "$verdict"
+case $verdict in
+  deploy-*) make -C "$CF_DIR" t3.deploy ;;
+esac
 
 exec "$@"

@@ -207,8 +207,9 @@ Rollback: set both limits to `null`.
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
   long steps (a verify ran 11 attempts while files were edited). Deploy when no long code step
   (verify/e2e) runs: `t3 workflow list`, status `running`.
-- Since L52 the container entrypoint runs `make t3.deploy` from the image's commit on every start.
-  After a T3 restart, repeat the deploy from a newer `main` if the image is older.
+- Since L56 the container entrypoint runs `make t3.deploy` from the image's commit only when the
+  volume's `~/.t3/workflows/DEPLOYED` (`<sha> <commit time>`) is missing or older than the image's
+  commit; a newer deploy from `main` survives a T3 restart. Force the image's commit: delete `DEPLOYED`.
 - T3 upgrade: `~/.local` (where `t3` is installed) is not on the persistent volume; the version is
   pinned in `infra/factory/Dockerfile` (`T3_VERSION`). Back up `~/.t3/userdata/statev2.sqlite`
   first: T3 migrations are one-way.

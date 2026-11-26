@@ -41,7 +41,7 @@ worktree и ветку. Откажет, если что-то не закомми
 
 ## Конвейер cf@2 (L51, L52)
 Задачи гоняет T3-воркфлоу `cf@2` из `t3/`; Python-раннер удалён (L52). В контейнере
-работает только `t3 serve`, entrypoint сам ставит cf@2 (`make t3.deploy`).
+работает только `t3 serve`, entrypoint сам ставит cf@2 (`make t3.deploy`), но только если на томе нет деплоя или он старше образа (L56).
 
 - **Новый репозиторий.** `t3 project add`, клон в `/factory/repos/<repo>`, конфиг
   `~/.t3/workflows/config/repos/<repo>.json` из `t3/workflows/config.example/repos/example.json`.
