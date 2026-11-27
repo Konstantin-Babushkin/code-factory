@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
+import * as watch from "../workflows/lib/watch.ts";
 import { readSpend, spendSettings } from "../workflows/lib/spend.ts";
 import {
   budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, dayBounds, dedupeUsage, DEFAULT_PRICES,
@@ -270,10 +271,10 @@ test("readSpend: a missing projects dir is zero spend", () => {
 
 test("spendSettings: defaults without config, time zone and prices from it", () => {
   const { root, put } = fixture();
-  assert.equal(spendSettings(policy, join(root, "nope")).timeZone, "Asia/Singapore");
+  assert.equal(spendSettings(policy, watch, join(root, "nope")).timeZone, "Asia/Singapore");
   put("cfg", "alerts.json", [JSON.stringify({ timezone: "UTC" })]);
   put("cfg", "prices.json", [JSON.stringify({ "x-model": { input: 1, output: 2 } })]);
-  const s = spendSettings(policy, join(root, "cfg"));
+  const s = spendSettings(policy, watch, join(root, "cfg"));
   assert.equal(s.timeZone, "UTC");
   assert.equal(s.prices["x-model"].output, 2);
 });

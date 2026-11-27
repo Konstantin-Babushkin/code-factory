@@ -28,22 +28,28 @@ import { fileURLToPath } from "node:url";
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 const {
-  alertSettings, attemptNote, branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, deliveryOutcome,
-  diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
-  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
-  holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
-  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseRemainingMinutes, pauseTransition, pauseWaitMinutes,
-  mergeOutcome, pickRevertPr, remindersFor, shellArgs, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
+  branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart,
+  effectiveGateMode, fill, FIRST_ID_COUNTER, gateDecision, holdRecord, holdTransition, isHeld, isLiveStatus,
+  isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, liveTail, nextRunning, pauseRemainingMinutes,
+  pauseWaitMinutes, mergeOutcome, pickRevertPr, shellArgs, revertArgs, slugify, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
   budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
 } = policyModule;
+const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
+const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
+const {
+  alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
+  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isImageStale,
+  isRecentlyEnded, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  remindersFor, TELEGRAM_LIMIT,
+} = watchModule;
 // The transcript reader gets the policy module as an argument, so one reload covers both files.
 const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
 const { CLAUDE_PROJECTS, readSpend, spendSettings } =
   (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
-type Attempt = import("./lib/policy.ts").Attempt;
-type AlertSettings = import("./lib/policy.ts").AlertSettings;
-type OpenQuestion = import("./lib/policy.ts").OpenQuestion;
+type Attempt = import("./lib/watch.ts").Attempt;
+type AlertSettings = import("./lib/watch.ts").AlertSettings;
+type OpenQuestion = import("./lib/watch.ts").OpenQuestion;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
 type BudgetSettings = import("./lib/policy.ts").Budget;
 
@@ -241,7 +247,7 @@ const setPause = (minutes: number, reason: string) =>
 const checkBudget = (id: string, limits: BudgetSettings) =>
   Effect.gen(function* () {
     const now = Date.now();
-    const { timeZone, prices } = spendSettings(policyModule, `${DIR}config`);
+    const { timeZone, prices } = spendSettings(policyModule, watchModule, `${DIR}config`);
     const isDayNeeded = limits.perDay !== null;
     const spend = readSpend(policyModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
     const taskUsd = spend.tasks[id] ?? 0;
