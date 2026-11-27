@@ -2809,3 +2809,18 @@ run idled ~45 min with free slots and queued work (T-0134).
   `cf unpause` then wakes nothing and prints `0 waiting runs woken`.
 
 Reason: tech debt `unpause-does-not-wake-sleeping-runs`; T-0137.
+
+## L58 — The operator's global `CLAUDE.md` lives in the `~/.t3` volume and is linked at start
+
+Agents in the container read `~/.claude/CLAUDE.md` for the operator's global rules. `~/.claude` is an
+image layer (GSD is installed there), so a file copied in with `docker cp` is lost on recreate, and
+mounting a volume over the directory would shadow the GSD files baked into each image.
+
+- **Rule.** If `~/.t3/CLAUDE.md` exists at start, the entrypoint links `~/.claude/CLAUDE.md` to it
+  and logs `factory-entrypoint claude-md: linked ~/.t3/CLAUDE.md`. Without the file nothing is
+  linked and agents see only each repo's own `CLAUDE.md`/`AGENTS.md`.
+- **Install or change.** `docker cp CLAUDE.md factory-<name>:/home/factory/.t3/CLAUDE.md`; takes
+  effect for new sessions at the next start (link) or at once if the link already exists.
+- **Not chosen.** A per-instance bind mount (needs a new compose variable and fails `up` or mounts
+  an empty file for instances without one); baking the file into the image (private rules in git).
+- **Rollback.** Delete `~/.t3/CLAUDE.md` and `~/.claude/CLAUDE.md`, or revert the entrypoint block.
