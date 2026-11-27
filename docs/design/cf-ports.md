@@ -66,17 +66,17 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 
 | System | Called from |
 |---|---|
-| T3 engine (`agent`, `ask`, `step`, `wait`, `sleep`, `store`, `signalAll`, `runs`, `start`) | everywhere in `cf.ts`; globals `T3`, `Effect`, `Schema` |
+| T3 engine (`agent`, `ask`, `step`, `wait`, `sleep`, `store`, `signalAll`, `runs`, `start`) | `lib/ports/engine-t3.ts` behind `lib/ports/engine.ts` (task 3, done); globals `T3`, `Effect`, `Schema` only there |
 | `t3` CLI | TS: `lib/ports/t3cli.ts` (`openQuestions`: `workflow questions --json`, used by `cf-watch.ts`; task 7, done). Shell and Python, unchanged: `bin/cf/ports/t3.py` (`workflow ...`, signals, `project add`); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
 | T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `lib/ports/t3log.ts` (typed `registered` / `loadFailure` events; used by `cf-watch.ts` and `lib/livecheck-cli.ts`, which `live-check.sh` runs; task 7, done). No other reader |
-| GitHub via `T3.pullRequests` | `cf.ts:330, 335, 685, 727, 777-781`: `act` ready, merge, close, revert; `wait` until checks |
-| GitHub via `gh` | `cf.ts:302-345, 379-402, 659-666`: `pr view` (state, reviews, comments, mergeable), `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
-| git | `cf.ts:263-295` (fetch, rebase, push), 354-393 (worktree, revert), 819-827 (cleanup), 991-992, 1029-1037 (debt); `cf.py` `git clone` (287) |
-| Telegram | `cf.ts:855-870`: token read from a file at send time, `fetch` to `api.telegram.org` |
+| GitHub via `T3.pullRequests` | `lib/ports/github.ts` (task 6, done): `act` ready, merge, close, revert; `wait` until checks |
+| GitHub via `gh` | `lib/ports/github.ts` (task 6, done): `pr view`, `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
+| git | `lib/ports/git.ts` (task 4, done); Python: `bin/cf/ports/git.py` (`git clone`, task 11, done) |
+| Telegram | `lib/ports/notify.ts` (task 8, done): token read inside the adapter at send time |
 | Claude transcripts | `lib/ports/transcripts.ts` (task 9; was `lib/spend.ts` `readSpend`), `~/.claude/projects` |
-| shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `cf.ts:281, 288, 369` through `shellArgs` |
+| shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `lib/ports/shell.ts` (task 5, done) |
 | host disk and config | `lib/ports/host.ts` (task 10, done; was `statfsSync`, `config/repos/*.json`, `config/alerts.json`, `prompts/*.md`, `process.env.PATH` in `cf.ts` and `cf-watch.ts`) |
-| docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh` (python blocks `BUSY_RUNS`, `PAUSE_STATE`, lines 28-58, run through `in_container python3 -c`) |
+| docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh`; its state reads (`busy-runs`, pause) in `infra/factory/update_state.py`, piped to the container's `python3` (task 12, done) |
 
 ### 1.4 Findings
 
@@ -163,7 +163,7 @@ workflows/                                workflows/
                                         package.json         devDependencies only, exact pins
                                         tsconfig.json, .dependency-cruiser.cjs, eslint.config.js
 infra/factory/update.sh    286          infra/factory/update.sh ~250 + update_state.py ~40
-                                          (the two python blocks, mypy-checked; host-side, task 12)
+                                          (the two python blocks, mypy-checked; host-side, task 12, done)
 ```
 
 Line counts are estimates from the line ranges in section 1; `cf.ts` is ~130 rather than ~120 because
@@ -258,7 +258,7 @@ contract.live: config /home/factory/.t3/workflows/config, scenes host t3cli t3lo
 scene host: passed (attempt 1/3)
 t3cli: 123 runs listed, newest cf@6 (waiting)
 scene t3cli: passed (attempt 1/3)
-t3log: 3 registrations, newest lists cf-watch@1 cf@5 cf@6 cf-debt@1
+t3log: 3 registrations, newest lists cf-watch@1 cf@6 cf-debt@1
 scene t3log: passed (attempt 1/3)
 transcripts: 34757 lines read, 6625 are usage lines
 scene transcripts: passed (attempt 1/3)
@@ -355,15 +355,15 @@ at a time except docs tasks. Risk: low / mid / high.
 | 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot; scenarios for the four YOLO bugs of 2026-11-26, each shown to fail with its fix reverted (section 4a, item 4); delete the grep tests of `loader.test.ts`. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
 | 3b (done) | Red-first step in the cf pipeline (section 4a, item 5): pure decision in `policy.ts` + a `red-check` step after verify, new `cf` version; `kind: fix` in the spec prompt | mid (new step, new version) |
 | 4 (done) | `ports/git.ts`: fake, contract on temp/bare repos (git has no recorded fixtures: the contract runs the real binary) | mid |
-| 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
+| 5 (done) | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
 | 6 (done) | `ports/github.ts`: `T3.pullRequests` (`act`, `wait`, the only calls T3 0.1.12 types) for ready, merge, close, revert and the checks wait; `gh` for create PR and every read (finding 7); fake, recorded `gh` fixtures, contract. The PR helpers left `repo-ops.ts` (it still holds the git composites and the file loaders, so it stays) | high (merge and revert path) |
 | 7 (done) | `ports/t3cli.ts` (`openQuestions()`, the only TS `t3` spawn) and `ports/t3log.ts` (rotated `server.trace.ndjson*` -> typed `registered` / `loadFailure` events); the vendor parsing moved into the adapters, `latestRegistered` / `loadFailuresSince` / `openQuestion` stay pure on typed values; fakes, contracts on fake and real, recorded fixtures `t3/tests/fixtures/t3/<T3_VERSION>/` (the load-failure and open-question ones synthetic, see its README), fixture-version test. The `t3` calls of `live-check.sh`, `update.sh` and the Python CLI stay shell/Python (task 11 and 12) | mid |
-| 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
+| 8 (done) | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 (done) | `ports/transcripts.ts` (from `spend.ts`): `usageLines({ root, since, taskIds })`, fake, contract on fake and on a temp dir, recorded fixtures `t3/tests/fixtures/claude/<CLAUDE_CODE_VERSION>/`, fixture-version test; `spend.ts` stays as the composition with budget.ts | low |
 | 10 (done) | `ports/host.ts` (free disk, repo and alerts config, prompts, env, a worktree's scratch files; the only lib file that reads files, the OS or `process`: ESLint `no-restricted-globals`/`-imports`, dependency-cruiser `fs-os-only-in-ports`); `t3cli` gains read-only `listRuns`/`showRun`; `make contract.live` (section 4) as step 5 of `live-check.sh`, alert + hold on failure through the existing post-merge path; `make contract.record` | mid |
 | 11 (done) | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
-| 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
-| 13 | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
+| 12 (done) | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
+| 13 (done) | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
 
 Each adapter task ships its fake, fixtures and contract in the same change, and a log line on the
 important branches. Any task that touches a live `cf` version bumps `version` and keeps the old body

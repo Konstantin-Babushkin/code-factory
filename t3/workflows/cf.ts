@@ -1,10 +1,9 @@
-// code-factory on T3 workflows: cf@5 and cf@6, both the body in lib/pipeline.ts (cf@6 adds the red-first step,
-// cf-ports task 3b); this file only wires it (real engine, real I/O) and registers it. cf@2 to cf@4 were removed
-// once no run of them was unfinished (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows: cf@6, the body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
+// and registers it. cf@2 to cf@5 were removed once no run of them was unfinished (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
-//     → cycle [rebase → verify(+e2e) → red check (cf@6) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+//     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 //
@@ -176,7 +175,7 @@ const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// ---------- cf@5 and cf@6: lib/pipeline.ts on the real engine ----------
+// ---------- cf@6: lib/pipeline.ts on the real engine ----------
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
@@ -184,7 +183,7 @@ const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-// One body for every live version; `version` is the only switch inside it (cf@6 adds the red check).
+// The body of the one live version; `version` only names it (the PR body).
 const pipelineFor = (version: number) => createPipeline({
   version,
   engine: t3Engine.engine,
@@ -222,10 +221,7 @@ const bodyOf = (pipeline: CfPipeline) => Effect.fn(function* (task: TaskT, run: 
 const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string; readonly outcome: string }) =>
   t3Engine.effectOf(() => pipeline.onEnd(task, end));
 
-// The version stays a literal in each `workflow(` call: live-check reads the expected name@version from the source.
-// cf@5: live runs replay this body.
-const cf5 = pipelineFor(5);
-workflow("cf", { version: 5, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf5) }, bodyOf(cf5));
+// The version stays a literal in the `workflow(` call: live-check reads the expected name@version from the source.
 // `cf` is the version-6 definition: new runs, also the fed ones, start on v6.
 const cf6 = pipelineFor(6);
 const cf = workflow("cf", { version: 6, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf6) }, bodyOf(cf6));

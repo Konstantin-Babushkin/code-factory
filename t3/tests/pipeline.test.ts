@@ -1,4 +1,4 @@
-// Scenarios of the cf pipeline (cf@5, and cf@6 where a scenario sets `version`) on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
+// Scenarios of the cf pipeline (cf@6) on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
 // outside world answers and asserts only what is observable from outside: the run outcome, the pull requests, the
 // hold, what a person was asked, what an agent was told. Never which function was called.
 import assert from "node:assert/strict";
@@ -680,7 +680,7 @@ test("the example repo config ships with YOLO, the post-merge command and both s
 test("an approved review and a passing acceptance are what the PR body reports", async () => {
   const r = await runScenario({ config: yoloConfig, agents: [[/^review-/, () => done(approve)]] });
   const body = r.world.prs[0].body;
-  assert.match(body, /code-factory task T-0900 \(T3 workflow `cf@5`\)/);
+  assert.match(body, /code-factory task T-0900 \(T3 workflow `cf@6`\)/);
   assert.match(body, /AI review \(claude-opus-5-5\): approve after 1 round\(s\)\./);
   assert.match(body, /Acceptance \(claude-opus-5-5\): all met\n- ✅ the thing works/);
   assert.match(body, /Verify: `make verify` passed at 0{39}1\./);

@@ -20,7 +20,7 @@ export type T3LogScene = {
 export type T3LogSubject = { readonly name: string; readonly open: () => T3LogScene };
 
 const EVER = { modifiedSinceMs: 0 };
-const WORKFLOWS = ["cf-watch@1", "cf@5", "cf@6", "cf-debt@1"];
+const WORKFLOWS = ["cf-watch@1", "cf@6", "cf-debt@1"];
 const BOOT = registered("2026-11-27T05:00:00.250Z", WORKFLOWS);
 const RELOAD = registered("2026-11-27T06:00:00Z", ["cf@6"]);
 const BROKEN = loadFailure("2026-11-27T06:30:00Z", "cf-broken.ts", "SyntaxError: bad");

@@ -1,4 +1,4 @@
-// The I/O the cf@5 pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
+// The I/O the cf pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
 // the revert by git, cleanup) over the git port (ports/git.ts), the shell port (ports/shell.ts) and the GitHub port
 // (ports/github.ts), with the scratch files of a worktree behind the host port (ports/host.ts, task 10). Moved out of
 // cf.ts unchanged in behaviour (cf-ports task 3). Plain promises, no T3 globals; pipeline.ts sees only the type
@@ -46,6 +46,19 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     await git.pruneWorktrees(project);
   };
 
+  const addBaseWorktree = async (project: string, dir: string, baseRef: string, branch: string | null): Promise<void> => {
+    mustStep("fetch", await git.fetchBase(project, baseRef));
+    mustStep("worktree add", await git.addWorktree({ project, dir, baseRef, branch }));
+  };
+
+  const pushOrThrow = async (dir: string, branch: string): Promise<string> => {
+    const pushed = await git.pushWithLease(dir, branch);
+    if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
+    return pushed.output;
+  };
+
+  const headOf = async (dir: string): Promise<string> => (await git.resolveRef(dir, "HEAD")) ?? "";
+
   const rebase = async (worktree: string, baseRef: string): Promise<Rebase> => {
     mustStep("fetch", await git.fetchBase(worktree, baseRef));
     const r = await git.rebaseOnto(worktree, baseRef);
@@ -54,7 +67,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   };
 
   const verify = async (worktree: string, baseRef: string, command: string): Promise<Check> => {
-    const head = (await git.resolveRef(worktree, "HEAD")) ?? "";
+    const head = await headOf(worktree);
     const tree = await git.workingTree(worktree);
     if (tree.status === "not-a-worktree") return { ok: false, reason: "not a git worktree", head, tail: P.tail(tree.reason) };
     if (tree.status === "dirty") return { ok: false, reason: "uncommitted changes", head, tail: P.tail(tree.changes) };
@@ -64,15 +77,14 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   };
 
   const e2e = async (worktree: string, command: string | null): Promise<Check> => {
-    const head = (await git.resolveRef(worktree, "HEAD")) ?? "";
+    const head = await headOf(worktree);
     const v = await cfg.shell.runConfigured(command ?? "true", { cwd: worktree, timeoutMinutes: E2E_TIMEOUT_MINUTES });
     return { ...P.describeRun("e2e", v), head };
   };
 
   const push = async (worktree: string, branch: string): Promise<Pushed> => {
-    const pushed = await git.pushWithLease(worktree, branch);
-    if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
-    return { at: new Date(now()).toISOString(), log: P.tail(pushed.output, 400) };
+    const output = await pushOrThrow(worktree, branch);
+    return { at: new Date(now()).toISOString(), log: P.tail(output, 400) };
   };
 
   // The post-merge command in a fresh detached worktree of origin/<base>. Safe to run twice: the directory is
@@ -81,9 +93,8 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const live = async (a: { project: string; baseRef: string; runId: string; command: string; timeoutMinutes: number }): Promise<Live> => {
     const dir = liveDir(a.runId);
     await dropWorktree(a.project, dir);
-    mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
-    mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch: null }));
-    const head = (await git.resolveRef(dir, "HEAD")) ?? "";
+    await addBaseWorktree(a.project, dir, a.baseRef, null);
+    const head = await headOf(dir);
     const v = await cfg.shell.runConfigured(a.command, { cwd: dir, timeoutMinutes: a.timeoutMinutes });
     await dropWorktree(a.project, dir);
     return { ok: "ok" in v, head, tail: v.tail };
@@ -100,8 +111,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     const dir = redDir(a.runId);
     await dropWorktree(a.project, dir);
     try {
-      mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
-      mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch: null }));
+      await addBaseWorktree(a.project, dir, a.baseRef, null);
       await linkNodeModules(a.worktree, dir, a.baseRef);
       for (const t of tests) {
         const shown = await git.showFile(a.worktree, "HEAD", t.path);
@@ -152,15 +162,13 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     if (existing.kind === "failed") throw new Error(existing.reason);
     const read = await cfg.github.readPr({ project: a.project, url: a.prUrl });
     if (read.kind !== "read") throw new Error(`revert: ${P.prFailureText(read)}`);
-    const sha = read.pr.mergeCommit ?? "";
+    const sha = read.pr.mergeCommit;
     if (!P.isSha(sha)) throw new Error("revert: the PR has no merge commit");
     const dir = `${liveDir(a.runId)}-revert`;
     await dropWorktree(a.project, dir);
-    mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
-    mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch }));
+    await addBaseWorktree(a.project, dir, a.baseRef, branch);
     mustStep("git revert", await git.revertCommit(dir, sha));
-    const pushed = await git.pushWithLease(dir, branch);
-    if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
+    await pushOrThrow(dir, branch);
     const made = await cfg.github.createPr({ cwd: dir, base: a.baseRef, head: branch, isDraft: false,
       title: `Revert ${a.id}: ${a.title}`, body: `Reverts ${a.prUrl} (code-factory live test failed after the merge).` });
     if (made.kind !== "created") throw new Error(made.reason);
@@ -173,7 +181,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   // always, then every worktree and branch under `branchPrefix`.
   const cleanup = async (a: { project: string; runId: string; branchPrefix: string | null }): Promise<void> => {
     for (const dir of [liveDir(a.runId), `${liveDir(a.runId)}-revert`, redDir(a.runId)]) {
-      if (host.pathExists(dir)) await dropWorktree(a.project, dir);
+      await dropWorktree(a.project, dir);
     }
     const prefix = a.branchPrefix;
     if (prefix === null) return;

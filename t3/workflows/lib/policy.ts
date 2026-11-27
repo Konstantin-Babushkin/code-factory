@@ -233,7 +233,7 @@ export const isLiveStatus = (status: unknown): boolean => ["running", "waiting",
 
 export const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export const isSha = (s: string): boolean => /^[0-9a-f]{40}$/.test(s);
+export const isSha = (s: string | null): s is string => s !== null && /^[0-9a-f]{40}$/.test(s);
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const asRecord = (v: unknown): Record<string, unknown> =>

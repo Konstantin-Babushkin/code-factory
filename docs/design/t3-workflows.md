@@ -1,4 +1,4 @@
-# code-factory on T3 workflows (cf@6; cf@5 until its runs end)
+# code-factory on T3 workflows (cf@6)
 
 Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
 `docs/guides/t3-workflows.md`.
@@ -97,9 +97,9 @@ Delete `~/.t3/workflows/cf.ts` (no new runs start; live runs keep the last loade
 the server restarts) and keep using the Python runner. Reverting this change also reverts the T3
 pin — do not rebuild with 0.1.9 against the migrated DB; restore the pre-upgrade backup instead.
 
-## cf@5 and the engine port (cf-ports task 3, L59)
+## cf@6 and the engine port (cf-ports task 3, L59)
 
-cf@5 is cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/cf@3 branches, moved
+cf@6's body is cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/cf@3 branches, moved
 from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports nothing at run time:
 
 - **Engine port** (`lib/ports/engine.ts`, types only): `step`, `stepTry`, `agentTry`, `ask`, `wait`,
@@ -108,7 +108,7 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   hands it as `PullRequestEffects` (`act`, `waitForChecks`) to the GitHub port, its only user. Results are plain values (no `Option`);
   an `Eff<A>` is what a flow `yield*`s, so the body is a generator the engine drives.
 - **Real adapter** (`lib/ports/engine-t3.ts`): takes `T3`, `Effect`, `Option`, `Schema` as arguments;
-  `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 5 ...`.
+  `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 6 ...`.
 - **Dependencies** (`PipelineDeps`): policy and budget modules as arguments (a static import would be
   served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
   typed groups. The git composites are `lib/repo-ops.ts` over the git, shell and GitHub ports; `github` is the
@@ -116,10 +116,10 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   `T3.pullRequests` actions; `merge` and `revert` run their own journaled try steps, named by the pipeline, because
   only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
   caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
-- **cf@5 and cf@6** are one body switched by `version` (cf@6 adds the `red-check-<c>-<r>-<i>` step after
-  verify, cf-ports task 3b, L60). cf@5 stays registered until it has no unfinished run (`cf ls`);
-  `cf add` and `cf-debt` start the highest version, cf@6. cf@4 was removed once it had none. Both versions share the store layout (`cf/slots/*`,
-  `cf/hold/*`, `cf/pause`), so slots, hold and pause work across them.
+- **cf@6** is the only registered version: the body has the `red-check-<c>-<r>-<i>` step after
+  verify (cf-ports task 3b, L60). cf@4 and cf@5 were removed once each had no unfinished run (`cf ls`);
+  `cf add` and `cf-debt` start cf@6. A future version shares the store layout (`cf/slots/*`,
+  `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.
 

@@ -1,4 +1,4 @@
-// What the cf@5 pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
+// What the cf pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
 // a conflict, a refused push, a dirty tree and the cleanup of a run's worktrees and branches.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
-import { createHost } from "../workflows/lib/ports/host.ts";
+import { createHost, type HostPort } from "../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../workflows/lib/repo-ops.ts";
 import { FakeClock } from "./fakes/engine.ts";
 import { FakeGit } from "./fakes/git.ts";
@@ -146,27 +146,42 @@ test("redCheck: a configured test command runs every changed test file", async (
 });
 
 // A real directory is the branch worktree (the node_modules link is a filesystem fact); the fake adopts it as a clone.
-const redWithInstalledDependency = async (lockfileOnBranch: string) => {
+// `projectDir` is where the npm project lives in the repo: "." (the root) or "t3".
+type Installed = {
+  readonly projectDir?: string;
+  readonly lockfileOnBase?: string | null;
+  readonly lockfileOnBranch?: string | null;
+  readonly installedOnBranch?: boolean;
+};
+const redWithInstalledDependency = async (o: Installed, host_: HostPort = host) => {
+  const { projectDir = "t3", lockfileOnBase = "lock 1", lockfileOnBranch = "lock 1", installedOnBranch = true } = o;
+  const at = (path: string): string => (projectDir === "." ? path : `${projectDir}/${path}`);
   const git = FakeGit.forScenario("a".repeat(40), "main");
   const project = mkdtempSync(`${tmpdir()}/cf-red-branch-`);
   const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
   const shell = new FakeShell();
-  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host });
-  await git.commit(project, { "t3/package-lock.json": "lock 1" }, "lockfile on the base");
+  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host: host_ });
+  await git.commit(project, {
+    ...(lockfileOnBase === null ? {} : { [at("package-lock.json")]: lockfileOnBase }),
+  }, "the base");
   await git.pushBranch(project, "main");
   await git.checkout(project, "feat", true);
-  await git.commit(project, { "t3/tests/new.test.ts": "uses fast-check", "t3/package-lock.json": lockfileOnBranch }, "test");
-  mkdirSync(`${project}/t3/node_modules/fast-check`, { recursive: true });
-  writeFileSync(`${project}/t3/node_modules/fast-check/package.json`, "{}");
-  shell.teach("node --test 't3/tests/new.test.ts'", ({ cwd }) => ({
+  await git.commit(project, { [at("tests/new.test.ts")]: "uses fast-check", ...(lockfileOnBranch === null ? {} : { [at("package-lock.json")]: lockfileOnBranch }) }, "test");
+  if (installedOnBranch) {
+    mkdirSync(`${project}/${at("node_modules/fast-check")}`, { recursive: true });
+    writeFileSync(`${project}/${at("node_modules/fast-check/package.json")}`, "{}");
+  }
+  const file = at("tests/new.test.ts");
+  shell.teach(`node --test '${file}'`, ({ cwd }) => ({
     exitCode: 1,
-    output: existsSync(`${cwd}/t3/node_modules/fast-check/package.json`) ? "AssertionError" : "Cannot find package 'fast-check' imported from x",
+    output: existsSync(`${cwd}/${at("node_modules/fast-check/package.json")}`) ? "AssertionError"
+      : readdirSync(`${cwd}/${projectDir}`).includes("node_modules") ? "dangling link" : "Cannot find package 'fast-check' imported from x",
   }));
-  return { project, tempDir, ops };
+  return { project, tempDir, ops, file };
 };
 
 test("redCheck: the branch's node_modules is shared with the base worktree when the lockfile is equal", async () => {
-  const { project, tempDir, ops } = await redWithInstalledDependency("lock 1");
+  const { project, tempDir, ops } = await redWithInstalledDependency({});
   const result = await ops.git.redCheck(redArgs(project));
   assert.deepEqual(result.files, [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "fails" }]);
   assert.deepEqual(readdirSync(tempDir), []);
@@ -175,10 +190,42 @@ test("redCheck: the branch's node_modules is shared with the base worktree when 
   assert.equal(again.files[0]?.outcome, "fails", "a replay links again");
 });
 
+test("redCheck: the root project's node_modules is shared too, by the lockfile at the repo root", async () => {
+  const { project, ops, file } = await redWithInstalledDependency({ projectDir: "." });
+  const result = await ops.git.redCheck(redArgs(project));
+  assert.deepEqual(result.files, [{ path: file, isNew: true, outcome: "fails" }]);
+});
+
 test("redCheck: with a different lockfile nothing is linked and the missing package is not red", async () => {
-  const { project, ops } = await redWithInstalledDependency("lock 2");
+  const { project, ops } = await redWithInstalledDependency({ lockfileOnBranch: "lock 2" });
   const result = await ops.git.redCheck(redArgs(project));
   assert.deepEqual(result.files, [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "missing-dependency" }]);
+});
+
+test("redCheck: with no lockfile on either side nothing is linked", async () => {
+  const { project, ops } = await redWithInstalledDependency({ lockfileOnBase: null, lockfileOnBranch: null });
+  assert.equal((await ops.git.redCheck(redArgs(project))).files[0]?.outcome, "missing-dependency");
+});
+
+test("redCheck: with no install on the branch there is nothing to link", async () => {
+  const { project, ops } = await redWithInstalledDependency({ installedOnBranch: false });
+  assert.equal((await ops.git.redCheck(redArgs(project))).files[0]?.outcome, "missing-dependency");
+});
+
+test("redCheck: a base worktree that already has a node_modules is not linked over", async () => {
+  const hasInstall: HostPort = {
+    ...host,
+    pathExists: (path) => path.endsWith("/t3/node_modules") && path.includes("cf-red-runred1") ? true : host.pathExists(path),
+    linkDir: () => ({ ok: false, reason: "File exists" }),
+  };
+  const { project, ops } = await redWithInstalledDependency({}, hasInstall);
+  assert.equal((await ops.git.redCheck(redArgs(project))).files[0]?.outcome, "missing-dependency");
+});
+
+test("redCheck: a link that cannot be made stops the step and says which", async () => {
+  const noLinks: HostPort = { ...host, linkDir: () => ({ ok: false, reason: "operation not permitted" }) };
+  const { project, ops } = await redWithInstalledDependency({}, noLinks);
+  await assert.rejects(ops.git.redCheck(redArgs(project)), /^Error: link t3\/node_modules failed: operation not permitted/);
 });
 
 test("redCheck: no test file on the branch runs nothing and makes no worktree", async () => {

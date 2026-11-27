@@ -19,10 +19,10 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 
 | Path | What |
 |---|---|
-| `cf.ts` | wiring only for `cf@5` and `cf@6` (real engine, I/O helpers, registration), `cf-debt` (debt feeder) |
+| `cf.ts` | wiring only for `cf@6` (real engine, I/O helpers, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5/cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -87,7 +87,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@6; cf@5 is the same without the red check)
+## Pipeline (cf@6)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -125,7 +125,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@6 (cf@5 plus the red check); cf@5 stays for its live runs; cf@2 to cf@4 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
+questions. New runs start on cf@6; cf@2 to cf@5 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -276,7 +276,7 @@ Rollback: set both limits to `null`.
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@5 and cf@6 are one body in `lib/pipeline.ts`, switched by `version`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
+  shows none of its runs unfinished (cf@6 is the body in `lib/pipeline.ts`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
@@ -328,7 +328,7 @@ when the installed `t3` or `claude` is not the Dockerfile pin: record on the can
 
 ## Testing the pipeline: scenarios on the fake engine
 
-`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@5/cf@6 body in memory
+`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@6 body in memory
 (`t3/tests/pipeline.test.ts`, `pipeline-requests.test.ts`, `yolo-bugs.test.ts`):
 
 - `t3/tests/fakes/engine.ts` is the fake engine: it runs the body like T3 does, journals every step
@@ -347,7 +347,7 @@ when the installed `t3` or `claude` is not the Dockerfile pin: record on the can
   t3/tests/step-names.test.ts` rewrites it and the diff is the review.
 - A bug found live gets a scenario that fails without its fix (`yolo-bugs.test.ts` has the four of
   2026-11-26); revert the fix on a scratch branch and see it red before you trust it.
-- Stryker covers `lib/**` except `repo-ops.ts` and `ports/engine-t3.ts` (no tests yet, see
-  `docs/tech_debt/active/2026-11-27-repo-ops-untested-and-unmutated.md`). The enforcement:
+- Stryker covers all of `lib/**` except the `*-cli.ts` entries, `repo-ops.ts` (`repo-ops-git.test.ts`,
+  `repo-ops-composites.test.ts`) and `ports/engine-t3.ts` (`engine-t3.test.ts` over the fake T3 globals) included. The enforcement:
   `tsc`, ESLint (`no-restricted-globals`/`-imports` for `pipeline.ts` and the engine port) and
   dependency-cruiser (`pipeline-*`, `child-process-only-in-adapters`) in `make verify`.
