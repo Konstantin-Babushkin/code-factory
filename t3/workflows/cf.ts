@@ -612,7 +612,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
 // The T3 run context gives the body only the run id, not its version, hence the flag.
 // Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
 const cfBodyFor = (version: 2 | 3 | 4) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
-  // cf@2 is gone, so isV3 is always true and the cf@2 branches below never run; cf-ports task 3 removes them.
+  // cf@2 is gone, so isV3 is always true and the cf@2 branches below never run; they go with cf@4 itself (cf@5 has none).
   const isV3 = version >= 3;
   const cfg = task.config;
   const runId = runCtx.id;
