@@ -208,6 +208,28 @@ test("the runtime goes away after the merge: held, no revert PR", async () => {
   assert.ok(!names(r).includes("pm-start"));
 });
 
+test("the runtime refuses the merged base's start (bind mounts the host daemon cannot see): held, no revert PR, nothing running", async () => {
+  const r = await run({ runtime: { model: (p) => webModel(p, p.includes("-post-") ? { bindSources: ["/srv/data"] } : {}) } });
+  await assertNotJudged(r, /cannot be used \(refused\): project directory .* is not under a host-visible root/);
+  assert.deepEqual(postEvents(r), [], "the daemon never started it");
+  assert.ok(names(r).includes("pm-start") && names(r).includes("pm-stop"), "the stop step still ran");
+  assert.ok(!r.engine.agentCalls.some((c) => c.name === "live-check"));
+});
+
+test("a failed post-merge command beats an unavailable runtime: the command runs first, so the base is broken, not unjudged", async () => {
+  let world: FakeWorld | null = null;
+  const r = await run({
+    config: { ...yoloRuntime, postMerge: { command: "scripts/live-check", timeoutMinutes: 30 } },
+    setup: (w) => { world = w; w.postCommands = [{ ok: false, head: "", tail: "boom" }]; },
+    agents: [[/^accept-1-1$/, () => { world!.runtime.setDocker("no-daemon"); return done(passed); }]],
+  });
+  assert.equal(r.outcome.status, "stopped");
+  assert.match(r.outcome.reason ?? "", /^live check failed: .* revert PR https:\/\/github\.com\/acme\/app\/pull\/8, app on hold/);
+  assert.match(holdOf(r)!.reason, /the post-merge command failed \(scripts\/live-check\): boom/);
+  assert.equal(r.world.reverts().length, 1);
+  assert.ok(!names(r).includes("pm-plan"), "the runtime was never asked");
+});
+
 test("a merge commit that is not on the base (the base was rewritten): held, no revert PR, not a pass", async () => {
   const r = await run({ setup: (w) => { w.fakeGit.rewriteBase("main"); } });
   await assertNotJudged(r, /is not an ancestor of the tip/);
