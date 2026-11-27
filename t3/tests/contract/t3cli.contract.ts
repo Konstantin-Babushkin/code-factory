@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { T3CliPort, T3Question } from "../../workflows/lib/ports/t3cli.ts";
+import type { T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
 
 // What `t3 workflow questions --json` answers, in the test's terms; the real scene renders it as T3 prints it.
 export type QuestionsScene = {
@@ -73,6 +73,96 @@ export const questionsContract = (subject: QuestionsSubject): void => {
       const scene = subject.open();
       scene.missing();
       assert.equal((await scene.port.openQuestions()).ok, false);
+    });
+  });
+};
+
+// What `t3 workflow list --json` and `t3 workflow show <run> --json` answer, in the test's terms.
+export type RunsScene = {
+  readonly port: T3CliPort;
+  // The server holds these runs (newest first), each with these steps.
+  holding(runs: ReadonlyArray<{ readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> }>): void;
+  exiting(output: string): void;
+  answeringNoList(output: string): void;
+  hanging(): void;
+  missing(): void;
+};
+
+export type RunsSubject = { readonly name: string; readonly open: () => RunsScene };
+
+const WATCH_RUN: T3Run = {
+  runId: "7a9e6022e0243b02e3e0fae10fa84f90", workflow: "cf-watch", version: 1, title: "cf-watch live-check/3a3c8f9/cf-watch/",
+  status: "completed", detail: null, startedAt: "2026-11-27T07:30:37.167Z", endedAt: "2026-11-27T07:30:39.578Z",
+};
+const CF_RUN: T3Run = {
+  runId: "bde03370fac942d52f57976057326e29", workflow: "cf", version: 6, title: "T-0157 the task",
+  status: "waiting", detail: "agent implement", startedAt: "2026-11-27T07:39:49.729Z", endedAt: null,
+};
+const WATCH_STEPS: ReadonlyArray<T3Step> = [{ name: "watch", kind: "step", status: "completed", attempts: 1 }];
+const CF_STEPS: ReadonlyArray<T3Step> = [
+  { name: "slot", kind: "step", status: "completed", attempts: 1 },
+  { name: "implement", kind: "agent", status: "running", attempts: 2 },
+];
+
+export const runsContract = (subject: RunsSubject): void => {
+  describe(`t3 cli port, runs: ${subject.name}`, () => {
+    test("a server with no run lists an empty list, not a failure", async () => {
+      const scene = subject.open();
+      assert.deepEqual(await scene.port.listRuns(), { ok: true, runs: [] });
+    });
+
+    test("runs come back typed, in the order T3 lists them (newest first)", async () => {
+      const scene = subject.open();
+      scene.holding([{ run: CF_RUN, steps: CF_STEPS }, { run: WATCH_RUN, steps: WATCH_STEPS }]);
+      assert.deepEqual(await scene.port.listRuns(), { ok: true, runs: [CF_RUN, WATCH_RUN] });
+    });
+
+    test("one run is shown with its steps in order", async () => {
+      const scene = subject.open();
+      scene.holding([{ run: CF_RUN, steps: CF_STEPS }, { run: WATCH_RUN, steps: WATCH_STEPS }]);
+      assert.deepEqual(await scene.port.showRun(CF_RUN.runId), { ok: true, run: CF_RUN, steps: CF_STEPS });
+      assert.deepEqual(await scene.port.showRun(WATCH_RUN.runId), { ok: true, run: WATCH_RUN, steps: WATCH_STEPS });
+    });
+
+    test("a run the server does not know is a failure that says so", async () => {
+      const scene = subject.open();
+      scene.holding([{ run: CF_RUN, steps: CF_STEPS }]);
+      const result = await scene.port.showRun("nope");
+      assert.equal(result.ok, false);
+      assert.match(result.ok ? "" : result.reason, /nope was not found/);
+    });
+
+    test("a CLI that exits non-zero is a failure that carries what it said", async () => {
+      const scene = subject.open();
+      scene.exiting("Error: cannot reach the T3 server");
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1")]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /cannot reach the T3 server/);
+      }
+    });
+
+    test("output that is not a run list or a run is a failure that carries what it said", async () => {
+      const scene = subject.open();
+      scene.answeringNoList("Error: no server");
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1")]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /no server/);
+      }
+    });
+
+    test("a CLI that does not answer in time is a failure", async () => {
+      const scene = subject.open();
+      scene.hanging();
+      const result = await scene.port.listRuns();
+      assert.equal(result.ok, false);
+      assert.match(result.ok ? "" : result.reason, /timed out/);
+    });
+
+    test("a missing t3 is a failure, not a thrown error", async () => {
+      const scene = subject.open();
+      scene.missing();
+      assert.equal((await scene.port.listRuns()).ok, false);
+      assert.equal((await scene.port.showRun("r1")).ok, false);
     });
   });
 };

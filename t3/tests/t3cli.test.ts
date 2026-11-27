@@ -5,14 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { createT3Cli, parseQuestions, type T3Question } from "../workflows/lib/ports/t3cli.ts";
-import { questionsContract, type QuestionsScene } from "./contract/t3cli.contract.ts";
+import { createT3Cli, parseQuestions, parseRunShow, parseRuns, type T3Question } from "../workflows/lib/ports/t3cli.ts";
+import { questionsContract, runsContract, type QuestionsScene, type RunsScene } from "./contract/t3cli.contract.ts";
 import { FakeT3Cli } from "./fakes/t3cli.ts";
 
 const FIXTURES = new URL("./fixtures/t3/0.1.12/", import.meta.url);
 const fixture = (name: string): string => readFileSync(new URL(name, FIXTURES), "utf8");
 
 questionsContract({ name: "fake", open: () => new FakeT3Cli() });
+runsContract({ name: "fake", open: () => new FakeT3Cli() });
 
 const tmp = mkdtempSync(join(tmpdir(), "cf-t3cli-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -62,6 +63,46 @@ const openReal = (): StubScene => {
   };
 };
 questionsContract({ name: "real, on a stub t3", open: openReal });
+
+// A stub `t3` that answers `workflow list --json` and `workflow show <run> --json` the way T3 0.1.12 prints them
+// (fixtures/t3/0.1.12/workflow-list.json, workflow-show.json: more fields than the port reads).
+const openRealRuns = (): RunsScene => {
+  const dir = mkdtempSync(join(tmp, "t3-runs-"));
+  const binary = join(dir, "t3");
+  let timeoutMs = 10_000;
+  const script = (body: string): void => {
+    writeFileSync(binary, `#!/bin/sh\n${body}\n`);
+    chmodSync(binary, 0o755);
+  };
+  const printing = (stdout: string, exitCode = 0, stderr = ""): void => {
+    writeFileSync(join(dir, "out"), stdout);
+    writeFileSync(join(dir, "err"), stderr);
+    script(`cat '${join(dir, "out")}'\ncat '${join(dir, "err")}' >&2\nexit ${exitCode}`);
+  };
+  const vendor = (r: unknown) => ({ ...(r as object), result: null, pauses: 0, retired: false, resumesAt: null, parentRunId: null, parentStep: null });
+  printing("[]");
+  return {
+    get port() {
+      return createT3Cli({ cwd: dir, binary, timeoutMs, log: () => {} });
+    },
+    holding: (held) => {
+      const showCase = held.map((h) => {
+        writeFileSync(join(dir, `show-${h.run.runId}`), JSON.stringify({ run: vendor(h.run), steps: h.steps.map((st) => ({ ...st, detail: null, threadId: null, result: null })) }));
+        return `  "workflow show ${h.run.runId} --json") cat '${join(dir, `show-${h.run.runId}`)}' ;;`;
+      }).join("\n");
+      writeFileSync(join(dir, "list"), JSON.stringify(held.map((h) => vendor(h.run))));
+      script(`case "$*" in\n  "workflow list --json") cat '${join(dir, "list")}' ;;\n${showCase}\n  workflow\\ show\\ *) echo "Workflow run $3 was not found." >&2; exit 1 ;;\n  *) echo "unexpected args: $*" >&2; exit 64 ;;\nesac`);
+    },
+    exiting: (output) => printing(output, 1),
+    answeringNoList: (output) => printing(output),
+    hanging: () => {
+      timeoutMs = 300;
+      script("exec sleep 5");
+    },
+    missing: () => rmSync(binary),
+  };
+};
+runsContract({ name: "real, on a stub t3", open: openRealRuns });
 
 describe("t3 cli port, real adapter only", () => {
   test("it asks `t3 workflow questions --json`, nothing else", async () => {
@@ -188,10 +229,59 @@ describe("recorded outputs of the pinned T3", () => {
     ]);
   });
 
+  test("the real `list --json` is a run list: newest first, each run typed", () => {
+    const runs = parseRuns(fixture("workflow-list.json"));
+    assert.equal(runs?.length, 3);
+    assert.deepEqual(runs![0], {
+      runId: "7a9e6022e0243b02e3e0fae10fa84f90", workflow: "cf-watch", version: 1, title: "cf-watch live-check/3a3c8f97730220ab926dd780ccf71a1a0021350c/cf-watch/",
+      status: "completed", detail: null, startedAt: "2026-11-27T07:30:37.167Z", endedAt: "2026-11-27T07:30:39.578Z",
+    });
+  });
+
+  test("the real `show --json` is a run with its steps", () => {
+    const shown = parseRunShow(fixture("workflow-show.json"));
+    assert.equal(shown?.run.runId, "7a9e6022e0243b02e3e0fae10fa84f90");
+    assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1 }]);
+  });
+
+  test("the real `show` of a run that does not exist is not a run: exit 1 and a sentence on stderr", () => {
+    assert.equal(parseRunShow(fixture("workflow-show-missing.stdout")), null);
+    assert.equal(fixture("workflow-show-missing.exit").trim(), "1");
+    assert.match(fixture("workflow-show-missing.stderr") + fixture("workflow-show-missing.stdout"), /was not found/);
+  });
+
   test("the adapter returns the recorded list when the CLI prints it", async () => {
     const scene = openReal();
     scene.printing(fixture("workflow-questions-open.json"));
     const result = await scene.port.openQuestions();
     assert.equal(result.ok && result.questions.length, 2);
+  });
+});
+
+describe("parseRuns and parseRunShow", () => {
+  const entry = (over: Record<string, unknown> = {}) => ({ runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null, ...over });
+
+  test("a run keeps the fields cf reads and drops the rest; a missing optional field is a neutral value", () => {
+    assert.deepEqual(parseRuns(JSON.stringify([{ ...entry(), pauses: 2, tags: ["x"] }, { runId: "r2", workflow: "cf-watch", status: "completed" }])), [
+      { runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null },
+      { runId: "r2", workflow: "cf-watch", version: 0, title: "", status: "completed", detail: null, startedAt: "", endedAt: null },
+    ]);
+  });
+
+  test("an entry without a run id, a workflow or a status is skipped; anything that is not a list is no data", () => {
+    assert.deepEqual(parseRuns(JSON.stringify([entry({ runId: "" }), entry({ workflow: undefined }), entry({ status: undefined }), "junk", entry()]))?.map((r) => r.runId), ["r1"]);
+    for (const output of ["Error: no server", "{}", "", "null"]) assert.equal(parseRuns(output), null, output);
+  });
+
+  test("a shown run has its steps; a step without a name is skipped and attempts default to 1", () => {
+    assert.deepEqual(parseRunShow(JSON.stringify({ run: entry(), steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { kind: "step" }, { name: "b" }] })), {
+      run: { runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null },
+      steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { name: "b", kind: "", status: "", attempts: 1 }],
+    });
+    assert.deepEqual(parseRunShow(JSON.stringify({ run: entry() }))?.steps, []);
+  });
+
+  test("anything that is not an object with a run is no data", () => {
+    for (const output of ["Workflow run x was not found.", "[]", "{}", "{\"run\":{}}", ""]) assert.equal(parseRunShow(output), null, output);
   });
 });
