@@ -305,8 +305,9 @@ per port against the live system the port wraps (`t3/tests/live/`), after the de
 | `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`), `gh` marks it ready, comments and merges it, the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config |
 
 A scene is tried up to 3 times with growing pauses; the output has `attempt k/3 failed: <error>` per failure and
-`FAILED after 3/3 attempts, last error: ...` for a lost one, and a failed attempt's PRs and branches are closed before the
-next. Any failed scene makes `make contract.live` exit 1, hence `live-check.sh` exit 1, hence the post-merge path of YOLO:
+`FAILED after 3/3 attempts, last error: ...` for a lost one, and a failed attempt is cleaned up before the
+next: if its first PR merged and the file is still on the base branch, the revert PR is opened (or found) and merged first, then open PRs are
+closed and branches deleted, so smoke's `main` is as it was even after a failure mid-scene. Any failed scene makes `make contract.live` exit 1, hence `live-check.sh` exit 1, hence the post-merge path of YOLO:
 alert, hold, revert PR. A scene whose secret or system is absent prints `skipped: <what is missing>` and does not fail: a worktree
 without tokens passes. `make contract.live SCENES="host t3cli"` runs only those; `--config` defaults to
 `$T3_WORKFLOWS/config` (`~/.t3/workflows`). Careful: `notify` and `github` act on the real chat and the real smoke repo

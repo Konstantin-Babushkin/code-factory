@@ -15,10 +15,11 @@ const SLUG = "acme/smoke";
 const out = (stdout: string): GhRun => ({ code: 0, stdout, stderr: "" });
 const err = (stderr: string): GhRun => ({ code: 1, stdout: "", stderr });
 
-type Hub = { gh: GhRunner; prs: Pr[]; calls: string[]; files: Set<string>; branches: Set<string>; failOn?: string };
+// `files` are the files on the base branch; a file put on a branch reaches it only when that branch's PR merges.
+type Hub = { gh: GhRunner; prs: Pr[]; calls: string[]; files: Set<string>; onBranch: Map<string, string[]>; branches: Set<string>; failOn?: string };
 
 const hub = (): Hub => {
-  const h: Hub = { prs: [], calls: [], files: new Set(), branches: new Set(), gh: async () => err("unset") };
+  const h: Hub = { prs: [], calls: [], files: new Set(), onBranch: new Map(), branches: new Set(), gh: async () => err("unset") };
   const find = (ref: string): Pr | undefined => h.prs.find((p) => p.url === ref || p.head === ref);
   const view = (p: Pr) => JSON.stringify({
     state: p.state, isDraft: p.isDraft, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", url: p.url, reviews: [],
@@ -36,7 +37,7 @@ const hub = (): Hub => {
       if (b.endsWith("/git/refs")) { h.branches.add(args.find((x) => x.startsWith("ref="))!.slice(15)); return out("{}"); }
       if (b.includes("/contents/")) {
         const file = b.slice(b.indexOf("/contents/") + 10).split("?")[0]!;
-        if (args.includes("PUT")) { h.files.add(file); return out("{}"); }
+        if (args.includes("PUT")) { const branch = args.find((x) => x.startsWith("branch="))!.slice(7); h.onBranch.set(branch, [...(h.onBranch.get(branch) ?? []), file]); return out("{}"); }
         return h.files.has(file) ? out("{}") : err("HTTP 404");
       }
       if (b === "-X") { h.branches.delete(args[3]!.split("/heads/")[1]!); return out(""); }
@@ -57,6 +58,7 @@ const hub = (): Hub => {
       else if (b === "merge") {
         pr.state = "MERGED";
         pr.mergeCommit = String(h.prs.indexOf(pr) + 1).padStart(40, "b");
+        for (const f of h.onBranch.get(pr.head) ?? []) h.files.add(f);
         if (pr.title.startsWith("Revert")) h.files.clear();
       } else if (b === "close" && pr.state === "OPEN") pr.state = "CLOSED";
       return out("");
@@ -66,7 +68,8 @@ const hub = (): Hub => {
   return h;
 };
 
-const scene = (h: Hub, revert?: (url: string) => void) => {
+const scene = (h: Hub, opts: { failRevertCalls?: number } = {}) => {
+  let revertCalls = 0;
   const logs: string[] = [];
   const unreachable = (): never => { throw new Error("T3.pullRequests is reachable only inside a workflow run"); };
   const github = createGitHub({
@@ -76,7 +79,7 @@ const scene = (h: Hub, revert?: (url: string) => void) => {
   const trip = roundTrip({
     gh: h.gh, github, project: "/factory/repos/smoke", baseRef: "main", stamp: () => "20261127T080000", log: (l) => logs.push(l),
     revert: async (a) => {
-      revert?.(a.prUrl);
+      if (++revertCalls <= (opts.failRevertCalls ?? 0)) throw new Error("revert PR could not be opened");
       const made = await github.createPr({ cwd: a.project, base: a.baseRef, head: `cf/${a.id}-revert`, title: `Revert ${a.id}: ${a.title}`, body: `Reverts ${a.prUrl}`, isDraft: false });
       if (made.kind !== "created") throw new Error(made.reason);
       return made.url;
@@ -137,4 +140,49 @@ test("cleanup before anything ran does nothing", async () => {
   const h = hub();
   await scene(h).trip.cleanup();
   assert.deepEqual(h.calls, []);
+});
+
+test("a revert merge that fails after the first PR merged is finished by cleanup: the base branch loses the file", async () => {
+  const h = hub();
+  h.failOn = "pr merge https://github.com/acme/smoke/pull/2";
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /merge revert: gh pr merge/);
+  assert.deepEqual([...h.files], ["contract/20261127T080000.txt"], "the first PR's file is on the base branch after the failed attempt");
+  h.failOn = undefined;
+  await trip.cleanup();
+  assert.deepEqual(h.prs.map((p) => p.state), ["MERGED", "MERGED"]);
+  assert.deepEqual([...h.files], []);
+  assert.deepEqual([...h.branches], []);
+});
+
+test("a revert PR that could not be opened is opened by cleanup, once, and merged", async () => {
+  const h = hub();
+  const { trip, logs } = scene(h, { failRevertCalls: 1 });
+  await assert.rejects(trip.run(), /revert PR could not be opened/);
+  assert.equal(h.prs.length, 1);
+  await trip.cleanup();
+  assert.deepEqual(h.prs.map((p) => p.state), ["MERGED", "MERGED"]);
+  assert.deepEqual([...h.files], []);
+  assert.ok(logs.some((l) => /cleanup reverted contract\/20261127T080000\.txt/.test(l)), logs.join("\n"));
+});
+
+test("when the revert cannot be finished either, cleanup still closes what is open and then fails with the reason", async () => {
+  const h = hub();
+  h.failOn = "pr merge https://github.com/acme/smoke/pull/2";
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /merge revert/);
+  await assert.rejects(trip.cleanup(), /merge revert: gh pr merge .* injected failure/);
+  assert.equal(h.prs[1]!.state, "CLOSED", "the revert PR is closed rather than left open");
+  assert.deepEqual([...h.branches], []);
+});
+
+test("cleanup of an attempt whose merge never landed does not revert anything", async () => {
+  const h = hub();
+  h.failOn = "pr merge";
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /merge: gh pr merge/);
+  h.failOn = undefined;
+  await trip.cleanup();
+  assert.equal(h.prs.length, 1);
+  assert.deepEqual(h.prs.map((p) => p.state), ["CLOSED"]);
 });

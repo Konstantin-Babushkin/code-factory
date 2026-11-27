@@ -5,7 +5,8 @@
 // through `T3.pullRequests`, which exists only inside a workflow run (no probe workflow is deployed: a write into
 // ~/.t3/workflows reloads and re-runs other runs' steps); the port is then asked what GitHub shows.
 // The scene leaves the base branch as it found it: the revert PR is merged, and a failed attempt closes its PRs and
-// deletes its branches (`cleanup`). Everything it adds lives under `contract/<stamp>.txt`.
+// deletes its branches (`cleanup`); one that failed after the first PR merged finishes the revert first (a revert PR
+// merged), so the base branch never keeps `contract/<stamp>.txt`. Everything it adds lives under that path.
 import type { GhRun, GhRunner, GitHubPort, PrView } from "../../workflows/lib/ports/github.ts";
 
 export type RevertByGit = (args: { project: string; baseRef: string; runId: string; prUrl: string; id: string; title: string }) => Promise<string>;
@@ -29,6 +30,9 @@ const short = (text: string): string => (text.length > 300 ? `…${text.slice(-3
 export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
   let slug = "";
   let created: { prs: string[]; branches: string[] } = { prs: [], branches: [] };
+  // Set before the merge is tried: whether it landed is read from the base branch, not assumed.
+  let mergeTried: { url: string; title: string; file: string; stamp: string } | null = null;
+  let revertUrl: string | null = null;
 
   const gh = async (what: string, args: ReadonlyArray<string>): Promise<string> => {
     const run: GhRun = await deps.gh(args, deps.project);
@@ -45,8 +49,22 @@ export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
     if (!ok) throw new Error(`${what}: ${JSON.stringify(shown)}`);
   };
 
+  // `revertByGit` finds the PR of its branch when there is one, so a second call after a failed one does not open another.
+  const openRevert = async (merged: { url: string; title: string; stamp: string }): Promise<string> => {
+    const url = await deps.revert({
+      project: deps.project, baseRef: deps.baseRef, runId: `contract-live-${merged.stamp}`, prUrl: merged.url, id: `contract-live-${merged.stamp}`, title: merged.title,
+    });
+    created.prs.push(url);
+    created.branches.push(`cf/contract-live-${merged.stamp}-revert`);
+    deps.log(`github: revert PR ${url}`);
+    return url;
+  };
+  const isOnBase = async (file: string): Promise<boolean> => (await deps.gh(["api", `repos/${slug}/contents/${file}?ref=${deps.baseRef}`], deps.project)).code === 0;
+
   const run = async (): Promise<void> => {
     created = { prs: [], branches: [] };
+    mergeTried = null;
+    revertUrl = null;
     const stamp = deps.stamp();
     const branch = `contract-live/${stamp}`;
     const file = `contract/${stamp}.txt`;
@@ -79,15 +97,13 @@ export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
     const commented = await read("comment read", url);
     expect("the conversation comment is read back", commented.comments.some((c) => c.body.includes(`contract.live ${stamp}`) && c.path === null), commented.comments);
 
+    mergeTried = { url, title, file, stamp };
     await gh("merge", ["pr", "merge", url, "-R", slug, "--squash", "--delete-branch"]);
     const merged = await read("merge read", url);
     expect("a merged PR reads as merged with its merge commit", merged.state === "merged" && /^[0-9a-f]{40}$/.test(merged.mergeCommit ?? ""), { state: merged.state, mergeCommit: merged.mergeCommit });
     deps.log(`github: merged ${url} as ${merged.mergeCommit}`);
 
-    const revertUrl = await deps.revert({ project: deps.project, baseRef: deps.baseRef, runId: `contract-live-${stamp}`, prUrl: url, id: `contract-live-${stamp}`, title });
-    created.prs.push(revertUrl);
-    created.branches.push(`cf/contract-live-${stamp}-revert`);
-    deps.log(`github: revert PR ${revertUrl}`);
+    revertUrl = await openRevert(mergeTried);
     const revertOpen = await read("revert read", revertUrl);
     expect("the revert PR is open and ready for review", revertOpen.state === "open" && !revertOpen.isDraft, { state: revertOpen.state, isDraft: revertOpen.isDraft });
 
@@ -99,11 +115,25 @@ export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
     deps.log(`github: reverted, ${file} is gone from ${deps.baseRef}`);
   };
 
-  // Best effort: a PR that merged cannot be closed, a branch that is gone cannot be deleted; neither matters.
+  // First finish what the attempt left on the base branch (the merged PR's file: revert it and merge the revert), then,
+  // best effort, close what is still open and delete the branches: a PR that merged cannot be closed, a branch that is gone cannot
+  // be deleted. A failed revert is thrown after the tidying, so the runner prints it.
   const cleanup = async (): Promise<void> => {
     if (slug === "") return;
+    let failure: unknown = null;
+    try {
+      if (mergeTried !== null && (await isOnBase(mergeTried.file))) {
+        revertUrl ??= await openRevert(mergeTried);
+        await gh("merge revert", ["pr", "merge", revertUrl, "-R", slug, "--squash", "--delete-branch"]);
+        if (await isOnBase(mergeTried.file)) throw new Error(`cleanup: ${mergeTried.file} is still on ${deps.baseRef} after merging ${revertUrl}`);
+        deps.log(`github: cleanup reverted ${mergeTried.file} with ${revertUrl}`);
+      }
+    } catch (error) {
+      failure = error;
+    }
     for (const pr of created.prs) await deps.gh(["pr", "close", pr, "-R", slug], deps.project);
     for (const branch of created.branches) await deps.gh(["api", "-X", "DELETE", `repos/${slug}/git/refs/heads/${branch}`], deps.project);
+    if (failure !== null) throw failure;
   };
 
   return { run, cleanup };
