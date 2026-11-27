@@ -550,6 +550,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
   let review: ReviewT | undefined;
   let accept: AcceptanceT | null = null;
   let rounds = 0;
+  let verifiedSha = "";
   const fix = (name: string, brief: string) =>
     Effect.map(runAgent(who, name, { thread, returns: Handoff, timeout: "1 hour", brief }), (r) => r.value as HandoffT);
 
@@ -566,7 +567,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
           const e = yield* step(`e2e-${k}`, { returns: Check }, e2eAt(cfg, h));
           failed = e.ok ? null : e;
         }
-        if (!failed) break;
+        if (!failed) { verifiedSha = v.head; break; }
       }
       if (i > cfg.maxVerifyFixes) return yield* stop(`still failing after ${cfg.maxVerifyFixes} fixes: ${rb.ok ? failed?.reason : `rebase conflicts ${rb.detail}`}`);
       h = rb.ok
@@ -599,7 +600,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
       project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
       runtimeMode: "full-access", timeout: "1 hour", returns: Acceptance,
       workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
-      brief: fill(prompts.acceptance, { id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: bullets(ctx.spec.acceptance) }),
+      brief: fill(prompts.acceptance, { id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: bullets(ctx.spec.acceptance), verifyCommand: cfg.verifyCommand, verifiedSha }),
     })).value as AcceptanceT;
     if (accept.passed) break;
     if (r === cfg.maxReviewRounds) return yield* stop(`acceptance still failing after ${r} rounds`);

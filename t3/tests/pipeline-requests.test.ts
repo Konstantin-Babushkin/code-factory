@@ -377,6 +377,32 @@ test("acceptance feedback lists only the criteria that were not met", async () =
   assert.doesNotMatch(brief, /A ok/);
 });
 
+test("the acceptance brief names the verify command and the commit it passed at, so the checker never re-runs it", async () => {
+  const r = await runScenario({
+    config: yoloConfig,
+    setup: (w) => { w.verifies = [{ ok: true, reason: "verify passed", head: "abc1234def", tail: "" }]; },
+  });
+  const brief = callOf(r, "accept-1-1").brief;
+  assert.match(brief, /ran `make verify` and it passed at commit `abc1234def`/);
+  assert.match(brief, /Never re-run `make verify`/);
+  assert.doesNotMatch(brief, /\{\{\w+\}\}/);
+});
+
+test("after a failed verify and a fix, the acceptance brief carries the commit of the verify that passed", async () => {
+  const r = await runScenario({
+    config: yoloConfig,
+    setup: (w) => {
+      w.verifies = [
+        { ok: false, reason: "verify exit 2", head: "failedhead", tail: "x" },
+        { ok: true, reason: "verify passed", head: "greenhead", tail: "" },
+      ];
+    },
+  });
+  const brief = callOf(r, "accept-1-1").brief;
+  assert.match(brief, /passed at commit `greenhead`/);
+  assert.doesNotMatch(brief, /failedhead/);
+});
+
 test("a revert PR that cannot be made or found is reported for what it is", async () => {
   const withLive = { ...yoloConfig, postMerge: { command: "scripts/live-check", timeoutMinutes: 30 } };
   const broken = await runScenario({

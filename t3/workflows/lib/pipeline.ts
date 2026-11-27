@@ -350,6 +350,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     let review: Review | undefined;
     let accept: Acceptance | null = null;
     let rounds = 0;
+    let verifiedSha = "";
     const fix = function* (name: string, brief: string): Flow<Handoff> {
       return (yield* runAgent(who, name, { thread, returns: S.handoff, timeout: "1 hour", brief })).value;
     };
@@ -368,7 +369,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
             const x = yield* e.step(`e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
             failed = x.ok ? null : x;
           }
-          if (!failed) break;
+          if (!failed) { verifiedSha = v.head; break; }
         }
         if (i > cfg.maxVerifyFixes) {
           return yield* e.stop(`still failing after ${cfg.maxVerifyFixes} fixes: ${rb.ok ? failed?.reason : `rebase conflicts ${rb.detail}`}`);
@@ -405,6 +406,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
         brief: P.fill(prompts.acceptance, {
           id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
+          verifyCommand: cfg.verifyCommand, verifiedSha,
         }),
       })).value;
       if (accept.passed) break;

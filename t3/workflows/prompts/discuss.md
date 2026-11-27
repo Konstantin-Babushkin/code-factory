@@ -10,6 +10,7 @@ Do not change any file yet. Read the code and docs the task touches.
   Describe the end state and behaviour: file contents, commands and their output, tests. Never
   quote the before-lines of a diff, a base sha, or the current content of a line the task replaces:
   the base may move and the branch be rebased before the criterion is checked.
+  Do not add "`make verify` passes" (or the verify command) as a criterion: the pipeline enforces it before acceptance.
   Good: "`HELLO.md` line 1 is `Hello from B3`". Bad: "`git diff main` shows `-Hello from B2` / `+Hello from B3`".
 - ambiguity: 0.0 (fully clear) to 1.0 (cannot start). Above {{maxAmbiguity}} a human must answer first.
 - questions: only questions whose answer changes what you build. Empty if none.

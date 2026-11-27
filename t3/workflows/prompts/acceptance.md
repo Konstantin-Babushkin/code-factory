@@ -12,8 +12,12 @@ in the evidence that you did.
 ## Acceptance criteria
 {{acceptance}}
 
-Long commands (a full test or coverage run) may outlive your tool's foreground timeout: run them
-in the background and wait for them to finish, then read the result. Never submit while a check
-is still running; "not verified" is not a result.
+## Verify is already done
+The pipeline ran `{{verifyCommand}}` and it passed at commit `{{verifiedSha}}`; it only starts you after that.
+A criterion that `{{verifyCommand}}` (or `make verify`) passes is met by that fact when your worktree HEAD
+(`git rev-parse HEAD`) equals `{{verifiedSha}}`: record that as the evidence. If HEAD differs, say so and mark it not met.
+Never re-run `{{verifyCommand}}` or any other full test/coverage/mutation run.
+Narrow checks (one test file, one lint target, a grep) in the foreground are fine. Never leave a command
+running in the background when you submit.
 
 Submit: passed (all met), results.
