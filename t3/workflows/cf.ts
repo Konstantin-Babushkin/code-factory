@@ -33,8 +33,8 @@ const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs
 const {
   branchFor, bullets, changesRequestedSince, cut,
   effectiveGateMode, fill, FIRST_ID_COUNTER, gateDecision, isHeld, isLiveStatus,
-  isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, liveTail, nextRunning, pauseRemainingMinutes,
-  pauseWaitMinutes, mergeOutcome, pickRevertPr, shellArgs, revertArgs, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
+  isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, nextRunning, pauseRemainingMinutes,
+  pauseWaitMinutes, mergeOutcome, pickRevertPr, describeRun, revertArgs, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
 } = policyModule;
 const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
@@ -53,6 +53,8 @@ const { createPipeline } = (await import(`./lib/pipeline.ts?v=${statSync(PIPELIN
 const REPO_OPS = fileURLToPath(new URL("./lib/repo-ops.ts", import.meta.url));
 const { createRepoOps, loadPrompts: readPromptFiles } =
   (await import(`./lib/repo-ops.ts?v=${statSync(REPO_OPS).mtimeMs}`)) as typeof import("./lib/repo-ops.ts");
+const SHELL = fileURLToPath(new URL("./lib/ports/shell.ts", import.meta.url));
+const { createShell } = (await import(`./lib/ports/shell.ts?v=${statSync(SHELL).mtimeMs}`)) as typeof import("./lib/ports/shell.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
@@ -186,6 +188,7 @@ const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin =
           });
       }),
   );
+const shell = createShell({ policy: policyModule, serverPath: process.env.PATH });
 const must = (what: string, o: Out) =>
   o.code === 0 ? Effect.succeed(o.out) : Effect.die(new Error(`${what} failed: ${tail(o.out, 800)}`));
 
@@ -289,15 +292,15 @@ const verifyAt = (cfg: Cfg, h: HandoffT) =>
     if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: tail(dirty.out) };
     const ahead = yield* run("git", ["rev-list", "--count", `origin/${cfg.baseRef}..HEAD`], cwd);
     if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
-    const v = yield* run("sh", shellArgs(cfg.verifyCommand, process.env.PATH), cwd);
-    return { ok: v.code === 0, reason: v.code === 0 ? "verify passed" : `verify exit ${v.code}`, head, tail: tail(v.out) };
+    const v = yield* Effect.promise(() => shell.runConfigured(cfg.verifyCommand, { cwd, timeoutMinutes: 45 }));
+    return { ...describeRun("verify", v), head };
   });
 
 const e2eAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
     const head = (yield* run("git", ["rev-parse", "HEAD"], h.worktreePath)).out.trim();
-    const v = yield* run("sh", shellArgs(cfg.e2eCommand ?? "true", process.env.PATH), h.worktreePath, 60);
-    return { ok: v.code === 0, reason: v.code === 0 ? "e2e passed" : `e2e exit ${v.code}`, head, tail: tail(v.out) };
+    const v = yield* Effect.promise(() => shell.runConfigured(cfg.e2eCommand ?? "true", { cwd: h.worktreePath, timeoutMinutes: 60 }));
+    return { ...describeRun("e2e", v), head };
   });
 
 const pushAt = (branch: string, h: HandoffT) =>
@@ -377,9 +380,9 @@ const liveAt = (cfg: Cfg, runId: string, pm: PostMergeSettings) =>
     yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
     yield* must("worktree add", yield* run("git", ["worktree", "add", "--detach", dir, `origin/${cfg.baseRef}`], cfg.project));
     const head = (yield* run("git", ["rev-parse", "HEAD"], dir)).out.trim();
-    const v = yield* run("sh", shellArgs(pm.command ?? "true", process.env.PATH), dir, pm.timeoutMinutes);
+    const v = yield* Effect.promise(() => shell.runConfigured(pm.command ?? "true", { cwd: dir, timeoutMinutes: pm.timeoutMinutes }));
     yield* dropWorktree(cfg.project, dir);
-    return { ok: v.code === 0, head, tail: liveTail(v.out) };
+    return { ok: "ok" in v, head, tail: v.tail };
   });
 
 // A revert PR when `pullRequests.act(pr, "revert")` is not available: `git revert` of the merge
@@ -849,7 +852,7 @@ workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBo
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
-const repoOps = createRepoOps({ policy: policyModule, serverPath: process.env.PATH });
+const repoOps = createRepoOps({ policy: policyModule, shell });
 const pipeline = createPipeline({
   version: 5,
   engine: t3Engine.engine,
