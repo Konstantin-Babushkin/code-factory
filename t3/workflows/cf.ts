@@ -137,7 +137,7 @@ const Prompts = Schema.Record(Schema.String, Schema.String);
 const Live = Schema.Struct({ ok: Schema.Boolean, head: Schema.String, tail: Schema.String });
 const RedCheck = Schema.Struct({
   files: Schema.Array(Schema.Struct({
-    path: Schema.String, isNew: Schema.Boolean, outcome: Schema.Literals(["fails", "passes", "errors", "unrunnable"]),
+    path: Schema.String, isNew: Schema.Boolean, outcome: Schema.Literals(["fails", "passes", "errors", "unrunnable", "missing-dependency"]),
   })),
 });
 const BudgetCheck = Schema.Struct({

@@ -5,7 +5,7 @@
 // GitOps / GitHubOps it declares. policy.ts comes in as an argument (a static import would be served from the
 // T3 module cache after a change there); cf.ts imports this file dynamically with its mtime in the URL.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,8 @@ export type RepoOps = { readonly git: GitOps; readonly github: GitHubOps };
 const VERIFY_TIMEOUT_MINUTES = 45;
 const E2E_TIMEOUT_MINUTES = 60;
 const RED_TEST_TIMEOUT_MINUTES = 10;
+// Directories whose npm dependencies the red check's tests may import.
+const NODE_PROJECT_DIRS: ReadonlyArray<string> = [".", "t3"];
 const MERGE_STATE_READS = 6;
 const MERGE_STATE_PAUSE_SECONDS = "10";
 
@@ -121,6 +123,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     try {
       mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
       mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch: null }));
+      await linkNodeModules(a.worktree, dir, a.baseRef);
       for (const t of tests) {
         const shown = await git.showFile(a.worktree, "HEAD", t.path);
         if (!shown.ok) throw new Error(`read ${t.path} failed: ${P.tail(shown.reason, 800)}`);
@@ -141,6 +144,25 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
       return { files };
     } finally {
       await dropWorktree(a.project, dir);
+    }
+  };
+
+  // The base worktree has no node_modules (untracked), so a test importing an npm dev dependency could not load.
+  // The branch's install is shared only when both sides pin the same lockfile; else the package stays missing and
+  // classifyBaseRun reports it as not red.
+  const lockfileText = async (worktree: string, ref: string, path: string): Promise<string | null> => {
+    const shown = await git.showFile(worktree, ref, path);
+    return shown.ok ? shown.text : null;
+  };
+  const linkNodeModules = async (branchDir: string, baseDir: string, baseRef: string): Promise<void> => {
+    for (const rel of NODE_PROJECT_DIRS) {
+      const installed = `${branchDir}/${rel}/node_modules`;
+      if (!existsSync(installed) || existsSync(`${baseDir}/${rel}/node_modules`)) continue;
+      const lockfile = `${rel === "." ? "" : `${rel}/`}package-lock.json`;
+      const onBranch = await lockfileText(branchDir, "HEAD", lockfile);
+      if (onBranch === null || onBranch !== (await lockfileText(branchDir, `origin/${baseRef}`, lockfile))) continue;
+      mkdirSync(`${baseDir}/${rel}`, { recursive: true });
+      symlinkSync(installed, `${baseDir}/${rel}/node_modules`, "dir");
     }
   };
 

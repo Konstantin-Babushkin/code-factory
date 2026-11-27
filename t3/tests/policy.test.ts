@@ -316,6 +316,9 @@ test("redCheckVerdict: a fix needs a test file that fails on the base", () => {
     ["fix, a new test errors on base (it imports what the base lacks)", "fix", [file("errors")], "pass"],
     ["fix, a changed test errors on base", "fix", [file("errors", false)], "send-back"],
     ["fix, only unrunnable tests", "fix", [file("unrunnable"), file("unrunnable", false, "b.spec.tsx")], "send-back"],
+    ["fix, a new test cannot load an npm package on base", "fix", [file("missing-dependency")], "send-back"],
+    ["fix, a changed test cannot load an npm package on base", "fix", [file("missing-dependency", false)], "send-back"],
+    ["fix, one test misses a package, another fails on base", "fix", [file("missing-dependency"), file("fails", true, "b.test.ts")], "pass"],
     ["change, nothing changed", "change", [], "pass"],
     ["change, every test passes on base", "change", [file("passes")], "pass"],
     ["no kind (an older spec) is a change", undefined, [file("passes")], "pass"],
@@ -356,11 +359,32 @@ test("classifyBaseRun: a failed test is a failure, a file that does not load or 
   ]) assert.equal(classifyBaseRun({ failed: true, exitCode: 1, tail }), "errors", tail);
 });
 
+test("classifyBaseRun: a missing bare npm package is not red, a missing repo file still is an error", () => {
+  const run = (tail: string) => classifyBaseRun({ failed: true, exitCode: 1, tail });
+  for (const tail of [
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'fast-check' imported from /w/t3/tests/new.test.ts",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@eslint/js' imported from /w/t3/tests/new.test.ts",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'eslint' imported from /w/t3/tests/new.test.ts",
+  ]) assert.equal(run(tail), "missing-dependency", tail);
+  for (const tail of [
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/w/t3/workflows/lib/new.ts' imported from /w/t3/tests/new.test.ts",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package './lib/new.ts' imported from /w/x.ts",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '/w/lib/new.ts' imported from /w/x.ts",
+    "SyntaxError: The requested module './p.ts' does not provide an export named 'f'",
+  ]) assert.equal(run(tail), "errors", tail);
+  assert.equal(run("AssertionError: 1 !== 2"), "fails");
+  assert.equal(classifyBaseRun({ failed: true, exitCode: 127, tail: "Cannot find package 'x'" }), "errors");
+});
+
 test("redCheckNote lists each file with its outcome, or says that none changed", () => {
   assert.equal(redCheckNote("main", []), "No test file was added or changed on the branch.");
   assert.equal(
     redCheckNote("main", [file("passes"), file("errors", false, "b.test.ts")]),
     "t3/tests/a.test.ts (new): passes on origin/main\nb.test.ts (changed): errors on origin/main",
+  );
+  assert.equal(
+    redCheckNote("main", [file("missing-dependency")]),
+    "t3/tests/a.test.ts (new): an npm package it imports is missing on the base, so this is not red on origin/main",
   );
 });
 
