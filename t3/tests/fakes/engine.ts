@@ -76,19 +76,12 @@ export class Fx<A> implements Eff<A> {
   }
 }
 
-// Runs a flow made of `Fx` effects to its result (a throw inside an effect is thrown into the flow, as T3 does for a failed step).
+// Runs a flow made of `Fx` effects to its result. A failed effect ends the flow: it is NOT thrown into the generator,
+// so a try/catch around `yield*` never sees it, as on T3 0.1.12 (docs/design/cf-ports.md, refused `act`). Only
+// `attempt` and `stepTry` turn a failure into data.
 export const driveFlow = async <A>(flow: Flow<A>): Promise<A> => {
   let r = flow.next();
-  while (!r.done) {
-    let value: unknown;
-    try {
-      value = await (r.value as Fx<unknown>).exec();
-    } catch (err) {
-      r = flow.throw(err);
-      continue;
-    }
-    r = flow.next(value);
-  }
+  while (!r.done) r = flow.next(await (r.value as Fx<unknown>).exec());
   return r.value;
 };
 
