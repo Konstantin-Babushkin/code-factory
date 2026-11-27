@@ -29,6 +29,15 @@ const noStaticLibImport = [
 // The pipeline (cf@5) and the engine port are written against ports and typed dependencies only (docs/design/cf-ports.md
 // rule 1): no T3 global, no node:*, no I/O global. Only cf.ts builds the real engine from the globals; lib/ports/engine-t3.ts
 // is the one lib file that names them (as arguments' types).
+// git is spawned only by lib/ports/git.ts (docs/design/cf-ports.md rule 1): a "git" command name passed to a call
+// (`run("git", ...)`, `execFile("git", ...)`) anywhere else under workflows/ is a bypass of the port.
+const noGitSpawn = [
+  {
+    selector: "CallExpression > Literal.arguments:first-child[value='git']",
+    message: "Spawn git only through lib/ports/git.ts (the git port); see docs/design/cf-ports.md rule 1.",
+  },
+];
+
 const injectedGlobals = ["T3", "Effect", "Schema", "Option"];
 const noGlobals = (names) => names.map((name) => ({
   name,
@@ -46,7 +55,12 @@ export default defineConfig(
   { rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] } },
   { files: [".dependency-cruiser.cjs"], languageOptions: { globals: { module: "writable" } } },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
-  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport] } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn] } },
+  {
+    files: ["workflows/lib/**/*.ts"],
+    ignores: ["workflows/lib/ports/git.ts"],
+    rules: { "no-restricted-syntax": ["error", ...noGitSpawn] },
+  },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
   {
     files: ["workflows/lib/ports/**/*.ts"],
@@ -66,7 +80,7 @@ export default defineConfig(
     rules: {
       "no-restricted-globals": ["error", ...noGlobals([...injectedGlobals, "process", "fetch", "require", "Buffer", "setTimeout"])],
       "no-restricted-imports": ["error", { patterns: [{ group: ["node:*"], message: "pipeline.ts and the engine port do no I/O; use a typed dependency." }] }],
-      "no-restricted-syntax": ["error", ...noDynamicImport],
+      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn],
     },
   },
 );

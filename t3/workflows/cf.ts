@@ -34,7 +34,7 @@ const {
   branchFor, bullets, changesRequestedSince, cut,
   effectiveGateMode, fill, FIRST_ID_COUNTER, gateDecision, isHeld, isLiveStatus,
   isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, nextRunning, pauseRemainingMinutes,
-  pauseWaitMinutes, mergeOutcome, pickRevertPr, describeRun, revertArgs, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
+  pauseWaitMinutes, mergeOutcome, pickRevertPr, describeRun, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
 } = policyModule;
 const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
@@ -55,9 +55,13 @@ const { createRepoOps, loadPrompts: readPromptFiles } =
   (await import(`./lib/repo-ops.ts?v=${statSync(REPO_OPS).mtimeMs}`)) as typeof import("./lib/repo-ops.ts");
 const SHELL = fileURLToPath(new URL("./lib/ports/shell.ts", import.meta.url));
 const { createShell } = (await import(`./lib/ports/shell.ts?v=${statSync(SHELL).mtimeMs}`)) as typeof import("./lib/ports/shell.ts");
+const GIT_PORT = fileURLToPath(new URL("./lib/ports/git.ts", import.meta.url));
+const { createGitPort } =
+  (await import(`./lib/ports/git.ts?v=${statSync(GIT_PORT).mtimeMs}`)) as typeof import("./lib/ports/git.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
+type GitStep = import("./lib/ports/git.ts").GitStep;
 type PrReview = import("./lib/policy.ts").PrReview;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
 type BudgetSettings = import("./lib/budget.ts").Budget;
@@ -191,6 +195,9 @@ const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin =
 const shell = createShell({ policy: policyModule, serverPath: process.env.PATH });
 const must = (what: string, o: Out) =>
   o.code === 0 ? Effect.succeed(o.out) : Effect.die(new Error(`${what} failed: ${tail(o.out, 800)}`));
+const git = createGitPort({ log: (line) => console.error(line) });
+const mustStep = (what: string, s: GitStep) =>
+  s.ok ? Effect.succeed(undefined) : Effect.die(new Error(`${what} failed: ${tail(s.reason, 800)}`));
 
 const loadPrompts = Effect.sync(() => {
   const dir = `${DIR}prompts/`;
@@ -274,40 +281,37 @@ const checkBudget = (id: string, limits: BudgetSettings) =>
 const rebaseAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
     const cwd = h.worktreePath;
-    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cwd));
-    const onto = (yield* run("git", ["rev-parse", `origin/${cfg.baseRef}`], cwd)).out.trim();
-    const r = yield* run("git", ["rebase", `origin/${cfg.baseRef}`], cwd);
-    if (r.code === 0) return { ok: true, onto, detail: tail(r.out, 400) };
-    const conflicts = (yield* run("git", ["diff", "--name-only", "--diff-filter=U"], cwd)).out.trim();
-    yield* run("git", ["rebase", "--abort"], cwd);
-    return { ok: false, onto, detail: conflicts || tail(r.out, 1500) };
+    yield* mustStep("fetch", yield* Effect.promise(() => git.fetchBase(cwd, cfg.baseRef)));
+    const r = yield* Effect.promise(() => git.rebaseOnto(cwd, cfg.baseRef));
+    if (r.status === "ok") return { ok: true, onto: r.onto, detail: tail(r.output, 400) };
+    return { ok: false, onto: r.onto, detail: r.status === "conflict" ? r.files.join("\n") : tail(r.reason, 1500) };
   });
 
 const verifyAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
     const cwd = h.worktreePath;
-    const head = (yield* run("git", ["rev-parse", "HEAD"], cwd)).out.trim();
-    const dirty = yield* run("git", ["status", "--porcelain"], cwd);
-    if (dirty.code !== 0) return { ok: false, reason: "not a git worktree", head, tail: tail(dirty.out) };
-    if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: tail(dirty.out) };
-    const ahead = yield* run("git", ["rev-list", "--count", `origin/${cfg.baseRef}..HEAD`], cwd);
-    if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
+    const head = (yield* Effect.promise(() => git.resolveRef(cwd, "HEAD"))) ?? "";
+    const tree = yield* Effect.promise(() => git.workingTree(cwd));
+    if (tree.status === "not-a-worktree") return { ok: false, reason: "not a git worktree", head, tail: tail(tree.reason) };
+    if (tree.status === "dirty") return { ok: false, reason: "uncommitted changes", head, tail: tail(tree.changes) };
+    const ahead = yield* Effect.promise(() => git.commitsAhead(cwd, `origin/${cfg.baseRef}`));
+    if (ahead === 0) return { ok: false, reason: "no commits on the branch", head, tail: "" };
     const v = yield* Effect.promise(() => shell.runConfigured(cfg.verifyCommand, { cwd, timeoutMinutes: 45 }));
     return { ...describeRun("verify", v), head };
   });
 
 const e2eAt = (cfg: Cfg, h: HandoffT) =>
   Effect.gen(function* () {
-    const head = (yield* run("git", ["rev-parse", "HEAD"], h.worktreePath)).out.trim();
+    const head = (yield* Effect.promise(() => git.resolveRef(h.worktreePath, "HEAD"))) ?? "";
     const v = yield* Effect.promise(() => shell.runConfigured(cfg.e2eCommand ?? "true", { cwd: h.worktreePath, timeoutMinutes: 60 }));
     return { ...describeRun("e2e", v), head };
   });
 
 const pushAt = (branch: string, h: HandoffT) =>
   Effect.gen(function* () {
-    const out = yield* must("push",
-      yield* run("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], h.worktreePath));
-    return { at: new Date().toISOString(), log: tail(out, 400) };
+    const pushed = yield* Effect.promise(() => git.pushWithLease(h.worktreePath, branch));
+    if (pushed.status !== "pushed") return yield* Effect.die(new Error(`push failed: ${tail(pushed.reason, 800)}`));
+    return { at: new Date().toISOString(), log: tail(pushed.output, 400) };
   });
 
 const prNumber = (url: string) => url.split("/").pop() ?? "";
@@ -365,9 +369,9 @@ const mergeStateOf = (cfg: Cfg, url: string) =>
 const liveDir = (runId: string) => `${tmpdir()}/${liveDirName(runId)}`;
 const dropWorktree = (project: string, dir: string) =>
   Effect.gen(function* () {
-    yield* run("git", ["worktree", "remove", "--force", dir], project);
+    yield* Effect.promise(() => git.removeWorktree(project, dir));
     yield* Effect.sync(() => rmSync(dir, { recursive: true, force: true }));
-    yield* run("git", ["worktree", "prune"], project);
+    yield* Effect.promise(() => git.pruneWorktrees(project));
   });
 
 // The post-merge command in a fresh detached worktree of origin/<base>. Safe to run twice: the
@@ -377,9 +381,10 @@ const liveAt = (cfg: Cfg, runId: string, pm: PostMergeSettings) =>
   Effect.gen(function* () {
     const dir = liveDir(runId);
     yield* dropWorktree(cfg.project, dir);
-    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
-    yield* must("worktree add", yield* run("git", ["worktree", "add", "--detach", dir, `origin/${cfg.baseRef}`], cfg.project));
-    const head = (yield* run("git", ["rev-parse", "HEAD"], dir)).out.trim();
+    yield* mustStep("fetch", yield* Effect.promise(() => git.fetchBase(cfg.project, cfg.baseRef)));
+    yield* mustStep("worktree add",
+      yield* Effect.promise(() => git.addWorktree({ project: cfg.project, dir, baseRef: cfg.baseRef, branch: null })));
+    const head = (yield* Effect.promise(() => git.resolveRef(dir, "HEAD"))) ?? "";
     const v = yield* Effect.promise(() => shell.runConfigured(pm.command ?? "true", { cwd: dir, timeoutMinutes: pm.timeoutMinutes }));
     yield* dropWorktree(cfg.project, dir);
     return { ok: "ok" in v, head, tail: v.tail };
@@ -396,15 +401,16 @@ const revertByGit = (cfg: Cfg, runId: string, prUrl: string, id: string, title: 
     if (!isSha(sha)) return yield* Effect.die(new Error("revert: the PR has no merge commit"));
     const dir = `${liveDir(runId)}-revert`;
     yield* dropWorktree(cfg.project, dir);
-    yield* must("fetch", yield* run("git", ["fetch", "origin", cfg.baseRef], cfg.project));
-    yield* must("worktree add", yield* run("git", ["worktree", "add", "-B", branch, dir, `origin/${cfg.baseRef}`], cfg.project));
-    const parents = (yield* run("git", ["rev-list", "--parents", "-n", "1", sha], dir)).out.trim().split(/\s+/).length - 1;
-    yield* must("git revert", yield* run("git", [...revertArgs(sha, parents)], dir));
-    yield* must("push", yield* run("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], dir));
+    yield* mustStep("fetch", yield* Effect.promise(() => git.fetchBase(cfg.project, cfg.baseRef)));
+    yield* mustStep("worktree add",
+      yield* Effect.promise(() => git.addWorktree({ project: cfg.project, dir, baseRef: cfg.baseRef, branch })));
+    yield* mustStep("git revert", yield* Effect.promise(() => git.revertCommit(dir, sha)));
+    const pushed = yield* Effect.promise(() => git.pushWithLease(dir, branch));
+    if (pushed.status !== "pushed") return yield* Effect.die(new Error(`push failed: ${tail(pushed.reason, 800)}`));
     const made = yield* must("gh pr create", yield* run("gh", ["pr", "create", "--base", cfg.baseRef, "--head", branch,
       "--title", `Revert ${id}: ${title}`, "--body", `Reverts ${prUrl} (code-factory live test failed after the merge).`], dir));
     yield* dropWorktree(cfg.project, dir);
-    yield* run("git", ["branch", "-D", branch], cfg.project);
+    yield* Effect.promise(() => git.deleteBranch(cfg.project, branch));
     return made.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? made.trim();
   });
 
@@ -831,15 +837,14 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
     if (!id) return;
     const base = branchFor(id, task.title);
     const prefix = `refs/heads/${end.outcome === "completed" ? base : `${base}--`}`;
-    const list = (yield* run("git", ["worktree", "list", "--porcelain"], task.config.project)).out;
-    for (const block of list.split("\n\n")) {
-      const path = /^worktree (.+)$/m.exec(block)?.[1];
-      const ref = /^branch (.+)$/m.exec(block)?.[1];
-      if (path && ref?.startsWith(prefix)) yield* run("git", ["worktree", "remove", "--force", path], task.config.project);
+    const project = task.config.project;
+    for (const w of yield* Effect.promise(() => git.listWorktrees(project))) {
+      if (w.ref?.startsWith(prefix)) yield* Effect.promise(() => git.removeWorktree(project, w.path));
     }
-    yield* run("git", ["worktree", "prune"], task.config.project);
-    const branches = (yield* run("git", ["for-each-ref", "--format=%(refname:short)", `${prefix}*`], task.config.project)).out;
-    for (const b of branches.split("\n").filter(Boolean)) yield* run("git", ["branch", "-D", b], task.config.project);
+    yield* Effect.promise(() => git.pruneWorktrees(project));
+    for (const b of yield* Effect.promise(() => git.listBranches(project, prefix))) {
+      yield* Effect.promise(() => git.deleteBranch(project, b));
+    }
   });
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
@@ -852,7 +857,7 @@ workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBo
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
-const repoOps = createRepoOps({ policy: policyModule, shell });
+const repoOps = createRepoOps({ policy: policyModule, git, shell });
 const pipeline = createPipeline({
   version: 5,
   engine: t3Engine.engine,
@@ -902,17 +907,17 @@ const debtOnce = Effect.gen(function* () {
     if (!debt?.enabled) continue;
     const { debt: _d, ...config } = raw;
     const cfgv = config as unknown as Cfg;
-    yield* run("git", ["fetch", "origin", cfgv.baseRef], cfgv.project);
-    const files = (yield* run("git", ["ls-tree", "-r", "--name-only", `origin/${cfgv.baseRef}`, "--", debt.dir], cfgv.project)).out
-      .split("\n").filter((f) => f.endsWith(".md")).sort();
+    yield* Effect.promise(() => git.fetchBase(cfgv.project, cfgv.baseRef));
+    const listed = yield* Effect.promise(() => git.listFiles(cfgv.project, `origin/${cfgv.baseRef}`, debt.dir));
+    const files = (listed.ok ? listed.files : []).filter((f) => f.endsWith(".md")).sort();
     const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
     const queued = all.filter((r) => live.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length;
     const startedKeys = new Set(all.map((r) => r.key ?? ""));
     const texts = new Map<string, string>();
     for (const f of files.filter((f) => !startedKeys.has(keyOf(f)))) {
-      const shown = yield* run("git", ["show", `origin/${cfgv.baseRef}:${f}`], cfgv.project);
-      if (shown.code === 0) texts.set(f, shown.out);
-      else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.out, 200)}`);
+      const shown = yield* Effect.promise(() => git.showFile(cfgv.project, `origin/${cfgv.baseRef}`, f));
+      if (shown.ok) texts.set(f, shown.text);
+      else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.reason, 200)}`);
     }
     for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);

@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const { cut, holdRecord, holdTransition, isLiveStatus, isSha, slugify, tail } =
   (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
+const GIT_PORT = fileURLToPath(new URL("./lib/ports/git.ts", import.meta.url));
+const { createGitPort } =
+  (await import(`./lib/ports/git.ts?v=${statSync(GIT_PORT).mtimeMs}`)) as typeof import("./lib/ports/git.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
@@ -27,6 +30,8 @@ type OpenQuestion = import("./lib/watch.ts").OpenQuestion;
 const { workflow, step, skip, store, runs, every, Tick } = T3;
 
 const DIR = fileURLToPath(new URL(".", import.meta.url));
+
+const git = createGitPort({ log: (line) => console.error(line) });
 
 type Out = { code: number; out: string };
 const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin = 45) =>
@@ -197,11 +202,11 @@ const watchOnce = Effect.gen(function* () {
   } else {
     const project = String(home.project);
     const base = `origin/${String(home.baseRef ?? "main")}`;
-    const head = (yield* run("git", ["rev-parse", base], project)).out.trim();
-    const missed = yield* run("git", ["log", "--format=%ct", `${revision}..${base}`, "--", "t3", "infra", "Makefile"], project);
-    if (missed.code !== 0 || !isSha(head)) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
-    else if (isImageStale(missed.out, now, 2 * 3600000)) {
-      yield* once(`image/${head}`, formatImageStale(missed.out.split("\n").filter(Boolean).length, head));
+    const head = yield* Effect.promise(() => git.resolveRef(project, base));
+    const missed = yield* Effect.promise(() => git.commitsBehind(project, revision, base, ["t3", "infra", "Makefile"]));
+    if (!missed.ok || head === null) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
+    else if (isImageStale(missed.committedAt.join("\n"), now, 2 * 3600000)) {
+      yield* once(`image/${head}`, formatImageStale(missed.committedAt.length, head));
     }
   }
 

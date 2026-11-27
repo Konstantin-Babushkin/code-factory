@@ -31,6 +31,9 @@ export class FakeGit implements GitPort, GitScene {
   private readonly commits = new Map<string, Commit>();
   private readonly remotes = new Map<string, Map<string, string>>();
   private readonly checkouts = new Map<string, Checkout>();
+  // Set by `forScenario`: a directory git has not been told about is a clone of this remote, so a scenario's
+  // fixed worktree paths ("/worktrees/task") need no setup.
+  private adoptFrom: string | null = null;
   private seq = 0;
   private clock = 1_700_000_000_000;
   private dirs = 0;
@@ -85,7 +88,9 @@ export class FakeGit implements GitPort, GitScene {
   // ---------- checkouts and refs ----------
 
   private at(dir: string): Checkout | null {
-    return this.checkouts.get(dir) ?? null;
+    const known = this.checkouts.get(dir);
+    if (known !== undefined || this.adoptFrom === null || dir.startsWith("/fake-git/")) return known ?? null;
+    return this.cloneInto(this.adoptFrom, dir);
   }
   private headSha(co: Checkout): string | null {
     return "detached" in co.head ? co.head.detached : co.repo.heads.get(co.head.branch) ?? null;
@@ -216,8 +221,8 @@ export class FakeGit implements GitPort, GitScene {
   }
 
   async removeWorktree(project: string, dir: string): Promise<GitStep> {
-    const co = this.at(dir);
-    if (co === null || co.isMain || co.repo !== this.at(project)?.repo) return fail(`fatal: '${dir}' is not a working tree`);
+    const co = this.checkouts.get(dir);
+    if (co === undefined || co.isMain || co.repo !== this.at(project)?.repo) return fail(`fatal: '${dir}' is not a working tree`);
     this.checkouts.delete(dir);
     return ok;
   }
@@ -285,19 +290,29 @@ export class FakeGit implements GitPort, GitScene {
     return co;
   }
 
-  async createRemote(files: Files): Promise<string> {
+  private newRemote(files: Files): string {
     const id = `/fake-git/remote-${++this.dirs}`;
     this.remotes.set(id, new Map([["main", this.makeCommit([], this.withFiles(EMPTY_TREE, files), "initial", undefined).sha]]));
     return id;
   }
 
-  async clone(remote: string): Promise<string> {
+  private cloneInto(remote: string, dir: string): Checkout {
     const heads = this.remotes.get(remote);
     const main = heads?.get("main");
     if (heads === undefined || main === undefined) throw new Error(`fake git: no remote ${remote}`);
-    const dir = this.freshDir("clone");
     const repo: Repo = { remote, heads: new Map([["main", main]]), tracking: new Map(heads) };
-    this.checkouts.set(dir, { repo, head: { branch: "main" }, untracked: new Map(), isMain: true });
+    const co: Checkout = { repo, head: { branch: "main" }, untracked: new Map(), isMain: true };
+    this.checkouts.set(dir, co);
+    return co;
+  }
+
+  async createRemote(files: Files): Promise<string> {
+    return this.newRemote(files);
+  }
+
+  async clone(remote: string): Promise<string> {
+    const dir = this.freshDir("clone");
+    this.cloneInto(remote, dir);
     return dir;
   }
 
@@ -362,26 +377,19 @@ export class FakeGit implements GitPort, GitScene {
     return this.remotes.get(remote)?.get(branch) ?? null;
   }
 
-  // ---------- scenario helpers (pipeline scenarios, not the contract) ----------
+  // ---------- scenario seam (pipeline scenarios, not the contract) ----------
 
-  // A checkout of `dir` as if cloned from `remote`; for a scenario whose agent "works" in a fixed path.
-  async adoptClone(remote: string, dir: string): Promise<void> {
-    const cloned = await this.clone(remote);
-    const co = this.need(cloned);
-    this.checkouts.delete(cloned);
-    this.checkouts.set(dir, co);
-  }
-
-  // A merge commit with a known sha on origin's `main` (what GitHub's merge of a PR leaves behind).
-  async seedMergeCommit(remote: string, sha: string, files: Files): Promise<void> {
-    const heads = this.remotes.get(remote);
-    const main = heads?.get("main");
-    if (heads === undefined || main === undefined) throw new Error(`fake git: no remote ${remote}`);
-    const merge = this.makeCommit([main, main], this.withFiles(this.commitAt(main).tree, files), "merge", undefined, sha);
+  // A git whose origin has `main` and `baseRef` plus a merge commit `mergeSha` on it (what GitHub's merge of a PR leaves behind),
+  // where any directory the pipeline names is a clone of that origin.
+  static forScenario(mergeSha: string, baseRef: string): FakeGit {
+    const fake = new FakeGit();
+    const remote = fake.newRemote({ "README.md": "app" });
+    const heads = fake.remotes.get(remote) as Map<string, string>;
+    const main = heads.get("main") as string;
+    const merge = fake.makeCommit([main, main], fake.withFiles(fake.commitAt(main).tree, { "merged.txt": "from the PR" }), "merge", undefined, mergeSha);
     heads.set("main", merge.sha);
-  }
-
-  pushedBranches(remote: string): ReadonlyArray<string> {
-    return [...(this.remotes.get(remote)?.keys() ?? [])].sort();
+    heads.set(baseRef, merge.sha);
+    fake.adoptFrom = remote;
+    return fake;
   }
 }

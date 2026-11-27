@@ -101,7 +101,7 @@ const ruleBook = () => {
 export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioResult> => {
   const ruleFor = ruleBook();
   const clock = new FakeClock();
-  const world = new FakeWorld(clock);
+  const world = new FakeWorld(clock, (opts.config ?? baseConfig).baseRef);
   const task: Task = { repo: "app", id: "T-0900", title: "The task", brief: "Do the thing.", config: opts.config ?? baseConfig, ...opts.task };
   const engine = new FakeEngine({
     agent: (name) => {

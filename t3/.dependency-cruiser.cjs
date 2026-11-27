@@ -46,7 +46,7 @@ module.exports = {
     {
       name: "child-process-only-in-adapters",
       severity: "error",
-      comment: "Only the I/O modules (repo-ops, later lib/ports/*) spawn processes; pure lib code and the pipeline never do.",
+      comment: "Only the I/O modules (lib/ports/*, and repo-ops until the shell and gh ports replace its execFile) spawn processes; pure lib code and the pipeline never do. git is spawned by ports/git.ts alone (ESLint noGitSpawn).",
       from: { path: "^workflows/lib/", pathNot: "^workflows/lib/(repo-ops|ports/[^/]+)\\.ts$" },
       to: { path: "^(node:)?child_process$" },
     },

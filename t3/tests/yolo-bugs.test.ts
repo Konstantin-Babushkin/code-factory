@@ -11,6 +11,7 @@ import { duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistered
 import * as policy from "../workflows/lib/policy.ts";
 import { createShell } from "../workflows/lib/ports/shell.ts";
 import { createRepoOps, type Exec } from "../workflows/lib/repo-ops.ts";
+import { FakeGit } from "./fakes/git.ts";
 import { runScenario, yoloConfig } from "./fakes/scenario.ts";
 
 const noServerPath = createShell({ policy, serverPath: undefined });
@@ -47,11 +48,11 @@ test("#81 PATH: a configured command run through the login shell still finds wha
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   try {
-    const ops = createRepoOps({ policy, shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }) });
+    const ops = createRepoOps({ policy, git: new FakeGit(), shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }) });
     const check = await ops.git.e2e(work, "t3-like-tool");
     assert.equal(check.ok, true, check.tail);
     assert.match(check.tail, /tool-found/);
-    const without = createRepoOps({ policy, shell: noServerPath });
+    const without = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath });
     assert.equal((await without.git.e2e(work, "t3-like-tool")).ok, false, "the same command is lost without the server PATH");
   } finally {
     if (savedHome === undefined) delete process.env.HOME;
@@ -93,7 +94,7 @@ test("#82 UNKNOWN mergeability: the PR state is read again until GitHub knows wh
     calls.push(cmd);
     return { code: 0, out: cmd === "gh" ? `${reads[calls.filter((c) => c === "gh").length - 1]}\n` : "" };
   };
-  const ops = createRepoOps({ policy, shell: noServerPath, exec });
+  const ops = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath, exec });
   const last = await ops.github.mergeState("/repo", "https://github.com/acme/app/pull/7");
   assert.equal(last, state("CONFLICTING", "DIRTY"));
   assert.equal(calls.filter((c) => c === "gh").length, 3);
@@ -101,7 +102,7 @@ test("#82 UNKNOWN mergeability: the PR state is read again until GitHub knows wh
 
   calls.length = 0;
   const stuck = await createRepoOps({
-    policy, shell: noServerPath, exec: async (cmd) => { calls.push(cmd); return { code: 0, out: cmd === "gh" ? state("UNKNOWN", "UNKNOWN") : "" }; },
+    policy, git: new FakeGit(), shell: noServerPath, exec: async (cmd) => { calls.push(cmd); return { code: 0, out: cmd === "gh" ? state("UNKNOWN", "UNKNOWN") : "" }; },
   }).github.mergeState("/repo", "https://github.com/acme/app/pull/7");
   assert.equal(stuck, state("UNKNOWN", "UNKNOWN"), "after six reads the last one is returned");
   assert.equal(calls.filter((c) => c === "gh").length, 6);

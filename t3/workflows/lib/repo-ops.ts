@@ -1,5 +1,5 @@
-// The I/O the cf@5 pipeline still does itself: git and gh through execFile (the configured shell commands go through
-// the shell port, ports/shell.ts), the
+// The I/O the cf@5 pipeline still does itself: gh through execFile; git goes through the git port (ports/git.ts) and the
+// configured shell commands through the shell port (ports/shell.ts). The
 // prompt files. Moved out of cf.ts unchanged in behaviour (cf-ports task 3); cf-ports tasks 4 to 10 replace each
 // group with a port, a fake and a contract. Plain promises, no T3 globals; pipeline.ts sees only the types
 // GitOps / GitHubOps it declares. policy.ts comes in as an argument (a static import would be served from the
@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import type { GitPort, GitStep } from "./ports/git.ts";
 import type * as PolicyModule from "./policy.ts";
 import type { Check, GitHubOps, GitOps, Live, PrPoll, Pushed, Rebase } from "./pipeline.ts";
 import type { ShellPort } from "./ports/shell.ts";
@@ -27,6 +28,7 @@ export const execFileOut: Exec = (cmd, args, cwd, timeoutMin = 45) =>
 export type RepoOpsConfig = {
   readonly policy: typeof PolicyModule;
   readonly shell: ShellPort;
+  readonly git: GitPort;
   readonly exec?: Exec;
   readonly tempDir?: string;
   readonly now?: () => number;
@@ -40,6 +42,7 @@ const MERGE_STATE_PAUSE_SECONDS = "10";
 
 export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const P = cfg.policy;
+  const git = cfg.git;
   const exec = cfg.exec ?? execFileOut;
   const tempDir = cfg.tempDir ?? tmpdir();
   const now = cfg.now ?? Date.now;
@@ -47,45 +50,45 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     if (o.code !== 0) throw new Error(`${what} failed: ${P.tail(o.out, 800)}`);
     return o.out;
   };
+  const mustStep = (what: string, s: GitStep): void => {
+    if (!s.ok) throw new Error(`${what} failed: ${P.tail(s.reason, 800)}`);
+  };
   const lastUrl = (text: string): string => text.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? text.trim();
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
 
   const dropWorktree = async (project: string, dir: string): Promise<void> => {
-    await exec("git", ["worktree", "remove", "--force", dir], project);
+    await git.removeWorktree(project, dir);
     rmSync(dir, { recursive: true, force: true });
-    await exec("git", ["worktree", "prune"], project);
+    await git.pruneWorktrees(project);
   };
 
   const rebase = async (worktree: string, baseRef: string): Promise<Rebase> => {
-    must("fetch", await exec("git", ["fetch", "origin", baseRef], worktree));
-    const onto = (await exec("git", ["rev-parse", `origin/${baseRef}`], worktree)).out.trim();
-    const r = await exec("git", ["rebase", `origin/${baseRef}`], worktree);
-    if (r.code === 0) return { ok: true, onto, detail: P.tail(r.out, 400) };
-    const conflicts = (await exec("git", ["diff", "--name-only", "--diff-filter=U"], worktree)).out.trim();
-    await exec("git", ["rebase", "--abort"], worktree);
-    return { ok: false, onto, detail: conflicts || P.tail(r.out, 1500) };
+    mustStep("fetch", await git.fetchBase(worktree, baseRef));
+    const r = await git.rebaseOnto(worktree, baseRef);
+    if (r.status === "ok") return { ok: true, onto: r.onto, detail: P.tail(r.output, 400) };
+    return { ok: false, onto: r.onto, detail: r.status === "conflict" ? r.files.join("\n") : P.tail(r.reason, 1500) };
   };
 
   const verify = async (worktree: string, baseRef: string, command: string): Promise<Check> => {
-    const head = (await exec("git", ["rev-parse", "HEAD"], worktree)).out.trim();
-    const dirty = await exec("git", ["status", "--porcelain"], worktree);
-    if (dirty.code !== 0) return { ok: false, reason: "not a git worktree", head, tail: P.tail(dirty.out) };
-    if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: P.tail(dirty.out) };
-    const ahead = await exec("git", ["rev-list", "--count", `origin/${baseRef}..HEAD`], worktree);
-    if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
+    const head = (await git.resolveRef(worktree, "HEAD")) ?? "";
+    const tree = await git.workingTree(worktree);
+    if (tree.status === "not-a-worktree") return { ok: false, reason: "not a git worktree", head, tail: P.tail(tree.reason) };
+    if (tree.status === "dirty") return { ok: false, reason: "uncommitted changes", head, tail: P.tail(tree.changes) };
+    if ((await git.commitsAhead(worktree, `origin/${baseRef}`)) === 0) return { ok: false, reason: "no commits on the branch", head, tail: "" };
     const v = await cfg.shell.runConfigured(command, { cwd: worktree, timeoutMinutes: VERIFY_TIMEOUT_MINUTES });
     return { ...P.describeRun("verify", v), head };
   };
 
   const e2e = async (worktree: string, command: string | null): Promise<Check> => {
-    const head = (await exec("git", ["rev-parse", "HEAD"], worktree)).out.trim();
+    const head = (await git.resolveRef(worktree, "HEAD")) ?? "";
     const v = await cfg.shell.runConfigured(command ?? "true", { cwd: worktree, timeoutMinutes: E2E_TIMEOUT_MINUTES });
     return { ...P.describeRun("e2e", v), head };
   };
 
   const push = async (worktree: string, branch: string): Promise<Pushed> => {
-    const out = must("push", await exec("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], worktree));
-    return { at: new Date(now()).toISOString(), log: P.tail(out, 400) };
+    const pushed = await git.pushWithLease(worktree, branch);
+    if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
+    return { at: new Date(now()).toISOString(), log: P.tail(pushed.output, 400) };
   };
 
   // The post-merge command in a fresh detached worktree of origin/<base>. Safe to run twice: the directory is
@@ -94,9 +97,9 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const live = async (a: { project: string; baseRef: string; runId: string; command: string; timeoutMinutes: number }): Promise<Live> => {
     const dir = liveDir(a.runId);
     await dropWorktree(a.project, dir);
-    must("fetch", await exec("git", ["fetch", "origin", a.baseRef], a.project));
-    must("worktree add", await exec("git", ["worktree", "add", "--detach", dir, `origin/${a.baseRef}`], a.project));
-    const head = (await exec("git", ["rev-parse", "HEAD"], dir)).out.trim();
+    mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
+    mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch: null }));
+    const head = (await git.resolveRef(dir, "HEAD")) ?? "";
     const v = await cfg.shell.runConfigured(a.command, { cwd: dir, timeoutMinutes: a.timeoutMinutes });
     await dropWorktree(a.project, dir);
     return { ok: "ok" in v, head, tail: v.tail };
@@ -120,15 +123,15 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     if (!P.isSha(sha)) throw new Error("revert: the PR has no merge commit");
     const dir = `${liveDir(a.runId)}-revert`;
     await dropWorktree(a.project, dir);
-    must("fetch", await exec("git", ["fetch", "origin", a.baseRef], a.project));
-    must("worktree add", await exec("git", ["worktree", "add", "-B", branch, dir, `origin/${a.baseRef}`], a.project));
-    const parents = (await exec("git", ["rev-list", "--parents", "-n", "1", sha], dir)).out.trim().split(/\s+/).length - 1;
-    must("git revert", await exec("git", [...P.revertArgs(sha, parents)], dir));
-    must("push", await exec("git", ["push", "--force-with-lease", "-u", "origin", `HEAD:${branch}`], dir));
+    mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
+    mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch }));
+    mustStep("git revert", await git.revertCommit(dir, sha));
+    const pushed = await git.pushWithLease(dir, branch);
+    if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
     const made = must("gh pr create", await exec("gh", ["pr", "create", "--base", a.baseRef, "--head", branch,
       "--title", `Revert ${a.id}: ${a.title}`, "--body", `Reverts ${a.prUrl} (code-factory live test failed after the merge).`], dir));
     await dropWorktree(a.project, dir);
-    await exec("git", ["branch", "-D", branch], a.project);
+    await git.deleteBranch(a.project, branch);
     return lastUrl(made);
   };
 
@@ -140,15 +143,11 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     }
     const prefix = a.branchPrefix;
     if (prefix === null) return;
-    const list = (await exec("git", ["worktree", "list", "--porcelain"], a.project)).out;
-    for (const block of list.split("\n\n")) {
-      const path = /^worktree (.+)$/m.exec(block)?.[1];
-      const ref = /^branch (.+)$/m.exec(block)?.[1];
-      if (path && ref?.startsWith(prefix)) await exec("git", ["worktree", "remove", "--force", path], a.project);
+    for (const w of await git.listWorktrees(a.project)) {
+      if (w.ref?.startsWith(prefix)) await git.removeWorktree(a.project, w.path);
     }
-    await exec("git", ["worktree", "prune"], a.project);
-    const branches = (await exec("git", ["for-each-ref", "--format=%(refname:short)", `${prefix}*`], a.project)).out;
-    for (const b of branches.split("\n").filter(Boolean)) await exec("git", ["branch", "-D", b], a.project);
+    await git.pruneWorktrees(a.project);
+    for (const b of await git.listBranches(a.project, prefix)) await git.deleteBranch(a.project, b);
   };
 
   const feedback = async (project: string, prUrl: string): Promise<string> => {
