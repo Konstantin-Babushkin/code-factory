@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0172 commit "test(t3): remove the temp directories the suites make"
 Date: 2026-11-27
 Source: T-0168 (the Stryker run that wiped /tmp)
 

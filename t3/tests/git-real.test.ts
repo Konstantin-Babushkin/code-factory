@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { createGitPort } from "../workflows/lib/ports/git.ts";
+import { removeTempDirs } from "./fakes/temp-dirs.ts";
 import { defineGitContract } from "./contract/git.contract.ts";
 import { openRealScene, useIsolatedGitEnv, type RealGitLog } from "./contract/git-real-scene.ts";
 
@@ -11,6 +12,7 @@ before(() => {
   restoreEnv = useIsolatedGitEnv();
 });
 after(() => restoreEnv());
+after(removeTempDirs);
 
 const log: RealGitLog = { lines: [] };
 defineGitContract(openRealScene(log));

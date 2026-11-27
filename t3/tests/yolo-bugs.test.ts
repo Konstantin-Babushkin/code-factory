@@ -2,10 +2,9 @@
 // 4a.4): with the fix reverted the scenario fails, with it the scenario passes. Each scenario states the outcome a
 // person would see, not how the code gets there.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { duplicateWorkflows, latestRegistered, missingWorkflows, registerSince } from "../workflows/lib/livecheck.ts";
 import * as policy from "../workflows/lib/policy.ts";
@@ -20,6 +19,9 @@ import { FakeGitHub } from "./fakes/github.ts";
 import { fixtureGh } from "./fakes/gh-fixtures.ts";
 import { FakeGit } from "./fakes/git.ts";
 import { runScenario, yoloConfig } from "./fakes/scenario.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
+
+after(removeTempDirs);
 
 const noServerPath = createShell({ policy, serverPath: undefined });
 const noGitHub = new FakeGitHub(new FakeClock());
@@ -48,7 +50,7 @@ test("#81 merge conflict: a YOLO merge GitHub refuses for a conflict is rebased 
 });
 
 test("#81 PATH: a configured command run through the login shell still finds what is only on the server's PATH", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "cf-path-"));
+  const dir = makeTempDir("cf-path-");
   const home = join(dir, "home");
   const bin = join(dir, "server-bin");
   const work = join(dir, "work");
@@ -69,7 +71,6 @@ test("#81 PATH: a configured command run through the login shell still finds wha
   } finally {
     if (savedHome === undefined) delete process.env.HOME;
     else process.env.HOME = savedHome;
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 

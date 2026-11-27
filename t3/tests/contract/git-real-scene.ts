@@ -1,11 +1,11 @@
 // The contract's world on real git: a bare repo as the remote and plain clones under one temp directory, built with
 // the `git` binary. Test setup only; the code under test spawns git through ports/git.ts.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { createGitPort } from "../../workflows/lib/ports/git.ts";
+import { makeTempDir } from "../fakes/temp-dirs.ts";
 import type { Files, GitScene, OpenScene } from "./git.contract.ts";
 
 // What makes the temp repos independent of the machine's git configuration (identity, signing, hooks).
@@ -33,7 +33,7 @@ export const useIsolatedGitEnv = (): (() => void) => {
 export type RealGitLog = { readonly lines: string[] };
 
 export const openRealScene = (log: RealGitLog): OpenScene => async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "cf-git-contract-")));
+  const root = realpathSync(makeTempDir("cf-git-contract-"));
   let counter = 0;
   const next = (kind: string): string => join(root, `${kind}-${++counter}`);
   const git = (cwd: string, args: ReadonlyArray<string>, env: Record<string, string> = {}): string =>

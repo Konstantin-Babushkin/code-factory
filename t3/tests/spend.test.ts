@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import * as budget from "../workflows/lib/budget.ts";
 import { DEFAULT_PRICES } from "../workflows/lib/budget.ts";
@@ -10,6 +9,7 @@ import * as watch from "../workflows/lib/watch.ts";
 import { createHost } from "../workflows/lib/ports/host.ts";
 import { createTranscripts } from "../workflows/lib/ports/transcripts.ts";
 import { readSpend as readSpendFrom, spendSettings } from "../workflows/lib/spend.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
 import { FakeTranscripts } from "./fakes/transcripts.ts";
 import { at, line, SG } from "./transcript-lines.ts";
 
@@ -17,8 +17,10 @@ const transcripts = createTranscripts(budget.taskDirId);
 const host = createHost({ log: () => {} });
 const readSpend = (p: typeof budget, q: Parameters<typeof readSpendFrom>[2]) => readSpendFrom(p, transcripts, q);
 
+after(removeTempDirs);
+
 const fixture = () => {
-  const root = mkdtempSync(join(tmpdir(), "cf-spend-"));
+  const root = makeTempDir("cf-spend-");
   const put = (dir: string, file: string, lines: ReadonlyArray<string>, mtime?: string) => {
     const d = join(root, dir);
     mkdirSync(d, { recursive: true });

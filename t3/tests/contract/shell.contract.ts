@@ -1,13 +1,13 @@
 // The contract of the shell port (cf-ports 4a.3): one suite, run on the fake and on the real adapter
 // (t3/tests/shell-contract.test.ts). What the pipeline may rely on, in cases a person would name.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import type { ShellPort } from "../../workflows/lib/ports/shell.ts";
 import type { FakeProgram } from "../fakes/shell.ts";
+import { makeTempDir, removeTempDirs } from "../fakes/temp-dirs.ts";
 
 export type ShellSubject = {
   readonly name: string;
@@ -23,8 +23,8 @@ const SLEEPS = "sleep 30";
 const TINY_TIMEOUT_MINUTES = 0.002;
 
 export const shellContract = (subject: ShellSubject): void => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "cf-shell-")));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = realpathSync(makeTempDir("cf-shell-"));
+  after(removeTempDirs);
   const run = (port: ShellPort, command: string, extra: { timeoutMinutes?: number; env?: Record<string, string> } = {}) =>
     port.runConfigured(command, { cwd: dir, timeoutMinutes: extra.timeoutMinutes ?? 1, ...(extra.env ? { env: extra.env } : {}) });
 
