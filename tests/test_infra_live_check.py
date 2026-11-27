@@ -20,8 +20,9 @@ def defined_workflows() -> list[str]:
     return sorted(found)
 
 
-def registered_line(offset_ns: int) -> str:
-    detail = {"directory": "/w", "workflows": defined_workflows()}
+def registered_line(offset_ns: int, workflows: list[str] | None = None) -> str:
+    listed = defined_workflows() if workflows is None else workflows
+    detail = {"directory": "/w", "workflows": listed}
     name = json.dumps(["Workflows registered", detail], indent=2)
     event = {"name": name, "timeUnixNano": str(time.time_ns() + offset_ns)}
     return json.dumps({"type": "effect-span", "events": [event]}) + "\n"
@@ -80,3 +81,126 @@ def test_deploy_that_changes_cf_ts_passes_on_a_newer_event(tmp_path: Path) -> No
     assert result.returncode == 0, result.stdout + result.stderr
     assert "will not reload" not in result.stdout
     assert "live-check: OK" in result.stdout
+
+
+STAMP = "// lib 0123456789abcdef\n"
+WORKFLOWS_SRC = REPO_ROOT / "t3" / "workflows"
+
+
+def top_level_sources() -> dict[str, str]:
+    return {f.name: f.read_text(encoding="utf-8") for f in sorted(WORKFLOWS_SRC.glob("*.ts"))}
+
+
+def deploy_tree_like_source(workflows: Path) -> None:
+    for name, text in top_level_sources().items():
+        (workflows / name).write_text(text + STAMP, encoding="utf-8")
+    for sub, pattern in (("lib", "*.ts"), ("prompts", "*.md")):
+        (workflows / sub).mkdir(parents=True, exist_ok=True)
+        for f in (WORKFLOWS_SRC / sub).glob(pattern):
+            (workflows / sub / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+    (workflows / "bin").mkdir(parents=True, exist_ok=True)
+    (workflows / "bin" / "cf").write_text(
+        (REPO_ROOT / "t3" / "bin" / "cf.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+
+def load_failure_line(offset_ns: int) -> str:
+    detail = {"message": "boom", "file": "/w/cf-watch.ts"}
+    name = json.dumps(["A workflow definitions file was not loaded", detail], indent=2)
+    event = {"name": name, "timeUnixNano": str(time.time_ns() + offset_ns)}
+    return json.dumps({"type": "effect-span", "events": [event]}) + "\n"
+
+
+def run_live_check_on_tree(
+    tmp_path: Path, *, edit_in_deployed: str | None, new_events: list[str]
+) -> ProcessResult:
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    deploy_tree_like_source(workflows)
+    if edit_in_deployed is not None:
+        with (workflows / edit_in_deployed).open("a", encoding="utf-8") as f:
+            f.write("// local edit\n")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "server.trace.ndjson").write_text(registered_line(-HOUR_NS), encoding="utf-8")
+    (tmp_path / "newer.ndjson").write_text("".join(new_events), encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    deploy = ['echo "deploy ran" >> "$LIVE_CHECK_TEST_RECORD"']
+    if edit_in_deployed is not None:
+        restored = (WORKFLOWS_SRC / edit_in_deployed).read_text(encoding="utf-8") + STAMP
+        (tmp_path / "restored.ts").write_text(restored, encoding="utf-8")
+        deploy.append(f'cp "{tmp_path}/restored.ts" "{workflows}/{edit_in_deployed}"')
+    deploy.append(f'cp "{tmp_path}/newer.ndjson" "{logs}/server.trace.ndjson.1"')
+    write_script(bin_dir / "make", 'if [ "$3" = t3.deploy ]; then\n' + "\n".join(deploy) + "\nfi")
+    write_script(
+        bin_dir / "t3",
+        'if [ "$2" = start ]; then echo \'{"run":{"runId":"r1"}}\';'
+        ' else echo \'{"run":{"status":"completed"}}\'; fi',
+    )
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "T3_WORKFLOWS": str(workflows),
+        "LIVE_CHECK_LOGS": str(logs),
+        "LIVE_CHECK_REGISTER_WAIT": "2",
+        "LIVE_CHECK_TEST_RECORD": str(tmp_path / "record"),
+    }
+    return run(("bash", str(LIVE_CHECK)), cwd=tmp_path, env=env, timeout=60)
+
+
+def test_a_tree_equal_to_the_deployed_files_skips_the_deploy(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(tmp_path, edit_in_deployed=None, new_events=[])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1. deploy: skipped" in result.stdout
+    assert not (tmp_path / "record").exists()
+
+
+def test_a_changed_cf_watch_file_alone_triggers_a_deploy_that_waits_for_a_newer_event(
+    tmp_path: Path,
+) -> None:
+    result = run_live_check_on_tree(
+        tmp_path, edit_in_deployed="cf-watch.ts", new_events=[registered_line(HOUR_NS)]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "files differ, running make t3.deploy" in result.stdout
+    assert "after the deploy" in result.stdout
+    assert "will not reload" not in result.stdout
+
+
+def test_a_changed_cf_watch_file_without_a_newer_event_fails(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(tmp_path, edit_in_deployed="cf-watch.ts", new_events=[])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "no 'Workflows registered' event" in result.stdout
+
+
+def test_an_event_that_lacks_cf_watch_is_not_enough(tmp_path: Path) -> None:
+    without_watch = [w for w in defined_workflows() if w != "cf-watch@1"]
+    result = run_live_check_on_tree(
+        tmp_path,
+        edit_in_deployed="cf-watch.ts",
+        new_events=[registered_line(HOUR_NS, without_watch)],
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "not registered: cf-watch@1" in result.stdout
+
+
+def test_the_final_event_after_an_intermediate_one_is_what_counts(tmp_path: Path) -> None:
+    without_watch = [w for w in defined_workflows() if w != "cf-watch@1"]
+    result = run_live_check_on_tree(
+        tmp_path,
+        edit_in_deployed="cf-watch.ts",
+        new_events=[registered_line(HOUR_NS, without_watch), registered_line(HOUR_NS + 1000)],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_load_failure_after_the_deploy_fails_the_check(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(
+        tmp_path,
+        edit_in_deployed="cf-watch.ts",
+        new_events=[registered_line(HOUR_NS), load_failure_line(HOUR_NS)],
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "a workflow file was not loaded" in result.stdout
+    assert "/w/cf-watch.ts: boom" in result.stdout
