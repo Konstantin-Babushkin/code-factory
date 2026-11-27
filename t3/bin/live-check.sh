@@ -7,7 +7,8 @@
 #   3. none of them is registered twice (the loader accepts a duplicate), no file failed to load
 #   4. a manual cf-watch and a manual cf-debt run end completed or skipped
 #   5. `make contract.live`: each port's contract against the live systems (T3 CLI and server log, config and disk, Claude
-#      transcripts, git, one [TEST] Telegram message, a PR round trip on code-factory-smoke). A scene whose secret is absent
+#      transcripts, git, one [TEST] Telegram message, a PR round trip on code-factory-smoke, the engine adapter in a probe workflow on a
+#      throwaway second T3 server). A scene whose secret is absent
 #      prints `skipped: ...` and passes; a failed scene (bounded retries, last error printed) fails this script
 # Idempotent: a deploy reloads the T3 runtime, which interrupts the cf step running this script and
 # runs it again; the second run finds the deploy done and the runs under the same key.

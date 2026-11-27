@@ -238,9 +238,15 @@ Built in task 10: `make contract.live` (`t3/tests/live/`), step 5 of `live-check
 against the live T3. One scene per port, each the part of the port's contract the live system can show by itself (the fixture
 suites need scenes a test builds: a CONFLICTING PR, a refused merge):
 
-- `t3cli` and the engine: **read-only** `t3 workflow list/show --json` and the open questions; the cf-watch and cf-debt runs
-  `live-check.sh` already starts exercise start, step, store and end. **No probe workflow is deployed:** it would need a file
-  written to `~/.t3/workflows`, and a write there reloads the loader and re-runs other runs' in-flight steps;
+- `t3cli`: **read-only** `t3 workflow list/show --json` and the open questions on the live server;
+- `engine`: the real engine adapter (`createT3Engine`) inside a run of a **throwaway second T3 server** (own `--base-dir` in
+  the temp directory, `workflowsEnabled`, its own free port; stopped and removed afterwards, also on failure). The probe workflow
+  (`t3/tests/live/engine-probe.ts`, not in `t3/workflows/`, so never deployed) is copied into that server's `workflows/` with a
+  link to the tree's `lib/`, started with `t3 workflow start --base-dir`, and the scene judges the run's steps and result: one
+  step, one store entry (get, set, update), a `stepTry` that fails, a wait that times out, `signalAll`, `runs`, `title`, `tags`,
+  all through `effectOf`. **Nothing is written to the live `~/.t3/workflows`:** a write there reloads the loader and re-runs
+  other runs' in-flight steps. The scene is skipped (`skipped: <what>`) when no `t3` can be run or the second server does not come up on this host.
+  Not reached: `T3.pullRequests.act` and `wait` (they need a PR), and replay after a restart;
 - `github`: a PR round trip on `code-factory-smoke` that leaves the base branch as it was: create a draft PR, find it by
   branch, read it, ready, comment, merge, revert PR through `revertByGit`, merge it. Ready, comment and merge are driven with `gh`
   because the port does them through `T3.pullRequests`, which exists only inside a workflow run; the port is asked what GitHub shows.

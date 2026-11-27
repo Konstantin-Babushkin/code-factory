@@ -12,6 +12,7 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
   calls = 0;
   private answer: QuestionsResult = { ok: true, questions: [] };
   private held: ReadonlyArray<Held> = [];
+  readonly started: Array<{ readonly workflow: string; readonly key: string; readonly input: object }> = [];
   // Every call fails like this (the CLI exited, printed junk, hung or is missing).
   private failure: ((noun: string) => Failure) | null = null;
 
@@ -57,6 +58,14 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
     this.calls += 1;
     if (this.failure !== null) return this.failure("a run");
     const found = this.held.find((h) => h.run.runId === runId);
-    return found ? { ok: true, run: found.run, steps: found.steps } : { ok: false, reason: `exit 1: Workflow run ${runId} was not found.` };
+    return found ? { ok: true, run: found.run, steps: found.steps, result: null } : { ok: false, reason: `exit 1: Workflow run ${runId} was not found.` };
+  }
+
+  async startRun(workflow: string, key: string, input: object): Promise<RunResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a run");
+    this.started.push({ workflow, key, input });
+    const run: T3Run = { runId: `started-${key}`, workflow, version: 1, title: `${workflow} ${key}`, status: "running", detail: null, startedAt: "2026-11-27T00:00:00.000Z", endedAt: null };
+    return { ok: true, run, steps: [], result: null };
   }
 }

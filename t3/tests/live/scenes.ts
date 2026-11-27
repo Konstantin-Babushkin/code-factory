@@ -4,6 +4,7 @@
 // itself can be checked, so these are the subset of each contract that is checkable live, plus the git contract itself.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 
 import { parseUsageLine, taskDirId } from "../../workflows/lib/budget.ts";
 import * as policy from "../../workflows/lib/policy.ts";
@@ -20,8 +21,10 @@ import { CLAUDE_PROJECTS, createTranscripts } from "../../workflows/lib/ports/tr
 import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
 import { bareEngine, Fx, NO_SCHEMAS } from "../fakes/engine.ts";
 import { dockerSkipReason, runDockerRoundTrip, type DockerSceneDeps } from "./docker-scene.ts";
+import { engineScene } from "./engine-scene.ts";
 import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
 import type { Scene } from "./runner.ts";
+import { pickFreePort, spawnT3Server, startThrowawayServer } from "./throwaway-t3.ts";
 
 const DAY_MS = 24 * 3600 * 1000;
 const PROMPT_NAMES = ["discuss", "plan", "implement", "review", "acceptance", "rules"];
@@ -201,6 +204,26 @@ export const dockerScene = (env: LiveEnv, runner: DockerRunner = execDocker, fet
   return { name: "docker", skipReason: () => dockerSkipReason(deps), run: () => runDockerRoundTrip(deps) };
 };
 
+const READY_TIMEOUT_MS = 90_000;
+const PROBE_LOAD_TIMEOUT_MS = 60_000;
+const PROBE_RUN_TIMEOUT_MS = 120_000;
+const POLL_MS = 500;
+
+// The engine adapter inside a run of a throwaway second T3 server, never the live one (engine-scene.ts).
+export const liveEngineScene = (env: LiveEnv): Scene => {
+  const cliFor = (baseDir: string): T3CliPort => createT3Cli({ cwd: env.t3Dir, baseDir, log: () => {} });
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  return engineScene({
+    t3cli: createT3Cli({ cwd: env.t3Dir, log: () => {} }),
+    startServer: () => startThrowawayServer({
+      tmpRoot: tmpdir(), spawnServer: spawnT3Server, pickPort: pickFreePort, sleep, pollMs: POLL_MS, readyTimeoutMs: READY_TIMEOUT_MS, log: env.log,
+      isReady: async (baseDir) => (await cliFor(baseDir).listRuns()).ok,
+    }),
+    cliFor, libDir: `${env.t3Dir}/workflows/lib`, now: env.now, sleep, pollMs: POLL_MS,
+    loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PROBE_RUN_TIMEOUT_MS, log: env.log,
+  });
+};
+
 export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   hostScene(env),
   t3cliScene(env, createT3Cli({ cwd: env.t3Dir, log: () => {} })),
@@ -210,4 +233,5 @@ export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   notifyScene(env),
   githubScene(env),
   dockerScene(env),
+  liveEngineScene(env),
 ];

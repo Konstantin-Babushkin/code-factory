@@ -201,7 +201,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 
 # --- Contracts of the ports against the live systems (cf-ports task 10, docs/design/cf-ports.md section 4 level 2) ---
 
-contract.live: ## each port's contract against the live systems of this host (run by live-check.sh after every merge): make contract.live [SCENES="host t3cli t3log transcripts git notify github docker"]. A scene whose token or system is absent prints `skipped: <what>` and passes; a failure exits 1. `notify` sends one [TEST] Telegram message, `github` opens, merges and reverts a PR on code-factory-smoke, `docker` starts and stops a throwaway Compose stack on the host daemon
+contract.live: ## each port's contract against the live systems of this host (run by live-check.sh after every merge): make contract.live [SCENES="host t3cli t3log transcripts git notify github docker engine"]. A scene whose token or system is absent prints `skipped: <what>` and passes; a failure exits 1. `notify` sends one [TEST] Telegram message, `github` opens, merges and reverts a PR on code-factory-smoke, `docker` starts and stops a throwaway Compose stack on the host daemon, `engine` runs the engine adapter in a probe workflow on a throwaway second T3 server (about 20 s)
 	node t3/tests/live/contract-live.ts --config $(T3_WORKFLOWS)/config $(SCENES)
 
 contract.record: ## re-record t3/tests/fixtures/{gh,t3,claude,docker} from the live systems of this host (read-only; T3, Claude, the Docker CLI and Compose must run the Dockerfile pins): make contract.record [RECORD="gh t3 claude"]; RECORD=docker re-records only `compose config` (needs no daemon), never the hand-written daemon outputs

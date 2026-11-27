@@ -1,6 +1,7 @@
 // The t3 CLI port (cf-ports task 7, L59): the one place the TS side spawns `t3`. Today that is the open questions
 // (`t3 workflow questions --json`) and, read-only, the runs (`t3 workflow list --json`, `t3 workflow show <run> --json`),
-// which `make contract.live` uses to see the live engine without writing a workflow file (task 10). The adapter owns the process, the timeout and the shape of the vendor JSON; the
+// which `make contract.live` uses to see the live engine without writing a workflow file (task 10), and starting a run
+// (`t3 workflow start`), which only the `engine` live scene does, on a throwaway server selected by `baseDir`. The adapter owns the process, the timeout and the shape of the vendor JSON; the
 // pipeline sees a typed list or a failure reason, never an exit code, raw output or a vendor object. The real adapter and
 // the fake (t3/tests/fakes/t3cli.ts) run one contract suite (t3/tests/contract/t3cli.contract.ts); the recorded
 // outputs of the pinned T3 are replayed in t3/tests/t3cli.test.ts.
@@ -42,7 +43,8 @@ export type RunsResult =
   | { readonly ok: false; readonly reason: string };
 
 export type RunResult =
-  | { readonly ok: true; readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> }
+  // `result` is what the workflow body returned (null while the run has none); its shape is the workflow's own.
+  | { readonly ok: true; readonly run: T3Run; readonly steps: ReadonlyArray<T3Step>; readonly result: unknown }
   | { readonly ok: false; readonly reason: string };
 
 export interface T3CliPort {
@@ -50,6 +52,8 @@ export interface T3CliPort {
   // Every run, newest first.
   listRuns(): Promise<RunsResult>;
   showRun(runId: string): Promise<RunResult>;
+  // Starts `workflow` under `key` (the same key is the same run) with `input` as its payload; the run as it stands then.
+  startRun(workflow: string, key: string, input: object): Promise<RunResult>;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -117,7 +121,7 @@ export const parseRuns = (output: string): ReadonlyArray<T3Run> | null => {
 };
 
 // null when `output` is not what `t3 workflow show <run> --json` prints (an object with a run).
-export const parseRunShow = (output: string): { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> } | null => {
+export const parseRunShow = (output: string): { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step>; readonly result: unknown } | null => {
   let value: unknown;
   try {
     value = JSON.parse(output.trim());
@@ -131,7 +135,7 @@ export const parseRunShow = (output: string): { readonly run: T3Run; readonly st
     const name = str(s.name);
     return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1) }];
   });
-  return { run, steps };
+  return { run, steps, result: asRecord(shown.run).result ?? null };
 };
 
 export type T3CliConfig = {
@@ -139,6 +143,8 @@ export type T3CliConfig = {
   readonly cwd: string;
   // The executable; tests point it at a stub.
   readonly binary?: string;
+  // The T3 data directory of the server to ask (`--base-dir`); absent: the server of this user's T3 home.
+  readonly baseDir?: string;
   readonly timeoutMs?: number;
   // Output beyond this is a failure (the CLI is killed), not a list.
   readonly maxOutputBytes?: number;
@@ -162,7 +168,7 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
   const maxOutputBytes = cfg.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const spawnT3 = (args: ReadonlyArray<string>): Promise<Ran> =>
     new Promise<Ran>((resolve) => {
-      execFile(cfg.binary ?? "t3", [...args], { cwd: cfg.cwd, maxBuffer: maxOutputBytes, timeout: timeoutMs }, (error, stdout, stderr) => {
+      execFile(cfg.binary ?? "t3", [...args, ...(cfg.baseDir === undefined ? [] : ["--base-dir", cfg.baseDir])], { cwd: cfg.cwd, maxBuffer: maxOutputBytes, timeout: timeoutMs }, (error, stdout, stderr) => {
         // execFile kills the child for both a timeout and an output over maxBuffer
         if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ ok: false, reason: `output over ${maxOutputBytes} bytes` });
         if (error?.killed) return resolve({ ok: false, reason: `timed out after ${Math.round(timeoutMs / 1000)}s` });
@@ -193,6 +199,10 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
     },
     showRun: async (runId) => {
       const asked = await ask(`show run ${runId}`, ["workflow", "show", runId, "--json"], parseRunShow, "output is not a run");
+      return asked.ok ? { ok: true, ...asked.value } : asked;
+    },
+    startRun: async (workflow, key, input) => {
+      const asked = await ask(`start ${workflow} ${key}`, ["workflow", "start", workflow, "--key", key, "--input", JSON.stringify(input), "--json"], parseRunShow, "output is not a run");
       return asked.ok ? { ok: true, ...asked.value } : asked;
     },
   };

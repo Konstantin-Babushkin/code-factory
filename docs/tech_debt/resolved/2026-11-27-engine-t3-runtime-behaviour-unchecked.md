@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: high
-Status: active
+Status: resolved
+Resolved in: 0074db60a0953eea07b4e034c8b00b1bf8375cb6 (the engine scene; 86551ba20fd34f5e80145f98e4e9bf431d100b47 makes it skip on a host that cannot run a second server; this move is the next commit)
 Date: 2026-11-27
 Source: T-0161 (resolved 2026-11-27-repo-ops-untested-and-unmutated)
 Related files:
@@ -19,3 +20,5 @@ A T3 bump that changes the runtime but not what `types/t3.d.ts` says shows up in
 
 ## Next step
 A live scene that starts a throwaway workflow through `t3 workflow` using `createT3Engine` (one step, one store entry, one wait with a timeout), run by `make contract.live`; needs a T3 server on the host and a decision on where the throwaway workflow file lives.
+
+Update (T-0173): the `engine` scene of `make contract.live` runs the adapter in a probe workflow on a throwaway second T3 server (`t3/tests/live/engine-scene.ts`). The throwaway workflow file lives in `t3/tests/live/engine-probe.ts`, copied into that server's own `workflows/`, never into the live one. `T3.pullRequests.act` and `wait` are not reached by it: see 2026-11-27-engine-t3-pull-requests-act-wait-unprobed.md.
