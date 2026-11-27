@@ -381,6 +381,9 @@ def test_a_passing_run_leaves_a_record_a_second_run_keeps(tmp_path: Path) -> Non
     saved = json.loads(record_file.read_text(encoding="utf-8"))
     assert saved["workflows_hash"] == sha256_of_deployed_top_level_files(tmp_path / "workflows")
     assert saved["workflows"] == defined_workflows()
+    logged = json.loads((tmp_path / "logs" / "server.trace.ndjson").read_text(encoding="utf-8"))
+    event_ns = int(logged["events"][0]["timeUnixNano"])
+    assert saved["at_ms"] == event_ns // 10**6
     assert "evidence: log event from" in result.stdout
     assert [f.name for f in (tmp_path / "workflows").glob("REGISTERED*")] == ["REGISTERED"]
     (tmp_path / "logs" / "server.trace.ndjson").unlink()
