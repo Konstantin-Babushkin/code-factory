@@ -5,7 +5,7 @@ import { test } from "node:test";
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
+  checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
@@ -453,3 +453,32 @@ test("feedbackText puts the conversation first and the inline comments, with fil
   assert.equal(long.length, 6001, "the end of the text, marked with an ellipsis");
   assert.ok(long.startsWith("…") && long.endsWith("a.ts:1 z: last"));
 });
+
+const REMOVAL_CASES: ReadonlyArray<[string, string, string, string | null]> = [
+  ["a proper child", "/tmp", "/tmp/cf-live-run1", null],
+  ["a proper child of a temp dir with a trailing slash", "/tmp/", "/tmp/cf-red-run1", null],
+  ["a child of a deeper temp dir", "/var/tmp/cf-test-ab12", "/var/tmp/cf-test-ab12/cf-live-run1", null],
+  ["the temp dir itself", "/tmp", "/tmp", "is not inside the temp dir"],
+  ["the temp dir itself with a trailing slash on the dir", "/tmp", "/tmp/", "has no directory name"],
+  ["the temp dir with a trailing slash, as the dir", "/tmp/", "/tmp/", "has no directory name"],
+  ["an empty name", "/tmp", "/tmp/", "has no directory name"],
+  ["the dot name", "/tmp", "/tmp/.", "has no directory name"],
+  ["a path outside the temp dir", "/tmp", "/home/factory/cf-live-run1", "is not inside the temp dir"],
+  ["a sibling that shares the prefix", "/tmp", "/tmpx/cf-live-run1", "is not inside the temp dir"],
+  ["the parent of the temp dir", "/tmp/a", "/tmp", "is not inside the temp dir"],
+  ["a nested path", "/tmp", "/tmp/a/b", "is not a direct child of the temp dir"],
+  ["a child with a trailing slash", "/tmp", "/tmp/cf-live-run1/", "is not a direct child of the temp dir"],
+  ["a double slash", "/tmp", "/tmp//cf-live-run1", "is not a direct child of the temp dir"],
+  ["a path climbing out with ..", "/tmp", "/tmp/../etc", "has a `..` segment"],
+  ["a path climbing out inside a child", "/tmp", "/tmp/a/..", "has a `..` segment"],
+  ["the parent as the name", "/tmp", "/tmp/..", "has a `..` segment"],
+  ["an empty temp dir", "", "/cf-live-run1", "is not under a named temp dir"],
+  ["the root as the temp dir", "/", "/cf-live-run1", "is not under a named temp dir"],
+];
+for (const [name, tempDir, dir, why] of REMOVAL_CASES) {
+  test(`runDirRemoval: ${name}`, () => {
+    const verdict = runDirRemoval(tempDir, dir);
+    if (why === null) return assert.deepEqual(verdict, { ok: true });
+    assert.deepEqual(verdict, { ok: false, reason: `${dir} ${why} (temp dir ${tempDir})` });
+  });
+}

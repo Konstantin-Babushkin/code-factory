@@ -1,9 +1,9 @@
 // What the cf pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
 // a conflict, a refused push, a dirty tree and the cleanup of a run's worktrees and branches.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { test } from "node:test";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
 import { createHost, type HostPort } from "../workflows/lib/ports/host.ts";
@@ -12,15 +12,18 @@ import { FakeClock } from "./fakes/engine.ts";
 import { FakeGit } from "./fakes/git.ts";
 import { FakeGitHub } from "./fakes/github.ts";
 import { FakeShell } from "./fakes/shell.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
 
 const host = createHost({ log: () => {} });
+after(removeTempDirs);
 
 const setup = async () => {
   const git = new FakeGit();
   const remote = await git.createRemote({ "a.txt": "base" });
   const project = await git.clone(remote);
-  const ops = createRepoOps({ policy, git, shell: new FakeShell(), github: new FakeGitHub(new FakeClock()), host });
-  return { git, remote, project, ops };
+  const tempDir = makeTempDir("cf-ops-test-");
+  const ops = createRepoOps({ policy, git, shell: new FakeShell(), github: new FakeGitHub(new FakeClock()), host, tempDir });
+  return { git, remote, project, tempDir, ops };
 };
 
 test("rebase: a conflict is reported as the conflicting file names and the branch stays as it was", async () => {
@@ -100,7 +103,7 @@ const redSetup = async () => {
   const git = new FakeGit();
   const remote = await git.createRemote({ "lib.ts": "base lib", "t3/tests/old.test.ts": "old", "t3/tests/gone.test.ts": "gone" });
   const project = await git.clone(remote);
-  const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
+  const tempDir = makeTempDir("cf-red-test-");
   const shell = new FakeShell();
   const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host });
   await git.checkout(project, "feat", true);
@@ -157,8 +160,8 @@ const redWithInstalledDependency = async (o: Installed, host_: HostPort = host) 
   const { projectDir = "t3", lockfileOnBase = "lock 1", lockfileOnBranch = "lock 1", installedOnBranch = true } = o;
   const at = (path: string): string => (projectDir === "." ? path : `${projectDir}/${path}`);
   const git = FakeGit.forScenario("a".repeat(40), "main");
-  const project = mkdtempSync(`${tmpdir()}/cf-red-branch-`);
-  const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
+  const project = makeTempDir("cf-red-branch-");
+  const tempDir = makeTempDir("cf-red-test-");
   const shell = new FakeShell();
   const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host: host_ });
   await git.commit(project, {
@@ -249,4 +252,29 @@ test("redCheck: a replay after a restart that left the directory behind runs aga
 test("redCheck: a worktree that is not a repository stops the step", async () => {
   const { git, ops } = await redSetup();
   await assert.rejects(ops.git.redCheck({ ...redArgs(await git.plainDir()), project: "/x" }), /changed files failed/);
+});
+
+// ---------- the guard: a run directory is only ever a named child of tempDir ----------
+
+test("a run directory name that comes out empty refuses the removal and leaves tempDir and its contents alone", async () => {
+  const emptyNames = { ...policy, liveDirName: (): string => "", redDirName: (): string => "" };
+  const git = new FakeGit();
+  const remote = await git.createRemote({ "lib.ts": "base lib" });
+  const project = await git.clone(remote);
+  await git.checkout(project, "feat", true);
+  await git.commit(project, { "t3/tests/new.test.ts": "new test" }, "a test");
+  const tempDir = makeTempDir("cf-guard-test-");
+  const sentinel = join(tempDir, "sentinel.txt");
+  writeFileSync(sentinel, "keep");
+  const lines: string[] = [];
+  const ops = createRepoOps({ policy: emptyNames, git, shell: new FakeShell(), github: new FakeGitHub(new FakeClock()), host, tempDir, log: (line) => lines.push(line) });
+  const refused = new RegExp(`refused to remove ${tempDir}/:`);
+
+  await assert.rejects(ops.git.live({ project, baseRef: "main", runId: "run:x", command: "make live", timeoutMinutes: 1 }), refused);
+  await assert.rejects(ops.git.redCheck(redArgs(project)), refused);
+  await assert.rejects(ops.git.cleanup({ project, runId: "run:x", branchPrefix: null }), refused);
+
+  assert.equal(readFileSync(sentinel, "utf8"), "keep");
+  assert.equal(lines.length, 3, lines.join("\n"));
+  assert.ok(lines.every((line) => line.includes(`${tempDir}/`)), lines.join("\n"));
 });
