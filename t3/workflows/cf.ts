@@ -97,6 +97,7 @@ const repoFields = {
 const RepoConfigV3 = Schema.Struct({
   ...repoFields,
   yolo: Schema.optional(Schema.Boolean),
+  testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   postMerge: Schema.optional(Schema.Struct({
     command: Schema.optional(Schema.NullOr(Schema.String)),
     timeoutMinutes: Schema.optional(Schema.Number),
@@ -125,6 +126,7 @@ const Spec = Schema.Struct({
   ambiguity: Schema.Number,
   questions: Schema.Array(Schema.String),
   e2e: Schema.String,
+  kind: Schema.optional(Schema.Literals(["fix", "change"])),
 });
 type SpecT = typeof Spec.Type;
 const Plan = Schema.Struct({
@@ -159,6 +161,11 @@ const Pushed = Schema.Struct({ at: Schema.String, log: Schema.String });
 const PrPoll = Schema.Struct({ state: Schema.String, changesRequested: Schema.NullOr(Schema.String) });
 const Prompts = Schema.Record(Schema.String, Schema.String);
 const Live = Schema.Struct({ ok: Schema.Boolean, head: Schema.String, tail: Schema.String });
+const RedCheck = Schema.Struct({
+  files: Schema.Array(Schema.Struct({
+    path: Schema.String, isNew: Schema.Boolean, outcome: Schema.Literals(["fails", "passes", "errors", "unrunnable"]),
+  })),
+});
 const BudgetCheck = Schema.Struct({
   taskUsd: Schema.Number,
   dayUsd: Schema.Number,
@@ -854,19 +861,20 @@ const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", r
 // cf@4 is removed by a later cf-ports task once it has no unfinished run (`cf ls`); keep its body as it is until then.
 workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(4));
 
-// ---------- cf@5: lib/pipeline.ts on the real engine ----------
+// ---------- cf@5 and cf@6: lib/pipeline.ts on the real engine ----------
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const repoOps = createRepoOps({ policy: policyModule, git, shell });
-const pipeline = createPipeline({
-  version: 5,
+// One body for every live version; `version` is the only switch inside it (cf@6 adds the red check).
+const pipelineFor = (version: number) => createPipeline({
+  version,
   engine: t3Engine.engine,
   schemas: {
     string: Schema.String, stringOrNull: Schema.NullOr(Schema.String), number: Schema.Number, boolean: Schema.Boolean,
     void: Schema.Void, spec: Spec, plan: Plan, handoff: Handoff, rebase: Rebase, check: Check, review: Review,
     acceptance: Acceptance, pr: Pr, pushed: Pushed, prPoll: PrPoll, prompts: Prompts, live: Live, budgetCheck: BudgetCheck,
-    runIds: RunIds, pause: PauseRecord, hold: Hold,
+    runIds: RunIds, pause: PauseRecord, hold: Hold, redCheck: RedCheck,
   },
   policy: policyModule,
   budget: budgetModule,
@@ -883,10 +891,16 @@ const pipeline = createPipeline({
     },
   },
 });
-const cf = workflow("cf", { version: 5, payload: TaskV3, asks: cfAsks, onEnd: (task, end) => t3Engine.effectOf(() => pipeline.onEnd(task, end)) },
-  Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
-    return yield* t3Engine.effectOf(() => pipeline.body(task, run));
-  }));
+const registerCf = (version: number) => {
+  const pipeline = pipelineFor(version);
+  return workflow("cf", { version, payload: TaskV3, asks: cfAsks, onEnd: (task, end) => t3Engine.effectOf(() => pipeline.onEnd(task, end)) },
+    Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
+      return yield* t3Engine.effectOf(() => pipeline.body(task, run));
+    }));
+};
+registerCf(5); // live runs of cf@5 replay this body
+// `cf` is the version-6 definition: new runs, also the fed ones, start on v6.
+const cf = registerCf(6);
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
@@ -923,7 +937,6 @@ const debtOnce = Effect.gen(function* () {
     for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);
       const body = texts.get(f) ?? "";
-      // `cf` is the version-5 definition: fed runs start on v5.
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,

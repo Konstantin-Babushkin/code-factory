@@ -5,12 +5,13 @@
 // GitOps / GitHubOps it declares. policy.ts comes in as an argument (a static import would be served from the
 // T3 module cache after a change there); cf.ts imports this file dynamically with its mtime in the URL.
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { GitPort, GitStep } from "./ports/git.ts";
 import type * as PolicyModule from "./policy.ts";
-import type { Check, GitHubOps, GitOps, Live, PrPoll, Pushed, Rebase } from "./pipeline.ts";
+import type { Check, GitHubOps, GitOps, Live, PrPoll, Pushed, RedCheck, Rebase } from "./pipeline.ts";
 import type { ShellPort } from "./ports/shell.ts";
 
 export type Out = { readonly code: number; readonly out: string };
@@ -37,6 +38,7 @@ export type RepoOps = { readonly git: GitOps; readonly github: GitHubOps };
 
 const VERIFY_TIMEOUT_MINUTES = 45;
 const E2E_TIMEOUT_MINUTES = 60;
+const RED_TEST_TIMEOUT_MINUTES = 10;
 const MERGE_STATE_READS = 6;
 const MERGE_STATE_PAUSE_SECONDS = "10";
 
@@ -55,6 +57,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   };
   const lastUrl = (text: string): string => text.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? text.trim();
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
+  const redDir = (runId: string) => `${tempDir}/${P.redDirName(runId)}`;
 
   const dropWorktree = async (project: string, dir: string): Promise<void> => {
     await git.removeWorktree(project, dir);
@@ -105,6 +108,42 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     return { ok: "ok" in v, head, tail: v.tail };
   };
 
+  // cf@6 red check. The branch's added and changed test files (committed content, verify proved the tree clean)
+  // are copied into a fresh detached worktree of origin/<base> and run there one by one. Safe to run twice: the
+  // directory comes from the run id and is removed first and last.
+  const redCheck = async (a: { worktree: string; project: string; baseRef: string; runId: string; testCommand: string | null }): Promise<RedCheck> => {
+    const changed = await git.changedFiles(a.worktree, `origin/${a.baseRef}`);
+    if (!changed.ok) throw new Error(`changed files failed: ${P.tail(changed.reason, 800)}`);
+    const tests = changed.files.filter((f) => f.status !== "deleted" && P.isTestFile(f.path));
+    if (tests.length === 0) return { files: [] };
+    const dir = redDir(a.runId);
+    await dropWorktree(a.project, dir);
+    try {
+      mustStep("fetch", await git.fetchBase(a.project, a.baseRef));
+      mustStep("worktree add", await git.addWorktree({ project: a.project, dir, baseRef: a.baseRef, branch: null }));
+      for (const t of tests) {
+        const shown = await git.showFile(a.worktree, "HEAD", t.path);
+        if (!shown.ok) throw new Error(`read ${t.path} failed: ${P.tail(shown.reason, 800)}`);
+        mkdirSync(dirname(`${dir}/${t.path}`), { recursive: true });
+        writeFileSync(`${dir}/${t.path}`, shown.text);
+      }
+      const files: PolicyModule.RedCheckFile[] = [];
+      for (const t of tests) {
+        const command = P.testRunCommand(t.path, a.testCommand);
+        const isNew = t.status === "added";
+        if (command === null) {
+          files.push({ path: t.path, isNew, outcome: "unrunnable" });
+          continue;
+        }
+        const run = await cfg.shell.runConfigured(command, { cwd: dir, timeoutMinutes: RED_TEST_TIMEOUT_MINUTES });
+        files.push({ path: t.path, isNew, outcome: P.classifyBaseRun(run) });
+      }
+      return { files };
+    } finally {
+      await dropWorktree(a.project, dir);
+    }
+  };
+
   const prNumber = (url: string): string => url.split("/").pop() ?? "";
   const field = async (project: string, prUrl: string, name: string, jq: string = name): Promise<string> =>
     (await exec("gh", ["pr", "view", prUrl, "--json", name, "-q", `.${jq}`], project)).out.trim();
@@ -138,7 +177,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   // Slots are released by the pipeline; here the run's worktrees and branches go: the live-test directories
   // always, then every worktree and branch under `branchPrefix`.
   const cleanup = async (a: { project: string; runId: string; branchPrefix: string | null }): Promise<void> => {
-    for (const dir of [liveDir(a.runId), `${liveDir(a.runId)}-revert`]) {
+    for (const dir of [liveDir(a.runId), `${liveDir(a.runId)}-revert`, redDir(a.runId)]) {
       if (existsSync(dir)) await dropWorktree(a.project, dir);
     }
     const prefix = a.branchPrefix;
@@ -199,7 +238,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
       "--title", a.title, "--body", a.body], a.cwd)));
 
   return {
-    git: { rebase, verify, e2e, push, live, revertByGit, cleanup },
+    git: { rebase, verify, e2e, redCheck, push, live, revertByGit, cleanup },
     github: { feedback, poll, failingChecks, field, mergeState, findRevertPr, existingPr, createDraftPr },
   };
 };
