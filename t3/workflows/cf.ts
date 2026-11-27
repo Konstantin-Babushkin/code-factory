@@ -29,21 +29,26 @@ import { fileURLToPath } from "node:url";
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 const {
-  branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart,
+  branchFor, bullets, changesRequestedSince, cut,
   effectiveGateMode, fill, FIRST_ID_COUNTER, gateDecision, isHeld, isLiveStatus,
   isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, liveTail, nextRunning, pauseRemainingMinutes,
   pauseWaitMinutes, mergeOutcome, pickRevertPr, shellArgs, revertArgs, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
-  budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
 } = policyModule;
+const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
+const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
+const { budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight } =
+  budgetModule;
+const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
+const { debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
-// The transcript reader gets the policy and watch modules as arguments, so one reload covers all three files.
+// The transcript reader gets the budget and watch modules as arguments, so one reload covers all of them.
 const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
 const { CLAUDE_PROJECTS, readSpend, spendSettings } =
   (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
-type BudgetSettings = import("./lib/policy.ts").Budget;
+type BudgetSettings = import("./lib/budget.ts").Budget;
 
 const { workflow, agent, ask, step, wait, sleep, title, tags, stop, skip, store, signalAll, runs, start,
   pullRequests, every, Tick } = T3;
@@ -237,9 +242,9 @@ const setPause = (minutes: number, reason: string) =>
 const checkBudget = (id: string, limits: BudgetSettings) =>
   Effect.gen(function* () {
     const now = Date.now();
-    const { timeZone, prices } = spendSettings(policyModule, watchModule, `${DIR}config`);
+    const { timeZone, prices } = spendSettings(budgetModule, watchModule, `${DIR}config`);
     const isDayNeeded = limits.perDay !== null;
-    const spend = readSpend(policyModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
+    const spend = readSpend(budgetModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
     const taskUsd = spend.tasks[id] ?? 0;
     const dayUsd = isDayNeeded ? spend.dayUsd : 0;
     const verdict = budgetVerdict(limits, taskUsd, dayUsd);

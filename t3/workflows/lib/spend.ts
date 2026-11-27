@@ -1,11 +1,11 @@
 // Reads Claude Code transcripts for the spend limits (L55). The only I/O of that feature; the
-// parsing, pricing and summing are in policy.ts, passed in so cf.ts and `cf spend` share one copy
-// and a policy hot reload (cf.ts imports both with the mtime in the URL) reaches this file too.
+// parsing, pricing and summing are in budget.ts, passed in so cf.ts and `cf spend` share one copy
+// and a budget hot reload (cf.ts imports both with the mtime in the URL) reaches this file too.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-type Policy = typeof import("./policy.ts");
+type Budget = typeof import("./budget.ts");
 type Watch = typeof import("./watch.ts");
 
 export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
@@ -14,7 +14,7 @@ export type SpendQuery = {
   readonly root: string;
   readonly now: number;
   readonly timeZone: string;
-  readonly prices: import("./policy.ts").PriceTable;
+  readonly prices: import("./budget.ts").PriceTable;
   readonly taskIds: ReadonlyArray<string>;
   readonly isDayNeeded: boolean;
 };
@@ -61,9 +61,9 @@ const linesOf = (path: string): string[] => {
 
 // Only dirs of cf worktrees are opened. Without a day limit only the wanted tasks' dirs are read;
 // with one, every cf dir, but only files modified since the local day started.
-export const readSpend = (p: Policy, q: SpendQuery) => {
+export const readSpend = (p: Budget, q: SpendQuery) => {
   const dirStart = q.isDayNeeded ? p.dayBounds(q.now, q.timeZone).start : Infinity;
-  const usages: import("./policy.ts").TaggedUsage[] = [];
+  const usages: import("./budget.ts").TaggedUsage[] = [];
   if (existsSync(q.root)) {
     for (const dir of subdirs(q.root)) {
       const task = p.taskDirId(dir);
@@ -92,7 +92,7 @@ const jsonOrNull = (path: string): unknown => {
 
 // Time zone from config/alerts.json and prices from the optional config/prices.json; a missing or
 // unreadable file means the defaults.
-export const spendSettings = (p: Policy, w: Watch, configDir: string) => ({
+export const spendSettings = (p: Budget, w: Watch, configDir: string) => ({
   timeZone: w.alertSettings(jsonOrNull(join(configDir, "alerts.json"))).timezone,
   prices: p.priceTable(jsonOrNull(join(configDir, "prices.json"))),
 });

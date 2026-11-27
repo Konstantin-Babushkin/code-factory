@@ -1,0 +1,72 @@
+// Debt ranking of cf-debt: which unstarted docs/tech_debt items to start, best-ranked first.
+// Pure: no T3 globals, no I/O, no runtime import of another lib module (a static one would be served from the T3
+// module cache after a change there), so `node --test` covers it. cf.ts imports this file dynamically with its mtime in the URL.
+
+export type DebtPrefer = "severity" | "effort";
+export type DebtLabels = { readonly severity: string | null; readonly effort: string | null; readonly filed: string | null };
+
+const SEVERITIES = ["blocker", "must", "nice"];
+const EFFORTS = ["low", "high"];
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+
+// Value after `label` on the first line that starts with it (case-insensitive, trimmed), else null.
+const labelValue = (text: string, label: string): string | null => {
+  const wanted = label.toLowerCase();
+  const line = text.split("\n").map((l) => l.trim()).find((l) => l.toLowerCase().startsWith(wanted));
+  return line === undefined ? null : line.slice(label.length).trim();
+};
+
+const known = (value: string | null, allowed: ReadonlyArray<string>): string | null => {
+  const word = (value ?? "").split(/\s+/)[0]?.toLowerCase() ?? "";
+  return allowed.includes(word) ? word : null;
+};
+
+const isoDate = (value: string | null): string | null => {
+  const m = ISO_DATE.exec(value ?? "");
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const ok = d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+  return ok ? m[0] : null;
+};
+
+export const parseDebtItem = (text: string): DebtLabels => ({
+  severity: known(labelValue(text, "Severity:"), SEVERITIES),
+  effort: known(labelValue(text, "Effort:"), EFFORTS),
+  filed: isoDate(labelValue(text, "Date:")),
+});
+
+const rankOf = (value: string | null, order: ReadonlyArray<string>): number =>
+  value === null ? order.length : order.indexOf(value);
+
+const debtKey = (path: string, text: string, prefer: DebtPrefer): [number, number, string, string] => {
+  const item = parseDebtItem(text);
+  const severity = rankOf(item.severity, SEVERITIES);
+  const effort = rankOf(item.effort, EFFORTS);
+  const [first, second] = prefer === "effort" ? [effort, severity] : [severity, effort];
+  return [first, second, item.filed ?? "9999-99-99", path];
+};
+
+const compareKeys = (a: ReadonlyArray<number | string>, b: ReadonlyArray<number | string>): number => {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return 0;
+};
+
+// Debt items to start: *.md under the dir with a known text, not started before (by run key),
+// best-ranked first (like the Python feeder), while under the cap.
+export const debtToStart = (
+  files: ReadonlyArray<string>, texts: ReadonlyMap<string, string>, startedKeys: ReadonlySet<string>,
+  keyOf: (f: string) => string, queued: number, maxQueued: number, prefer: DebtPrefer = "severity",
+): ReadonlyArray<string> => {
+  const fresh = files
+    .filter((f) => f.endsWith(".md") && texts.has(f) && !startedKeys.has(keyOf(f)))
+    .map((f) => ({ f, key: debtKey(f, texts.get(f) ?? "", prefer) }))
+    .sort((a, b) => compareKeys(a.key, b.key))
+    .map((x) => x.f);
+  return fresh.slice(0, Math.max(0, maxQueued - queued));
+};
+
+export const debtTitle = (path: string, body: string): string =>
+  (/^#\s+(.+)$/m.exec(body)?.[1] ?? path.split("/").pop()?.replace(/\.md$/, "") ?? path).slice(0, 80);

@@ -7,7 +7,8 @@ import {
   isRecentlyEnded, isReminderDue, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
   questionId, remindersFor, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
-import { DEFAULT_TIMEZONE, type Hold } from "../workflows/lib/policy.ts";
+import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
+import type { Hold } from "../workflows/lib/policy.ts";
 
 const HOLD: Hold = { since: "2026-11-26T10:00:00.000Z", reason: "live test failed", pr: "https://x/pull/7", revertPr: "https://x/pull/8", runId: "r1" };
 

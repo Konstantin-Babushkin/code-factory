@@ -25,39 +25,8 @@ export T3_WORKFLOWS=$W
 fail() { echo "FAIL: $*"; exit 1; }
 now_ms() { date +%s%3N; }
 
-# The decisions are lib/policy.ts's and lib/watch.ts's (table-tested); this only feeds them files.
-policy() {
-  node --input-type=module -e '
-import { readFileSync, readdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-const [cmd, ...a] = process.argv.slice(1);
-const lib = (name) => import(pathToFileURL(`${process.env.LIVE_CHECK_SRC}/workflows/lib/${name}.ts`).href);
-const p = await lib("policy");
-const w = await lib("watch");
-const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-// All rotated files (10 MB each, a rotation every few minutes under load), so a registration
-// from before the last rotations is still found when this run skipped the deploy.
-const logs = (dir) => readdirSync(dir).filter((f) => f.startsWith("server.trace.ndjson")).sort().map((f) => read(`${dir}/${f}`)).join("\n");
-if (cmd === "expected") {
-  const src = readdirSync(`${a[0]}/workflows`).filter((f) => f.endsWith(".ts")).map((f) => read(`${a[0]}/workflows/${f}`)).join("\n");
-  console.log(p.workflowVersions(src).join("\n"));
-} else if (cmd === "registered") {
-  const at = p.latestRegistered(p.parseRegistered(logs(a[0])), Number(a[1]));
-  if (at !== null) console.log(`${at.atMs}\n${at.workflows.join("\n")}`);
-} else if (cmd === "missing") {
-  console.log(p.missingWorkflows(a[0].split("\n").filter(Boolean), a[1].split("\n").filter(Boolean)).join("\n"));
-} else if (cmd === "duplicates") {
-  console.log(p.duplicateWorkflows(a[0].split("\n").filter(Boolean)).join("\n"));
-} else if (cmd === "load-failures") {
-  console.log(w.parseLoadFailures(logs(a[0]), Number(a[1])).map((f) => `${f.file}: ${f.reason}`).join("\n"));
-} else if (cmd === "since") {
-  console.log(p.registerSince(a[0], a[1], Number(a[2])));
-} else if (cmd === "field") {
-  console.log(a[1].split(".").reduce((o, k) => (o == null ? o : o[k]), JSON.parse(a[0])) ?? "");
-}
-' -- "$@"
-}
-export LIVE_CHECK_SRC=$SRC
+# The decisions are lib/livecheck.ts's and lib/watch.ts's (table-tested); the CLI only feeds them files.
+livecheck() { node "$SRC/workflows/lib/livecheck-cli.ts" "$@"; }
 
 echo "live-check: tree $(git -C "$ROOT" rev-parse --short HEAD), deployed files in $W"
 
@@ -80,7 +49,7 @@ workflows_hash() {
   [ -e "${files[0]}" ] || return 0
   cat "${files[@]}" | sha256sum | cut -d" " -f1
 }
-EXPECTED=$(policy expected "$ROOT/t3") || fail "policy expected: $EXPECTED"
+EXPECTED=$(livecheck expected "$ROOT/t3") || fail "livecheck expected: $EXPECTED"
 SINCE=0
 if same_as_tree; then
   echo "1. deploy: skipped, the deployed workflow files, lib/, prompts and bin/cf equal this tree's"
@@ -90,7 +59,7 @@ else
   before=$(workflows_hash)
   echo "1. deploy: files differ, running make t3.deploy"
   make -C "$ROOT" t3.deploy >/dev/null || fail "make t3.deploy"
-  SINCE=$(policy since "$before" "$(workflows_hash)" "$DEPLOY_MS") || fail "policy since: $SINCE"
+  SINCE=$(livecheck since "$before" "$(workflows_hash)" "$DEPLOY_MS") || fail "livecheck since: $SINCE"
   [ "$SINCE" -gt 0 ] || echo "   the deployed workflow files are byte-identical: the server will not reload, the latest registration stands"
 fi
 
@@ -100,9 +69,9 @@ registered=""
 MISSING=""
 deadline=$(( $(date +%s) + REGISTER_WAIT ))
 while :; do
-  registered=$(policy registered "$LOGS" "$SINCE") || fail "policy registered: $registered"
+  registered=$(livecheck registered "$LOGS" "$SINCE") || fail "livecheck registered: $registered"
   if [ -n "$registered" ]; then
-    MISSING=$(policy missing "$EXPECTED" "$(echo "$registered" | tail -n +2)") || fail "policy missing: $MISSING"
+    MISSING=$(livecheck missing "$EXPECTED" "$(echo "$registered" | tail -n +2)") || fail "livecheck missing: $MISSING"
     # Without a deploy-triggered reload no later event is coming, so the latest one is the answer.
     { [ -z "$MISSING" ] || [ "$SINCE" -eq 0 ]; } && break
   fi
@@ -116,9 +85,9 @@ echo "   registered: $(echo "$LIST" | tr '\n' ' ')"
 
 # 3. everything this tree defines is registered once, nothing failed to load
 [ -z "$MISSING" ] || fail "not registered: $(echo "$MISSING" | tr '\n' ' ')"
-DUPLICATES=$(policy duplicates "$LIST") || fail "policy duplicates: $DUPLICATES"
+DUPLICATES=$(livecheck duplicates "$LIST") || fail "livecheck duplicates: $DUPLICATES"
 [ -z "$DUPLICATES" ] || fail "defined by more than one file: $(echo "$DUPLICATES" | tr '\n' ' ')"
-FAILED=$(policy load-failures "$LOGS" "$([ "$SINCE" -gt 0 ] && echo "$SINCE" || echo "$EVENT_MS")") || fail "policy load-failures: $FAILED"
+FAILED=$(livecheck load-failures "$LOGS" "$([ "$SINCE" -gt 0 ] && echo "$SINCE" || echo "$EVENT_MS")") || fail "livecheck load-failures: $FAILED"
 [ -z "$FAILED" ] || fail "a workflow file was not loaded: $FAILED"
 echo "3. all of t3/workflows/*.ts registered once, no load failure"
 
@@ -129,7 +98,7 @@ RUNS=""
 for name in cf-watch cf-debt; do
   out=$(t3 workflow start "$name" --input "{\"scheduledAt\":\"$AT\"}" --key "live-check/$SHA/$name/" --json) \
     || fail "t3 workflow start $name: $out"
-  RUNS="$RUNS $name=$(policy field "$out" run.runId)"
+  RUNS="$RUNS $name=$(livecheck field "$out" run.runId)"
 done
 for pair in $RUNS; do
   name=${pair%%=*}
@@ -137,7 +106,7 @@ for pair in $RUNS; do
   [ -n "$id" ] || fail "no run id for $name"
   deadline=$(( $(date +%s) + RUN_WAIT ))
   while :; do
-    status=$(policy field "$(t3 workflow show "$id" --json)" run.status)
+    status=$(livecheck field "$(t3 workflow show "$id" --json)" run.status)
     case "$status" in
       completed|skipped) echo "4. $name run $id: $status"; break ;;
       running|waiting|"") ;;
