@@ -1,4 +1,5 @@
-// The I/O the cf@5 pipeline still does itself: git, gh and the configured shell commands through execFile, the
+// The I/O the cf@5 pipeline still does itself: git and gh through execFile (the configured shell commands go through
+// the shell port, ports/shell.ts), the
 // prompt files. Moved out of cf.ts unchanged in behaviour (cf-ports task 3); cf-ports tasks 4 to 10 replace each
 // group with a port, a fake and a contract. Plain promises, no T3 globals; pipeline.ts sees only the types
 // GitOps / GitHubOps it declares. policy.ts comes in as an argument (a static import would be served from the
@@ -9,6 +10,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type * as PolicyModule from "./policy.ts";
 import type { Check, GitHubOps, GitOps, Live, PrPoll, Pushed, Rebase } from "./pipeline.ts";
+import type { ShellPort } from "./ports/shell.ts";
 
 export type Out = { readonly code: number; readonly out: string };
 export type Exec = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin?: number) => Promise<Out>;
@@ -24,14 +26,15 @@ export const execFileOut: Exec = (cmd, args, cwd, timeoutMin = 45) =>
 
 export type RepoOpsConfig = {
   readonly policy: typeof PolicyModule;
-  // The server's PATH, put back in front of every configured command (a login shell resets it).
-  readonly serverPath: string | undefined;
+  readonly shell: ShellPort;
   readonly exec?: Exec;
   readonly tempDir?: string;
   readonly now?: () => number;
 };
 export type RepoOps = { readonly git: GitOps; readonly github: GitHubOps };
 
+const VERIFY_TIMEOUT_MINUTES = 45;
+const E2E_TIMEOUT_MINUTES = 60;
 const MERGE_STATE_READS = 6;
 const MERGE_STATE_PAUSE_SECONDS = "10";
 
@@ -44,8 +47,6 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     if (o.code !== 0) throw new Error(`${what} failed: ${P.tail(o.out, 800)}`);
     return o.out;
   };
-  const configured = (command: string, cwd: string, timeoutMin?: number) =>
-    exec("sh", P.shellArgs(command, cfg.serverPath), cwd, timeoutMin);
   const lastUrl = (text: string): string => text.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? text.trim();
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
 
@@ -72,14 +73,14 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     if (dirty.out.trim() !== "") return { ok: false, reason: "uncommitted changes", head, tail: P.tail(dirty.out) };
     const ahead = await exec("git", ["rev-list", "--count", `origin/${baseRef}..HEAD`], worktree);
     if (ahead.out.trim() === "0") return { ok: false, reason: "no commits on the branch", head, tail: "" };
-    const v = await configured(command, worktree);
-    return { ok: v.code === 0, reason: v.code === 0 ? "verify passed" : `verify exit ${v.code}`, head, tail: P.tail(v.out) };
+    const v = await cfg.shell.runConfigured(command, { cwd: worktree, timeoutMinutes: VERIFY_TIMEOUT_MINUTES });
+    return { ...P.describeRun("verify", v), head };
   };
 
   const e2e = async (worktree: string, command: string | null): Promise<Check> => {
     const head = (await exec("git", ["rev-parse", "HEAD"], worktree)).out.trim();
-    const v = await configured(command ?? "true", worktree, 60);
-    return { ok: v.code === 0, reason: v.code === 0 ? "e2e passed" : `e2e exit ${v.code}`, head, tail: P.tail(v.out) };
+    const v = await cfg.shell.runConfigured(command ?? "true", { cwd: worktree, timeoutMinutes: E2E_TIMEOUT_MINUTES });
+    return { ...P.describeRun("e2e", v), head };
   };
 
   const push = async (worktree: string, branch: string): Promise<Pushed> => {
@@ -96,9 +97,9 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     must("fetch", await exec("git", ["fetch", "origin", a.baseRef], a.project));
     must("worktree add", await exec("git", ["worktree", "add", "--detach", dir, `origin/${a.baseRef}`], a.project));
     const head = (await exec("git", ["rev-parse", "HEAD"], dir)).out.trim();
-    const v = await configured(a.command, dir, a.timeoutMinutes);
+    const v = await cfg.shell.runConfigured(a.command, { cwd: dir, timeoutMinutes: a.timeoutMinutes });
     await dropWorktree(a.project, dir);
-    return { ok: v.code === 0, head, tail: P.liveTail(v.out) };
+    return { ok: "ok" in v, head, tail: v.tail };
   };
 
   const prNumber = (url: string): string => url.split("/").pop() ?? "";

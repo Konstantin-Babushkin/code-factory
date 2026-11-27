@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
-  mergeOutcome, pickRevertPr, shellArgs, revertArgs, yoloSettings,
+  mergeOutcome, pickRevertPr, shellArgs, settleRun, describeRun, revertArgs, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
@@ -260,6 +260,24 @@ test("shellArgs puts the server PATH back in front of a login shell's PATH", () 
   // the server PATH wins over what the shell had, and the shell's own entries stay
   const out2 = execFileSync("sh", ["-c", shellArgs("printf %s \"$PATH\"", "/srv/bin")[1]!], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
   assert.equal(out2, "/srv/bin:/usr/bin:/bin");
+});
+
+test("settleRun: exit 0 is ok, another exit is failed with its code, a signal is failed 1, a timeout wins over any exit", () => {
+  const cut = (s: string) => s.toUpperCase();
+  const cases: ReadonlyArray<[Parameters<typeof settleRun>[0], ReturnType<typeof settleRun>, string]> = [
+    [{ exitCode: 0, isTimedOut: false, output: "a" }, { ok: true, tail: "A" }, "success"],
+    [{ exitCode: 3, isTimedOut: false, output: "b" }, { failed: true, exitCode: 3, tail: "B" }, "failure keeps the exit code"],
+    [{ exitCode: null, isTimedOut: false, output: "c" }, { failed: true, exitCode: 1, tail: "C" }, "killed by a signal"],
+    [{ exitCode: null, isTimedOut: true, output: "d" }, { timedOut: true, tail: "D" }, "timeout"],
+    [{ exitCode: 0, isTimedOut: true, output: "e" }, { timedOut: true, tail: "E" }, "a timeout is not a pass even if the exit was 0"],
+  ];
+  for (const [raw, want, why] of cases) assert.deepEqual(settleRun(raw, cut), want, why);
+});
+
+test("describeRun words the three results the way the step reasons always read", () => {
+  assert.deepEqual(describeRun("verify", { ok: true, tail: "t" }), { ok: true, reason: "verify passed", tail: "t" });
+  assert.deepEqual(describeRun("e2e", { failed: true, exitCode: 2, tail: "t" }), { ok: false, reason: "e2e exit 2", tail: "t" });
+  assert.deepEqual(describeRun("verify", { timedOut: true, tail: "t" }), { ok: false, reason: "verify timed out", tail: "t" });
 });
 
 test("pauseRemainingMinutes: whole minutes left, rounded up, 0 with no entry or an expired one", () => {

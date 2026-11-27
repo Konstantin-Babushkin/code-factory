@@ -98,6 +98,28 @@ export const shellArgs = (command: string, serverPath: string | undefined): Read
   return ["-lc", `PATH=${quoted}:"$PATH"; export PATH; ${command}`];
 };
 
+// What a configured command left (ports/shell.ts): one of three results, never an exit code next to raw output.
+export type CommandRun =
+  | { readonly ok: true; readonly tail: string }
+  | { readonly failed: true; readonly exitCode: number; readonly tail: string }
+  | { readonly timedOut: true; readonly tail: string };
+// A finished process before it is a CommandRun; `exitCode` is null when a signal ended it.
+export type RawRun = { readonly exitCode: number | null; readonly isTimedOut: boolean; readonly output: string };
+
+export const settleRun = (raw: RawRun, cut: (output: string) => string): CommandRun => {
+  const tail = cut(raw.output);
+  if (raw.isTimedOut) return { timedOut: true, tail };
+  if (raw.exitCode === 0) return { ok: true, tail };
+  return { failed: true, exitCode: raw.exitCode ?? 1, tail };
+};
+
+// The `Check` fields of a step that ran a configured command: `<label> passed`, `<label> exit <code>`, `<label> timed out`.
+export const describeRun = (label: string, run: CommandRun): { readonly ok: boolean; readonly reason: string; readonly tail: string } => {
+  if ("ok" in run) return { ok: true, reason: `${label} passed`, tail: run.tail };
+  if ("failed" in run) return { ok: false, reason: `${label} exit ${run.exitCode}`, tail: run.tail };
+  return { ok: false, reason: `${label} timed out`, tail: run.tail };
+};
+
 export type Hold = {
   readonly since: string;
   readonly reason: string;
