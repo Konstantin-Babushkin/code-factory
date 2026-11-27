@@ -61,19 +61,13 @@ export const createFakeT3 = (): FakeT3 => {
     return effect(async () => value);
   };
 
+  // A failed effect ends the generated effect and is not thrown into the generator (a try/catch around `yield*` does
+  // not catch it on T3 0.1.12, docs/design/cf-ports.md); only Effect.match (and T3.step.try) catch it.
   const gen = <A>(body: () => Generator<Effect.Effect<unknown>, A, unknown>): Effect.Effect<A> =>
     effect(async () => {
       const steps = body();
       let next = steps.next();
-      while (next.done !== true) {
-        let outcome: IteratorResult<Effect.Effect<unknown>, A>;
-        try {
-          outcome = steps.next(await runEffect(next.value));
-        } catch (error) {
-          outcome = steps.throw(error);
-        }
-        next = outcome;
-      }
+      while (next.done !== true) next = steps.next(await runEffect(next.value));
       return next.value;
     });
 

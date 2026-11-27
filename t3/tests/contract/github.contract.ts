@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import type { GitHubPort, PrCheck, PrComment, PrReview, PrView } from "../../workflows/lib/ports/github.ts";
-import type { PullRequestRef, PullRequestStanding } from "../../workflows/lib/ports/engine.ts";
+import type { Flow, PullRequestRef, PullRequestStanding } from "../../workflows/lib/ports/engine.ts";
 import { driveFlow } from "../fakes/engine.ts";
 import type { GhScene } from "../fakes/gh-fixtures.ts";
 
@@ -258,6 +258,22 @@ export const githubContract = (subject: GitHubSubject): void => {
       await assert.rejects(driveFlow(refused.port.mergeWithinStep(ref(SCENES.unknownMergeability.seed.url), "squash")), /not mergeable/);
       assert.deepEqual(await driveFlow(use().port.mergeWithinStep(ref(SCENES.merged.seed.url), "squash")), { kind: "merged" });
       assert.deepEqual(await driveFlow(use().port.mergeWithinStep(GONE, "squash")), { kind: "not-found" });
+    });
+
+    test("a try/catch around a refused merge does not catch it: the step fails, as on the real runtime", async () => {
+      const refused = use({ refuseMerge: "Pull request is not mergeable" });
+      let isCatchRun = false;
+      const flow = function* (): Flow<string> {
+        try {
+          yield* refused.port.mergeWithinStep(ref(SCENES.unknownMergeability.seed.url), "squash");
+        } catch {
+          isCatchRun = true;
+          return "caught";
+        }
+        return "not reached";
+      };
+      await assert.rejects(driveFlow(flow()), /not mergeable/);
+      assert.equal(isCatchRun, false);
     });
 
     test("closing an open PR is one action; a PR closed already is left alone", async () => {

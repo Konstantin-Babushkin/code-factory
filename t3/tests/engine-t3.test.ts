@@ -175,16 +175,20 @@ test("effectOf: the flow runs as one effect, its effects in order, when the effe
   assert.deepEqual(fake.calls.map((c) => [c.op, c.args[0]]), [["T3.title", "first"], ["T3.signalAll", { channel: "chan" }], ["T3.title", "second 0"]]);
 });
 
-test("effectOf: a failing effect inside the flow can be caught by the flow, an uncaught one fails the run", async () => {
-  const { engine, effectOf } = setup();
-  const caught = effectOf(function* () {
+test("effectOf: a try/catch around a failing effect does not catch it, the effect fails; engine.attempt catches it", async () => {
+  const { engine, effectOf, run } = setup();
+  let isCatchRun = false;
+  const tryCatch = effectOf(function* () {
     try {
       yield* engine.stop("inner");
-    } catch (error) {
-      return `caught ${(error as Error).message}`;
+    } catch {
+      isCatchRun = true;
+      return "caught";
     }
     return "not reached";
   });
-  assert.equal(await runEffect(caught), "caught inner");
-  await assert.rejects(runEffect(effectOf(function* () { yield* engine.stop("outer"); return 1; })), /outer/);
+  await assert.rejects(runEffect(tryCatch), /inner/);
+  assert.equal(isCatchRun, false);
+  assert.deepEqual(await run(engine.attempt(function* () { yield* engine.stop("inner"); return 1; })), { outcome: "failed", reason: "inner" });
+  assert.deepEqual(await run(engine.attempt(function* () { yield* engine.title("ok"); return 1; })), { outcome: "done", value: 1 });
 });

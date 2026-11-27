@@ -209,7 +209,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return { kind: "ready" };
   }
 
-  // The merge itself; GitHub's refusal is thrown, as T3's `act` fails.
+  // The merge itself; GitHub's refusal fails an effect, as T3's `act` fails (a try/catch around this flow does not catch it).
   *mergeWithinStep(ref: PullRequestRef, mergeMethod: string): Flow<MergeWithinStepResult> {
     const pr = this.byUrl(ref.url);
     if (!pr) return { kind: "not-found" };
@@ -224,7 +224,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
         pr.mergeStatus = after.mergeStatus;
         if (after.state !== undefined && after.state !== "open") pr.state = after.state;
       }
-      throw new Error(refusal);
+      return yield* this.engine().promise((): Promise<never> => Promise.reject(new Error(refusal)));
     }
     pr.state = "merged";
     pr.mergeMethod = mergeMethod;
