@@ -94,6 +94,13 @@ export const createFakeT3 = (): FakeT3 => {
     die: (defect) => effect(async () => { throw defect; }),
     map,
     andThen: (self, next) => effect(async () => { await runEffect(self); return runEffect(next); }),
+    match: (self, handlers) => effect(async () => {
+      try {
+        return handlers.onSuccess(await runEffect(self));
+      } catch (error) {
+        return handlers.onFailure(error);
+      }
+    }),
     gen,
     fn: (body) => (...args) => gen(() => body(...args)),
     logInfo: (message) => done("Effect.logInfo", undefined, message),

@@ -58,6 +58,12 @@ declare namespace Effect {
   function map<A, B>(self: Effect<A>, f: (a: A) => B): Effect<B>;
   function map<A, B>(f: (a: A) => B): (self: Effect<A>) => Effect<B>;
   function andThen<A, B>(self: Effect<A>, next: Effect<B>): Effect<B>;
+  // Maps an effect's failure and its success to values: the only way a body catches a failing T3 effect (a refused
+  // `pullRequests.act`); a try/catch around `yield*` does not (probed on T3 0.1.12, docs/design/cf-ports.md).
+  function match<A, B, C>(
+    self: Effect<A>,
+    handlers: { readonly onFailure: (error: unknown) => B; readonly onSuccess: (value: A) => C },
+  ): Effect<B | C>;
   function gen<A>(body: () => Generator<Effect<unknown>, A, unknown>): Effect<A>;
   function fn<A, Args extends ReadonlyArray<unknown>>(
     body: (...args: Args) => Generator<Effect<unknown>, A, unknown>,

@@ -69,7 +69,7 @@ export type PullRequestAction = "ready" | "merge" | "close" | "revert";
 
 // What T3.pullRequests offers inside a workflow (T3 0.1.12 types only `act` and `wait`). Only ports/github.ts calls
 // these; the pipeline goes through the GitHub port. A refused `act` is an engine failure: a step body that must
-// treat it as data runs under `stepTry`.
+// treat it as data runs under `stepTry`, or under `attempt` inside a step.
 export interface PullRequestEffects {
   act(pr: PullRequestRef, action: PullRequestAction, options?: { readonly mergeMethod?: string }): Eff<void>;
   // null = the wait timed out.
@@ -81,6 +81,10 @@ export interface Engine {
   step<A>(name: string, returns: Sch<A>, body: () => Flow<A>): Eff<A>;
   // Like `step`, but a failure of the body is a value.
   stepTry<A>(name: string, returns: Sch<A>, body: () => Flow<A>): Eff<StepTry<A>>;
+  // Runs `body` inside the current step and gives its failure back as a value: a T3 effect that fails inside it (a refused
+  // `pullRequests.act`) is `failed` with the message, the step goes on. A try/catch in the flow does not catch such a
+  // failure on the real runtime. Only inside a step body.
+  attempt<A>(body: () => Flow<A>): Eff<StepTry<A>>;
   agentTry<A>(name: string, options: AgentOptions<A>): Eff<AgentTry<A>>;
   // null = nobody answered within the timeout.
   ask(name: string, options: AskOptions): Eff<Answer | null>;

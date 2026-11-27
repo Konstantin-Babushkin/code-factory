@@ -105,6 +105,10 @@ export const mergeVerdictText = (refusal: { readonly kind: string }): MergeOutco
 export const journaledMergeOutcome = (journaled: string, refusal: string): MergeOutcome =>
   journaled === "merged" || journaled === "conflict" || journaled === "other" ? journaled : mergeOutcome(journaled, refusal);
 
+// cf@8: the merge and what GitHub's refusal meant are one step (`yolo-merge-<k>`); cf@6 and cf@7 keep `yolo-merge-state-<k>` after it.
+export const ONE_STEP_MERGE_FIRST_VERSION = 8;
+export const hasOneStepMerge = (version: number): boolean => version >= ONE_STEP_MERGE_FIRST_VERSION;
+
 export type PrFailure = { readonly kind: "not-found" } | { readonly kind: "failed"; readonly reason: string };
 export const prFailureText = (failure: PrFailure): string => (failure.kind === "failed" ? failure.reason : "pull request not found");
 
