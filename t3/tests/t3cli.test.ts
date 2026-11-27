@@ -1,13 +1,13 @@
 // The t3 CLI port on the fake and on the real adapter (a stub `t3` script), the parser's cases, and the recorded T3 outputs.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import { createT3Cli, parseQuestions, parseRunShow, parseRuns, type T3Question } from "../workflows/lib/ports/t3cli.ts";
 import { questionsContract, runsContract, type QuestionsScene, type RunsScene } from "./contract/t3cli.contract.ts";
 import { FakeT3Cli } from "./fakes/t3cli.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
 
 const FIXTURES = new URL("./fixtures/t3/0.1.12/", import.meta.url);
 const fixture = (name: string): string => readFileSync(new URL(name, FIXTURES), "utf8");
@@ -15,8 +15,8 @@ const fixture = (name: string): string => readFileSync(new URL(name, FIXTURES), 
 questionsContract({ name: "fake", open: () => new FakeT3Cli() });
 runsContract({ name: "fake", open: () => new FakeT3Cli() });
 
-const tmp = mkdtempSync(join(tmpdir(), "cf-t3cli-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = makeTempDir("cf-t3cli-");
+after(removeTempDirs);
 
 type StubScene = QuestionsScene & { printing(stdout: string, exitCode?: number, stderr?: string): void; limitOutput(bytes: number): void; readonly lines: string[] };
 

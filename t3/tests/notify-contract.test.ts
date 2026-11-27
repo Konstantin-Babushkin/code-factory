@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import { createNotify, scrubToken, TELEGRAM_LIMIT } from "../workflows/lib/ports/notify.ts";
 import { notifyContract, TOKEN, type Scene } from "./contract/notify.contract.ts";
 import { FakeNotify, type TelegramAnswer } from "./fakes/notify.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
 
 const CHAT = "4242";
 
@@ -32,8 +32,8 @@ const listen = (server: Server): Promise<number> =>
   new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
 const close = (server: Server): Promise<void> => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
 
-const tmp = mkdtempSync(join(tmpdir(), "cf-notify-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = makeTempDir("cf-notify-");
+after(removeTempDirs);
 const tokenFile = (token: string): string => {
   const path = join(tmp, `token-${Math.random().toString(36).slice(2)}`);
   writeFileSync(path, `${token}\n`);
