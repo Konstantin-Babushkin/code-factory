@@ -4,7 +4,7 @@
 #   1. deploy this tree (`make t3.deploy`) unless the deployed files already equal it
 #   2. wait for a "Workflows registered" log event of that load that lists every name@version defined
 #      in t3/workflows/*.ts (a deploy writes cf.ts, then cf-watch.ts: the event in between lacks cf-watch@1)
-#   3. no file failed to load
+#   3. none of them is registered twice (the loader accepts a duplicate), no file failed to load
 #   4. a manual cf-watch and a manual cf-debt run end completed or skipped
 # Idempotent: a deploy reloads the T3 runtime, which interrupts the cf step running this script and
 # runs it again; the second run finds the deploy done and the runs under the same key.
@@ -46,6 +46,8 @@ if (cmd === "expected") {
   if (at !== null) console.log(`${at.atMs}\n${at.workflows.join("\n")}`);
 } else if (cmd === "missing") {
   console.log(p.missingWorkflows(a[0].split("\n").filter(Boolean), a[1].split("\n").filter(Boolean)).join("\n"));
+} else if (cmd === "duplicates") {
+  console.log(p.duplicateWorkflows(a[0].split("\n").filter(Boolean)).join("\n"));
 } else if (cmd === "load-failures") {
   console.log(w.parseLoadFailures(logs(a[0]), Number(a[1])).map((f) => `${f.file}: ${f.reason}`).join("\n"));
 } else if (cmd === "since") {
@@ -112,11 +114,13 @@ EVENT_MS=$(echo "$registered" | head -1)
 LIST=$(echo "$registered" | tail -n +2)
 echo "   registered: $(echo "$LIST" | tr '\n' ' ')"
 
-# 3. everything this tree defines is registered, nothing failed to load
+# 3. everything this tree defines is registered once, nothing failed to load
 [ -z "$MISSING" ] || fail "not registered: $(echo "$MISSING" | tr '\n' ' ')"
+DUPLICATES=$(policy duplicates "$LIST") || fail "policy duplicates: $DUPLICATES"
+[ -z "$DUPLICATES" ] || fail "defined by more than one file: $(echo "$DUPLICATES" | tr '\n' ' ')"
 FAILED=$(policy load-failures "$LOGS" "$([ "$SINCE" -gt 0 ] && echo "$SINCE" || echo "$EVENT_MS")") || fail "policy load-failures: $FAILED"
 [ -z "$FAILED" ] || fail "a workflow file was not loaded: $FAILED"
-echo "3. all of t3/workflows/*.ts registered, no load failure"
+echo "3. all of t3/workflows/*.ts registered once, no load failure"
 
 # 4. manual cf-watch and cf-debt runs; the key makes a re-run of this script reuse them
 SHA=$(git -C "$ROOT" rev-parse HEAD)

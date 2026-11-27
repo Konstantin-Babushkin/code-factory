@@ -185,6 +185,11 @@ export const registerSince = (beforeHash: string, afterHash: string, deployMs: n
 
 export const missingWorkflows = (expected: ReadonlyArray<string>, registered: ReadonlyArray<string>): ReadonlyArray<string> =>
   expected.filter((w) => !registered.includes(w));
+
+// The T3 loader (0.1.12) does not fail a load when a name@version is defined twice: it registers both
+// and lists the name twice, so two files that define cf-watch@1 are only visible here.
+export const duplicateWorkflows = (registered: ReadonlyArray<string>): ReadonlyArray<string> =>
+  [...new Set(registered.filter((w, i) => registered.indexOf(w) !== i))].sort();
 // "pass" goes on without a person; "ask" puts the stage's output to one.
 export const gateDecision = (
   mode: GateMode, ambiguity: number, questions: ReadonlyArray<string>, maxAmbiguity: number,

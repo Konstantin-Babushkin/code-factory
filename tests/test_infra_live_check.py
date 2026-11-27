@@ -204,3 +204,12 @@ def test_a_load_failure_after_the_deploy_fails_the_check(tmp_path: Path) -> None
     assert result.returncode == 1, result.stdout + result.stderr
     assert "a workflow file was not loaded" in result.stdout
     assert "/w/cf-watch.ts: boom" in result.stdout
+
+
+def test_a_name_registered_twice_fails_the_check(tmp_path: Path) -> None:
+    twice = [*defined_workflows(), "cf-watch@1"]
+    result = run_live_check_on_tree(
+        tmp_path, edit_in_deployed="cf-watch.ts", new_events=[registered_line(HOUR_NS, twice)]
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "defined by more than one file: cf-watch@1" in result.stdout

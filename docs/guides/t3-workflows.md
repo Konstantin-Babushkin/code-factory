@@ -12,7 +12,9 @@ lib-only change still changes its bytes. A deploy hot-reloads lib too: no restar
 then the others, each only when its bytes differ (a deploy that changes only `cf-watch.ts` writes only it; one
 that changes nothing writes none). Before that it removes deployed top-level `*.ts` files the tree no longer
 has. Two files must never define the same `name@version` (`cf-watch@1` moved from `cf.ts` to `cf-watch.ts`),
-so the old `cf.ts` is replaced before `cf-watch.ts` appears. Rolling back past this change: delete
+so the old `cf.ts` is replaced before `cf-watch.ts` appears. The loader (0.1.12) does not fail on a duplicate: a probe
+on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got no "was not loaded" event and a
+"Workflows registered" list with the name twice, so live-check fails on a name listed twice. Rolling back past this change: delete
 `~/.t3/workflows/cf-watch.ts` first (an older Makefile does not remove it), then deploy the older tree.
 
 | Path | What |

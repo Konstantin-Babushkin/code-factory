@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, fill, gateDecision,
   parseDebtItem,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, latestRegistered, registerSince, liveDirName, liveTail, LIVE_TAIL_LIMIT,
+  checksVerdict, duplicateWorkflows, effectiveGateMode, holdRecord, holdTransition, isHeld, latestRegistered, registerSince, liveDirName, liveTail, LIVE_TAIL_LIMIT,
   mergeOutcome, missingWorkflows, parseRegistered, pickRevertPr, shellArgs, revertArgs, workflowVersions, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   type GateMode, type Hold,
@@ -363,6 +363,14 @@ test("parseRegistered / latestRegistered / missingWorkflows", () => {
   assert.deepEqual(parseRegistered(""), []);
   assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
   assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
+});
+
+test("duplicateWorkflows lists each name@version registered more than once, sorted, once", () => {
+  assert.deepEqual(duplicateWorkflows([]), []);
+  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1"]), []);
+  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1", "cf-watch@1"]), ["cf-watch@1"]);
+  assert.deepEqual(duplicateWorkflows(["b@1", "a@1", "b@1", "a@1", "b@1"]), ["a@1", "b@1"]);
+  assert.deepEqual(duplicateWorkflows(["cf-watch@1", "cf-watch@2"]), []);
 });
 
 test("registerSince: only a changed cf.ts makes the loader reload, so only then an event must be newer", () => {
