@@ -1,7 +1,7 @@
 // What the cf@5 pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
 // a conflict, a refused push, a dirty tree and the cleanup of a run's worktrees and branches.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
@@ -138,6 +138,42 @@ test("redCheck: a configured test command runs every changed test file", async (
   await git.commit(project, { "a/b.spec.ts": "spec" }, "spec");
   const result = await ops.git.redCheck({ ...redArgs(project), testCommand: "vitest run {{file}}" });
   assert.deepEqual(result.files, [{ path: "a/b.spec.ts", isNew: true, outcome: "fails" }]);
+});
+
+// A real directory is the branch worktree (the node_modules link is a filesystem fact); the fake adopts it as a clone.
+const redWithInstalledDependency = async (lockfileOnBranch: string) => {
+  const git = FakeGit.forScenario("a".repeat(40), "main");
+  const project = mkdtempSync(`${tmpdir()}/cf-red-branch-`);
+  const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
+  const shell = new FakeShell();
+  const ops = createRepoOps({ policy, git, shell, tempDir, exec: async () => ({ code: 0, out: "" }) });
+  await git.commit(project, { "t3/package-lock.json": "lock 1" }, "lockfile on the base");
+  await git.pushBranch(project, "main");
+  await git.checkout(project, "feat", true);
+  await git.commit(project, { "t3/tests/new.test.ts": "uses fast-check", "t3/package-lock.json": lockfileOnBranch }, "test");
+  mkdirSync(`${project}/t3/node_modules/fast-check`, { recursive: true });
+  writeFileSync(`${project}/t3/node_modules/fast-check/package.json`, "{}");
+  shell.teach("node --test 't3/tests/new.test.ts'", ({ cwd }) => ({
+    exitCode: 1,
+    output: existsSync(`${cwd}/t3/node_modules/fast-check/package.json`) ? "AssertionError" : "Cannot find package 'fast-check' imported from x",
+  }));
+  return { project, tempDir, ops };
+};
+
+test("redCheck: the branch's node_modules is shared with the base worktree when the lockfile is equal", async () => {
+  const { project, tempDir, ops } = await redWithInstalledDependency("lock 1");
+  const result = await ops.git.redCheck(redArgs(project));
+  assert.deepEqual(result.files, [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "fails" }]);
+  assert.deepEqual(readdirSync(tempDir), []);
+  assert.equal(existsSync(`${project}/t3/node_modules/fast-check/package.json`), true, "the branch's install survives");
+  const again = await ops.git.redCheck(redArgs(project));
+  assert.equal(again.files[0]?.outcome, "fails", "a replay links again");
+});
+
+test("redCheck: with a different lockfile nothing is linked and the missing package is not red", async () => {
+  const { project, ops } = await redWithInstalledDependency("lock 2");
+  const result = await ops.git.redCheck(redArgs(project));
+  assert.deepEqual(result.files, [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "missing-dependency" }]);
 });
 
 test("redCheck: no test file on the branch runs nothing and makes no worktree", async () => {

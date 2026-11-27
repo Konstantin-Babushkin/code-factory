@@ -1779,6 +1779,13 @@ guarantee that a bug fix has a test that reproduces the bug.
   are logged. A send-back is a failed gate of the verify loop: the implementer gets "no test reproduces
   the bug", bounded by `maxVerifyFixes` and the review rounds. `errors` is a non-zero exit whose output
   shows a file that did not load or a missing runner (ASSUMPTION: matched by `LOAD_ERROR` in `policy.ts`).
+- **Missing npm package (T-0155).** The temporary worktree has no `node_modules`, so a new test importing a dev
+  dependency (fast-check, eslint) would error on the base and count as red. Two guards: `classifyBaseRun` gives
+  node's `Cannot find package '<bare name>'` its own outcome `missing-dependency`, which `redCheckVerdict` never
+  counts as red (a missing repo path, `Cannot find module '/path'`, is still `errors`); and the red check
+  symlinks `t3/node_modules` (and `./node_modules`) of the branch worktree into the base worktree when the
+  lockfile is identical on the branch's HEAD and on `origin/<base>`, so the test really runs there. Different
+  lockfile: no link, the package stays missing, not red. No `npm ci` on the base (slow, needs the network).
 - **Test command.** The repo config has an optional `testCommand` (`{{file}}` = the quoted path); `null` or
   missing = built in: `node --test <file>` for `*.test.ts`, `uv run pytest <file>` for Python tests. A file
   with no known runner is `unrunnable` and never counts as red. `verifyCommand` cannot be used: it is the

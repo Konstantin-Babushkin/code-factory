@@ -51,6 +51,15 @@ test("a fix that never gets a red test stops after the allowed fixes, no PR is m
   assert.equal(r.world.prs.length, 0);
 });
 
+test("a fix whose only new test imports fast-check and cannot load it on the base is sent back, not counted red", async () => {
+  const missing: RedCheck = { files: [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "missing-dependency" }] };
+  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [missing, red]; } });
+  assert.equal(r.outcome.status, "completed");
+  assert.match(briefOf(r, "fix-check-1-1-1"), NO_RED_TEST);
+  assert.match(briefOf(r, "fix-check-1-1-1"), /t3\/tests\/new\.test\.ts \(new\): an npm package it imports is missing on the base/);
+  assert.equal(fixChecks(r), 1);
+});
+
 test("a change is never sent back, whatever the tests did on the base; the results are logged", async () => {
   for (const found of [green, noTests]) {
     const r = await runScenario({ version: 6, config: yoloConfig, setup: (w) => { w.redChecks = [found]; } });

@@ -231,7 +231,8 @@ export type SpecKind = "fix" | "change";
 
 // How one test file behaved on the base's code (the branch's test file in a worktree of origin/<base>).
 // unrunnable: no command is known for the file, so nothing was run.
-export type BaseOutcome = "fails" | "passes" | "errors" | "unrunnable";
+// missing-dependency: the file imports an npm package the base worktree cannot resolve; says nothing about the bug.
+export type BaseOutcome = "fails" | "passes" | "errors" | "unrunnable" | "missing-dependency";
 export type RedCheckFile = { readonly path: string; readonly isNew: boolean; readonly outcome: BaseOutcome };
 export type RedVerdict = "pass" | "send-back";
 
@@ -255,18 +256,23 @@ export const testRunCommand = (path: string, configured: string | null): string 
 // A non-zero exit that is not a failed test: the file did not load or the runner is missing. A failing
 // assertion and a missing import both exit 1, so the output tells them apart.
 const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|does not provide an export named|ModuleNotFoundError|ImportError|SyntaxError|ERROR collecting|no tests ran|command not found/i;
+// Node names a missing npm package `Cannot find package 'fast-check'`; a missing repo file is `Cannot find module '/path'`.
+const MISSING_BARE_PACKAGE = /Cannot find package '[^'./][^']*'/;
 const RUNNER_MISSING_EXIT_CODES: ReadonlyArray<number> = [126, 127];
 
 export const classifyBaseRun = (run: CommandRun): Exclude<BaseOutcome, "unrunnable"> => {
   if ("ok" in run) return "passes";
   if ("timedOut" in run) return "errors";
-  return RUNNER_MISSING_EXIT_CODES.includes(run.exitCode) || LOAD_ERROR.test(run.tail) ? "errors" : "fails";
+  if (RUNNER_MISSING_EXIT_CODES.includes(run.exitCode)) return "errors";
+  if (MISSING_BARE_PACKAGE.test(run.tail)) return "missing-dependency";
+  return LOAD_ERROR.test(run.tail) ? "errors" : "fails";
 };
 
 // A fix needs a test file that fails on the base. An error on the base counts as a failure only for a NEW file:
 // a new test of the fix's own module or function cannot load on a base that lacks it, which is red for the
 // right reason. A changed test file that errors on the base broke for another reason (a helper, a moved file),
-// so it proves nothing. A `change` is never sent back; the results are still logged.
+// so it proves nothing. A missing npm package is never red: it is the worktree's setup, not the bug. A `change`
+// is never sent back; the results are still logged.
 export const redCheckVerdict = (kind: SpecKind | undefined, results: ReadonlyArray<RedCheckFile>): RedVerdict => {
   if (kind !== "fix") return "pass";
   const isRed = (r: RedCheckFile): boolean => r.outcome === "fails" || (r.outcome === "errors" && r.isNew);
@@ -274,7 +280,9 @@ export const redCheckVerdict = (kind: SpecKind | undefined, results: ReadonlyArr
 };
 
 export const redCheckNote = (baseRef: string, results: ReadonlyArray<RedCheckFile>): string => {
-  const lines = results.map((r) => `${r.path} (${r.isNew ? "new" : "changed"}): ${r.outcome} on origin/${baseRef}`);
+  const describe = (r: RedCheckFile): string =>
+    r.outcome === "missing-dependency" ? "an npm package it imports is missing on the base, so this is not red" : r.outcome;
+  const lines = results.map((r) => `${r.path} (${r.isNew ? "new" : "changed"}): ${describe(r)} on origin/${baseRef}`);
   return lines.length === 0 ? "No test file was added or changed on the branch." : lines.join("\n");
 };
 
