@@ -155,10 +155,13 @@ def cmd_spend(ctx: Context, argv: list[str]) -> None:
 
 
 def cmd_init(ctx: Context, argv: list[str]) -> None:
-    if not 1 <= len(argv) <= 2:
-        raise UsageError
-    url = argv[0]
-    name = argv[1] if len(argv) == 2 else repos.repo_name_from_url(url)
+    match argv:
+        case [url]:
+            name = repos.repo_name_from_url(url)
+        case [url, name]:
+            pass
+        case _:
+            raise UsageError
     if not repos.is_valid_repo_name(name):
         raise UsageError
     checkout = ctx.repos_dir / name
