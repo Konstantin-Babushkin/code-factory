@@ -332,7 +332,7 @@ def matching_record() -> dict[str, object]:
     }
 
 
-def test_a_saved_record_of_the_deployed_files_stands_in_for_a_rotated_out_event(tmp_path: Path) -> None:
+def test_a_saved_record_stands_in_for_a_rotated_out_event(tmp_path: Path) -> None:
     result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record=matching_record())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1. deploy: skipped" in result.stdout
@@ -354,8 +354,12 @@ def test_no_event_and_an_unreadable_saved_record_fails_naming_it(tmp_path: Path)
     assert "is unreadable" in result.stdout
 
 
-def test_no_event_and_a_saved_record_of_other_files_fails_naming_the_hash(tmp_path: Path) -> None:
-    other = {"workflows_hash": "0" * 64, "at_ms": 1_700_000_000_000, "workflows": defined_workflows()}
+def test_no_event_and_a_record_of_other_files_fails(tmp_path: Path) -> None:
+    other = {
+        "workflows_hash": "0" * 64,
+        "at_ms": 1_700_000_000_000,
+        "workflows": defined_workflows(),
+    }
     result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record=other)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "is for other workflow files than the deployed ones" in result.stdout
@@ -370,7 +374,7 @@ def test_a_record_never_satisfies_the_wait_for_a_reload(tmp_path: Path) -> None:
     assert "saved registration record from" not in result.stdout
 
 
-def test_a_passing_run_leaves_a_record_of_the_deployed_files_and_a_second_run_keeps_it(tmp_path: Path) -> None:
+def test_a_passing_run_leaves_a_record_a_second_run_keeps(tmp_path: Path) -> None:
     result = run_live_check_on_tree(tmp_path, edit_in_deployed=None, new_events=[])
     assert result.returncode == 0, result.stdout + result.stderr
     record_file = tmp_path / "workflows" / "REGISTERED"

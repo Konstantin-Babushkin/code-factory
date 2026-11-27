@@ -5,6 +5,7 @@ import {
   chooseRegistration, duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistrationRecord, registerSince,
   registrationRecordText, workflowVersions,
 } from "../workflows/lib/livecheck.ts";
+import type { RegisteredEvent } from "../workflows/lib/ports/t3log.ts";
 import { loadFailure, registered } from "./server-log-lines.ts";
 
 test("workflowVersions reads name@version from the definitions", () => {
@@ -60,7 +61,7 @@ test("registerSince: only a changed cf.ts makes the loader reload, so only then 
   assert.equal(registerSince("", "", 1000), 1000);
 });
 
-const EVENT = registered("2026-11-27T06:00:00Z", ["cf@6", "cf-watch@1"]);
+const EVENT: RegisteredEvent = { kind: "registered", atMs: Date.parse("2026-11-27T06:00:00Z"), workflows: ["cf@6", "cf-watch@1"] };
 const RECORD = { workflowsHash: "aaa", atMs: Date.parse("2026-11-27T04:00:00Z"), workflows: ["cf@6", "cf-debt@1"] };
 const saved = (record = RECORD) => ({ state: "saved", record }) as const;
 
