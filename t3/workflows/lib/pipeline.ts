@@ -350,7 +350,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     let review: Review | undefined;
     let accept: Acceptance | null = null;
     let rounds = 0;
-    let verifiedSha = "";
+    let verifiedSha: string | undefined;
     const fix = function* (name: string, brief: string): Flow<Handoff> {
       return (yield* runAgent(who, name, { thread, returns: S.handoff, timeout: "1 hour", brief })).value;
     };
@@ -406,7 +406,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
         brief: P.fill(prompts.acceptance, {
           id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
-          verifyCommand: cfg.verifyCommand, verifiedSha,
+          verifyCommand: cfg.verifyCommand, verifiedSha: verifiedSha ?? "",
         }),
       })).value;
       if (accept.passed) break;
