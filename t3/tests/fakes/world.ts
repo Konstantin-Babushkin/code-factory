@@ -1,6 +1,10 @@
 // A fake of the outside world the pipeline touches besides the engine: a git remote, GitHub (fakes/github.ts), the spend
 // transcripts. It keeps what a scenario asserts on: which PRs exist and in what state, what was pushed, merged
 // and cleaned up. Answers are scripted per call (the nth rebase, the nth verify, ...) and default to success.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import * as policy from "../../workflows/lib/policy.ts";
 import { createHost } from "../../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
@@ -25,6 +29,7 @@ export class FakeWorld {
   // and the live test (shell commands) stay scripted here until the shell fake runs them.
   readonly fakeGit: FakeGit;
   private readonly ops: ReturnType<typeof createRepoOps>;
+  private readonly tempDir = mkdtempSync(join(tmpdir(), "cf-world-"));
 
   // Pull requests, merges, polls, checks standings and the revert: the GitHub fake (fakes/github.ts).
   readonly github: FakeGitHub;
@@ -48,7 +53,12 @@ export class FakeWorld {
     this.clock = clock;
     this.github = new FakeGitHub(clock, repoUrl);
     this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
-    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }) });
+    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }), tempDir: this.tempDir });
+  }
+
+  // The run directories repo-ops makes live here, never in the machine's /tmp; runScenario removes them.
+  dispose(): void {
+    rmSync(this.tempDir, { recursive: true, force: true });
   }
 
   nextCommit(): string {

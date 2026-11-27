@@ -173,6 +173,21 @@ export const holdTransition = (prevRecorded: string | null, hold: Hold | null): 
 // The fresh worktree of origin/<base> that the post-merge command runs in: one per run.
 export const liveDirName = (runId: string): string => `cf-live-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
 
+// Whether a run's temporary directory may be removed: only a direct child of `tempDir` with a name. A mutated or
+// buggy directory name (`""` makes `<tempDir>/`) must never turn the recursive removal into a wipe of `tempDir`.
+export type RunDirRemoval = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export const runDirRemoval = (tempDir: string, dir: string): RunDirRemoval => {
+  const refuse = (why: string): RunDirRemoval => ({ ok: false, reason: `${dir} ${why} (temp dir ${tempDir})` });
+  const base = tempDir.replace(/\/+$/, "");
+  if (base === "") return refuse("is not under a named temp dir");
+  if (dir.split("/").includes("..")) return refuse("has a `..` segment");
+  if (!dir.startsWith(`${base}/`)) return refuse("is not inside the temp dir");
+  const name = dir.slice(base.length + 1);
+  if (name === "" || name === ".") return refuse("has no directory name");
+  if (name.includes("/")) return refuse("is not a direct child of the temp dir");
+  return { ok: true };
+};
+
 export type PrListItem = { readonly url: string; readonly title: string; readonly body: string };
 // The open revert PR of PR `number` (GitHub titles it `Revert "<title>"` and says `Reverts <repo>#<n>`).
 export const pickRevertPr = (items: ReadonlyArray<PrListItem>, number: string, prTitle: string): string | null => {

@@ -60,11 +60,11 @@ test("#81 PATH: a configured command run through the login shell still finds wha
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   try {
-    const ops = createRepoOps({ policy, git: new FakeGit(), shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }), github: noGitHub, host });
+    const ops = createRepoOps({ policy, git: new FakeGit(), shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }), github: noGitHub, host, tempDir: dir });
     const check = await ops.git.e2e(work, "t3-like-tool");
     assert.equal(check.ok, true, check.tail);
     assert.match(check.tail, /tool-found/);
-    const without = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath, github: noGitHub, host });
+    const without = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath, github: noGitHub, host, tempDir: dir });
     assert.equal((await without.git.e2e(work, "t3-like-tool")).ok, false, "the same command is lost without the server PATH");
   } finally {
     if (savedHome === undefined) delete process.env.HOME;

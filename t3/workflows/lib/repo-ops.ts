@@ -18,6 +18,7 @@ export type RepoOpsConfig = {
   readonly github: GitHubPort;
   readonly host: HostPort;
   readonly tempDir?: string;
+  readonly log?: (line: string) => void;
   readonly now?: () => number;
 };
 export type RepoOps = { readonly git: GitOps };
@@ -33,6 +34,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const git = cfg.git;
   const host = cfg.host;
   const tempDir = cfg.tempDir ?? host.tempDir();
+  const log = cfg.log ?? ((line: string): void => console.error(line));
   const now = cfg.now ?? Date.now;
   const mustStep = (what: string, s: GitStep | HostStep): void => {
     if (!s.ok) throw new Error(`${what} failed: ${P.tail(s.reason, 800)}`);
@@ -40,7 +42,14 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
   const redDir = (runId: string) => `${tempDir}/${P.redDirName(runId)}`;
 
+  // The one place a run's directory is removed recursively: the policy decides first, so a refused path is
+  // untouched by git and by the host, and there is no other path to fall back to.
   const dropWorktree = async (project: string, dir: string): Promise<void> => {
+    const removal = P.runDirRemoval(tempDir, dir);
+    if (!removal.ok) {
+      log(`repo-ops: refused to remove ${dir}: ${removal.reason}`);
+      throw new Error(`refused to remove ${dir}: ${removal.reason}`);
+    }
     await git.removeWorktree(project, dir);
     mustStep(`remove ${dir}`, host.removeTree(dir));
     await git.pruneWorktrees(project);
