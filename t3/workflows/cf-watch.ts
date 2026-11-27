@@ -171,7 +171,7 @@ const watchOnce = Effect.gen(function* () {
   const change = pauseTransition(prevPause, pause, now);
   const pauseNow = pauseRecord(pause, now);
   if (change === "none") { if (prevPause !== pauseNow) yield* ledger("pause").set(pauseNow); }
-  else if (yield* deliver(formatPause(change, pause, prevPause))) yield* ledger("pause").set(pauseNow);
+  else if (yield* deliver(formatPause(change, pause))) yield* ledger("pause").set(pauseNow);
 
   // Repo holds (cf@3 live test failed, or `cf hold`): one alert when a hold turns on, one when it turns off
   const holds = yield* store.entries(HOLD_PREFIX, Hold);
@@ -183,7 +183,7 @@ const watchOnce = Effect.gen(function* () {
     const move = holdTransition(prevHold, hold);
     const holdNow = holdRecord(hold);
     if (move === "none") { if (prevHold !== holdNow) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow); }
-    else if (yield* deliver(formatHold(move, repo, hold, prevHold))) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow);
+    else if (yield* deliver(formatHold(move, repo, hold))) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow);
   }
 
   // A workflow file that failed to load

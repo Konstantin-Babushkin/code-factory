@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  alertSettings, attemptNote, deliveryOutcome, diskTransition, formatHold, formatNewQuestion, formatPause, formatPaused,
-  formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours, isRecentlyEnded, isReminderDue, ledgerKey,
-  parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition, questionId, remindersFor, TELEGRAM_LIMIT,
-  type OpenQuestion, type Timing,
+  alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
+  formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
+  isRecentlyEnded, isReminderDue, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  questionId, remindersFor, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
-import { DEFAULT_TIMEZONE, holdRecord, type Hold } from "../workflows/lib/policy.ts";
+import { DEFAULT_TIMEZONE, type Hold } from "../workflows/lib/policy.ts";
 
 const HOLD: Hold = { since: "2026-11-26T10:00:00.000Z", reason: "live test failed", pr: "https://x/pull/7", revertPr: "https://x/pull/8", runId: "r1" };
 
@@ -179,7 +179,7 @@ const raw = (name: string, data: Record<string, unknown>, extra: Record<string, 
 test("parseQuestions", () => {
   const long = "x".repeat(2000);
   const qs = parseQuestions(JSON.stringify([
-    raw("human-1", { summary: long, commit: "abc" }),
+    raw("human-1", { text: long, commit: "abc" }),
     raw("spec-gate-1", { text: "the spec" }, { links: [] }),
     raw("implement/failed", { reason: "boom" }),
     { runId: "r2" },
@@ -192,6 +192,7 @@ test("parseQuestions", () => {
   assert.deepEqual(qs[0]!.links, [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }]);
   assert.equal(qs[1]!.excerpt, "the spec");
   assert.equal(qs[2]!.excerpt, "boom");
+  assert.equal(parseQuestions(JSON.stringify([raw("human-1", { summary: "handoff", commit: "abc" })]))![0]!.excerpt, "");
   assert.deepEqual(parseQuestions("[]"), []);
   assert.equal(parseQuestions("Error: no server"), null);
   assert.equal(parseQuestions("{}"), null);
@@ -203,30 +204,102 @@ const question: OpenQuestion = {
   links: [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }], excerpt: "Adds the thing.",
 };
 
-test("message formatting", () => {
-  const fresh = formatNewQuestion("T-0106 title", question);
-  for (const part of ["T-0106 title", "human-1", "Draft PR ready", "merge | changes | close", "Adds the thing.", "Pull request: https://github.com/o/r/pull/7"]) {
-    assert.ok(fresh.includes(part), part);
+const MARKERS = ["[Q]", "[Q×", "[AM]", "[STOP]", "[PAUSED]", "[PAUSE", "[HOLD", "[DISK", "[LOAD]", "[IMG]"];
+const assertShape = (text: string, maxLines: number, why: string) => {
+  assert.ok(MARKERS.some((m) => text.startsWith(m)), `${why}: starts with a tag: ${text}`);
+  assert.ok(text.split("\n").length <= maxLines, `${why}: at most ${maxLines} lines`);
+  assert.ok(!text.includes("cf:") && !text.includes("t3 workflow show"), `${why}: no old wording`);
+};
+
+test("[Q] new question: tag line, gate and choices, question text or PR link", () => {
+  const gate: OpenQuestion = { ...question, name: "spec-gate-1", title: "Approve the spec?", choices: ["approve", "revise"], links: [], excerpt: "Is the scope right?" };
+  const cases: ReadonlyArray<[string, string, OpenQuestion, string]> = [
+    ["question text on line 3", "T-0106 title", gate, "[Q] T-0106 title\nspec-gate-1: approve | revise\nIs the scope right?"],
+    ["no question text: the PR link", "T-0106 title", { ...question, excerpt: "" }, "[Q] T-0106 title\nhuman-1: merge | changes | close\nhttps://github.com/o/r/pull/7"],
+    ["text wins over the link", "T-0106 title", { ...question, excerpt: "Merge it?" }, "[Q] T-0106 title\nhuman-1: merge | changes | close\nMerge it?"],
+    ["no choices, no text, no link", "T-0106 title", { ...question, choices: [], links: [], excerpt: "" }, "[Q] T-0106 title\nhuman-1"],
+    ["only the first link", "T-0106 title", { ...question, excerpt: "", links: [...question.links, { label: "Run", url: "https://x/run" }] }, "[Q] T-0106 title\nhuman-1: merge | changes | close\nhttps://github.com/o/r/pull/7"],
+    ["title without a task id", "plain title", gate, "[Q] plain title\nspec-gate-1: approve | revise\nIs the scope right?"],
+    ["id without a title", "T-0106", gate, "[Q] T-0106\nspec-gate-1: approve | revise\nIs the scope right?"],
+    ["newlines in the text", "T-0106 title", { ...gate, excerpt: "a\n\n b" }, "[Q] T-0106 title\nspec-gate-1: approve | revise\na b"],
+  ];
+  for (const [why, runTitle, q, want] of cases) {
+    const got = formatNewQuestion(runTitle, q);
+    assert.equal(got, want, why);
+    assertShape(got, 4, why);
   }
-  const bare = formatNewQuestion("T", { ...question, choices: [], links: [], excerpt: "" });
-  assert.equal(bare, "cf: new question on T (human-1)\nDraft PR ready");
-  const items = [{ runTitle: "A", q: question }, { runTitle: "B", q: { ...question, name: "spec-gate-1", title: "Spec?" } }];
-  const digest = formatReminders(items, true);
-  assert.ok(digest.startsWith("cf: good morning, 2 open question(s)"));
-  assert.ok(digest.includes("A (human-1)") && digest.includes("B (spec-gate-1)") && digest.includes("Spec?"));
-  assert.ok(formatReminders(items, false).startsWith("cf: 2 question(s) still open"));
-  assert.equal(formatStopped("T-1 t", "id1", "cancelled by human"), "cf: T-1 t stopped: cancelled by human. t3 workflow show id1");
-  assert.equal(formatPaused("T-1 t", "id1", "verify failed"), "cf: T-1 t is paused (verify failed). t3 workflow show id1");
-  const pause = { until: "2026-11-26T12:00:00Z", reason: "usage limit" };
-  assert.equal(formatPause("on", pause, null), "cf: usage pause on until 2026-11-26T12:00:00Z: usage limit");
-  assert.equal(formatPause("off", null, `on:${pause.until}`), "cf: usage pause is off (was until 2026-11-26T12:00:00Z)");
 });
 
-test("messages are cut to the Telegram limit", () => {
-  const huge = { ...question, title: "t".repeat(5000), excerpt: "e".repeat(5000) };
-  assert.equal(formatNewQuestion("T", huge).length, TELEGRAM_LIMIT);
-  assert.equal(formatReminders([{ runTitle: "T", q: huge }], false).length, TELEGRAM_LIMIT);
-  assert.equal(formatStopped("T", "id", "d".repeat(5000)).length, TELEGRAM_LIMIT);
+test("a long run title is cut to 50 chars, a long question to 120, shorter ones stay whole", () => {
+  const long = formatNewQuestion(`T-0106 ${"t".repeat(80)}`, { ...question, excerpt: "q".repeat(300) });
+  assert.equal(long.split("\n")[0], `[Q] T-0106 ${"t".repeat(49)}…`);
+  assert.equal(long.split("\n")[2], `${"q".repeat(119)}…`);
+  const exact = formatNewQuestion(`T-0106 ${"t".repeat(50)}`, { ...question, excerpt: "q".repeat(120) });
+  assert.equal(exact.split("\n")[0], `[Q] T-0106 ${"t".repeat(50)}`);
+  assert.equal(exact.split("\n")[2], "q".repeat(120));
+  assertShape(long, 4, "long");
+});
+
+test("[Q×N] reminder and [AM] digest: one line per open question, 10 at most, then +N more", () => {
+  const two = [
+    { runTitle: "T-0106 first", q: question },
+    { runTitle: "T-0107 second", q: { ...question, name: "spec-gate-1", choices: ["approve", "revise"] } },
+  ];
+  assert.equal(formatReminders(two, false), "[Q×2] 2 open\nT-0106 human-1: merge | changes | close\nT-0107 spec-gate-1: approve | revise");
+  assert.equal(formatReminders(two, true), "[AM] 2 open\nT-0106 human-1: merge | changes | close\nT-0107 spec-gate-1: approve | revise");
+  assert.equal(formatReminders([{ runTitle: "T-0106 first", q: { ...question, choices: [] } }], false), "[Q×1] 1 open\nT-0106 human-1");
+  assert.equal(formatReminders([{ runTitle: "plain title", q: question }], false), "[Q×1] 1 open\nplain title human-1: merge | changes | close");
+  const many = Array.from({ length: 13 }, (_, i) => ({ runTitle: `T-${String(i).padStart(4, "0")} t`, q: { ...question, choices: ["a"] } }));
+  const lines = formatReminders(many, true).split("\n");
+  assert.equal(lines.length, 12);
+  assert.equal(lines[0], "[AM] 13 open");
+  assert.equal(lines[10], "T-0009 human-1: a");
+  assert.equal(lines[11], "+3 more");
+  assert.equal(formatReminders(many.slice(0, 10), false).split("\n").length, 11);
+  assert.equal(formatReminders(many.slice(0, 11), false).split("\n").at(-1), "+1 more");
+  assert.ok(formatReminders([{ runTitle: "T-1 t", q: { ...question, choices: ["x".repeat(300)] } }], false).split("\n")[1]!.length <= 120);
+  assertShape(formatReminders(many, false), 12, "reminder");
+  assertShape(formatReminders(many, true), 12, "digest");
+});
+
+test("[STOP] and [PAUSED]: tag line, reason, cf show", () => {
+  const cases: ReadonlyArray<[string, string]> = [
+    [formatStopped("T-0001 t", "id1", "cancelled by human"), "[STOP] T-0001 t\ncancelled by human\ncf show T-0001"],
+    [formatStopped("T-0001 t", "id1", ""), "[STOP] T-0001 t\ncf show T-0001"],
+    [formatStopped("plain", "id1", "x"), "[STOP] plain\nx\ncf show id1"],
+    [formatStopped("T-0001 t", "id1", "d".repeat(500)), `[STOP] T-0001 t\n${"d".repeat(119)}…\ncf show T-0001`],
+    [formatPaused("T-0001 t", "id1", "verify failed"), "[PAUSED] T-0001 t\nverify failed\ncf show T-0001"],
+    [formatPaused("T-0001 t", "id1", "multi\nline"), "[PAUSED] T-0001 t\nmulti line\ncf show T-0001"],
+  ];
+  for (const [got, want] of cases) {
+    assert.equal(got, want);
+    assertShape(got, 4, want);
+  }
+});
+
+test("[PAUSE], [HOLD], [DISK], [LOAD], [IMG]: exact shapes, off and ok in the tag", () => {
+  const pause = { until: "2026-11-26T12:00:00Z", reason: "usage limit" };
+  const cases: ReadonlyArray<[string, string]> = [
+    [formatPause("on", pause), "[PAUSE]\nuntil 2026-11-26T12:00:00Z: usage limit"],
+    [formatPause("on", null), "[PAUSE]"],
+    [formatPause("off", null), "[PAUSE off]"],
+    [formatPause("off", pause), "[PAUSE off]"],
+    [formatHold("on", "radar", HOLD), "[HOLD] radar\nlive test failed\ncf unhold radar"],
+    [formatHold("on", "radar", null), "[HOLD] radar\ncf unhold radar"],
+    [formatHold("off", "radar", null), "[HOLD off] radar"],
+    [formatHold("off", "radar", HOLD), "[HOLD off] radar"],
+    [formatDisk("low", "/factory", 0.456, 1), "[DISK] /factory\n0.46 GB free, min 1"],
+    [formatDisk("recovered", "/factory", 2.1, 1), "[DISK ok] /factory\n2.10 GB free"],
+    [formatLoadFailure({ file: "cf.ts", reason: "SyntaxError: bad" }), "[LOAD] cf.ts\nSyntaxError: bad"],
+    [formatLoadFailure({ file: "cf.ts", reason: "" }), "[LOAD] cf.ts"],
+    [formatLoadFailure({ file: "cf.ts", reason: "r".repeat(200) }), `[LOAD] cf.ts\n${"r".repeat(119)}…`],
+    [formatImageStale(3, "abcdef0123456789"), "[IMG] origin/main abcdef0\n3 commits behind, oldest > 2 h"],
+    [formatImageStale(1, "abcdef0123456789"), "[IMG] origin/main abcdef0\n1 commit behind, oldest > 2 h"],
+  ];
+  for (const [got, want] of cases) {
+    assert.equal(got, want);
+    assertShape(got, 4, want);
+  }
 });
 
 test("parseLoadFailures reads the T3 log event", () => {
@@ -247,12 +320,4 @@ test("parseLoadFailures reads the T3 log event", () => {
   ]);
   assert.deepEqual(parseLoadFailures(text, Date.parse("2026-11-26T10:05:00Z")), [{ file: "cf-b.ts", reason: "later" }]);
   assert.deepEqual(parseLoadFailures("", 0), []);
-});
-
-test("formatHold names the repo, reason and revert PR", () => {
-  const on = formatHold("on", "radar", HOLD, null);
-  for (const part of ["radar", "live test failed", "revert PR https://x/pull/8", "PR https://x/pull/7", "cf unhold radar"]) assert.ok(on.includes(part), part);
-  assert.ok(formatHold("on", "radar", { ...HOLD, pr: null, revertPr: null }, null).includes("no revert PR"));
-  const off = formatHold("off", "radar", null, holdRecord(HOLD));
-  assert.ok(off.includes("radar") && off.includes("off") && off.includes(HOLD.since));
 });

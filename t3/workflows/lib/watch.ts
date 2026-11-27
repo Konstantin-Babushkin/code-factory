@@ -97,7 +97,7 @@ export const parseQuestions = (json: string): ReadonlyArray<OpenQuestion> | null
     out.push({
       id: questionId(runId, name, data), runId, name, title: str(request.title) ?? name,
       choices: strings(request.choices), links,
-      excerpt: cut(str(data.text) ?? str(data.reason) ?? str(data.summary) ?? "", EXCERPT_LIMIT),
+      excerpt: cut(str(data.text) ?? str(data.reason) ?? "", EXCERPT_LIMIT),
     });
   }
   return out;
@@ -241,52 +241,68 @@ export const deliveryOutcome = (a: Attempt): "recorded" | "retry" => {
 export const attemptNote = (a: Attempt): string =>
   a.kind === "response" ? `telegram ${a.status}${a.ok ? "" : " not ok"}` : a.kind === "error" ? "send failed" : "logged";
 
-const questionBody = (q: OpenQuestion): string[] => [
-  q.title,
-  ...(q.choices.length ? [`Choices: ${q.choices.join(" | ")}`] : []),
-  ...(q.excerpt ? [q.excerpt] : []),
-  ...q.links.map((l) => `${l.label}: ${l.url}`),
-];
+// Every message is `[TAG] <T-NNNN> <title>`, an optional fact line and an optional command-or-link line.
+const TITLE_LIMIT = 50;
+const FACT_LIMIT = 120;
+const MAX_REMINDER_LINES = 10;
+
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+const fact = (s: string): string => cut(oneLine(s), FACT_LIMIT);
+const message = (...lines: ReadonlyArray<string | null>): string =>
+  lines.filter((l): l is string => l !== null && l !== "").join("\n");
+
+// The run title is `T-NNNN <task title>` (cf.ts); a title without the id is kept whole.
+const splitRunTitle = (runTitle: string): { readonly taskId: string | null; readonly title: string } => {
+  const m = /^(T-\d+)(?:\s+(.*))?$/s.exec(runTitle.trim());
+  return m ? { taskId: m[1]!, title: cut(oneLine(m[2] ?? ""), TITLE_LIMIT) } : { taskId: null, title: cut(oneLine(runTitle), TITLE_LIMIT) };
+};
+const tagLine = (tag: string, runTitle: string): string => {
+  const { taskId, title } = splitRunTitle(runTitle);
+  return message([`[${tag}]`, taskId, title].filter((x) => x !== null && x !== "").join(" "));
+};
+const taskRef = (runTitle: string): string => {
+  const { taskId, title } = splitRunTitle(runTitle);
+  return taskId ?? title;
+};
 
 export const formatNewQuestion = (runTitle: string, q: OpenQuestion): string =>
-  cut([`cf: new question on ${runTitle} (${q.name})`, ...questionBody(q)].join("\n"), TELEGRAM_LIMIT);
+  message(
+    tagLine("Q", runTitle),
+    q.choices.length ? `${q.name}: ${q.choices.join(" | ")}` : q.name,
+    q.excerpt ? fact(q.excerpt) : (q.links[0]?.url ?? null),
+  );
 
-// A reminder or the morning digest: one message, each open question with its run.
+// A reminder or the morning digest: one line per open question, the rest as `+N more`.
 export const formatReminders = (
   items: ReadonlyArray<{ readonly runTitle: string; readonly q: OpenQuestion }>, isDigest: boolean,
 ): string => {
-  const head = isDigest ? `cf: good morning, ${items.length} open question(s)` : `cf: ${items.length} question(s) still open`;
-  const body = items.map(({ runTitle, q }) => [`\n${runTitle} (${q.name})`, ...questionBody(q)].join("\n"));
-  return cut([head, ...body].join("\n"), TELEGRAM_LIMIT);
+  const head = isDigest ? `[AM] ${items.length} open` : `[Q×${items.length}] ${items.length} open`;
+  const rows = items.slice(0, MAX_REMINDER_LINES).map(({ runTitle, q }) =>
+    fact(`${taskRef(runTitle)} ${q.name}${q.choices.length ? `: ${q.choices.join(" | ")}` : ""}`));
+  const more = items.length > MAX_REMINDER_LINES ? `+${items.length - MAX_REMINDER_LINES} more` : null;
+  return message(head, ...rows, more);
 };
 
+const showCommand = (runTitle: string, runId: string): string => `cf show ${splitRunTitle(runTitle).taskId ?? runId}`;
+
 export const formatStopped = (title: string, id: string, detail: string): string =>
-  cut(`cf: ${title} stopped: ${detail || "(no reason)"}. t3 workflow show ${id}`, TELEGRAM_LIMIT);
+  message(tagLine("STOP", title), fact(detail), showCommand(title, id));
 
 export const formatPaused = (title: string, id: string, detail: string): string =>
-  cut(`cf: ${title} is paused (${detail}). t3 workflow show ${id}`, TELEGRAM_LIMIT);
+  message(tagLine("PAUSED", title), fact(detail), showCommand(title, id));
 
-export const formatPause = (kind: "on" | "off", pause: Pause, prevRecorded: string | null): string =>
-  kind === "on" && pause !== null
-    ? `cf: usage pause on until ${pause.until}: ${pause.reason}`
-    : `cf: usage pause is off${prevRecorded?.startsWith("on:") ? ` (was until ${prevRecorded.slice(3)})` : ""}`;
+export const formatPause = (kind: "on" | "off", pause: Pause): string =>
+  kind === "on" ? message("[PAUSE]", pause === null ? null : fact(`until ${pause.until}: ${pause.reason}`)) : "[PAUSE off]";
 
 export const formatDisk = (kind: "low" | "recovered", path: string, freeGb: number, minGb: number): string =>
   kind === "low"
-    ? `cf: ${path} has ${freeGb.toFixed(2)} GB free, below ${minGb} GB`
-    : `cf: ${path} has ${freeGb.toFixed(2)} GB free again`;
+    ? message(`[DISK] ${path}`, `${freeGb.toFixed(2)} GB free, min ${minGb}`)
+    : message(`[DISK ok] ${path}`, `${freeGb.toFixed(2)} GB free`);
 
-export const formatLoadFailure = (f: LoadFailure): string =>
-  cut(`cf: workflow file ${f.file} was not loaded: ${f.reason}`, TELEGRAM_LIMIT);
+export const formatLoadFailure = (f: LoadFailure): string => message(`[LOAD] ${f.file}`, fact(f.reason));
 
 export const formatImageStale = (count: number, sha: string): string =>
-  `cf: the image lags origin/main by ${count} commit(s) on t3, infra or Makefile (origin/main ${sha.slice(0, 7)}), the oldest over 2 h old`;
+  message(`[IMG] origin/main ${sha.slice(0, 7)}`, `${count} commit${count === 1 ? "" : "s"} behind, oldest > 2 h`);
 
-export const formatHold = (kind: "on" | "off", repo: string, hold: Hold | null, prevRecorded: string | null): string => {
-  if (kind === "off") {
-    return `cf: hold on ${repo} is off${prevRecorded?.startsWith("on:") ? ` (was since ${prevRecorded.slice(3)})` : ""}; waiting runs go on`;
-  }
-  const h = hold as Hold;
-  const links = [h.pr === null ? null : `PR ${h.pr}`, h.revertPr === null ? "no revert PR" : `revert PR ${h.revertPr}`].filter((x) => x !== null);
-  return cut(`cf: hold on ${repo}: ${h.reason} (${links.join(", ")}). New runs wait. cf unhold ${repo}`, TELEGRAM_LIMIT);
-};
+export const formatHold = (kind: "on" | "off", repo: string, hold: Hold | null): string =>
+  kind === "on" ? message(`[HOLD] ${repo}`, fact(hold?.reason ?? ""), `cf unhold ${repo}`) : `[HOLD off] ${repo}`;

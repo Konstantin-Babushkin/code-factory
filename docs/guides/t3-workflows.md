@@ -191,8 +191,14 @@ Rollback: set both limits to `null`.
 ## Alerts and debt
 
 - `cf-watch` every 5 min, one `watch` step. Its result lists what it sent, retried or skipped.
-  - **New question: at once, at any hour.** Run title, question, choices, an excerpt (≤ 600
-    chars) and the PR link. Questions come from `t3 workflow questions --json`, cf runs only; if
+  - **Message shape (fixed in code, T-0144).** Line 1 `[TAG] T-NNNN <title cut to 50 chars>`,
+    optional line 2 with the one fact (cut to 120 chars), optional line 3 with one command or link.
+    Tags: `[Q]` new question, `[Q×N]` reminder (header `[Q×N] N open`), `[AM]` morning digest, `[STOP]`, `[PAUSED]`,
+    `[PAUSE]` / `[PAUSE off]` (usage pause), `[HOLD]` / `[HOLD off]` (repo hold), `[DISK]` / `[DISK ok]`,
+    `[LOAD]` (workflow file not loaded), `[IMG]` (image stale). `[Q]`: line 2 `<gate>: <choices>`, line 3 the
+    question text (cut to 120) or else the PR link. `[STOP]`/`[PAUSED]`: line 3 `cf show T-NNNN`.
+    Reminders and the digest list one line `T-NNNN <gate>: <choices>` per question, 10 at most, then `+N more`.
+  - **New question: at once, at any hour.** Questions come from `t3 workflow questions --json`, cf runs only; if
     that command fails the pass sends no question alerts and says so. One question is one
     identity: PR-gate re-asks (`human-1`, `human-2`, …) for the same commit are the same
     question; a new commit, a revised spec (`spec-gate-2`) or a re-failed step is a new one.
