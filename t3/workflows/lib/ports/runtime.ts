@@ -102,11 +102,18 @@ export type ConnectResult = { readonly kind: "connected" } | Failed | Refused | 
 export type DisconnectResult = { readonly kind: "disconnected" } | Failed | Refused | Unavailable;
 export type LogsResult = { readonly kind: "logs"; readonly text: string } | Failed | Refused | Unavailable;
 export type StopResult = { readonly kind: "stopped" } | Failed | Refused | Unavailable;
+export type InstanceResult = { readonly kind: "instance"; readonly instance: string } | Unavailable;
 export type ListOwnedResult = { readonly kind: "listed"; readonly projects: ReadonlyArray<string> } | Failed | Unavailable;
 
 export type LogsRequest = { readonly tailLines: number; readonly service?: string };
+export type StopOptions = { readonly timeoutMinutes?: number };
 
 export interface ProductRuntimePort {
+  // The instance that owns the projects of this cf (CF_INSTANCE): what run-bound project names and the orphan test are built from.
+  instance(): InstanceResult;
+  // The text with every known secret value replaced (the sources of `logs`, plus the setup's env file); when a source cannot be
+  // read the text is replaced whole: no text comes out that might hold a secret.
+  redact(text: string, extraEnvFile?: string | null): string;
   // The normalized Compose model of the setup, as Compose itself computes it (no YAML parsing here).
   describe(setup: ComposeSetup): Promise<DescribeResult>;
   // `up -d --build --wait` under a project name that is stable for the run and phase. A stack that failed or timed out is
@@ -118,7 +125,8 @@ export interface ProductRuntimePort {
   // The end of the stack's logs with every known secret value replaced.
   logs(project: string, request: LogsRequest): Promise<LogsResult>;
   // Leave the networks, then `down --volumes --remove-orphans` by project name (no Compose files needed). Never removes images.
-  stop(project: string): Promise<StopResult>;
+  // `timeoutMinutes` bounds the `down` (default 5).
+  stop(project: string, options?: StopOptions): Promise<StopResult>;
   // The cf-owned projects of this instance on the daemon, running or not.
   listOwned(): Promise<ListOwnedResult>;
 }
@@ -143,7 +151,6 @@ const LIST_TIMEOUT_MS = 30_000;
 const NETWORK_TIMEOUT_MS = 30_000;
 const LOGS_TIMEOUT_MS = 60_000;
 const DOWN_TIMEOUT_MS = 5 * MILLISECONDS_PER_MINUTE;
-const MAX_START_MINUTES = 120;
 const FAILURE_LOG_LINES = 50;
 const FAILURE_TAIL_CHARS = 4000;
 const REASON_CHARS = 300;
@@ -229,6 +236,15 @@ const networkKeysOf = (service: Record<string, unknown>, where: string): string[
   return Array.isArray(networks) ? networks.map((n, i) => text(n, `${where}.networks[${i}]`)) : Object.keys(object(networks, `${where}.networks`));
 };
 
+// `healthcheck: { disable: true }` and `test: ["NONE"]` both mean no healthcheck.
+const hasHealthcheck = (service: Record<string, unknown>, where: string): boolean => {
+  if (service.healthcheck === undefined) return false;
+  const check = object(service.healthcheck, `${where}.healthcheck`);
+  if (check.disable === true) return false;
+  const test = check.test;
+  return !(Array.isArray(test) && test.length === 1 && test[0] === "NONE");
+};
+
 const serviceOf = (name: string, item: unknown): PolicyModule.ComposeService => {
   const where = `services.${name}`;
   const service = object(item, where);
@@ -243,6 +259,7 @@ const serviceOf = (name: string, item: unknown): PolicyModule.ComposeService => 
     bindSources: mounts.bindSources,
     networks: networkKeysOf(service, where),
     volumes: mounts.volumes,
+    hasHealthcheck: hasHealthcheck(service, where),
   };
 };
 
@@ -405,8 +422,8 @@ export const createRuntime = (cfg: RuntimeConfig): ProductRuntimePort => {
     anyProject(async (instance): Promise<StartResult> => {
       const project = policy.runtimeProjectName(instance, run.phase, run.runId);
       if (project === null) return refused(`run id "${run.runId}" gives no project name`);
-      if (!Number.isFinite(run.timeoutMinutes) || run.timeoutMinutes <= 0 || run.timeoutMinutes > MAX_START_MINUTES) {
-        return refused(`start timeout ${run.timeoutMinutes} minutes is not between 0 and ${MAX_START_MINUTES}`);
+      if (!Number.isFinite(run.timeoutMinutes) || run.timeoutMinutes <= 0 || run.timeoutMinutes > policy.RUNTIME_MAX_MINUTES) {
+        return refused(`start timeout ${run.timeoutMinutes} minutes is not between 0 and ${policy.RUNTIME_MAX_MINUTES}`);
       }
       if (!run.setup.projectDir.startsWith("/")) return refused(`project directory "${run.setup.projectDir}" is not an absolute path`);
       const model = await readModel(run.setup, project);
@@ -481,11 +498,17 @@ export const createRuntime = (cfg: RuntimeConfig): ProductRuntimePort => {
       return { kind: "logs", text: policy.redactSecrets(run.stdout, secrets.value) };
     });
 
-  const stop = (project: string): Promise<StopResult> =>
+  const downTimeoutMs = (options: StopOptions): number => {
+    const minutes = options.timeoutMinutes;
+    return minutes !== undefined && Number.isFinite(minutes) && minutes > 0 && minutes <= policy.RUNTIME_MAX_MINUTES
+      ? Math.round(minutes * MILLISECONDS_PER_MINUTE) : DOWN_TIMEOUT_MS;
+  };
+
+  const stop = (project: string, options: StopOptions = {}): Promise<StopResult> =>
     guarded(project, async (): Promise<StopResult> => {
       const left = await membership(project, "disconnect");
       // down runs anyway: a stack that cannot be left is still better removed, and its network then says why it stays
-      const down = await runner(["compose", "-p", project, "down", "--volumes", "--remove-orphans"], { timeoutMs: DOWN_TIMEOUT_MS, env: COMPOSE_ENV });
+      const down = await runner(["compose", "-p", project, "down", "--volumes", "--remove-orphans"], { timeoutMs: downTimeoutMs(options), env: COMPOSE_ENV });
       const downFailed = down.isTimedOut || down.exitCode !== 0;
       const reasons = [...(left === null ? [] : [left.reason]), ...(downFailed ? [failureReason("docker compose down", down)] : [])];
       if (reasons.length > 0) {
@@ -504,5 +527,15 @@ export const createRuntime = (cfg: RuntimeConfig): ProductRuntimePort => {
       return names.ok ? { kind: "listed", projects: policy.ownedProjects(instance, names.value) } : { kind: "failed", reason: names.reason };
     });
 
-  return { describe, start, connect, disconnect, logs, stop, listOwned };
+  const instance = (): InstanceResult => {
+    const named = instanceName();
+    return "kind" in named ? named : { kind: "instance", instance: named.instance };
+  };
+
+  const redact = (text: string, extraEnvFile: string | null = null): string => {
+    const secrets = knownSecrets(extraEnvFile);
+    return secrets.ok ? policy.redactSecrets(text, secrets.value) : withheld(secrets);
+  };
+
+  return { instance, redact, describe, start, connect, disconnect, logs, stop, listOwned };
 };

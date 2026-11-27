@@ -201,5 +201,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     for (const b of await git.listBranches(a.project, prefix)) await git.deleteBranch(a.project, b);
   };
 
-  return { git: { rebase, verify, e2e, redCheck, push, live, revertByGit, cleanup } };
+  const head = (worktree: string): Promise<string | null> => git.resolveRef(worktree, "HEAD");
+
+  return { git: { rebase, head, verify, e2e, redCheck, push, live, revertByGit, cleanup } };
 };

@@ -30,6 +30,16 @@
     "perTask": null,
     "perDay": null
   },
+  "runtime": {
+    "enabled": false,
+    "composeFiles": ["compose.yaml"],
+    "profile": null,
+    "envFile": null,
+    "service": "web",
+    "readiness": "healthcheck",
+    "startTimeoutMinutes": 15,
+    "stopTimeoutMinutes": 5
+  },
   "debt": {
     "enabled": false,
     "dir": "docs/tech_debt/active",

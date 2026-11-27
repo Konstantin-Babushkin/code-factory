@@ -4,23 +4,38 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@6 (the only registered version, L59, L60). Do not rename, reorder or re-type a step of a
-// version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
+// This is the body of cf@6 and cf@7 (L59, L60, L61); `version` is the only switch. Do not rename, reorder or re-type a
+// step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
 // follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
 // needs one that fails there, else the cycle sends it back like a failed verify.
+// cf@7 (L61 task 3) adds steps only on the runtime path (a repo whose config switches `runtime` on): orphans after the
+// start slot, then around each acceptance round plan → lock (only for a setup that cannot run beside another) → start →
+// agent → stop. With the switch off a cf@7 run has exactly the steps of cf@6.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
 //     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
-import type { AgentOptions, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
+import type { AgentOptions, AgentTry, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
 import type { GitHubPort } from "./ports/github.ts";
+import type { ProductRuntimePort } from "./ports/runtime.ts";
 import type * as BudgetModule from "./budget.ts";
 import type * as PolicyModule from "./policy.ts";
 
 // ---------- data the pipeline reads and produces ----------
 
 export type GateKind = "human" | "auto" | "none";
+// The `runtime` block of a repo config as the payload carries it; policy.runtimeConfig judges it.
+export type RuntimeBlock = {
+  readonly enabled?: boolean;
+  readonly composeFiles?: ReadonlyArray<string>;
+  readonly profile?: string | null;
+  readonly envFile?: string | null;
+  readonly service?: string;
+  readonly readiness?: string;
+  readonly startTimeoutMinutes?: number;
+  readonly stopTimeoutMinutes?: number;
+};
 export type Cfg = {
   readonly project: string;
   readonly baseRef: string;
@@ -43,6 +58,8 @@ export type Cfg = {
   readonly testCommand?: string | null;
   readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
   readonly budgetUsd?: { readonly perTask?: number | null; readonly perDay?: number | null };
+  // cf@7 only (L61): start the product's Compose stack before the acceptance agent.
+  readonly runtime?: RuntimeBlock;
 };
 export type Task = {
   readonly repo: string;
@@ -88,6 +105,35 @@ export type BudgetCheck = {
 };
 export type PauseRecord = { readonly until: string; readonly reason: string };
 export type Prompts = { readonly [name: string]: string };
+export type RuntimeSetup = PolicyModule.RuntimeSetup;
+// The plan of a runtime round: the project name, and what the setup at this commit needs (journaled by `rt-plan-*`).
+export type RuntimePlan = {
+  readonly outcome: "ready" | "failed" | "unavailable" | "refused" | "invalid";
+  readonly project: string;
+  // Redacted.
+  readonly detail: string;
+  // Each setting that defeats project-name isolation; empty: the run takes no lock.
+  readonly conflicts: ReadonlyArray<string>;
+};
+// A start of the stack (journaled by `rt-start-*`): what was started, from where, and how it ended. Every text is redacted.
+export type RuntimeStart = {
+  readonly commit: string;
+  readonly project: string;
+  readonly setup: RuntimeSetup;
+  readonly outcome: "started" | "failed" | "timedOut" | "unavailable" | "refused" | "joinFailed";
+  readonly detail: string;
+  readonly logTail: string;
+  readonly services: ReadonlyArray<PolicyModule.StartedService>;
+  // The acceptance agent's brief, redacted as a whole; empty unless the stack started.
+  readonly brief: string;
+};
+// The stop after the verdict (journaled by `rt-stop-*`), with the agent's verdict as cf writes it down: redacted.
+export type RuntimeStop = {
+  readonly project: string;
+  readonly outcome: "stopped" | "failed" | "unavailable" | "refused";
+  readonly detail: string;
+  readonly accept: Acceptance | null;
+};
 export type RunResult = { readonly pr: string; readonly outcome: string; readonly changes: number; readonly commit?: string };
 
 // The result schema of every step, built where the T3 globals are (cf.ts) and passed through untouched.
@@ -110,6 +156,9 @@ export type StepSchemas = {
   readonly prompts: Sch<Prompts>;
   readonly live: Sch<Live>;
   readonly redCheck: Sch<RedCheck>;
+  readonly runtimePlan: Sch<RuntimePlan>;
+  readonly runtimeStart: Sch<RuntimeStart>;
+  readonly runtimeStop: Sch<RuntimeStop>;
   readonly budgetCheck: Sch<BudgetCheck>;
   readonly runIds: Sch<ReadonlyArray<string>>;
   readonly pause: Sch<PauseRecord>;
@@ -121,6 +170,8 @@ export type StepSchemas = {
 
 export type GitOps = {
   rebase(worktree: string, baseRef: string): Promise<Rebase>;
+  // The commit the worktree's HEAD is at; null when git cannot tell.
+  head(worktree: string): Promise<string | null>;
   verify(worktree: string, baseRef: string, command: string): Promise<Check>;
   e2e(worktree: string, command: string | null): Promise<Check>;
   // The test files the branch added or changed against origin/<base>, each run on the base's code (a temporary
@@ -152,6 +203,7 @@ export type PipelineDeps = {
   readonly prompts: { load(): Promise<Prompts> };
   readonly git: GitOps;
   readonly github: GitHubPort;
+  readonly runtime: ProductRuntimePort;
   readonly spend: SpendReader;
 };
 
@@ -160,14 +212,21 @@ export type Pipeline = {
   readonly onEnd: (task: Task, end: { readonly id: string; readonly outcome: string }) => Flow<void>;
 };
 
+// What the log lines of a run name.
+type RunName = { readonly id: string; readonly runId: string };
 type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
-type Ctx = { task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts };
+type Ctx = {
+  task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts;
+  // null: no runtime check in this run (cf@6, or the repo did not switch it on).
+  runtime: PolicyModule.RuntimeSettings | null;
+};
 
 export const createPipeline = (d: PipelineDeps): Pipeline => {
   const e = d.engine;
   const S = d.schemas;
   const P = d.policy;
   const B = d.budget;
+  const OFF: PolicyModule.RuntimeConfig = { kind: "off" };
 
   const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
   const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
@@ -180,6 +239,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
   const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
   const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
+  // cf@7: the run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
+  const runtimeLockEntry = (repo: string) => e.store.entry(`cf/runtime-lock/${repo}`, S.string);
   const orEmpty = (cur: ReadonlyArray<string> | null): ReadonlyArray<string> => cur ?? [];
   const without = (id: string) => (cur: ReadonlyArray<string> | null) => P.withoutId(orEmpty(cur), id);
 
@@ -261,34 +322,45 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
   }
 
+  // Before every attempt of an agent: the spend limit may stop the task, the pause switch holds it.
+  function* gateAgent(who: Who, n: string): Flow<void> {
+    const limits = who.budget;
+    if (limits !== null) {
+      const b = yield* e.step(`${n}/budget?`, S.budgetCheck, () => checkBudget(who.id, limits));
+      if (b.verdict === "stop-task") return yield* e.stop(B.budgetStopReason(b.taskUsd, limits.perTask as number));
+    }
+    yield* awaitPauseEnd(n);
+  }
+
+  // After a failed attempt: a usage limit becomes a global pause (the caller tries again); any other failure asks a
+  // person (retry / stop) and stops the task on stop.
+  function* settleFailure(who: Who, name: string, n: string, reason: string): Flow<void> {
+    if (P.isUsageLimit(reason)) {
+      yield* e.step(`${n}/limit`, S.void, () => setPause(60, `${who.label}: ${reason}`.slice(0, 300)));
+      return;
+    }
+    const ans = yield* e.ask(`${n}/failed`, {
+      title: `${who.label}: agent step ${name} failed`,
+      kind: "failure",
+      choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
+      data: { reason },
+      timeout: "3 days",
+    });
+    if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${reason}`);
+  }
+
   // Every agent call goes through here: honours the spend limits and the pause switch, turns a usage-limit
   // failure into a global pause + retry, and asks a person (retry / stop) on any other failure.
   function* runAgent<A>(who: Who, name: string, opts: AgentOptions<A>): Flow<{ value: A; thread: Thread }> {
     let current = opts;
     for (let a = 1; ; a++) {
       const n = a === 1 ? name : `${name}#${a}`;
-      const limits = who.budget;
-      if (limits !== null) {
-        const b = yield* e.step(`${n}/budget?`, S.budgetCheck, () => checkBudget(who.id, limits));
-        if (b.verdict === "stop-task") return yield* e.stop(B.budgetStopReason(b.taskUsd, limits.perTask as number));
-      }
-      yield* awaitPauseEnd(n);
+      yield* gateAgent(who, n);
       const res = yield* e.agentTry(n, current);
       if (res.outcome === "done") return { value: res.value, thread: res.thread };
       // Continue the thread that failed rather than open a second one (a new worktree would clash).
       if (res.thread) current = { thread: res.thread, brief: opts.brief, returns: opts.returns, timeout: opts.timeout };
-      if (P.isUsageLimit(res.reason)) {
-        yield* e.step(`${n}/limit`, S.void, () => setPause(60, `${who.label}: ${res.reason}`.slice(0, 300)));
-        continue;
-      }
-      const ans = yield* e.ask(`${n}/failed`, {
-        title: `${who.label}: agent step ${name} failed`,
-        kind: "failure",
-        choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
-        data: { reason: res.reason },
-        timeout: "3 days",
-      });
-      if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${res.reason}`);
+      yield* settleFailure(who, name, n, res.reason);
     }
   }
 
@@ -361,14 +433,207 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { ok: false, reason: P.NO_RED_TEST_REASON, head, tail };
   }
 
+  // ---------- cf@7 runtime check (L61 task 3) ----------
+  // Docker is touched only inside the steps below and in `onEnd`. The project name is a function of the run, so a replay
+  // names the stack it already started, and a start that was journaled is never repeated. Every text cf writes here goes
+  // through the port's `redact` inside the step that produces it, so the journal holds only redacted copies.
+
+  const RUNTIME_LOCK_CHANNEL = "cf-runtime-lock";
+  const RUNTIME_LOG_TAIL_LINES = 60;
+  const RUNTIME_TEXT_CHARS = 3000;
+
+  function* sayRuntime(ctx: RunName, project: string, line: string): Flow<void> {
+    yield* e.logInfo(`${ctx.id} runtime (run ${ctx.runId}, project ${project === "" ? "-" : project}): ${line}`);
+  }
+
+  function* releaseRuntimeLock(repo: string, runId: string): Flow<boolean> {
+    const holder = yield* runtimeLockEntry(repo).get;
+    if (holder !== runId) return false;
+    yield* runtimeLockEntry(repo).update((cur) => P.runtimeLockReleased(cur, runId));
+    yield* e.signalAll(RUNTIME_LOCK_CHANNEL);
+    return true;
+  }
+
+  function* tryTakeRuntimeLock(ctx: Ctx, project: string): Flow<boolean> {
+    const live = yield* liveCfRuns();
+    const seen: { before: string | null } = { before: null };
+    const next = yield* runtimeLockEntry(ctx.task.repo).update((cur) => {
+      seen.before = cur;
+      return P.runtimeLockDecision(cur, live, ctx.runId).holder;
+    });
+    const decision = P.runtimeLockDecision(seen.before, live, ctx.runId);
+    yield* sayRuntime(ctx, project, `lock ${decision.kind}${seen.before ? ` (held by ${seen.before})` : ""}`);
+    return next === ctx.runId;
+  }
+
+  // The setup cannot run beside another run of the repo: wait for the lock like for a slot (a signal or ten minutes).
+  function* awaitRuntimeLock(ctx: Ctx, tag: string, project: string): Flow<void> {
+    for (let i = 1; ; i++) {
+      const isTaken = yield* e.step(`rt-lock-${tag}-${i}`, S.boolean, () => tryTakeRuntimeLock(ctx, project));
+      if (isTaken) return;
+      yield* e.wait(`rt-lock-${tag}-${i}/wait`, { channel: RUNTIME_LOCK_CHANNEL, timeout: "10 minutes" });
+    }
+  }
+
+  // After the start slot: cf-owned projects of this instance that no live run can name are a crashed run's. A failed
+  // cleanup is logged and the run goes on; a runtime that cannot be used stops the run at its plan.
+  function* stopOrphans(ctx: RunName, rt: PolicyModule.RuntimeSettings): Flow<ReadonlyArray<string>> {
+    const named = d.runtime.instance();
+    if (named.kind !== "instance") {
+      yield* sayRuntime(ctx, "", `orphan cleanup skipped: ${P.runtimeProblemText(named)}`);
+      return [];
+    }
+    const listed = yield* e.promise(() => d.runtime.listOwned());
+    if (listed.kind !== "listed") {
+      yield* sayRuntime(ctx, "", `orphan cleanup skipped, cannot list the projects: ${P.runtimeProblemText(listed)}`);
+      return [];
+    }
+    const live = yield* liveCfRuns();
+    const stopped: string[] = [];
+    for (const project of P.orphanProjects(named.instance, listed.projects, [...live])) {
+      const result = yield* e.promise(() => d.runtime.stop(project, { timeoutMinutes: rt.stopTimeoutMinutes }));
+      if (result.kind === "stopped") stopped.push(project);
+      yield* sayRuntime(ctx, project, result.kind === "stopped" ? "orphan stopped" : `orphan stop failed: ${P.runtimeProblemText(result)}`);
+    }
+    return stopped;
+  }
+
+  const planStack = (runId: string, rt: PolicyModule.RuntimeSettings, at: Handoff) => async (): Promise<RuntimePlan> => {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const named = d.runtime.instance();
+    if (named.kind !== "instance") return { outcome: "unavailable", project: "", detail: safe(P.runtimeProblemText(named)), conflicts: [] };
+    const project = P.runtimeProjectName(named.instance, "pre", runId);
+    if (project === null) return { outcome: "refused", project: "", detail: `run id ${runId} gives no project name`, conflicts: [] };
+    const setup = P.runtimeSetup(rt, at.worktreePath);
+    const described = await d.runtime.describe(setup);
+    if (described.kind === "unavailable") return { outcome: "unavailable", project, detail: safe(P.runtimeProblemText(described)), conflicts: [] };
+    if (described.kind === "refused") return { outcome: "refused", project, detail: safe(described.reason), conflicts: [] };
+    if (described.kind === "failed") return { outcome: "failed", project, detail: safe(described.reason), conflicts: [] };
+    const problems = P.runtimeModelProblems(rt, described.model);
+    if (problems.length > 0) return { outcome: "invalid", project, detail: safe(problems.join("; ")), conflicts: [] };
+    const conflicts = P.isolationConflicts(described.model, setup.projectDir).map((c) => `${c.service}: ${c.setting}`);
+    return { outcome: "ready", project, detail: "", conflicts };
+  };
+
+  // The brief of the acceptance agent on the runtime path: today's acceptance brief plus the running product and its rules.
+  const runtimeBrief = (ctx: Ctx, rt: PolicyModule.RuntimeSettings, commit: string, project: string, services: ReadonlyArray<PolicyModule.StartedService>, logTail: string): string =>
+    P.fill(ctx.prompts["acceptance-runtime"] ?? "", {
+      id: ctx.id, title: ctx.task.title, branch: ctx.branch, baseRef: ctx.cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
+      verifyCommand: ctx.cfg.verifyCommand, verifiedSha: commit, commit, service: rt.service, project,
+      services: P.runtimeServicesText(services), logTail,
+    });
+
+  // Refuses unless the worktree is at the commit, then starts the stack and joins its network. Never throws for a Docker
+  // outcome: every end is a value, and a stack that failed to start is left for the stop step.
+  const startStack = (ctx: Ctx, rt: PolicyModule.RuntimeSettings, at: Handoff, commit: string, project: string) => async (): Promise<RuntimeStart> => {
+    const setup = P.runtimeSetup(rt, at.worktreePath);
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const ended = (outcome: RuntimeStart["outcome"], detail: string, logTail = "", services: ReadonlyArray<PolicyModule.StartedService> = [], named = project): RuntimeStart => ({
+      commit, project: named, setup, outcome, detail: safe(detail), logTail: P.tail(safe(logTail), RUNTIME_TEXT_CHARS), services, brief: "",
+    });
+    const head = await d.git.head(at.worktreePath);
+    if (head !== commit) return ended("refused", `the worktree HEAD is ${head ?? "unknown"}, not the commit ${commit}`);
+    const started = await d.runtime.start({ runId: ctx.runId, phase: "pre", setup, timeoutMinutes: rt.startTimeoutMinutes });
+    if (started.kind === "unavailable") return ended("unavailable", P.runtimeProblemText(started));
+    if (started.kind === "refused") return ended("refused", started.reason);
+    if (started.kind === "failed") return ended("failed", started.reason, started.logTail, [], started.project);
+    if (started.kind === "timedOut") return ended("timedOut", `the start did not finish within ${rt.startTimeoutMinutes} minutes`, started.logTail, [], started.project);
+    const joined = await d.runtime.connect(started.project);
+    if (joined.kind !== "connected") {
+      return ended("joinFailed", `cf could not join the network of ${started.project}: ${P.runtimeProblemText(joined)}`, "", [], started.project);
+    }
+    const logs = await d.runtime.logs(started.project, { tailLines: RUNTIME_LOG_TAIL_LINES });
+    const logTail = logs.kind === "logs" ? logs.text : `(no logs: ${P.runtimeProblemText(logs)})`;
+    const result = ended("started", "", logTail, started.services, started.project);
+    return { ...result, brief: safe(runtimeBrief(ctx, rt, commit, started.project, started.services, result.logTail)) };
+  };
+
+  // After the verdict, always: leave the network and remove the stack. "Already gone" is success (port.stop). A failure is
+  // recorded here and logged, and changes nothing about the verdict. The lock is given back only once the stack is gone.
+  function* stopStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const result = yield* e.promise(() => d.runtime.stop(plan.project, { timeoutMinutes: rt.stopTimeoutMinutes }));
+    if (result.kind === "stopped" && plan.conflicts.length > 0) yield* releaseRuntimeLock(ctx.task.repo, ctx.runId);
+    const accept: Acceptance | null = verdict === null ? null : {
+      passed: verdict.passed,
+      results: verdict.results.map((x) => ({ criterion: safe(x.criterion), met: x.met, evidence: safe(x.evidence) })),
+    };
+    return { project: plan.project, outcome: result.kind, detail: result.kind === "stopped" ? "" : safe(P.runtimeProblemText(result)), accept };
+  }
+
+  function* stopRound(ctx: Ctx, rt: PolicyModule.RuntimeSettings, tag: string, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
+    const stopped = yield* e.step(`rt-stop-${tag}`, S.runtimeStop, () => stopStack(ctx, rt, plan, verdict));
+    yield* sayRuntime(ctx, stopped.project, stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`);
+    return stopped;
+  }
+
+  // One acceptance round on the runtime path: plan → lock → start → agent → stop. A product that does not start is a failed
+  // round for the implementer; a runtime that cannot be used stops the run. Each attempt of the agent (a usage limit or
+  // a retry after a failure) gets its own stack, because the stack is stopped before anybody is asked.
+  function* runtimeAcceptance(ctx: Ctx, rt: PolicyModule.RuntimeSettings, at: Handoff, c: number, r: number, commit: string): Flow<{
+    accept: Acceptance; check: PolicyModule.RuntimeCheck;
+  }> {
+    const { cfg, who, branch } = ctx;
+    const name = `accept-${c}-${r}`;
+    let current: AgentOptions<Acceptance> | null = null;
+    const startFailed = (outcome: "failed" | "timedOut", detail: string, logTail: string): Acceptance =>
+      ({ passed: false, results: [P.startFailureResult(commit, outcome, rt.readiness, detail, logTail)] });
+    for (let a = 1; ; a++) {
+      const n = a === 1 ? name : `${name}#${a}`;
+      const tag = `${c}-${r}${a === 1 ? "" : `#${a}`}`;
+      yield* gateAgent(who, n);
+
+      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, io(planStack(ctx.runId, rt, at)));
+      yield* sayRuntime(ctx, plan.project, `plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`);
+      const planVerdict = P.runtimeVerdict(plan.outcome);
+      if (planVerdict === "stop") return yield* e.stop(`runtime check ${plan.outcome}: ${plan.detail}`);
+      if (planVerdict === "send-back") {
+        return { accept: startFailed("failed", plan.detail, ""), check: { commit, project: plan.project, services: [], verdict: "failed" } };
+      }
+      if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, tag, plan.project);
+
+      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, io(startStack(ctx, rt, at, commit, plan.project)));
+      yield* sayRuntime(ctx, started.project, `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`);
+      const startVerdict = P.runtimeVerdict(started.outcome);
+      const services = started.services.map((x) => x.name);
+
+      if (startVerdict !== "go") {
+        yield* stopRound(ctx, rt, tag, plan, null);
+        if (startVerdict === "stop") return yield* e.stop(`runtime check ${started.outcome}: ${started.detail}`);
+        return {
+          accept: startFailed(started.outcome === "timedOut" ? "timedOut" : "failed", started.detail, started.logTail),
+          check: { commit, project: started.project, services, verdict: "failed" },
+        };
+      }
+
+      const options: AgentOptions<Acceptance> = current === null
+        ? {
+          project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+          runtimeMode: "full-access", timeout: "1 hour", returns: S.acceptance,
+          workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` }, brief: started.brief,
+        }
+        : { ...current, brief: started.brief };
+      const res: AgentTry<Acceptance> = yield* e.agentTry(n, options);
+      const stopped = yield* stopRound(ctx, rt, tag, plan, res.outcome === "done" ? res.value : null);
+      if (res.outcome === "done") {
+        // the stop step wrote down the verdict redacted, and it always has one when the agent delivered
+        const accept = stopped.accept as Acceptance;
+        return { accept, check: { commit, project: started.project, services, verdict: accept.passed ? "passed" : "failed" } };
+      }
+      if (res.thread) current = { thread: res.thread, brief: started.brief, returns: S.acceptance, timeout: "1 hour" };
+      yield* settleFailure(who, name, n, res.reason);
+    }
+  }
+
   // One cycle: rebase → verify (+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
   function* cycle(ctx: Ctx, thread: Thread, start: Handoff, c: number): Flow<{
-    handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number;
+    handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number; runtime: PolicyModule.RuntimeCheck | null;
   }> {
     const { cfg, who, branch, prompts } = ctx;
     let h = start;
     let review: Review | undefined;
     let accept: Acceptance | null = null;
+    let runtime: PolicyModule.RuntimeCheck | null = null;
     let rounds = 0;
     let verifiedSha: string | undefined;
     const fix = function* (name: string, brief: string): Flow<Handoff> {
@@ -421,22 +686,28 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         continue;
       }
       if (!cfg.acceptance) break;
-      accept = (yield* runAgent(who, `accept-${c}-${r}`, {
-        project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
-        runtimeMode: "full-access", timeout: "1 hour", returns: S.acceptance,
-        workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
-        brief: P.fill(prompts.acceptance, {
-          id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
-          verifyCommand: cfg.verifyCommand, verifiedSha: verifiedSha ?? "",
-        }),
-      })).value;
+      if (ctx.runtime === null) {
+        accept = (yield* runAgent(who, `accept-${c}-${r}`, {
+          project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+          runtimeMode: "full-access", timeout: "1 hour", returns: S.acceptance,
+          workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
+          brief: P.fill(prompts.acceptance, {
+            id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
+            verifyCommand: cfg.verifyCommand, verifiedSha: verifiedSha ?? "",
+          }),
+        })).value;
+      } else {
+        const judged = yield* runtimeAcceptance(ctx, ctx.runtime, h, c, r, verifiedSha ?? h.commit);
+        accept = judged.accept;
+        runtime = judged.check;
+      }
       if (accept.passed) break;
       if (r === cfg.maxReviewRounds) return yield* e.stop(`acceptance still failing after ${r} rounds`);
       h = yield* fix(`fix-accept-${c}-${r}`, ["Acceptance checks failed:",
         P.bullets(accept.results.filter((x) => !x.met).map((x) => `${x.criterion} — ${x.evidence}`)),
         "Fix them, commit, re-run verify, and submit the output again."].join("\n"));
     }
-    return { handoff: h, review: review as Review, accept, rounds };
+    return { handoff: h, review: review as Review, accept, rounds, runtime };
   }
 
   // ---------- the body ----------
@@ -452,12 +723,20 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* e.title(label);
     yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
     if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");
+    const runtimeConfig = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(cfg) : OFF;
+    if (runtimeConfig.kind === "invalid") {
+      const reason = P.runtimeProblemsReason(runtimeConfig.problems);
+      yield* e.logInfo(`${id} runtime (run ${runId}): ${reason}`);
+      return yield* e.stop(reason);
+    }
+    const runtime = runtimeConfig.kind === "on" ? runtimeConfig.settings : null;
     const branch = P.branchFor(id, task.title);
     const prompts = yield* e.step("prompts", S.prompts, io(() => d.prompts.load())); // pinned per run
     const rules = prompts.rules;
 
     yield* awaitHold(task.repo);
     yield* acquire(task, runId, "start", true);
+    if (runtime !== null) yield* e.step("rt-orphans", S.runIds, () => stopOrphans({ id, runId }, runtime));
 
     // discuss → spec gate
     const disc = yield* runAgent(who, "discuss", {
@@ -489,7 +768,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         answers: allAnswers.length ? `\nHuman answers:\n${P.bullets(allAnswers)}\n` : "",
       }),
     });
-    const ctx: Ctx = { task, cfg, id, runId, who, branch, spec, prompts };
+    const ctx: Ctx = { task, cfg, id, runId, who, branch, spec, prompts, runtime };
     let done = yield* cycle(ctx, thread, impl.value, 1);
 
     const pr = yield* e.step("publish-pr", S.pr, function* () {
@@ -503,10 +782,12 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         : "";
       const text = [`code-factory task ${id} (T3 workflow \`cf@${d.version}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
         `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
-        `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
+        `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc,
+        ...(done.runtime === null ? [] : [P.runtimeCheckLine(done.runtime)]), "",
         "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
       const created = yield* e.promise(() => d.github.createPr({
-        cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`, body: text, isDraft: true,
+        cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`,
+        body: runtime === null ? text : d.runtime.redact(text, runtime.envFile), isDraft: true,
       }));
       if (created.kind !== "created") throw new Error(`creating the PR failed: ${created.reason}`);
       return { url: created.url, created: true };
@@ -663,12 +944,33 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop("human gate: too many polls");
   }
 
+  // cf@7: whatever ended the run (done, stop, error, cancel), this run's `pre` project goes and its runtime lock is given
+  // back. Safe when the run never started anything: a stack that is already gone is a success, a lock it does not hold is left.
+  function* endRuntime(task: Task, rt: PolicyModule.RuntimeSettings, runId: string): Flow<void> {
+    const say = (line: string): Eff<void> => e.logInfo(`${task.id ?? task.title} runtime (run ${runId}): ${line}`);
+    const named = d.runtime.instance();
+    if (named.kind !== "instance") {
+      yield* say(`end: nothing stopped, ${P.runtimeProblemText(named)}`);
+    } else {
+      const project = P.runtimeProjectName(named.instance, "pre", runId);
+      if (project === null) {
+        yield* say(`end: run id gives no project name`);
+      } else {
+        const result = yield* e.promise(() => d.runtime.stop(project, { timeoutMinutes: rt.stopTimeoutMinutes }));
+        yield* say(`end: project ${project} ${result.kind === "stopped" ? "stopped" : `stop ${result.kind}: ${P.runtimeProblemText(result)}`}`);
+      }
+    }
+    if (yield* releaseRuntimeLock(task.repo, runId)) yield* say("end: runtime lock released");
+  }
+
   // Slots are always released. Worktrees: reviewer/acceptance ones always go; the implementer's only
   // when the run completed (merged), so a stopped or cancelled run keeps its tree for inspection.
   function* onEnd(task: Task, end: { readonly id: string; readonly outcome: string }): Flow<void> {
     yield* runningEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* e.signalAll("cf-slot");
+    const runtime = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(task.config) : OFF;
+    if (runtime.kind === "on") yield* endRuntime(task, runtime.settings, end.id);
     // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
     const me = (yield* e.runs("cf")).find((r) => r.id === end.id);
     const id = task.id ?? me?.tags.find((t) => /^T-\d+$/.test(t));

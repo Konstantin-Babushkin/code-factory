@@ -93,6 +93,21 @@ describe("what the adapter sends to Docker", () => {
     ]);
   });
 
+  test("stop bounds down by the given minutes, and by five when none or none usable is given", async () => {
+    const downTimeout = async (options?: { timeoutMinutes?: number }): Promise<number> => {
+      const { docker, port } = replay();
+      await port.start(stackRun(setupIn("web")));
+      docker.options.length = 0;
+      await port.stop(RUN_NAME, options);
+      return docker.options.at(-1)!.timeoutMs;
+    };
+    assert.equal(await downTimeout({ timeoutMinutes: 2 }), 2 * 60_000);
+    assert.equal(await downTimeout({ timeoutMinutes: 120 }), 120 * 60_000);
+    for (const options of [undefined, {}, { timeoutMinutes: 0 }, { timeoutMinutes: -1 }, { timeoutMinutes: 121 }, { timeoutMinutes: Number.NaN }]) {
+      assert.equal(await downTimeout(options), 5 * 60_000, JSON.stringify(options));
+    }
+  });
+
   test("no call of a whole lifecycle removes images, prunes, or removes anything but the project", async () => {
     const { docker, port } = replay();
     await port.start(stackRun(setupIn("web")));
@@ -311,6 +326,25 @@ describe("parsing `docker compose config --format json`", () => {
       { key: "front", name: "cfrecorded_front", isExternal: false },
       { key: "shared", name: "shared-net", isExternal: true },
     ]);
+  });
+
+  test("a service has a healthcheck when it defines one that is not disabled", () => {
+    const has = (service: object): boolean | undefined => {
+      const parsed = parseComposeConfig(base(service));
+      return parsed.ok ? parsed.value.services[0]!.hasHealthcheck : undefined;
+    };
+    assert.equal(has({}), false);
+    assert.equal(has({ healthcheck: { test: ["CMD", "true"] } }), true);
+    assert.equal(has({ healthcheck: { interval: "2s" } }), true);
+    assert.equal(has({ healthcheck: { disable: true } }), false);
+    assert.equal(has({ healthcheck: { test: ["NONE"] } }), false);
+    assert.equal(has({ healthcheck: { test: ["NONE", "x"] } }), true);
+  });
+
+  test("a healthcheck that is not an object is a typed error that names it", () => {
+    const parsed = parseComposeConfig(base({ healthcheck: "yes" }));
+    assert.ok(!parsed.ok);
+    assert.match(parsed.reason, /services\.web\.healthcheck/);
   });
 
   test("a published port may be a number or a string, a port Docker picks has no host port, and expose adds container ports", () => {

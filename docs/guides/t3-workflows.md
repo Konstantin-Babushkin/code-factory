@@ -19,10 +19,10 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 
 | Path | What |
 |---|---|
-| `cf.ts` | wiring only for `cf@6` (real engine, I/O helpers, registration), `cf-debt` (debt feeder) |
+| `cf.ts` | wiring only for `cf@6` and `cf@7` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6/cf@7 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -88,7 +88,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@6)
+## Pipeline (cf@6, cf@7)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -122,11 +122,81 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **End:** slots released; reviewer/acceptance worktrees removed; the implementer worktree and
   branch are removed only when the run completed (merged).
 
+## Runtime check (cf@7, L61 task 3)
+
+For a repo whose config switches `runtime` on, the acceptance agent judges the product's own Compose stack
+running at the verified commit instead of the code alone. Default off: a cf@7 run of a config without the
+block (or with `enabled: false`) has exactly the steps of cf@6. cf@6 ignores the block. Decision: L61.
+
+```
+"runtime": {
+  "enabled": false,
+  "composeFiles": ["compose.yaml"],   // relative to the worktree, or absolute (required when enabled)
+  "profile": null,
+  "envFile": null,                     // absolute, e.g. "/run/project.env"; Compose interpolation only, values redacted
+  "service": "web",                    // the service under test (required when enabled)
+  "readiness": "healthcheck",          // or "running"
+  "startTimeoutMinutes": 15,           // above 0, at most 120
+  "stopTimeoutMinutes": 5              // above 0, at most 120
+}
+```
+
+`readiness: "healthcheck"` needs the service under test to define a healthcheck in the Compose model;
+`"running"` is the developer's explicit choice to accept a stack without one. `acceptance` must be `true`.
+The block is written by hand: nothing proposes or guesses a setup.
+
+**Flow of a run with the switch on**
+- Before any agent: `policy.runtimeConfig` judges the block. Any problem (no files, no service,
+  unknown readiness, a timeout out of range, `acceptance: false`) stops the run with a reason that names
+  every problem. It never falls back to off.
+- After the start slot, step `rt-orphans`: cf-owned projects of this instance (`cf-<instance>-pre|post-<run>`)
+  whose run is not live are stopped. A live run's project, another instance's and anything not cf-owned
+  are never touched. A failed cleanup is logged and the run goes on.
+- Before each acceptance round `accept-<c>-<r>` (a retry after an agent failure adds `#<n>` to every name):
+  - `rt-plan-…`: `docker compose config` at the worktree. The service must exist, and have a healthcheck for
+    `readiness: "healthcheck"`. Setups that defeat project-name isolation (explicit container names,
+    fixed host ports, external networks or volumes, binds outside the project) are listed.
+  - `rt-lock-…-<i>` (only when something is listed): the repo's runtime lock in the store
+    (`cf/runtime-lock/<repo>`), waited for on channel `cf-runtime-lock` or ten minutes, like a slot.
+    A lock held by a run that is no longer live is dropped. Without conflicts there is no lock and runs
+    go side by side.
+  - `rt-start-…`: the worktree HEAD must be the verified commit (else refused), then `up -d --build --wait`
+    under the project `cf-<instance>-pre-<run>` (one name per run, so a replay names the stack it has) and the
+    join of its network. The step result holds the commit, project, setup, outcome and a redacted log tail.
+  - the acceptance agent, with the commit, project, services (DNS name and container port), the log tail and
+    the rules (`prompts/acceptance-runtime.md`; the prompt of a run without the runtime check is untouched).
+  - `rt-stop-…`: always, after the verdict: leave the network, `down --volumes --remove-orphans`. The
+    agent's verdict is written down redacted.
+- `onEnd` stops this run's `pre` project and gives the lock back, so an agent error, a stop and a cancel
+  leave nothing running. An already-gone project is success. A failed stop is logged and recorded in the
+  step result; it never changes the verdict, and the lock is kept until the stack is gone or the run ends.
+
+**What sends back and what stops the run**
+- The product does not start (`failed`, `timedOut`, or Compose cannot read the setup at this commit): a
+  failed acceptance round, the implementer gets the redacted log tail, bounded by `maxReviewRounds`.
+- No Docker binary or daemon, no usable `CF_INSTANCE`, a refused request (a directory the host daemon cannot
+  see, a HEAD that is not the verified commit), a failed join of the network, a service the model lacks or
+  a healthcheck it lacks for `readiness: "healthcheck"`: the run stops with that reason. A model problem can
+  only be seen once the implementer's worktree exists, so it stops the run after implement, not before it.
+- Nothing here is ever a pass. The round bound ends a product that never starts.
+
+**Redaction.** The port redacts with every value of `/run/project.env`, `/run/secrets/*` and the block's
+`envFile`. cf redacts what it writes itself: step results, the brief, the fix feedback, the PR body. The PR
+body gets one `Runtime check` line (commit, project, services, verdict). Residuals: what an agent returns is
+journaled by T3 before cf sees it, so cf cannot redact the journal copy of an agent's own report; the
+rules in the prompt and the redaction are accident guards, not access control (L61).
+
+**Not proven by `make verify`.** The decisions and the step order are, on the fake engine and the fake
+runtime (`t3/tests/pipeline-runtime.test.ts`). The real Docker lifecycle is the operator's live test on the
+`spike` instance. ASSUMPTION, not exercised against a real T3 here: `onEnd` runs on a cancel and waits for a
+step that is in flight (`.ai_skills/t3-workflows/SKILL.md`), so a cancel during `rt-start` stops the stack
+only after the start returns. Rollback: `enabled: false`, or no `runtime` block; cf@7 then runs as cf@6.
+
 ## YOLO mode (cf@3, L54)
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@6; cf@2 to cf@5 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
+questions. New runs start on cf@7 (`cf add` and `cf-debt`); cf@6 stays registered for its unfinished runs; cf@2 to cf@5 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -277,7 +347,7 @@ Rollback: set both limits to `null`.
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@6 is the body in `lib/pipeline.ts`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
+  shows none of its runs unfinished (cf@6 and cf@7 are one body in `lib/pipeline.ts`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
@@ -363,7 +433,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
 
 ## Testing the pipeline: scenarios on the fake engine
 
-`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@6 body in memory
+`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@6/cf@7 body in memory
 (`t3/tests/pipeline.test.ts`, `pipeline-requests.test.ts`, `yolo-bugs.test.ts`):
 
 - `t3/tests/fakes/engine.ts` is the fake engine: it runs the body like T3 does, journals every step

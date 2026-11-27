@@ -338,6 +338,8 @@ export const redDirName = (runId: string): string => `cf-red-${runId.replace(/[^
 export type RuntimePhase = "pre" | "post";
 
 export const PROJECT_NAME_MAX = 63;
+// The longest a start or a stop of the product's stack may be given (config bound and the port's own).
+export const RUNTIME_MAX_MINUTES = 120;
 const MIN_RUN_TAIL = 8;
 const PROJECT_PREFIX = "cf-";
 const LONGEST_PHASE_SEGMENT = "-post-";
@@ -388,6 +390,8 @@ export type ComposeService = {
   // Keys into ComposeModel.networks / .volumes (named volumes only).
   readonly networks: ReadonlyArray<string>;
   readonly volumes: ReadonlyArray<string>;
+  // The service defines a healthcheck that is not disabled: `up --wait` then waits for it to pass.
+  readonly hasHealthcheck: boolean;
 };
 // `name` is the name on the daemon; `isExternal`: Compose did not create it and will not remove it.
 export type ComposeResource = { readonly key: string; readonly name: string; readonly isExternal: boolean };
@@ -496,3 +500,168 @@ export const dotenvValues = (text: string): ReadonlyArray<string> =>
     const value = written === undefined ? "" : dotenvValue(written.trim());
     return value === "" ? [] : [value];
   });
+
+// --- cf@7 runtime check (L61 task 3): the product's own stack is started before the acceptance agent and stopped after it ---
+// The block `runtime` of a repo config, what a start or a plan means for the run, and the lock of setups that cannot run side by side.
+
+export const RUNTIME_FIRST_VERSION = 7;
+export const hasRuntimeCheck = (version: number): boolean => version >= RUNTIME_FIRST_VERSION;
+
+export type RuntimeReadiness = "healthcheck" | "running";
+export type RuntimeSettings = {
+  readonly composeFiles: ReadonlyArray<string>;
+  readonly profile: string | null;
+  readonly envFile: string | null;
+  readonly service: string;
+  readonly readiness: RuntimeReadiness;
+  readonly startTimeoutMinutes: number;
+  readonly stopTimeoutMinutes: number;
+};
+// off: the repo did not switch it on. invalid: it did, and the block cannot be used; the run stops and never falls back to off.
+export type RuntimeConfig =
+  | { readonly kind: "off" }
+  | { readonly kind: "on"; readonly settings: RuntimeSettings }
+  | { readonly kind: "invalid"; readonly problems: ReadonlyArray<string> };
+
+const DEFAULT_START_MINUTES = 15;
+const DEFAULT_STOP_MINUTES = 5;
+const SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+type Field<T> = { readonly value: T } | { readonly problem: string };
+
+const optionalText = (name: string, v: unknown): Field<string | null> =>
+  v === undefined || v === null ? { value: null } : str(v) !== null ? { value: str(v) } : { problem: `runtime.${name} must be a non-empty text or null` };
+
+// Compose would resolve a relative env file against the worktree, but redaction reads it from the server's own directory:
+// its values would be started with and never redacted. So it must be absolute.
+const envFileField = (v: unknown): Field<string | null> => {
+  const text = optionalText("envFile", v);
+  return "value" in text && text.value !== null && !text.value.startsWith("/")
+    ? { problem: `runtime.envFile "${text.value}" must be an absolute path (its values are read to be redacted)` }
+    : text;
+};
+
+const minutesField = (name: string, v: unknown, fallback: number): Field<number> => {
+  if (v === undefined) return { value: fallback };
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= RUNTIME_MAX_MINUTES
+    ? { value: v }
+    : { problem: `runtime.${name} must be a number above 0 and at most ${RUNTIME_MAX_MINUTES}` };
+};
+
+const composeFilesField = (v: unknown): Field<ReadonlyArray<string>> => {
+  if (v === undefined || (Array.isArray(v) && v.length === 0)) return { problem: "runtime.composeFiles lists no Compose file" };
+  if (!Array.isArray(v) || !v.every((f) => str(f) !== null)) return { problem: "runtime.composeFiles must be a list of file paths" };
+  return { value: v as ReadonlyArray<string> };
+};
+
+const serviceField = (v: unknown): Field<string> => {
+  if (str(v) === null) return { problem: "runtime.service names no service" };
+  return SERVICE_NAME.test(v as string) ? { value: v as string } : { problem: `runtime.service "${String(v)}" is not a service name` };
+};
+
+const readinessField = (v: unknown): Field<RuntimeReadiness> => {
+  if (v === undefined || v === "healthcheck") return { value: "healthcheck" };
+  return v === "running" ? { value: "running" } : { problem: `runtime.readiness "${String(v)}" is neither "healthcheck" nor "running"` };
+};
+
+const problemOf = (field: Field<unknown>): ReadonlyArray<string> => ("problem" in field ? [field.problem] : []);
+
+export const runtimeConfig = (raw: unknown): RuntimeConfig => {
+  const cfg = asRecord(raw);
+  const block = cfg.runtime;
+  if (block === undefined || block === null) return { kind: "off" };
+  if (typeof block !== "object" || Array.isArray(block)) return { kind: "invalid", problems: ["runtime must be an object"] };
+  const o = block as Record<string, unknown>;
+  if (o.enabled === undefined || o.enabled === false) return { kind: "off" };
+  if (o.enabled !== true) return { kind: "invalid", problems: ["runtime.enabled must be true or false"] };
+  const composeFiles = composeFilesField(o.composeFiles);
+  const profile = optionalText("profile", o.profile);
+  const envFile = envFileField(o.envFile);
+  const service = serviceField(o.service);
+  const readiness = readinessField(o.readiness);
+  const start = minutesField("startTimeoutMinutes", o.startTimeoutMinutes, DEFAULT_START_MINUTES);
+  const stop = minutesField("stopTimeoutMinutes", o.stopTimeoutMinutes, DEFAULT_STOP_MINUTES);
+  const problems = [
+    ...(cfg.acceptance === true ? [] : ["acceptance is off, and the acceptance agent is what judges the running product"]),
+    ...[composeFiles, profile, envFile, service, readiness, start, stop].flatMap(problemOf),
+  ];
+  if (problems.length > 0) return { kind: "invalid", problems };
+  return {
+    kind: "on",
+    settings: {
+      composeFiles: (composeFiles as { value: ReadonlyArray<string> }).value,
+      profile: (profile as { value: string | null }).value,
+      envFile: (envFile as { value: string | null }).value,
+      service: (service as { value: string }).value,
+      readiness: (readiness as { value: RuntimeReadiness }).value,
+      startTimeoutMinutes: (start as { value: number }).value,
+      stopTimeoutMinutes: (stop as { value: number }).value,
+    },
+  };
+};
+
+export const runtimeProblemsReason = (problems: ReadonlyArray<string>): string =>
+  `runtime check is switched on but cannot be used: ${problems.join("; ")}`;
+
+// What Compose computed for the setup at the task commit, against what the block promised.
+export const runtimeModelProblems = (settings: RuntimeSettings, model: ComposeModel): ReadonlyArray<string> => {
+  const service = model.services.find((s) => s.name === settings.service);
+  if (service === undefined) {
+    return [`service "${settings.service}" is not in the Compose model (services: ${model.services.map((s) => s.name).join(", ") || "none"})`];
+  }
+  return settings.readiness === "healthcheck" && !service.hasHealthcheck
+    ? [`service "${settings.service}" defines no healthcheck: add one, or set runtime.readiness to "running" to accept a stack without it`]
+    : [];
+};
+
+// Where the stack is started from: the implementer's worktree, which is also the Compose project directory.
+export type RuntimeSetup = {
+  readonly projectDir: string;
+  readonly composeFiles: ReadonlyArray<string>;
+  readonly profile: string | null;
+  readonly envFile: string | null;
+};
+export const runtimeSetup = (settings: RuntimeSettings, worktree: string): RuntimeSetup => ({
+  projectDir: worktree, composeFiles: settings.composeFiles, profile: settings.profile, envFile: settings.envFile,
+});
+
+// How far the check got: ready (plan) and started (start) are the two good ends.
+export type RuntimeOutcome = "ready" | "started" | "failed" | "timedOut" | "unavailable" | "refused" | "invalid" | "joinFailed";
+// go: judge the product. send-back: the product does not start at this commit, a failed acceptance round for the implementer.
+// stop: cf cannot check at all (no Docker, no instance, a refused request, a model that breaks the block): the run stops, never a pass.
+export type RuntimeVerdict = "go" | "send-back" | "stop";
+export const runtimeVerdict = (outcome: RuntimeOutcome): RuntimeVerdict => {
+  if (outcome === "ready" || outcome === "started") return "go";
+  return outcome === "failed" || outcome === "timedOut" ? "send-back" : "stop";
+};
+
+// The failed acceptance result that sends a product that does not start back to the implementer (detail and tail are redacted).
+export const startFailureResult = (
+  commit: string, outcome: "failed" | "timedOut", readiness: RuntimeReadiness, detail: string, logTail: string,
+): { readonly criterion: string; readonly met: false; readonly evidence: string } => ({
+  criterion: `The product starts at commit ${commit} and is ${readiness === "healthcheck" ? "healthy" : "running"} (docker compose up --wait)`,
+  met: false,
+  evidence: [outcome === "timedOut" ? "The start timed out." : "The start failed.", detail, ...(logTail.trim() === "" ? [] : ["Log tail:", logTail])].filter((l) => l !== "").join("\n"),
+});
+
+// The services of a started stack as the acceptance agent reaches them: DNS name and container port.
+export const runtimeServicesText = (services: ReadonlyArray<StartedService>): string =>
+  services.map((s) => `- ${s.name}: ${s.containerPorts.length === 0 ? `${s.dnsName} (no port declared)` : s.containerPorts.map((p) => `${s.dnsName}:${p}`).join(", ")}`).join("\n");
+
+export type RuntimeCheck = { readonly commit: string; readonly project: string; readonly services: ReadonlyArray<string>; readonly verdict: "passed" | "failed" };
+export const runtimeCheckLine = (c: RuntimeCheck): string =>
+  `Runtime check: commit ${c.commit}, project ${c.project}, services ${c.services.join(", ") || "none"}: acceptance ${c.verdict} against the running product.`;
+
+// The lock of one repo's runtime (store value: the holder's run id, "" when free). Only setups whose isolationConflicts
+// is not empty take it. A holder that is not live any more is dropped, so a crashed run cannot keep it.
+export type RuntimeLockDecision = { readonly holder: string; readonly kind: "taken" | "kept" | "waits" | "dropped" };
+export const runtimeLockDecision = (current: string | null, live: ReadonlySet<string>, runId: string): RuntimeLockDecision => {
+  if (current === null || current === "") return { holder: runId, kind: "taken" };
+  if (current === runId) return { holder: runId, kind: "kept" };
+  return live.has(current) ? { holder: current, kind: "waits" } : { holder: runId, kind: "dropped" };
+};
+export const runtimeLockReleased = (current: string | null, runId: string): string => (current === runId || current === null ? "" : current);
+
+// A port result that is not the wanted outcome, as one line (the port's own text, or what is missing on this host).
+export const runtimeProblemText = (result: { readonly kind: "unavailable"; readonly missing: string } | { readonly kind: "failed" | "refused"; readonly reason: string }): string =>
+  result.kind === "unavailable" ? `${result.missing} is missing` : result.reason;

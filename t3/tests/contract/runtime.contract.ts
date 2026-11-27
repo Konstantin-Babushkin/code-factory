@@ -53,10 +53,10 @@ const DEFAULT_WORLD: RuntimeWorld = { instance: INSTANCE, liveRoot: LIVE_ROOT, d
 // The model Compose computes for each recorded setup (t3/tests/fixtures/docker-setups/), written out by hand.
 export const modelOf = (setup: string, projectDir: string, project: string): policy.ComposeModel | null => {
   const service = (name: string, extra: Partial<policy.ComposeService> = {}): policy.ComposeService => ({
-    name, containerName: null, publishedPorts: [], containerPorts: [], bindSources: [], networks: ["default"], volumes: [], ...extra,
+    name, containerName: null, publishedPorts: [], containerPorts: [], bindSources: [], networks: ["default"], volumes: [], hasHealthcheck: false, ...extra,
   });
   const defaultNetwork = [{ key: "default", name: `${project}_default`, isExternal: false }];
-  if (setup === "web") return { services: [service("web", { containerPorts: [80, 3000], bindSources: [`${projectDir}/site`] })], networks: defaultNetwork, volumes: [] };
+  if (setup === "web") return { services: [service("web", { containerPorts: [80, 3000], bindSources: [`${projectDir}/site`], hasHealthcheck: true })], networks: defaultNetwork, volumes: [] };
   if (setup === "plain") return { services: [service("api", { containerPorts: [3000] }), service("worker")], networks: defaultNetwork, volumes: [] };
   if (setup === "conflicts") {
     return {
@@ -190,6 +190,42 @@ export const runtimeContract = (subject: RuntimeSubject): void => {
       test("a project directory that is not absolute is refused before Docker runs it", async () => {
         const result = await scene().port.describe({ ...setupIn("web"), projectDir: "web" });
         assert.equal(result.kind, "refused");
+      });
+    });
+
+    describe("instance and redact", () => {
+      test("the instance is CF_INSTANCE, without calling Docker", () => {
+        const s = scene();
+        assert.deepEqual(s.port.instance(), { kind: "instance", instance: INSTANCE });
+        assert.equal(s.dockerCalls(), 0);
+      });
+
+      test("a missing or unusable CF_INSTANCE is unavailable", () => {
+        for (const instance of [null, "Spike Two"]) {
+          const result = scene({ instance }).port.instance();
+          assert.equal(result.kind, "unavailable", `${instance}: ${JSON.stringify(result)}`);
+          assert.match((result as { missing: string }).missing, /CF_INSTANCE/);
+        }
+      });
+
+      test("redact replaces the values of the project env file and of the secrets directory, and leaves other text", () => {
+        const s = scene();
+        const text = `a ${PROJECT_SECRET} b ${FILE_SECRET} c plain`;
+        assert.equal(s.port.redact(text), `a ${policy.REDACTED} b ${policy.REDACTED} c plain`);
+        assert.equal(s.dockerCalls(), 0);
+      });
+
+      test("redact also replaces the values of the env file given for interpolation", () => {
+        const secret = "interpolated-secret-77";
+        const s = scene({}, (host) => host.writeFile("/run/interp.env", `DB_URL=${secret}\n`));
+        assert.equal(s.port.redact(`url ${secret}`, "/run/interp.env"), `url ${policy.REDACTED}`);
+        assert.equal(s.port.redact(`url ${secret}`), `url ${secret}`);
+      });
+
+      test("when a secret source cannot be read the text is withheld whole", () => {
+        const s = scene({}, (host) => { host.removeTree("/run/project.env"); host.writeFile("/run/project.env/inner", "x"); });
+        const text = s.port.redact(`before ${PROJECT_SECRET} after`);
+        assert.ok(!text.includes("before") && !text.includes(PROJECT_SECRET), text);
       });
     });
 
