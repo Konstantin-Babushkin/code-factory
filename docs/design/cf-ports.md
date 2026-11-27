@@ -183,6 +183,10 @@ the cf-debt wiring (~25 lines after the git listing moves behind the port) stays
 5. Pipeline decisions stay pure functions with table tests (AGENTS.md invariant); the pipeline only
    sequences ports and steps. Replay safety is unchanged: every call to a port runs inside `step`/`agent`.
 6. The Python CLI follows the same rule once `cf.py` is a package: only `ports/` calls `subprocess`.
+7. Tests test behaviour, not convention: a scenario asserts what is observable from outside (PR merged or
+   not, revert PR opened, hold set, messages sent, run outcome, no second side effect on replay), never
+   which internal function was called and never the text of a source file. Section 4a says how this is
+   enforced.
 
 ## 4. Enforcement
 
@@ -234,6 +238,44 @@ rate limits and external time. `verify` runs on every commit and in worktrees wi
 not. They are covered by level 2 (every merge) and level 3 (every upgrade). The fixtures cut the gap: a
 vendor format change is caught in `verify` as soon as the fixture is re-recorded.
 
+## 4a. Making the tests real (operator, 2026-11-27)
+
+A rule in a brief is not a guarantee; these mechanisms are, each a standard tool or a pipeline step:
+
+1. **Mutation testing** — the main guarantee. Stryker (TS, `lib/**`) and mutmut (Python package), pinned
+   devDependencies. A mutant (`>` to `>=`, a removed branch, a changed return) that no test kills means
+   a test that does not check behaviour. `make verify` runs Stryker incrementally on the changed files
+   of `lib/` with a kill threshold (start at 80%, raise it as tasks land); a full run is daily.
+   A test that only greps the source or asserts that a mock was called kills no mutant and drops the score.
+2. **Scenarios assert outcomes.** `pipeline.test.ts` and `watch.test.ts` check only observable results
+   on the fake engine and fake ports (see rule 7). The grep-on-source tests in `t3/tests/loader.test.ts`
+   are deleted when task 3 lands; an ESLint `no-restricted-syntax` rule bans reading files under
+   `t3/workflows/` from `t3/tests/` (except the fixtures directory and the one dynamic-import check).
+3. **Fakes cannot lie.** Each fake runs the same contract suite as the real adapter (rule 4, level 1 and 2),
+   so a scenario on the fake is a scenario on a verified model of the system.
+4. **The harness is proven on real bugs.** Task 3 adds a scenario for each of the four YOLO bugs of
+   2026-11-26 (merge-conflict pause, `PATH` in `sh -lc`, UNKNOWN mergeability, live-check waiting for a
+   reload). Acceptance: with each fix reverted on a scratch branch, its scenario fails; with the fix, it
+   passes. A scenario that stays green without the fix fails the task.
+5. **Every bug gets a red test first** — a deterministic pipeline step, not a request to the agent
+   (task 3b). After `verify`, the pipeline runs the new and changed test files against the base commit
+   (the branch's tests on `origin/<base>`'s code). For a task whose spec is a fix (`kind: fix` in the spec),
+   at least one of them must fail on the base and pass on the branch; otherwise the cycle sends it back
+   to the implementer ("no test reproduces the bug"). The decision is a pure function in `policy.ts`
+   with table tests; the step is new, so it ships in a new `cf` version.
+6. **Properties for pure decisions.** fast-check property tests where tables miss cases: working hours
+   across time zones, DST and midnight; debt ranking order; step-name numbering never repeats
+   (`10000 + k`, `20000 + k`, human `k + 1`).
+7. **Coverage is a floor, not the goal.** Branch coverage (`node --test --experimental-test-coverage`,
+   `coverage.py`) must not drop in `verify`; mutation score is the quality measure (`policy.ts` is at 99%
+   lines and 93% branches today, which says little on its own).
+8. **Review.** The reviewer prompt (a different model) rejects tests that assert implementation details,
+   source text or mock calls instead of results. A backstop only: 1 to 5 are the guarantee.
+
+What no tool guarantees: that every important behaviour has a scenario. The measurable best is the
+mutation score plus the real-bug replay (4) and the red-first step (5); behaviour of the external systems
+themselves is covered only by `contract.live`, and each case found there becomes a fixture.
+
 ## 5. T3 upgrade runbook
 
 1. **Pause and drain.** `cf pause <minutes> "t3 upgrade"`; let runs reach a quiet point (gates are
@@ -260,10 +302,11 @@ at a time except docs tasks. Risk: low / mid / high.
 
 | # | Task | Risk |
 |---|---|---|
-| 0 | Log L58 (section 7); add `t3/package.json` (exact pins), `tsconfig.json`, `t3/types/t3.d.ts`; put `tsc`, `dependency-cruiser`, ESLint in `make verify`; fix the stale import-linter lines in `docs/architecture/overview.md` (not in `CLAUDE.md`) | low (tooling; fix the code that type errors reveal only when trivial, file debt otherwise) |
+| 0 | Log L58 (section 7); add `t3/package.json` (exact pins: `typescript`, `dependency-cruiser`, `eslint`, `@stryker-mutator/core` + its node-test runner, `fast-check`), `tsconfig.json`, `t3/types/t3.d.ts`; mutmut as a Python dev dependency; put `tsc`, `dependency-cruiser`, ESLint (incl. the no-source-reading rule for tests), incremental Stryker with the starting threshold and the branch-coverage floor in `make verify`; fix the stale import-linter lines in `docs/architecture/overview.md` (not in `CLAUDE.md`) | low (tooling; fix the code that type errors reveal only when trivial, file debt otherwise) |
 | 1 | `cf-watch.ts` + `lib/watch.ts` split out of `cf.ts`; remove cf@2 now (no runs) and cf@3 once its runs end; `make t3.deploy` copies and stamps every top-level workflow file; never two definitions of `cf-watch@1` at once (deploy writes the new `cf.ts` first, then `cf-watch.ts`: a short gap with no cf-watch is harmless, a double definition is not) | mid (deploy and loader behaviour) |
 | 2 | Split `policy.ts` into `policy.ts` / `budget.ts` / `debt.ts` / `livecheck.ts`, move tests with the code; move the inlined node script of `live-check.sh` into `lib/livecheck.ts` | low (pure moves, tests prove it) |
-| 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
+| 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot; scenarios for the four YOLO bugs of 2026-11-26, each shown to fail with its fix reverted (section 4a, item 4); delete the grep tests of `loader.test.ts`. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
+| 3b | Red-first step in the cf pipeline (section 4a, item 5): pure decision in `policy.ts` + a `red-check` step after verify, new `cf` version; `kind: fix` in the spec prompt | mid (new step, new version) |
 | 4 | `ports/git.ts`: fake, recorded fixtures, contract on temp/bare repos | mid |
 | 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
 | 6 | `ports/github.ts`: `T3.pullRequests` where it covers, `gh` for create PR and any gap from finding 7; fake, fixtures, contract | high (merge and revert path) |
@@ -296,7 +339,9 @@ live runs.
   adapters. One contract suite per port runs against the fake and the real adapter. Enforced in
   `make verify` by exactly pinned `tsc --noEmit --strict` (`t3/types/t3.d.ts`), `dependency-cruiser` and
   ESLint (`no-restricted-globals`, `no-restricted-syntax`), plus `mypy --strict` and import-linter for
-  the Python `cf` package; `make contract.live` runs after each merge (a failure is an alert and a YOLO
+  the Python `cf` package; tests are kept real by mutation testing (Stryker, mutmut) with a kill
+  threshold in `make verify`, outcome-only scenarios, fakes that pass the real contracts, a replay of
+  real bugs, and a red-first pipeline step for fixes; `make contract.live` runs after each merge (a failure is an alert and a YOLO
   hold). GitHub goes through `T3.pullRequests` where it covers, `gh` for the gaps. One live `cf`
   version: an old one is removed as soon as it has no unfinished run. `cf-debt` stays next to `cf`.
   Design and task plan: `docs/design/cf-ports.md`.
