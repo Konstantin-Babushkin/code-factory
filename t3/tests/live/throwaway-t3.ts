@@ -38,6 +38,8 @@ export type ThrowawayServer = {
   readonly baseDir: string;
   // Where the server loads workflow files from.
   readonly workflowsDir: string;
+  // Stops the server process and starts it again on the same data directory and port, and returns once it answers: what a restart of T3 does to the runs journaled in that directory.
+  readonly restart: () => Promise<void>;
   readonly stop: () => Promise<void>;
 };
 
@@ -45,18 +47,20 @@ export const startThrowawayServer = async (deps: ThrowawayServerDeps): Promise<T
   const baseDir = mkdtempSync(join(deps.tmpRoot, "cf-throwaway-t3-"));
   const workflowsDir = join(baseDir, "workflows");
   let server: ServerProcess | null = null;
+  let port = 0;
+  const stopProcess = async (): Promise<void> => {
+    const running = server;
+    server = null;
+    await running?.stop();
+  };
   const stop = async (): Promise<void> => {
     try {
-      await server?.stop();
+      await stopProcess();
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
     }
   };
-  try {
-    mkdirSync(workflowsDir);
-    mkdirSync(join(baseDir, "userdata"));
-    writeFileSync(join(baseDir, "userdata", "settings.json"), JSON.stringify({ workflowsEnabled: true }));
-    const port = await deps.pickPort();
+  const bringUp = async (): Promise<void> => {
     server = deps.spawnServer(baseDir, port);
     deps.log(`throwaway T3 server: ${baseDir} on port ${port}`);
     if (deps.graceMs > 0) await deps.sleep(deps.graceMs);
@@ -64,11 +68,27 @@ export const startThrowawayServer = async (deps: ThrowawayServerDeps): Promise<T
       if (waited >= deps.readyTimeoutMs) throw new Error(`the throwaway T3 server did not answer within ${deps.readyTimeoutMs} ms; its output ends: ${logTail(baseDir)}`);
       await deps.sleep(deps.pollMs);
     }
+  };
+  try {
+    mkdirSync(workflowsDir);
+    mkdirSync(join(baseDir, "userdata"));
+    writeFileSync(join(baseDir, "userdata", "settings.json"), JSON.stringify({ workflowsEnabled: true }));
+    port = await deps.pickPort();
+    await bringUp();
   } catch (error) {
     await stop();
     throw error;
   }
-  return { baseDir, workflowsDir, stop };
+  const restart = async (): Promise<void> => {
+    await stopProcess();
+    try {
+      await bringUp();
+    } catch (error) {
+      await stopProcess();
+      throw error;
+    }
+  };
+  return { baseDir, workflowsDir, restart, stop };
 };
 
 const STOP_GRACE_MS = 10_000;

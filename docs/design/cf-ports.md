@@ -246,7 +246,12 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
   step, one store entry (get, set, update), a `stepTry` that fails, a wait that times out, `signalAll`, `runs`, `title`, `tags`,
   all through `effectOf`. **Nothing is written to the live `~/.t3/workflows`:** a write there reloads the loader and re-runs
   other runs' in-flight steps. The scene is skipped (`skipped: <what>`) when no `t3` can be run or the second server does not come up on this host.
-  Not reached: replay after a restart (tech debt `2026-11-27-engine-replay-after-restart-unprobed`); `T3.pullRequests` is the `github` scene's;
+  A second probe run (`cf-engine-restart-probe`, same file) checks the replay after a restart: three journaled units (a `step`, a `stepTry` and a
+  `step` that writes a store entry: set, then update) each count their own executions in a store entry, then a `wait` on a channel with a timeout of minutes. The scene waits until the run
+  is `waiting`, stops the server process and starts it again on the same `--base-dir` and port, signals the channel with
+  `t3 workflow signal` (`T3CliPort.signalChannel`), and judges the run: completed, every step once (`attempts` 1), each unit before the
+  wait executed exactly once and the written value is still there once (the counts survive the restart and nothing ran twice), the wait woken. A store write outside a step is not journaled (measured on T3 0.1.12: it ran again on the replay), so the probe makes none; the pipeline keeps store access inside steps. The scene takes about a minute.
+  Not reached: `T3.pullRequests` is the `github` scene's;
 - `github`: a PR round trip on `code-factory-smoke` that leaves the base branch as it was: create a draft PR, find it by
   branch, read it, ready, comment, merge, wait for its checks, revert PR through `revertByGit`, merge it. `T3.pullRequests` exists only inside a
   workflow run, so ready, merge and the checks wait are run through the engine adapter's `pullRequests` by a probe workflow

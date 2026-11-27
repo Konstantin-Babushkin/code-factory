@@ -2,6 +2,7 @@
 // live ~/.t3/workflows and never a Node test. It drives the real engine adapter (lib/ports/engine-t3.ts) through the real
 // Effect runtime, so the casts of `effectOf` and `agentTry`, `{ returns }`, `{ channel }, null` and the timeout of a wait
 // meet what T3 actually does with them. The run's result is what the scene judges (judgeProbe in tests/live/engine-scene.ts).
+// It holds two workflows: the one run start to end, and the restart probe the scene stops the server under (below).
 // `./lib` is a symlink to the tree under test, made by the scene next to this file's copy.
 import { fileURLToPath } from "node:url";
 
@@ -45,4 +46,34 @@ workflow(WORKFLOW, { version: 1, payload: Schema.Struct({ channel: Schema.String
       return { listed: self !== undefined, tags: self?.tags ?? [] };
     });
     return { sum, store, refused, woken, signalled, own };
+  }));
+
+// The restart probe: what the scene's server restart must not change. Each journaled unit (a step, a stepTry, a step that
+// writes to the store) counts its own executions in a store entry, the wait outlives the restart, and the last step reads
+// the counts and the written value back: a unit the replay ran again counts 2, a write the restart lost reads null.
+// A store write outside a step is not journaled: measured on T3 0.1.12, it ran again on the replay (count 2). That is why the
+// pipeline keeps every store access inside a step, and why none is made outside one here.
+const RESTART_WORKFLOW = "cf-engine-restart-probe";
+const Executions = Schema.Struct({ first: Maybe, tried: Maybe, written: Maybe, value: Maybe });
+
+workflow(RESTART_WORKFLOW, { version: 1, payload: Schema.Struct({ channel: Schema.String }) }, (payload, run) =>
+  effectOf(function* () {
+    const entryOf = (name: string) => engine.store.entry(`engine-restart-probe/${run.id}/${name}`, Schema.Number);
+    const bump = (name: string) => entryOf(name).update((current) => (current ?? 0) + 1);
+    const first = yield* engine.step("first", Schema.Number, function* () {
+      return (yield* bump("first")) ?? 0;
+    });
+    const tried = yield* engine.stepTry("tried", Schema.Number, function* () {
+      return (yield* bump("tried")) ?? 0;
+    });
+    const written = yield* engine.step("written", Schema.Number, function* () {
+      yield* bump("written");
+      yield* entryOf("value").set(10);
+      return (yield* entryOf("value").update((current) => (current ?? 0) + 1)) ?? 0;
+    });
+    const woken = yield* engine.wait("hold", { channel: payload.channel, timeout: "10 minutes" });
+    const executed = yield* engine.step("after", Executions, function* () {
+      return { first: yield* entryOf("first").get, tried: yield* entryOf("tried").get, written: yield* entryOf("written").get, value: yield* entryOf("value").get };
+    });
+    return { first, tried, written, woken, executed };
   }));
