@@ -12,6 +12,10 @@ export type TranscriptScene = {
   readonly port: TranscriptsPort;
   put(dir: string, file: string, lines: ReadonlyArray<string>, mtime?: string): void;
   putUnreadable(dir: string, file: string): void;
+  // `<dir>/<session>/subagents` exists but is not a directory, so listing it fails.
+  putUnlistableSubagents(dir: string, session: string): void;
+  // A path that exists but is not a directory, to use as the projects root.
+  unlistableRoot(): string;
 };
 
 export type TranscriptSubject = { readonly name: string; readonly open: () => TranscriptScene };
@@ -100,6 +104,19 @@ export const transcriptsContract = (subject: TranscriptSubject): void => {
       scene.putUnreadable(DIR_108, "broken.jsonl");
       scene.put(DIR_108, "s1.jsonl", ["fine"]);
       assert.deepEqual(read(scene, Infinity, ["T-0108"]), ["T-0108 fine"]);
+    });
+
+    test("a subagents dir that cannot be listed counts as empty and the session's own file is still read", () => {
+      const scene = subject.open();
+      scene.put(DIR_108, "s1.jsonl", ["main"]);
+      scene.putUnlistableSubagents(DIR_108, "s1");
+      scene.put(DIR_108, "s2/subagents/agent-1.jsonl", ["sub"]);
+      assert.deepEqual(read(scene, Infinity, ["T-0108"]), ["T-0108 main", "T-0108 sub"]);
+    });
+
+    test("a root that cannot be listed gives no lines", () => {
+      const scene = subject.open();
+      assert.deepEqual(scene.port.usageLines({ root: scene.unlistableRoot(), since: 0, taskIds: ["T-0108"] }), []);
     });
 
     test("a root that does not exist, and a root with no task dirs, give no lines", () => {

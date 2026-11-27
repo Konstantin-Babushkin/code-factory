@@ -27,6 +27,15 @@ const openReal = (): TranscriptScene => {
       if (mtime) utimesSync(path, new Date(mtime), new Date(mtime));
     },
     putUnreadable: (dir, file) => mkdirSync(join(root, dir, file), { recursive: true }),
+    putUnlistableSubagents: (dir, session) => {
+      mkdirSync(join(root, dir, session), { recursive: true });
+      writeFileSync(join(root, dir, session, "subagents"), "");
+    },
+    unlistableRoot: () => {
+      const path = join(root, "a-file");
+      writeFileSync(path, "");
+      return path;
+    },
   };
 };
 transcriptsContract({ name: "real, on a temp dir", open: openReal });

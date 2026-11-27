@@ -27,6 +27,13 @@ export class FakeTranscripts implements TranscriptsPort, TranscriptScene {
     this.store(dir, { path: file, lines: null, mtimeMs: Date.now() });
   }
 
+  // Nothing is stored: a subagents dir that cannot be listed holds no transcripts.
+  putUnlistableSubagents(): void {}
+
+  unlistableRoot(): string {
+    return `${this.root}/not-a-dir`;
+  }
+
   usageLines(query: TranscriptQuery): ReadonlyArray<UsageLine> {
     this.queries.push(query);
     if (query.root !== this.root) return [];
