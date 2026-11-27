@@ -148,7 +148,7 @@ const redWithInstalledDependency = async (lockfileOnBranch: string) => {
   const project = mkdtempSync(`${tmpdir()}/cf-red-branch-`);
   const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
   const shell = new FakeShell();
-  const ops = createRepoOps({ policy, git, shell, tempDir, exec: async () => ({ code: 0, out: "" }) });
+  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()) });
   await git.commit(project, { "t3/package-lock.json": "lock 1" }, "lockfile on the base");
   await git.pushBranch(project, "main");
   await git.checkout(project, "feat", true);
