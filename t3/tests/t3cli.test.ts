@@ -179,6 +179,12 @@ describe("t3 cli port: starting a run on the server of a base dir", () => {
     assert.deepEqual(t3.args(), ["project", "add", "/factory/repos/smoke", "--base-dir", "/tmp/some-base"]);
   });
 
+  test("it asks `t3 workflow signal null --workflow <workflow> --channel <channel>` on the server of the base dir", async () => {
+    const t3 = stub("/tmp/some-base");
+    assert.deepEqual(await t3.port.signalChannel("cf-engine-probe", "c1"), { ok: true });
+    assert.deepEqual(t3.args(), ["workflow", "signal", "null", "--workflow", "cf-engine-probe", "--channel", "c1", "--base-dir", "/tmp/some-base"]);
+  });
+
   test("a base dir is passed to every command as --base-dir, and without one nothing is added", async () => {
     const withDir = stub("/tmp/some-base");
     await withDir.port.listRuns();
