@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /from\s+["']\.\/lib\//);
   assert.match(src, /await import\(`\.\/lib\/policy\.ts\?v=/);
@@ -10,22 +11,26 @@ test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () =>
 
 test("cf.ts registers cf@2 and cf@3 (live runs) and cf@4, cf-watch and cf-debt stay at 1", async () => {
   const { workflowVersions } = await import("../workflows/lib/policy.ts");
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.deepEqual(workflowVersions(src), ["cf-debt@1", "cf-watch@1", "cf@2", "cf@3", "cf@4"]);
 });
 
 test("the example repo config sets yolo off and no post-merge command", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const cfg = JSON.parse(readFileSync(new URL("../workflows/config.example/repos/example.json", import.meta.url), "utf8"));
   assert.equal(cfg.yolo, false);
   assert.equal(cfg.postMerge.command, null);
 });
 
 test("the example repo config has both spend limits off", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const cfg = JSON.parse(readFileSync(new URL("../workflows/config.example/repos/example.json", import.meta.url), "utf8"));
   assert.deepEqual(cfg.budgetUsd, { perTask: null, perDay: null });
 });
 
 test("cf.ts imports lib/spend.ts dynamically and adds the budget step only on cf@3 with a limit", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.match(src, /await import\(`\.\/lib\/spend\.ts\?v=/);
   assert.match(src, /const budget = isV3 \? budgetSettings\(cfg\) : null;/);
@@ -34,6 +39,7 @@ test("cf.ts imports lib/spend.ts dynamically and adds the budget step only on cf
 });
 
 test("cf.ts: the YOLO merge is a try step, the old yolo-merge step is not called, the conflict round has its own cycle range", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.match(src, /step\.try\(`yolo-merge-\$\{k\}`/);
   assert.doesNotMatch(src, /step\("yolo-merge"/);
@@ -43,6 +49,7 @@ test("cf.ts: the YOLO merge is a try step, the old yolo-merge step is not called
 });
 
 test("cf.ts: only cf@4 waits on cf-pause; cf@2 and cf@3 keep the sized sleep and their step names (L57)", () => {
+  // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.match(src, /isPauseWakeable: version === 4/);
   assert.match(src, /if \(who\.isPauseWakeable\) yield\* awaitPauseEnd\(n\);\n\s+else \{\n\s+const pausedFor = yield\* step\(`\$\{n\}\/pause\?`/);

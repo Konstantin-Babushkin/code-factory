@@ -665,7 +665,7 @@ def makefile_scope(diff: str) -> str:
     ("old", "new", "expected"),
     [
         ("\tcp t3/workflows/lib/*.ts", "\tcp -p t3/workflows/lib/*.ts", "t3-only"),
-        ("\tnode --test t3/tests", "\tnode --test --x t3/tests", "t3-only"),
+        ("\tnode --test --exp", "\tnode --test --x --exp", "t3-only"),
         ("t3.mark: ## record", "t3.mark: ## Record", "t3-only"),
         (" t3.mark t3.test\n", " t3.mark t3.test t3.lint\n", "t3-only"),
         (" t3.deploy t3.mark t3.test\n", " t3.deploy t3.test\n", "t3-only"),
