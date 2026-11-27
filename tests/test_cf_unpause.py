@@ -1,12 +1,10 @@
 import json
 import os
-import sys
 from pathlib import Path
 
+from cf_cmd import CF_ARGV, CF_PYTHONPATH
 from shell import ProcessResult, run
 from stubs import write_script
-
-CF = Path(__file__).parents[1] / "t3" / "bin" / "cf.py"
 
 RUNS = [
     {"runId": "r1", "workflow": "cf", "status": "waiting"},
@@ -37,15 +35,22 @@ def run_unpause(tmp_path: Path, fail_signal: bool = False) -> tuple[ProcessResul
     cases = ['  "workflow list --json") cat ' + str(tmp_path / "runs.json") + " ;;"]
     for run_id, steps in SHOWS.items():
         path = tmp_path / f"show-{run_id}.json"
-        path.write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        path.write_text(
+            json.dumps({"run": next(r for r in RUNS if r["runId"] == run_id), "steps": steps}),
+            encoding="utf-8",
+        )
         cases.append(f'  "workflow show {run_id} --json") cat {path} ;;')
     if fail_signal:
         cases.append("  *signal*) exit 1 ;;")
     cases.append("  *) ;;")
     nl = "\n"
     write_script(bin_dir / "t3", f'echo "$*" >> {record}\ncase "$*" in\n{nl.join(cases)}\nesac')
-    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
-    result = run((sys.executable, str(CF), "unpause"), cwd=None, env=env, timeout=30)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
+    }
+    result = run((*CF_ARGV, "unpause"), cwd=None, env=env, timeout=30)
     return result, record.read_text(encoding="utf-8").splitlines()
 
 
@@ -77,9 +82,13 @@ def test_unpause_succeeds_when_the_run_list_fails(tmp_path: Path) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     write_script(bin_dir / "t3", 'case "$*" in *list*) exit 1 ;; esac')
-    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
+    }
 
-    result = run((sys.executable, str(CF), "unpause"), cwd=None, env=env, timeout=30)
+    result = run((*CF_ARGV, "unpause"), cwd=None, env=env, timeout=30)
 
     assert result.returncode == 0, result.stderr
     assert "unpaused (0 waiting runs woken)" in result.stdout

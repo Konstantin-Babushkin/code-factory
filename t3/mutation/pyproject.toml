@@ -1,0 +1,28 @@
+# mutmut config for the cf CLI (make py.mutation). make copies t3/bin/cf to .mutation/src/cf and tests/
+# to .mutation/tests, because mutmut derives module names from a src/ layout. Only the pure modules
+# are mutated; ports, cli and the entry point are process I/O and sequencing, covered by the
+# subprocess and fake-port tests instead.
+[tool.mutmut]
+source_paths = ["src/cf/"]
+do_not_mutate = [
+    "*/__init__.py",
+    "*/__main__.py",
+    "*/cli.py",
+    "*/interfaces.py",
+    "*/model.py",
+    "*/usage.py",
+    "*/ports/*",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/test_cfpkg_add.py",
+    "tests/test_cfpkg_cli.py",
+    "tests/test_cfpkg_holds.py",
+    "tests/test_cfpkg_jsonvalue.py",
+    "tests/test_cfpkg_runs.py",
+    "tests/test_cfpkg_spend_and_errors.py",
+]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --strict-config"
+xfail_strict = true
+filterwarnings = ["error"]

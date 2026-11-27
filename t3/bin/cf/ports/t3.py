@@ -1,0 +1,141 @@
+import json
+import subprocess
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from cf.errors import MISSING_BINARY_EXIT_CODE, T3Error, first_line
+from cf.jsonvalue import (
+    Json,
+    ShapeError,
+    as_list,
+    as_object,
+    optional_int,
+    optional_str,
+    parse_json,
+    required_str,
+)
+from cf.model import Run, RunDetail, StartedRun, Step, StoreEntry
+
+PROJECT_EXISTS_MARKER = "ProjectAlreadyExistsError"
+
+
+def parse_run(raw: Json) -> Run:
+    obj = as_object(raw, "run")
+    return Run(
+        run_id=required_str(obj, "runId"),
+        workflow=optional_str(obj, "workflow") or "",
+        version=optional_int(obj, "version"),
+        title=optional_str(obj, "title") or "",
+        status=optional_str(obj, "status") or "",
+        detail=optional_str(obj, "detail"),
+    )
+
+
+def parse_step(raw: Json) -> Step:
+    obj = as_object(raw, "step")
+    return Step(
+        name=required_str(obj, "name"),
+        kind=optional_str(obj, "kind") or "",
+        status=optional_str(obj, "status") or "",
+    )
+
+
+def parse_runs(text: str) -> list[Run]:
+    return [parse_run(row) for row in as_list(parse_json(text), "run list")]
+
+
+def parse_run_detail(text: str) -> RunDetail:
+    obj = as_object(parse_json(text), "run detail")
+    run_obj = as_object(obj.get("run"), "run")
+    steps = tuple(parse_step(s) for s in as_list(obj.get("steps"), "steps"))
+    return RunDetail(run=parse_run(run_obj), steps=steps, result=run_obj.get("result"))
+
+
+def parse_started(text: str) -> StartedRun:
+    run_obj = as_object(as_object(parse_json(text), "start output").get("run"), "run")
+    return StartedRun(
+        run_id=required_str(run_obj, "runId"), status=optional_str(run_obj, "status") or ""
+    )
+
+
+def parse_store_entries(text: str) -> list[StoreEntry]:
+    entries: list[StoreEntry] = []
+    for row in as_list(parse_json(text), "store list"):
+        obj = as_object(row, "store entry")
+        entries.append(StoreEntry(key=required_str(obj, "key"), value=obj.get("value")))
+    return entries
+
+
+class T3Cli:
+    def __init__(self, binary: str = "t3") -> None:
+        self._binary = binary
+
+    def list_runs(self) -> list[Run]:
+        return self._parsed("list", self._workflow("list", "--json"), parse_runs)
+
+    def show_run(self, run_id: str) -> RunDetail:
+        return self._parsed("show", self._workflow("show", run_id, "--json"), parse_run_detail)
+
+    def start_run(self, workflow: str, payload: Json, key: str) -> StartedRun:
+        out = self._workflow(
+            "start", workflow, "--input", json.dumps(payload), "--key", key, "--json"
+        )
+        return self._parsed("start", out, parse_started)
+
+    def answer_wait(self, run_id: str, wait_name: str, value: Json) -> str:
+        return self._workflow("signal", json.dumps(value), "--run", run_id, "--wait", wait_name)
+
+    def wake_wait(self, run_id: str, wait_name: str) -> None:
+        self._workflow("signal", "null", "--run", run_id, "--wait", wait_name)
+
+    def wake_channel(self, workflow: str, channel: str) -> None:
+        self._workflow("signal", "null", "--workflow", workflow, "--channel", channel)
+
+    def store_set(self, key: str, value: Json) -> None:
+        self._workflow("store", "set", key, json.dumps(value))
+
+    def store_delete(self, key: str) -> None:
+        self._workflow("store", "delete", key)
+
+    def store_entries(self, prefix: str) -> list[StoreEntry]:
+        return self._parsed(
+            "store", self._workflow("store", "list", prefix, "--json"), parse_store_entries
+        )
+
+    def store_text(self, prefix: str) -> str:
+        return self._workflow("store", "list", prefix)
+
+    def add_project(self, checkout: Path) -> bool:
+        command = "t3 project add"
+        out = self._execute(command, ["project", "add", str(checkout)])
+        if out.returncode == 0:
+            return True
+        if PROJECT_EXISTS_MARKER in out.stdout + out.stderr:
+            return False
+        raise T3Error(command, out.returncode, first_line(out.stderr) or first_line(out.stdout))
+
+    def _workflow(self, *args: str) -> str:
+        command = f"t3 workflow {args[0]}"
+        out = self._execute(command, ["workflow", *args])
+        if out.returncode != 0:
+            raise T3Error(command, out.returncode, first_line(out.stderr) or first_line(out.stdout))
+        return out.stdout
+
+    def _execute(self, command: str, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                [self._binary, *args], capture_output=True, text=True, check=False
+            )
+        except FileNotFoundError as error:
+            raise T3Error(
+                command,
+                MISSING_BINARY_EXIT_CODE,
+                f"{self._binary} not on PATH",
+                is_missing_binary=True,
+            ) from error
+
+    def _parsed[T](self, subcommand: str, text: str, parse: Callable[[str], T]) -> T:
+        try:
+            return parse(text)
+        except ShapeError as error:
+            raise T3Error(f"t3 workflow {subcommand}", 0, f"unexpected output: {error}") from error

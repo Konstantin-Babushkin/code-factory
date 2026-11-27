@@ -1,0 +1,217 @@
+import json
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from cf import add, holds, pause, repos, runs, spending
+from cf.errors import CliError, ToolError, UsageError
+from cf.interfaces import GitPort, SpendPort, T3Port
+from cf.jsonvalue import ShapeError, as_object, parse_json
+from cf.usage import USAGE
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    t3: T3Port
+    git: GitPort
+    spend: SpendPort
+    workflows_root: Path
+    repos_dir: Path
+    now: Callable[[], datetime]
+    read_stdin: Callable[[], str]
+
+
+def need_args(argv: list[str], count: int) -> None:
+    if len(argv) < count:
+        raise UsageError
+
+
+def repo_arg(argv: list[str], count: int) -> str:
+    if len(argv) < count or not repos.is_valid_repo_name(argv[0]):
+        raise UsageError
+    return argv[0]
+
+
+def cmd_add(ctx: Context, argv: list[str]) -> None:
+    need_args(argv, 2)
+    cfg_path = ctx.workflows_root / "config" / "repos" / f"{argv[0]}.json"
+    if not cfg_path.exists():
+        raise CliError(f"no repo config {cfg_path}")
+    config = as_object(parse_json(cfg_path.read_text()), f"config {cfg_path}")
+    args = add.parse_add_args(argv)
+    if args.brief_source is None:
+        raise CliError("--brief is required")
+    brief = ctx.read_stdin() if args.brief_source == "-" else Path(args.brief_source).read_text()
+    if not brief:
+        raise CliError("--brief is required")
+    started = ctx.t3.start_run(
+        "cf", add.start_payload(args, brief, config), add.start_key(args.repo, args.title, brief)
+    )
+    print(f"{started.run_id}  {started.status}  {args.title}")
+
+
+def cmd_ls(ctx: Context, argv: list[str]) -> None:
+    for run in runs.cf_runs(ctx.t3.list_runs(), include_ended="--all" in argv):
+        print(runs.format_run_line(run))
+
+
+def cmd_show(ctx: Context, argv: list[str]) -> None:
+    need_args(argv, 1)
+    detail = ctx.t3.show_run(runs.find_run_id(argv[0], ctx.t3.list_runs))
+    print(runs.format_show_header(detail))
+    for step in detail.steps:
+        print(runs.format_step_line(step))
+    if detail.result is not None:
+        print(json.dumps(detail.result, indent=2))
+
+
+def cmd_answer(ctx: Context, argv: list[str]) -> None:
+    need_args(argv, 2)
+    run_id, choice = runs.find_run_id(argv[0], ctx.t3.list_runs), argv[1]
+    reason = " ".join(argv[2:]) or None
+    open_asks = runs.open_ask_names(ctx.t3.show_run(run_id).steps)
+    if not open_asks:
+        raise CliError("no open question on that run")
+    value = runs.answer_value(choice, reason)
+    print(ctx.t3.answer_wait(run_id, open_asks[-1], value).strip())
+
+
+def cmd_pause(ctx: Context, argv: list[str]) -> None:
+    need_args(argv, 1)
+    try:
+        minutes = int(argv[0])
+    except ValueError as error:
+        raise UsageError from error
+    until = pause.pause_until(ctx.now(), minutes)
+    ctx.t3.store_set("cf/pause", pause.pause_value(until, argv[1:]))
+    print(f"paused until {until}")
+
+
+def pause_waits(ctx: Context) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for run in runs.waiting_cf_runs(ctx.t3.list_runs()):
+        names = runs.open_pause_wait_names(ctx.t3.show_run(run.run_id).steps)
+        found += [(run.run_id, name) for name in names]
+    return found
+
+
+def cmd_unpause(ctx: Context, _: list[str]) -> None:
+    ctx.t3.store_delete("cf/pause")
+    # cf@4 runs wait on the pause (L57) and are woken one by one: a channel signal wakes only one.
+    # A failure here is not an error: a waiting run re-reads the pause within 10 minutes anyway.
+    try:
+        waits = pause_waits(ctx)
+    except ToolError as error:
+        print(f"could not list runs waiting on the pause: {error}", file=sys.stderr)
+        waits = []
+    for run_id, name in waits:
+        try:
+            ctx.t3.wake_wait(run_id, name)
+        except ToolError as error:
+            print(f"could not wake {run_id} on {name}: {error}", file=sys.stderr)
+    print(f"unpaused ({len(waits)} waiting runs woken)")
+
+
+def cmd_hold(ctx: Context, argv: list[str]) -> None:
+    repo = repo_arg(argv, 2)
+    reason = " ".join(argv[1:])
+    ctx.t3.store_set(holds.hold_key(repo), holds.hold_value(ctx.now(), reason))
+    print(holds.hold_banner(repo, reason))
+
+
+def cmd_unhold(ctx: Context, argv: list[str]) -> None:
+    repo = repo_arg(argv, 1)
+    ctx.t3.store_delete(holds.hold_key(repo))
+    # Wakes the runs waiting on the hold now; without it they re-check within 10 minutes.
+    try:
+        ctx.t3.wake_channel("cf", "cf-hold")
+    except ToolError as error:
+        print(f"could not wake the runs waiting on the hold: {error}", file=sys.stderr)
+    print(f"{repo} released")
+
+
+def cmd_status(ctx: Context, _: list[str]) -> None:
+    print(ctx.t3.store_text("cf/").strip() or "(store empty)")
+    current = holds.parse_holds(ctx.t3.store_entries(holds.HOLD_PREFIX))
+    print("\nholds:" if current else "\nholds: none")
+    for hold in current:
+        print(holds.format_hold_line(hold))
+
+
+def cmd_spend(ctx: Context, argv: list[str]) -> None:
+    task_ids = argv or runs.live_task_ids(ctx.t3.list_runs())
+    if not all(runs.is_task_id(i) for i in task_ids):
+        raise UsageError
+    try:
+        report = ctx.spend.report(task_ids)
+    except ToolError as error:
+        if error.is_missing_binary:
+            raise CliError("cf spend needs node on PATH") from error
+        raise
+    for line in spending.format_spend_lines(report, task_ids):
+        print(line)
+
+
+def cmd_init(ctx: Context, argv: list[str]) -> None:
+    if not 1 <= len(argv) <= 2:
+        raise UsageError
+    url = argv[0]
+    name = argv[1] if len(argv) == 2 else repos.repo_name_from_url(url)
+    if not repos.is_valid_repo_name(name):
+        raise UsageError
+    checkout = ctx.repos_dir / name
+    example = ctx.workflows_root / "config.example" / "repos" / "example.json"
+    cfg_path = ctx.workflows_root / "config" / "repos" / f"{name}.json"
+    if not example.exists():
+        raise CliError(f"cf init: no example config {example}; run make t3.deploy")
+    try:
+        if checkout.exists():
+            print(f"checkout {checkout} exists, not cloning")
+        else:
+            checkout.parent.mkdir(parents=True, exist_ok=True)
+            ctx.git.clone(url, checkout)
+            print(f"cloned {url} to {checkout}")
+        ctx.t3.add_project(checkout)
+    except ToolError as error:
+        raise CliError(f"cf init: {error}") from error
+    print(f"t3 project {checkout} ready")
+    if cfg_path.exists():
+        print(f"{cfg_path} exists, kept")
+        return
+    config = as_object(parse_json(example.read_text()), f"config {example}")
+    config["project"] = str(checkout)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(config, indent=2) + "\n")
+    print(f"wrote {cfg_path}")
+
+
+COMMANDS: dict[str, Callable[[Context, list[str]], None]] = {
+    "init": cmd_init,
+    "add": cmd_add,
+    "ls": cmd_ls,
+    "show": cmd_show,
+    "answer": cmd_answer,
+    "pause": cmd_pause,
+    "unpause": cmd_unpause,
+    "status": cmd_status,
+    "spend": cmd_spend,
+    "hold": cmd_hold,
+    "unhold": cmd_unhold,
+}
+
+
+def main(ctx: Context, argv: list[str]) -> int:
+    if not argv or argv[0] not in COMMANDS:
+        print(USAGE, file=sys.stderr)
+        return 1
+    try:
+        COMMANDS[argv[0]](ctx, argv[1:])
+    except UsageError:
+        print(USAGE, file=sys.stderr)
+        return 1
+    except (CliError, ToolError, ShapeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0

@@ -1,0 +1,22 @@
+[
+  {
+    "key": "cf/alerts/97568ae7e4fd8f3795d19464d95602ea/waiting/agent-fix-human-1",
+    "value": "2026-11-26T15:42:49.194Z sent: cf: T-0103 cf-debt ranks debt items like the Python feeder has waited 0h on agent fix-human-1."
+  },
+  {
+    "key": "cf/alerts/97568ae7e4fd8f3795d19464d95602ea/waiting/human-1",
+    "value": "2026-11-26T14:57:47.218Z sent: cf: T-0103 cf-debt ranks debt items like the Python feeder has waited 0h on human-1."
+  },
+  {
+    "key": "cf/alerts/a9b6b96d571f943e320478f74375152a/waiting/human-1",
+    "value": "2026-11-26T14:42:46.443Z sent: cf: T-0104 Move operator-dropped v1 features from tech debt to ideas has waited 0h on human-1."
+  },
+  {
+    "key": "cf/alerts/hold/code-factory",
+    "value": "off"
+  },
+  {
+    "key": "cf/next-id",
+    "value": 147
+  }
+]

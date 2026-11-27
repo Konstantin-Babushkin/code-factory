@@ -9,13 +9,15 @@ authors = [
 requires-python = ">=3.14"
 dependencies = []
 
-# No Python package since the v1 runner was removed (L52): t3/bin/cf.py is stdlib only, and the
-# dev group runs the checks in `make verify`.
+# No installable Python package since the v1 runner was removed (L52): the cf CLI in t3/bin/cf is
+# stdlib only and is deployed as files, and the dev group runs the checks in `make verify`.
 [tool.uv]
 package = false
 
 [dependency-groups]
 dev = [
+    "import-linter==2.17",
+    "mutmut==3.8.1",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pydantic>=2.14.3",
@@ -54,14 +56,19 @@ select = [
 ignore = ["N818"]
 external = []
 
+[tool.ruff.lint.per-file-ignores]
+# The messages are the one-line text the operator reads on stderr, not a code path to name.
+"t3/bin/cf/**" = ["TRY003"]
+"tests/cf_fakes.py" = ["TRY003"]
+
 [tool.mypy]
 python_version = "3.14"
 strict = true
 warn_unreachable = true
 disallow_any_explicit = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]
-files = ["tests", "infra/factory"]
-mypy_path = ["infra/factory"]
+files = ["tests", "infra/factory", "t3/bin", "t3/mutation"]
+mypy_path = ["infra/factory", "t3/bin", "t3/mutation"]
 exclude = ["^\\.claude/worktrees/"]
 plugins = ["pydantic.mypy"]
 
@@ -72,6 +79,41 @@ init_typed = true
 [tool.pytest.ini_options]
 addopts = "--strict-markers --strict-config"
 testpaths = ["tests"]
-pythonpath = ["infra/factory"]
+pythonpath = ["infra/factory", "t3/bin", "t3/mutation"]
 xfail_strict = true
 filterwarnings = ["error"]
+
+# The cf CLI (t3/bin/cf, stdlib only, L59): only cf.ports runs processes; the rest is pure or sequencing.
+# Run with PYTHONPATH=t3/bin (make lint-imports).
+[tool.importlinter]
+root_package = "cf"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Only cf.ports imports subprocess"
+type = "forbidden"
+source_modules = ["cf"]
+forbidden_modules = ["subprocess"]
+allow_indirect_imports = true
+ignore_imports = ["cf.ports.** -> subprocess"]
+
+[[tool.importlinter.contracts]]
+name = "cf layers: entry point, cli, ports, pure modules"
+type = "layers"
+containers = ["cf"]
+layers = [
+    "__main__",
+    "cli",
+    "ports",
+    "add | holds | pause | repos | runs | spending | usage",
+    "interfaces",
+    "model",
+    "errors | jsonvalue",
+]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "cf.cli never imports a port adapter"
+type = "forbidden"
+source_modules = ["cf.cli"]
+forbidden_modules = ["cf.ports"]

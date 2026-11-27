@@ -99,9 +99,22 @@ def deploy_tree_like_source(workflows: Path) -> None:
         for f in (WORKFLOWS_SRC / sub).glob(pattern):
             (workflows / sub / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
     (workflows / "bin").mkdir(parents=True, exist_ok=True)
+    bin_src = REPO_ROOT / "t3" / "bin"
     (workflows / "bin" / "cf").write_text(
-        (REPO_ROOT / "t3" / "bin" / "cf.py").read_text(encoding="utf-8"), encoding="utf-8"
+        (bin_src / "launcher.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
+    for source in sorted((bin_src / "cf").rglob("*.py")):
+        target = workflows / "bin" / "cf_pkg" / source.relative_to(bin_src)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def deployed_form_of_source(deployed_path: str) -> str:
+    package_prefix = "bin/cf_pkg/"
+    if deployed_path.startswith(package_prefix):
+        source = REPO_ROOT / "t3" / "bin" / deployed_path.removeprefix(package_prefix)
+        return source.read_text(encoding="utf-8")
+    return (WORKFLOWS_SRC / deployed_path).read_text(encoding="utf-8") + STAMP
 
 
 def load_failure_line(offset_ns: int) -> str:
@@ -112,11 +125,17 @@ def load_failure_line(offset_ns: int) -> str:
 
 
 def run_live_check_on_tree(
-    tmp_path: Path, *, edit_in_deployed: str | None, new_events: list[str]
+    tmp_path: Path,
+    *,
+    edit_in_deployed: str | None,
+    new_events: list[str],
+    stale_deployed_file: str | None = None,
 ) -> ProcessResult:
     workflows = tmp_path / "workflows"
     workflows.mkdir()
     deploy_tree_like_source(workflows)
+    if stale_deployed_file is not None:
+        (workflows / stale_deployed_file).write_text("", encoding="utf-8")
     if edit_in_deployed is not None:
         with (workflows / edit_in_deployed).open("a", encoding="utf-8") as f:
             f.write("// local edit\n")
@@ -128,9 +147,9 @@ def run_live_check_on_tree(
     bin_dir.mkdir()
     deploy = ['echo "deploy ran" >> "$LIVE_CHECK_TEST_RECORD"']
     if edit_in_deployed is not None:
-        restored = (WORKFLOWS_SRC / edit_in_deployed).read_text(encoding="utf-8") + STAMP
-        (tmp_path / "restored.ts").write_text(restored, encoding="utf-8")
-        deploy.append(f'cp "{tmp_path}/restored.ts" "{workflows}/{edit_in_deployed}"')
+        restored = deployed_form_of_source(edit_in_deployed)
+        (tmp_path / "restored").write_text(restored, encoding="utf-8")
+        deploy.append(f'cp "{tmp_path}/restored" "{workflows}/{edit_in_deployed}"')
     deploy.append(f'cp "{tmp_path}/newer.ndjson" "{logs}/server.trace.ndjson.1"')
     write_script(bin_dir / "make", 'if [ "$3" = t3.deploy ]; then\n' + "\n".join(deploy) + "\nfi")
     write_script(
@@ -213,3 +232,20 @@ def test_a_name_registered_twice_fails_the_check(tmp_path: Path) -> None:
     )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "defined by more than one file: cf-watch@1" in result.stdout
+
+
+def test_a_changed_file_of_the_cf_package_triggers_a_deploy(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(
+        tmp_path, edit_in_deployed="bin/cf_pkg/cf/runs.py", new_events=[]
+    )
+    assert "files differ, running make t3.deploy" in result.stdout
+
+
+def test_a_stale_file_left_in_the_deployed_cf_package_triggers_a_deploy(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(
+        tmp_path,
+        edit_in_deployed=None,
+        new_events=[],
+        stale_deployed_file="bin/cf_pkg/cf/removed_module.py",
+    )
+    assert "files differ, running make t3.deploy" in result.stdout

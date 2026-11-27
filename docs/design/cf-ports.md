@@ -130,7 +130,7 @@ workflows/                                workflows/
                                                 transcripts.ts ~60  Claude transcripts (was spend.ts I/O)
                                                 shell.ts       ~40  configured commands, PATH handling
                                                 host.ts        ~60  disk, config, prompts
-  bin/cf.py        322                      (unchanged until task 11)
+  bin/cf.py        322                      (replaced by bin/cf/ in task 11, done)
   bin/live-check.sh 130                     bin/live-check.sh   ~90  thin: deploy, wait, call lib/livecheck
                                           bin/cf/                   Python package (task 11)
                                             __init__.py, cli.py, ports/{t3.py,git.py,...}
@@ -313,7 +313,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 | `ports/transcripts.ts` (from `spend.ts`) | low |
 | 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |
-| 11 | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
+| 11 (done) | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
 | 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
 | 13 | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
 

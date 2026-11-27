@@ -1,0 +1,57 @@
+import hashlib
+from dataclasses import dataclass, field
+
+from cf.errors import CliError, UsageError
+from cf.jsonvalue import Json, parse_json
+
+
+@dataclass(frozen=True, slots=True)
+class AddArgs:
+    repo: str
+    title: str
+    brief_source: str | None = None
+    task_id: str | None = None
+    overrides: tuple[tuple[str, Json], ...] = field(default_factory=tuple)
+
+
+def parse_add_args(argv: list[str]) -> AddArgs:
+    if len(argv) < 2:
+        raise UsageError
+    repo, title, rest = argv[0], argv[1], list(argv[2:])
+    brief_source: str | None = None
+    task_id: str | None = None
+    overrides: list[tuple[str, Json]] = []
+    while rest:
+        flag = rest.pop(0)
+        if flag not in ("--brief", "--id", "--set"):
+            raise CliError(f"unknown flag {flag}")
+        if not rest:
+            raise UsageError
+        value = rest.pop(0)
+        if flag == "--brief":
+            brief_source = value
+        elif flag == "--id":
+            task_id = value
+        else:
+            key, _, raw = value.partition("=")
+            overrides.append((key, parse_json(raw)))
+    return AddArgs(repo, title, brief_source, task_id, tuple(overrides))
+
+
+def start_payload(args: AddArgs, brief: str, config: dict[str, Json]) -> Json:
+    config = {k: v for k, v in config.items() if k != "debt"}
+    config.update(args.overrides)
+    payload: dict[str, Json] = {
+        "repo": args.repo,
+        "title": args.title,
+        "brief": brief,
+        "config": config,
+    }
+    if args.task_id:
+        payload["id"] = args.task_id
+    return payload
+
+
+def start_key(repo: str, title: str, brief: str) -> str:
+    digest = hashlib.sha256(f"{repo}\n{title}\n{brief}".encode()).hexdigest()[:12]
+    return f"cf/{repo}/{digest}/"
