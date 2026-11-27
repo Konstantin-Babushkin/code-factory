@@ -3,7 +3,7 @@
 Source: `t3/` in this repo; `make t3.deploy` (inside the factory container) installs it into
 `~/.t3/workflows/` (persistent volume). The T3 server watches that folder and reloads a workflow file
 on save; subfolders are ignored by its loader, and it re-evaluates a workflow file only when its bytes
-change. `cf.ts` and `cf-watch.ts` therefore import `lib/policy.ts` and `lib/watch.ts` dynamically with the
+change. `cf.ts` and `cf-watch.ts` therefore import the `lib/` modules they use (`policy`, `watch`, `budget`, `debt`, `spend`) dynamically with the
 file's mtime in the URL (bypassing the module cache; ESLint rejects a static `./lib/` import there), and
 `make t3.deploy` appends the same `// lib <hash>` line to every deployed top-level workflow file so a
 lib-only change still changes its bytes. A deploy hot-reloads lib too: no restart. Design and status: `docs/design/t3-workflows.md`.
@@ -21,7 +21,8 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 |---|---|
 | `cf.ts` | `cf@4` pipeline (cf@2 and cf@3 are removed), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
-| `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge |
+| `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; I/O: `spend.ts`, `spend-cli.ts`, `livecheck-cli.ts` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
 | `prompts/*.md` | stage prompts, `{{var}}` placeholders; pinned per run at start (`prompts` step) |
@@ -36,8 +37,8 @@ For `t3/`, `make verify` runs:
 - `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
-  `t3/workflows/`) and dependency-cruiser (no cycles; `policy.ts` and `watch.ts` import no `node:*`, `spend.ts` only
-  `fs`, `os`, `path`);
+  `t3/workflows/`) and dependency-cruiser (no cycles; `policy`, `watch`, `budget`, `debt` and `livecheck` import no `node:*`, `spend.ts` only
+  `fs`, `os`, `path`; the `*-cli.ts` entry files are I/O glue and may import `node:*`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
   `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
@@ -172,7 +173,7 @@ thread runs in a worktree `cf-T-NNNN-…`, so a task's spend is every transcript
 `cf-T-NNNN-`, and today's spend is every message dated today (in `timezone`) in any `cf-T-` dir. A
 message repeated once per content block counts once (by `message.id`). Tokens are priced per model
 (USD per 1M tokens: input, output, cache read, cache write 5 min, cache write 1 h): defaults in
-`lib/policy.ts` (Sonnet 5.5, Opus 5.5, Haiku 5.5), overridable per model in an optional
+`lib/budget.ts` (Sonnet 5.5, Opus 5.5, Haiku 5.5), overridable per model in an optional
 `config/prices.json`:
 
 ```json
