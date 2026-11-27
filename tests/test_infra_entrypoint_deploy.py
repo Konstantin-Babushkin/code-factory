@@ -92,6 +92,26 @@ def test_entrypoint_links_the_global_claude_rules_kept_in_the_volume(tmp_path: P
     assert linked.read_text(encoding="utf-8") == "global rules\n"
 
 
+def test_entrypoint_links_the_operator_output_style_kept_in_the_volume(tmp_path: Path) -> None:
+    volume = tmp_path / ".t3"
+    volume.mkdir()
+    (volume / "strict-realistic-agent.md").write_text("style\n", encoding="utf-8")
+
+    result, _ = run_entrypoint(tmp_path, f"{DEPLOYED_SHA} {IMAGE_TIME}\n")
+
+    assert result.returncode == 0, result.stderr
+    linked = tmp_path / ".claude" / "output-styles" / "strict-realistic-agent.md"
+    assert linked.is_symlink()
+    assert linked.read_text(encoding="utf-8") == "style\n"
+
+
+def test_the_image_pins_the_output_style_in_managed_settings() -> None:
+    text = (REPO_ROOT / "infra" / "factory" / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "/etc/claude-code/managed-settings.json" in text
+    assert '{"outputStyle":"strict-realistic-agent"}' in text
+
+
 def test_entrypoint_adds_no_global_claude_rules_when_the_volume_has_none(tmp_path: Path) -> None:
     result, _ = run_entrypoint(tmp_path, f"{DEPLOYED_SHA} {IMAGE_TIME}\n")
 

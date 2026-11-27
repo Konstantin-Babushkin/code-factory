@@ -24,6 +24,11 @@ RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.
 ENV CHROME_BIN=/usr/bin/chromium \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
+# Managed settings outrank user and project settings, so no repo can switch the operator's output
+# style off (L58). The style file itself comes from the ~/.t3 volume; a missing file is ignored.
+RUN mkdir -p /etc/claude-code \
+ && echo '{"outputStyle":"strict-realistic-agent"}' > /etc/claude-code/managed-settings.json
+
 # node image ships uid 1000 as `node`; rename it so paths read as the factory user.
 RUN usermod -l factory -d /home/factory -m node \
  && groupmod -n factory node \
