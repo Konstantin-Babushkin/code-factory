@@ -1,18 +1,23 @@
 // `make contract.record` (cf-ports task 10, docs/design/cf-ports.md section 5): re-records the fixtures of t3/tests/fixtures/
 // from the live systems of this host: `gh` (the commands of gh/recordings.tsv), `t3 workflow ... --json` and the server
-// log line (t3/<T3_VERSION>/), and a Claude transcript reduced to its usage fields (claude/<CLAUDE_CODE_VERSION>/).
-// Read-only everywhere: nothing is written to GitHub, T3 or the transcripts. The T3 and Claude versions on this host must
+// log line (t3/<T3_VERSION>/), a Claude transcript reduced to its usage fields (claude/<CLAUDE_CODE_VERSION>/), and the
+// `docker compose config` output of the setups in fixtures/docker-setups/ (docker/<cli>-compose-<compose>/; no daemon needed).
+// Read-only everywhere: nothing is written to GitHub, T3, Docker or the transcripts. The T3 and Claude versions on this host must
 // equal the pins of infra/factory/Dockerfile (a canary runs the new pin, section 5 step 3), so the directory name tells the
 // truth.
-// usage: node record.ts [--out <fixtures dir>] [gh|t3|claude ...]
+// usage: node record.ts [--out <fixtures dir>] [gh|t3|claude|docker ...]
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-type Target = "gh" | "t3" | "claude";
-const TARGETS: ReadonlyArray<Target> = ["gh", "t3", "claude"];
+import { execDocker } from "../../workflows/lib/ports/runtime.ts";
+
+type Target = "gh" | "t3" | "claude" | "docker";
+const ALL_TARGETS: ReadonlyArray<Target> = ["gh", "t3", "claude", "docker"];
+// docker is named on purpose (RECORD=docker): it needs the pinned CLI and Compose plugin on the recording host.
+const DEFAULT_TARGETS: ReadonlyArray<Target> = ["gh", "t3", "claude"];
 
 const T3_DIR = fileURLToPath(new URL("../..", import.meta.url));
 const DOCKERFILE = join(T3_DIR, "..", "infra", "factory", "Dockerfile");
@@ -129,15 +134,61 @@ const recordClaude = (out: string): void => {
   throw new Error(`no transcript under ${root} with a user line and three usage lines`);
 };
 
+// `5:29.10.1-1~debian.12~bookworm` -> `29.10.1`, `5.8.1-1~debian.12~bookworm` -> `5.8.1`: the upstream version of an apt pin.
+export const upstreamVersion = (aptPin: string): string => aptPin.replace(/^\d+:/, "").replace(/-\d.*$/, "");
+
+// The directory of fixtures/docker/ for the CLI and Compose plugin the Dockerfile pins.
+export const dockerFixtureVersion = (dockerfile: string): string =>
+  `${upstreamVersion(pinOf(dockerfile, "DOCKER_CLI_VERSION"))}-compose-${upstreamVersion(pinOf(dockerfile, "DOCKER_COMPOSE_VERSION"))}`;
+
+// The recorded `config` output names the project and the setup directory like this; the replay puts the real ones back (fakes/docker.ts).
+export const RECORDED_PROJECT = "cfrecorded";
+export const recordedDir = (setup: string): string => `/recorded/${setup}`;
+
+const DOCKER_CALL_TIMEOUT_MS = 60_000;
+const NO_DAEMON = { DOCKER_HOST: "unix:///nonexistent/docker.sock" };
+
+const dockerRun = async (args: ReadonlyArray<string>, extra: { cwd?: string; env?: Readonly<Record<string, string>> } = {}) =>
+  execDocker(args, { timeoutMs: DOCKER_CALL_TIMEOUT_MS, ...extra });
+
+const recordDocker = async (out: string): Promise<void> => {
+  const dockerfile = readFileSync(DOCKERFILE, "utf8");
+  const cli = upstreamVersion(pinOf(dockerfile, "DOCKER_CLI_VERSION"));
+  const compose = upstreamVersion(pinOf(dockerfile, "DOCKER_COMPOSE_VERSION"));
+  const installedCli = await dockerRun(["--version"]);
+  if (!installedCli.stdout.includes(`Docker version ${cli},`)) throw new Error(`docker on this host is "${installedCli.stdout.trim()}", the Dockerfile pins ${cli}: record where the pin runs`);
+  const installedCompose = await dockerRun(["compose", "version"]);
+  if (!installedCompose.stdout.includes(`v${compose}`)) throw new Error(`docker compose on this host is "${installedCompose.stdout.trim()}", the Dockerfile pins ${compose}`);
+  const dir = join(out, "docker", dockerFixtureVersion(dockerfile));
+  const setups = join(out, "docker-setups");
+  for (const setup of readdirSync(setups).sort()) {
+    const projectDir = join(setups, setup);
+    const ran = await dockerRun(["compose", "-p", RECORDED_PROJECT, "-f", "compose.yaml", "--project-directory", projectDir, "config", "--format", "json"], { cwd: projectDir });
+    const portable = (text: string): string => text.split(projectDir).join(recordedDir(setup));
+    if (ran.exitCode === 0) write(join(dir, `config-${setup}.json`), portable(ran.stdout));
+    else {
+      write(join(dir, `config-${setup}.stdout`), portable(ran.stdout));
+      write(join(dir, `config-${setup}.stderr`), portable(ran.stderr));
+      write(join(dir, `config-${setup}.exit`), `${ran.exitCode}\n`);
+    }
+  }
+  // Pointing DOCKER_HOST at a socket that is not there reproduces "no daemon" on any host.
+  const noDaemon = await dockerRun(["version", "--format", "{{.Server.Version}}"], { env: NO_DAEMON });
+  if (noDaemon.exitCode === 0) throw new Error("docker version answered with DOCKER_HOST at a missing socket");
+  write(join(dir, "version-no-daemon.stderr"), noDaemon.stderr);
+  write(join(dir, "version-no-daemon.exit"), `${noDaemon.exitCode}\n`);
+  console.log(`docker ${dir}: the outputs that need a daemon (ls, network, up, down, logs) are hand-written ASSUMPTIONs, see docker/README.md; they are not touched`);
+};
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const outAt = args.indexOf("--out");
   const out = outAt >= 0 ? args[outAt + 1]! : join(T3_DIR, "tests", "fixtures");
   const wanted = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--out");
-  const targets = wanted.length === 0 ? TARGETS : TARGETS.filter((t) => wanted.includes(t));
-  const record: Record<Target, (out: string) => void> = { gh: recordGh, t3: recordT3, claude: recordClaude };
+  const targets = wanted.length === 0 ? DEFAULT_TARGETS : ALL_TARGETS.filter((t) => wanted.includes(t));
+  const record: Record<Target, (out: string) => void | Promise<void>> = { gh: recordGh, t3: recordT3, claude: recordClaude, docker: recordDocker };
   for (const t of targets) {
     console.log(`contract.record: ${t}`);
-    record[t](out);
+    await record[t](out);
   }
 }

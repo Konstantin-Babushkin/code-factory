@@ -1,0 +1,1 @@
+Error response from daemon: endpoint with name {{container}} already exists in network {{network}}

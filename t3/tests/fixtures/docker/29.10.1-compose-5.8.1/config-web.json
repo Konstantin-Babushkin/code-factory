@@ -1,0 +1,47 @@
+{
+  "name": "cfrecorded",
+  "networks": {
+    "default": {
+      "name": "cfrecorded_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx:1.27-alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/recorded/web/site",
+          "target": "/usr/share/nginx/html",
+          "read_only": true,
+          "bind": {}
+        }
+      ],
+      "expose": [
+        "3000"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://localhost/"
+        ],
+        "interval": "2s"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}
