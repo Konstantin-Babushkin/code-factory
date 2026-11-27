@@ -94,7 +94,7 @@ def top_level_sources() -> dict[str, str]:
 def deploy_tree_like_source(workflows: Path) -> None:
     for name, text in top_level_sources().items():
         (workflows / name).write_text(text + STAMP, encoding="utf-8")
-    for sub, pattern in (("lib", "*.ts"), ("prompts", "*.md")):
+    for sub, pattern in (("lib", "*.ts"), ("lib/ports", "*.ts"), ("prompts", "*.md")):
         (workflows / sub).mkdir(parents=True, exist_ok=True)
         for f in (WORKFLOWS_SRC / sub).glob(pattern):
             (workflows / sub / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
@@ -249,3 +249,30 @@ def test_a_stale_file_left_in_the_deployed_cf_package_triggers_a_deploy(tmp_path
         stale_deployed_file="bin/cf_pkg/cf/removed_module.py",
     )
     assert "files differ, running make t3.deploy" in result.stdout
+
+
+def test_a_changed_file_in_lib_ports_alone_triggers_a_deploy(tmp_path: Path) -> None:
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    deploy_tree_like_source(workflows)
+    (workflows / "lib" / "ports" / "engine.ts").write_text("// local edit\n", encoding="utf-8")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "server.trace.ndjson").write_text(registered_line(-HOUR_NS), encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    write_script(
+        bin_dir / "make",
+        'if [ "$3" = t3.deploy ]; then echo "deploy ran" >> "$LIVE_CHECK_TEST_RECORD"; fi',
+    )
+    write_script(bin_dir / "t3", 'echo \'{"run":{"runId":"r1","status":"completed"}}\'')
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "T3_WORKFLOWS": str(workflows),
+        "LIVE_CHECK_LOGS": str(logs),
+        "LIVE_CHECK_REGISTER_WAIT": "1",
+        "LIVE_CHECK_TEST_RECORD": str(tmp_path / "record"),
+    }
+    run(("bash", str(LIVE_CHECK)), cwd=tmp_path, env=env, timeout=60)
+    assert (tmp_path / "record").read_text(encoding="utf-8").strip() == "deploy ran"

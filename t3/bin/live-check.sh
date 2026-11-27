@@ -40,6 +40,7 @@ same_as_tree() {
   done
   for f in "$W"/*.ts; do [ ! -e "$f" ] || [ -e "$SRC/workflows/$(basename "$f")" ] || return 1; done
   for f in "$SRC"/workflows/lib/*.ts; do cmp -s "$f" "$W/lib/$(basename "$f")" || return 1; done
+  for f in "$SRC"/workflows/lib/ports/*.ts; do [ -e "$f" ] || continue; cmp -s "$f" "$W/lib/ports/$(basename "$f")" || return 1; done
   for f in "$SRC"/workflows/prompts/*.md; do cmp -s "$f" "$W/prompts/$(basename "$f")" || return 1; done
   cmp -s "$SRC/bin/launcher.py" "$W/bin/cf" || return 1
   for f in "$SRC"/bin/cf/*.py "$SRC"/bin/cf/ports/*.py; do
