@@ -24,7 +24,10 @@ const RUN: T3Run = {
 };
 const stepOf = (action: PrProbeAction, status = "completed"): T3Step => ({ name: action, kind: action === "checks" ? "wait" : "step", status, attempts: 1 });
 const shown = (action: PrProbeAction, over: Partial<Shown> = {}): Shown => ({
-  ok: true, run: RUN, steps: [stepOf(action)], result: { action, standing: action === "checks" ? { state: "merged", checks: "none" } : null }, ...over,
+  ok: true, run: RUN, steps: [stepOf(action)], result: {
+    action, standing: action === "checks" ? { state: "merged", checks: "none" } : null,
+    ...(action === "refused-merge" ? { refusal: { outcome: "failed", reason: "Pull request is already merged" } } : {}),
+  }, ...over,
 });
 
 describe("judgePrRun: what the real runtime must have done with act and wait", () => {
@@ -40,6 +43,9 @@ describe("judgePrRun: what the real runtime must have done with act and wait", (
     { name: "a wait that timed out says what a null standing means", action: "checks", run: shown("checks", { result: { action: "checks", standing: null } }), problem: /result\.standing is null, expected a state and checks \(null is a timeout/ },
     { name: "a standing without checks is a problem", action: "checks", run: shown("checks", { result: { action: "checks", standing: { state: "merged" } } }), problem: /result\.standing is \{"state":"merged"\}/ },
     { name: "an act that returned a standing is a problem", action: "ready", run: shown("ready", { result: { action: "ready", standing: { state: "open", checks: "none" } } }), problem: /result\.standing is .*expected null/ },
+    { name: "a refused merge caught inside the step is a good run", action: "refused-merge", run: shown("refused-merge", { result: { action: "refused-merge", standing: null, refusal: { outcome: "failed", reason: "Pull request is already merged" } } }), problem: null },
+    { name: "a refused merge that the step did not catch as a value is a problem", action: "refused-merge", run: shown("refused-merge", { result: { action: "refused-merge", standing: null, refusal: { outcome: "done", reason: "" } } }), problem: /result\.refusal\.outcome is "done", expected "failed"/ },
+    { name: "a refusal without GitHub's text is a problem", action: "refused-merge", run: shown("refused-merge", { result: { action: "refused-merge", standing: null, refusal: { outcome: "failed", reason: "" } } }), problem: /result\.refusal\.reason is "", expected GitHub's refusal text/ },
     { name: "a result of another action is a problem", action: "merge", run: shown("merge", { result: { action: "ready", standing: null } }), problem: /result\.action is "ready", expected "merge"/ },
   ];
   for (const c of cases) {
@@ -95,14 +101,16 @@ describe("the PR probe", () => {
     await made.probe.merge(URL, "squash");
     const standing = await made.probe.checks(URL);
     assert.deepEqual(standing, { state: "merged", checks: "none" });
-    assert.equal(made.calls.length, 3);
+    assert.equal(await made.probe.refusedMerge(URL, "squash"), "Pull request is already merged");
+    assert.equal(made.calls.length, 4);
     assert.match(made.calls[0]!, new RegExp(`^start ${PR_PROBE_WORKFLOW} pr-probe-ready-\\d+-1 `));
     assert.deepEqual(made.calls.map((c) => JSON.parse(c.slice(c.indexOf("{")))), [
       { project: "/factory/repos/smoke", url: URL, action: "ready", mergeMethod: "" },
       { project: "/factory/repos/smoke", url: URL, action: "merge", mergeMethod: "squash" },
       { project: "/factory/repos/smoke", url: URL, action: "checks", mergeMethod: "" },
+      { project: "/factory/repos/smoke", url: URL, action: "refused-merge", mergeMethod: "squash" },
     ]);
-    assert.equal(new Set(made.calls.map((c) => c.split(" ")[2])).size, 3, "every run has a key of its own");
+    assert.equal(new Set(made.calls.map((c) => c.split(" ")[2])).size, 4, "every run has a key of its own");
     assert.ok(existsSync(join(made.workflows[0]!, "pr-probe.ts")));
     assert.ok(existsSync(join(made.workflows[0]!, "lib")));
     assert.equal(made.started.length, 1, "one server for all the calls");
@@ -156,7 +164,7 @@ describe("the github scene around the probe", () => {
     const stops: string[] = [];
     const probe: PrEffectsProbe = {
       skipReason: async () => opts.probeSkip ?? null, stop: async () => { stops.push("stop"); },
-      ready: async () => { throw new Error("unused"); }, merge: async () => { throw new Error("unused"); }, checks: async () => { throw new Error("unused"); },
+      ready: async () => { throw new Error("unused"); }, merge: async () => { throw new Error("unused"); }, refusedMerge: async () => { throw new Error("unused"); }, checks: async () => { throw new Error("unused"); },
     };
     return { scene: githubScene(env, opts.gh ?? ghOk, (project) => { asked.push(project); return probe; }), asked, stops };
   };

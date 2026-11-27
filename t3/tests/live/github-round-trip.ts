@@ -1,6 +1,6 @@
 // The live GitHub scene of `make contract.live` (cf-ports task 10): a PR's whole life on code-factory-smoke, through the
 // GitHub port wherever the port can reach it outside a workflow run: create a draft PR, find it by branch, read it
-// (draft, no checks, conversation), mark it ready, comment, merge, wait for its checks, then a revert PR through the
+// (draft, no checks, conversation), mark it ready, comment, merge, wait for its checks, a second merge GitHub refuses (caught inside a step), then a revert PR through the
 // pipeline's own `revertByGit` and its merge. Ready, merge and the checks wait (of the merged PR: it answers at once) go through `T3.pullRequests` (`wait` and
 // `act`), which exists only inside a workflow run: `pr` runs them in a probe workflow on a throwaway second T3 server
 // (pr-effects-probe.ts; a write into ~/.t3/workflows would re-run other runs' steps). The comment and the revert PR's merge
@@ -111,6 +111,10 @@ export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
     // A merge ends any wait, so this one answers at once: an open PR without CI never settles `until: "checks"` and would only time out.
     const standing = await deps.pr.checks(url);
     expect("T3 stands a merged PR without CI merged with no checks", standing.state === "merged" && standing.checks === "none", standing);
+
+    // GitHub refuses a second merge of the same PR: the real T3 hands that refusal to the step's `attempt` as a value.
+    const refusal = await deps.pr.refusedMerge(url, MERGE_METHOD);
+    deps.log(`github: a second merge of ${url} is refused inside a step: ${short(refusal)}`);
 
     revertUrl = await openRevert(mergeTried);
     const revertOpen = await read("revert read", revertUrl);
