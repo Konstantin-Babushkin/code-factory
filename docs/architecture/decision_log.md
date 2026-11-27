@@ -1799,3 +1799,80 @@ guarantee that a bug fix has a test that reproduces the bug.
   or keep cf@6 and set `kind` of every spec to `change` (never sent back).
 
 Reason: `docs/design/cf-ports.md` task 3b; T-0152.
+
+## L61 — cf starts and inspects the product's own Compose stack on the host Docker daemon (amends L10, L46, L48, L53, L54)
+
+cf verifies a task with commands and an acceptance agent, but no agent starts the product and looks
+at it running. The operator wants agents to build, start, exercise and stop the product's real
+Compose stack at the task commit, and again on the merged base.
+
+- **What.**
+  - *Image.* The factory image gains a pinned Docker CLI and Compose plugin (Docker's apt
+    repository). Without a socket they do nothing.
+  - *Opt-in per instance.* A separate Compose override, switched on from the instance `.env`,
+    mounts the host's Docker socket, adds the socket's group, and backs the worktree roots (task
+    worktrees, the post-merge worktree) with host bind mounts at the same absolute path on the host
+    and in the container. An instance without the switch renders exactly as before; a rebuild alone
+    gives no instance host Docker access.
+  - *Product stack.* The product runs as a second Compose project on the same daemon, one unique
+    project name per run. cf joins the network of the service under test, uses service DNS names
+    and leaves the network before `down`.
+  - *Setup.* No fixed per-repo command vocabulary: cf uses the project's own Compose setup. An
+    ambiguous one (several files or profiles, no readiness signal) is proposed by the agent,
+    confirmed once by the developer and saved in `config/repos/<repo>.json` (Compose file, profile,
+    readiness signal, timeouts). No silent guess.
+  - *Pipeline.* New behaviour is cf@7 behind a per-repo switch, default off; cf@6 keeps its steps.
+    Before the merge: start at the task commit with a bounded timeout, the acceptance agent gets
+    the endpoints, teardown on verdict, error, timeout and cancel. Orphaned cf-owned projects are
+    removed at start. Runs whose setup defeats project-name isolation (explicit container names,
+    fixed host ports, external networks or volumes; read from `docker compose config`) are
+    serialized. A configured runtime that cannot start is a failure, never a pass.
+  - *After the merge.* For a repo with the switch on, every merge path (YOLO, human answer, merge
+    seen on GitHub) is followed by a live check of the actual merged base SHA: the change is live,
+    it works, baseline behaviour holds. Failure reuses L54: revert PR and repo hold. The workflow
+    never merges the revert PR.
+  - *Port.* Docker sits behind a port with a fake, a contract suite and a `docker` live scene that
+    prints `skipped` where Docker is absent (L59).
+- **Secrets.** The project's env file stays outside the worktree and git (`/run/project.env`, L46).
+  Agent rules forbid reading env files and `/run/secrets`, dumping `env` or `docker inspect`, and
+  `prune`. Known secret values are redacted from what cf saves (journal, logs, prompts, PR body).
+  These guard against accidental reading and publication. They are not an access control.
+- **Amends.**
+  - L10, L53: on an instance with the override the container is no longer the boundary. Agents
+    hold the host daemon, and worktrees live on the host filesystem.
+  - L46: one instance per project stays the unit, but a socket-enabled instance can reach every
+    other container on that daemon, other factory instances and their secrets included.
+  - L48: a runtime check may run the product with the project's own env file, so it may call real
+    external services. The e2e-test rule (own sandbox, local stubs) is unchanged.
+  - L54: with the switch on, the post-merge check runs after every merge path, not only YOLO.
+- **Why.** A green suite is not a running product. The host is treated as expendable, so machinery
+  that isolates the agent from it buys little and costs setup on every repo.
+- **Not chosen.** A VM or nested Docker per task (slow, heavy, breaks bind mounts and caches); a
+  Compose validator or a fixed command vocabulary (every repo would need porting); a metarepo; a
+  credential proxy (the goal is accident guards, not confidentiality).
+- **Residuals.**
+  - Socket access is root on the host. The realistic path is prompt injection (a page opened in
+    chromium, a dependency README, issue text), not a "malicious agent". On a `yolo: true` repo no
+    person stands between the injected text and the host.
+  - On a shared daemon an agent can destroy unrelated containers and volumes (`system prune`,
+    `down -v`). "Never delete unowned" is cf's own code plus prompt text, nothing more.
+  - "The host holds no personal or unrelated secrets" means a dedicated machine, a VPS, or a VM the
+    developer creates. cf does not create or manage it. A daily laptop does not qualify.
+  - The agent can read the project env file, cf's own GitHub, Claude and Telegram tokens, and any
+    product container's environment. Redaction covers only values cf knows and only what cf saves.
+  - A project env file with production or paid credentials makes every runtime check a production
+    or paid call. The developer supplies dev credentials; cf cannot tell the difference.
+  - The override hides worktrees already on the `t3-home` volume: switching it on needs a drained
+    instance and a copy. UNVERIFIED until the `spike` instance: a host bind nested inside the
+    `t3-home` mount, Compose bind sources resolved from a worktree, and whether two socket-enabled
+    instances can share one host (same worktree path). Until then: one such instance per host.
+  - This container has no Docker: `make verify` proves decisions (policy tests, fake-engine
+    scenarios), not the Docker lifecycle. The switch stays off for every real repo until the live
+    test on `spike` passes; its results are recorded here.
+  - The image change is under `infra/factory/`, so `update.sh` skips it; the operator applies it.
+- **Rollback.** Switch the repo's runtime off: cf@7 then runs as cf@6 does. Remove the override
+  from the instance `.env` and recreate the container (copy worktrees back first, with no live
+  run). The Docker CLI in the image is inert without the socket. Removing cf@7 from `cf.ts` is safe
+  only with no unfinished v7 run.
+
+Reason: operator decision (2026-11-27); `docs/ideas/2026-11-27-run-products-from-cf-tasks.md`.
