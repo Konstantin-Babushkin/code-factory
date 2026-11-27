@@ -13,8 +13,11 @@ import type { DockerState, ServiceLine, UpOutcome } from "./docker.ts";
 export type FakeRuntimeConfig = {
   readonly host: HostPort;
   readonly docker: DockerState;
-  readonly up: UpOutcome;
+  // A function answers each start in turn (a product that fails once and then starts).
+  readonly up: UpOutcome | (() => UpOutcome);
   readonly foreign: ReadonlyArray<string>;
+  // Every stop fails (Compose `down` exits 1): the stack stays.
+  readonly stopFails?: boolean;
   readonly serviceLines: ReadonlyArray<ServiceLine>;
   // The model Compose would compute for the setup in `projectDir` under `project`; null: the setup does not parse.
   readonly models: (projectDir: string, project: string) => policy.ComposeModel | null;
@@ -25,6 +28,8 @@ type Stack = { readonly networks: ReadonlyArray<string>; readonly lines: Readonl
 export class FakeRuntime implements ProductRuntimePort {
   // How many requests got as far as the daemon.
   daemonCalls = 0;
+  // What changed on the daemon, in order: `start:<project>` and `stop:<project>` of a project that was there; the pipeline's scenarios read it.
+  readonly events: string[] = [];
   private readonly stacks = new Map<string, Stack>();
   private readonly attached = new Set<string>();
   private readonly cfg: FakeRuntimeConfig;
@@ -67,10 +72,12 @@ export class FakeRuntime implements ProductRuntimePort {
       if (model === null) return { kind: "failed", project, reason: "docker compose config exited 1", logTail: "" };
       const visibility = policy.hostVisibility(model, run.setup.projectDir, policy.hostVisibleRoots(this.cfg.host.env("CF_LIVE_ROOT")));
       if (!visibility.ok) return { kind: "refused", reason: visibility.reason };
+      this.events.push(`start:${project}`);
       this.stacks.set(project, { networks: policy.joinableNetworks(model), lines: this.cfg.serviceLines });
-      if (this.cfg.up === "ok") return { kind: "started", project, services: policy.startedServices(model), networks: policy.joinableNetworks(model) };
+      const up = typeof this.cfg.up === "function" ? this.cfg.up() : this.cfg.up;
+      if (up === "ok") return { kind: "started", project, services: policy.startedServices(model), networks: policy.joinableNetworks(model) };
       const logTail = this.redacted(this.cfg.serviceLines.map((l) => l.text).join("\n"), run.setup.envFile) ?? "output withheld";
-      return this.cfg.up === "times-out" ? { kind: "timedOut", project, logTail } : { kind: "failed", project, reason: "docker compose up exited 1", logTail };
+      return up === "times-out" ? { kind: "timedOut", project, logTail } : { kind: "failed", project, reason: "docker compose up exited 1", logTail };
     });
   }
 
@@ -106,8 +113,13 @@ export class FakeRuntime implements ProductRuntimePort {
 
   async stop(project: string): Promise<StopResult> {
     return this.gate(project, () => {
+      // `events` holds what changed on the daemon: stopping a project that is already gone changes nothing.
+      if (this.stacks.has(project) || this.foreign.includes(project)) this.events.push(`stop:${project}`);
+      if (this.cfg.stopFails === true) return { kind: "failed", reason: "docker compose down exited 1" };
       for (const network of this.stacks.get(project)?.networks ?? []) this.attached.delete(network);
       this.stacks.delete(project);
+      const left = this.foreign.indexOf(project);
+      if (left >= 0) this.foreign.splice(left, 1);
       return { kind: "stopped" };
     });
   }

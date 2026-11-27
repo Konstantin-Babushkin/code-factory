@@ -6,8 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as policy from "../../workflows/lib/policy.ts";
+import type { ComposeModel, ComposeService } from "../../workflows/lib/policy.ts";
 import { createHost } from "../../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
+import type { DockerState, ServiceLine, UpOutcome } from "./docker.ts";
+import { FakeHost } from "./host.ts";
+import { FakeRuntime } from "./runtime.ts";
 import type { Check, GitOps, Live, Pushed, RedCheck, Rebase, SpendReader } from "../../workflows/lib/pipeline.ts";
 import type { FakeClock } from "./engine.ts";
 import { FakeGit } from "./git.ts";
@@ -22,6 +26,41 @@ const scripted = <A>(list: Scripted<A>, call: number, otherwise: () => Promise<A
   const last = list[list.length - 1];
   if (call >= list.length && typeof last !== "function") return otherwise();
   return Promise.resolve(nth(list, call, undefined as A));
+};
+
+// The value planted in the product's env file and in its service logs: no step result, brief or PR body may hold it.
+export const PLANTED_SECRET = "planted-secret-value-9f3";
+export const SCENARIO_INSTANCE = "spike";
+
+export type RuntimeWorld = {
+  // CF_INSTANCE of the server; null: not set.
+  readonly instance: string | null;
+  readonly docker: DockerState;
+  readonly up: UpOutcome | (() => UpOutcome);
+  // Projects on the daemon that no cf run of this instance made (another instance, nobody).
+  readonly foreign: ReadonlyArray<string>;
+  readonly stopFails?: boolean;
+  readonly serviceLines: ReadonlyArray<ServiceLine>;
+  // The model Compose computes for the project: null, the setup does not parse.
+  readonly model: (project: string) => ComposeModel | null;
+};
+
+export const webModel = (project: string, over: Partial<ComposeService> = {}): ComposeModel => ({
+  services: [{
+    name: "web", containerName: null, publishedPorts: [], containerPorts: [8080], bindSources: [], networks: ["default"], volumes: [],
+    hasHealthcheck: true, ...over,
+  }],
+  networks: [{ key: "default", name: `${project}_default`, isExternal: false }],
+  volumes: [],
+});
+
+const defaultRuntimeWorld: RuntimeWorld = {
+  instance: SCENARIO_INSTANCE,
+  docker: "ready",
+  up: "ok",
+  foreign: [],
+  serviceLines: [{ service: "web", text: `starting with token ${PLANTED_SECRET}` }, { service: "web", text: "listening on 8080" }],
+  model: (project) => webModel(project),
 };
 
 export class FakeWorld {
@@ -48,9 +87,20 @@ export class FakeWorld {
   private calls = { rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, commit: 0 };
 
   readonly clock: FakeClock;
+  // The product's Compose stack on the daemon: what a scenario asserts on is what this saw (`events`, `projects()`).
+  readonly runtime: FakeRuntime;
+  // What `git.head` answers; null: the head of the last verify.
+  headOverride: string | null = null;
+  private lastVerifiedHead = "head0";
 
-  constructor(clock: FakeClock, baseRef = "main", repoUrl = "https://github.com/acme/app") {
+  constructor(clock: FakeClock, baseRef = "main", repoUrl = "https://github.com/acme/app", runtime: Partial<RuntimeWorld> = {}) {
     this.clock = clock;
+    const world = { ...defaultRuntimeWorld, ...runtime };
+    const host = new FakeHost();
+    if (world.instance !== null) host.setEnv("CF_INSTANCE", world.instance);
+    host.writeFile("/etc/hostname", "cfcontainer0001\n");
+    host.writeFile("/run/project.env", `API_TOKEN=${PLANTED_SECRET}\n`);
+    this.runtime = new FakeRuntime({ ...world, host, models: (_dir, project) => world.model(project) });
     this.github = new FakeGitHub(clock, repoUrl);
     this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
     this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }), tempDir: this.tempDir });
@@ -72,9 +122,12 @@ export class FakeWorld {
 
   readonly git: GitOps = {
     rebase: (worktree, baseRef) => scripted(this.rebases, this.calls.rebase++, () => this.ops.git.rebase(worktree, baseRef)),
+    head: async () => this.headOverride ?? this.lastVerifiedHead,
     verify: async (worktree, _baseRef, command) => {
       this.verifyRuns.push({ worktree, command });
-      return nth(this.verifies, this.calls.verify++, { ok: true, reason: "verify passed", head: "head0", tail: "" });
+      const result = nth(this.verifies, this.calls.verify++, { ok: true, reason: "verify passed", head: "head0", tail: "" });
+      this.lastVerifiedHead = result.head;
+      return result;
     },
     e2e: async () => nth(this.e2es, this.calls.e2e++, { ok: true, reason: "e2e passed", head: "head0", tail: "" }),
     redCheck: async ({ worktree, testCommand }) => {

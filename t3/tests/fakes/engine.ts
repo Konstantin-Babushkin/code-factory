@@ -55,7 +55,7 @@ export const minutesOf = (duration: string): number => {
 };
 
 export type RunOutcome = {
-  readonly status: "completed" | "stopped" | "failed" | "waiting";
+  readonly status: "completed" | "stopped" | "failed" | "waiting" | "cancelled";
   readonly result?: unknown;
   readonly reason?: string;
   readonly waitingOn?: string;
@@ -105,6 +105,8 @@ export class FakeEngine {
   runTitle = "";
   restarts = 0;
   crash: CrashPoint | null = null;
+  // A run that would wait there (nobody answered, no agent result yet) is cancelled instead: T3 then runs the end hook.
+  cancelWhenBlocked = false;
   private seen = new Set<string>();
   private current: RunInfo = { id: "", status: "running", tags: [] };
 
@@ -248,6 +250,10 @@ export class FakeEngine {
         if (err instanceof Crash) {
           this.restarts++;
           continue;
+        }
+        if (err instanceof Blocked && this.cancelWhenBlocked) {
+          await this.end("cancelled", onEnd);
+          return { status: "cancelled", waitingOn: err.message, restarts: this.restarts };
         }
         if (err instanceof Blocked) return { status: "waiting", waitingOn: err.message, restarts: this.restarts };
         if (err instanceof Stopped) {

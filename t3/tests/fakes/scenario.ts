@@ -1,4 +1,4 @@
-// Runs the cf pipeline (cf@6) on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// Runs the cf pipeline (cf@6, or cf@7 with `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
 // the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
@@ -7,7 +7,7 @@ import type { AgentTry, Answer, Thread } from "../../workflows/lib/ports/engine.
 import * as policy from "../../workflows/lib/policy.ts";
 import { createHost, PROMPTS_DIR } from "../../workflows/lib/ports/host.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
-import { FakeWorld } from "./world.ts";
+import { FakeWorld, type RuntimeWorld } from "./world.ts";
 
 export const RUN_ID = "run:test0000000000000001";
 
@@ -59,6 +59,11 @@ export type ScenarioOptions = {
   readonly asks?: ReadonlyArray<AskRule>;
   readonly waits?: ReadonlyArray<WaitRule>;
   readonly crash?: CrashPoint;
+  // The cf version whose body runs (default 6; the runtime check is cf@7).
+  readonly version?: number;
+  // The product runtime of the fake world (the instance, docker, up outcomes, the model, foreign projects).
+  readonly runtime?: Partial<RuntimeWorld>;
+  readonly cancelWhenBlocked?: boolean;
   readonly prompts?: Readonly<Record<string, string>>;
   readonly setup?: (world: FakeWorld, engine: FakeEngine) => void;
 };
@@ -107,7 +112,7 @@ export const loadPrompts = (): Record<string, string> => {
 export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioResult> => {
   const ruleFor = ruleBook();
   const clock = new FakeClock();
-  const world = new FakeWorld(clock, (opts.config ?? baseConfig).baseRef);
+  const world = new FakeWorld(clock, (opts.config ?? baseConfig).baseRef, undefined, opts.runtime);
   const task: Task = { repo: "app", id: "T-0900", title: "The task", brief: "Do the thing.", config: opts.config ?? baseConfig, ...opts.task };
   const engine = new FakeEngine({
     agent: (name) => {
@@ -125,12 +130,13 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   }, world.github, clock);
   world.github.attach(engine.engine, engine.pullRequests);
   if (opts.crash) engine.crash = opts.crash;
+  engine.cancelWhenBlocked = opts.cancelWhenBlocked ?? false;
   opts.setup?.(world, engine);
 
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
-    version: 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
-    prompts: { load: async () => prompts }, git: world.git, github: world.github, spend: world.spend,
+    version: opts.version ?? 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend,
   });
   try {
     const outcome = await engine.runWorkflow(

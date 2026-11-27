@@ -652,3 +652,7 @@ export const runtimeLockDecision = (current: string | null, live: ReadonlySet<st
   return live.has(current) ? { holder: current, kind: "waits" } : { holder: runId, kind: "dropped" };
 };
 export const runtimeLockReleased = (current: string | null, runId: string): string => (current === runId || current === null ? "" : current);
+
+// A port result that is not the wanted outcome, as one line (the port's own text, or what is missing on this host).
+export const runtimeProblemText = (result: { readonly kind: "unavailable"; readonly missing: string } | { readonly kind: "failed" | "refused"; readonly reason: string }): string =>
+  result.kind === "unavailable" ? `${result.missing} is missing` : result.reason;

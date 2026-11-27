@@ -36,6 +36,12 @@ describe("the runtime block of a repo config", () => {
     });
   });
 
+  test("a timeout may be as long as the bound and no longer", () => {
+    const result = runtimeConfig(on({ ...block, startTimeoutMinutes: RUNTIME_MAX_MINUTES, stopTimeoutMinutes: 0.5 }));
+    assert.equal(result.kind, "on");
+    if (result.kind === "on") assert.deepEqual([result.settings.startTimeoutMinutes, result.settings.stopTimeoutMinutes], [RUNTIME_MAX_MINUTES, 0.5]);
+  });
+
   test("a missing readiness means healthcheck, the strict one; null profile and envFile mean none", () => {
     const result = runtimeConfig(on({ ...block, readiness: undefined, profile: null, envFile: null }));
     assert.equal(result.kind, "on");
@@ -80,7 +86,7 @@ describe("the runtime block of a repo config", () => {
     assert.equal(problems.length, 5, problems.join(" | "));
     const reason = runtimeProblemsReason(problems);
     for (const part of ["acceptance is off", "composeFiles", "service names no service", "readiness", "startTimeoutMinutes"]) assert.ok(reason.includes(part), reason);
-    assert.match(reason, /^runtime check is switched on but cannot be used: /);
+    assert.ok(reason.startsWith(`runtime check is switched on but cannot be used: ${problems[0]}; ${problems[1]}`), reason);
   });
 });
 

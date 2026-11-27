@@ -1,5 +1,7 @@
-// code-factory on T3 workflows: cf@6, the body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
-// and registers it. cf@2 to cf@5 were removed once no run of them was unfinished (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows: cf@6 and cf@7, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
+// and registers both. cf@7 (L61 task 3) starts the product's Compose stack before the acceptance agent for a repo that
+// switches `runtime` on; with the switch off it runs as cf@6. cf@2 to cf@5 were removed once no run of them was unfinished
+// (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
@@ -47,6 +49,9 @@ const { createGitPort } =
 const GITHUB_PORT = fileURLToPath(new URL("./lib/ports/github.ts", import.meta.url));
 const { createGitHub } =
   (await import(`./lib/ports/github.ts?v=${statSync(GITHUB_PORT).mtimeMs}`)) as typeof import("./lib/ports/github.ts");
+const RUNTIME_PORT = fileURLToPath(new URL("./lib/ports/runtime.ts", import.meta.url));
+const { createRuntime, execDocker } =
+  (await import(`./lib/ports/runtime.ts?v=${statSync(RUNTIME_PORT).mtimeMs}`)) as typeof import("./lib/ports/runtime.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
@@ -77,9 +82,8 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// The repo config of every live version: the base fields plus optional ones (yolo, postMerge, budgetUsd, testCommand).
-const RepoConfigV3 = Schema.Struct({
-  ...repoFields,
+// The optional fields of the repo config of every live version (yolo, postMerge, budgetUsd, testCommand).
+const optionalRepoFields = {
   yolo: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   postMerge: Schema.optional(Schema.Struct({
@@ -90,7 +94,21 @@ const RepoConfigV3 = Schema.Struct({
     perTask: Schema.optional(Schema.NullOr(Schema.Number)),
     perDay: Schema.optional(Schema.NullOr(Schema.Number)),
   })),
+};
+const RepoConfigV3 = Schema.Struct({ ...repoFields, ...optionalRepoFields });
+// cf@7 adds the `runtime` block (L61). `readiness` is any text here so an unknown value reaches policy.runtimeConfig, which
+// names it; a payload that fails to decode would only say that something is wrong.
+const RuntimeBlock = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  composeFiles: Schema.optional(Schema.Array(Schema.String)),
+  profile: Schema.optional(Schema.NullOr(Schema.String)),
+  envFile: Schema.optional(Schema.NullOr(Schema.String)),
+  service: Schema.optional(Schema.String),
+  readiness: Schema.optional(Schema.String),
+  startTimeoutMinutes: Schema.optional(Schema.Number),
+  stopTimeoutMinutes: Schema.optional(Schema.Number),
 });
+const RepoConfigV7 = Schema.Struct({ ...repoFields, ...optionalRepoFields, runtime: Schema.optional(RuntimeBlock) });
 
 // The payload carries the full repo config, so a run keeps the settings it started with.
 const taskFields = {
@@ -101,8 +119,9 @@ const taskFields = {
   source: Schema.optional(Schema.String), // "debt:<path>" for fed tasks
 };
 const TaskV3 = Schema.Struct({ ...taskFields, config: RepoConfigV3 });
-type TaskT = typeof TaskV3.Type;
-type Cfg = typeof RepoConfigV3.Type;
+const TaskV7 = Schema.Struct({ ...taskFields, config: RepoConfigV7 });
+type TaskT = typeof TaskV7.Type;
+type Cfg = typeof RepoConfigV7.Type;
 
 const Spec = Schema.Struct({
   goal: Schema.String,
@@ -145,6 +164,34 @@ const RedCheck = Schema.Struct({
     path: Schema.String, isNew: Schema.Boolean, outcome: Schema.Literals(["fails", "passes", "errors", "unrunnable", "missing-dependency"]),
   })),
 });
+const RuntimeSetup = Schema.Struct({
+  projectDir: Schema.String,
+  composeFiles: Schema.Array(Schema.String),
+  profile: Schema.NullOr(Schema.String),
+  envFile: Schema.NullOr(Schema.String),
+});
+const RuntimePlan = Schema.Struct({
+  outcome: Schema.Literals(["ready", "failed", "unavailable", "refused", "invalid"]),
+  project: Schema.String,
+  detail: Schema.String,
+  conflicts: Schema.Array(Schema.String),
+});
+const RuntimeStart = Schema.Struct({
+  commit: Schema.String,
+  project: Schema.String,
+  setup: RuntimeSetup,
+  outcome: Schema.Literals(["started", "failed", "timedOut", "unavailable", "refused", "joinFailed"]),
+  detail: Schema.String,
+  logTail: Schema.String,
+  services: Schema.Array(Schema.Struct({ name: Schema.String, dnsName: Schema.String, containerPorts: Schema.Array(Schema.Number) })),
+  brief: Schema.String,
+});
+const RuntimeStop = Schema.Struct({
+  project: Schema.String,
+  outcome: Schema.Literals(["stopped", "failed", "unavailable", "refused"]),
+  detail: Schema.String,
+  accept: Schema.NullOr(Acceptance),
+});
 const BudgetCheck = Schema.Struct({
   taskUsd: Schema.Number,
   dayUsd: Schema.Number,
@@ -162,6 +209,7 @@ const Hold = Schema.Struct({
 const host = createHost({ log: (line) => console.error(line) });
 const shell = createShell({ policy: policyModule, serverPath: host.env("PATH") ?? undefined });
 const git = createGitPort({ log: (line) => console.error(line) });
+const runtime = createRuntime({ policy: policyModule, host, runner: execDocker, log: (line) => console.error(line) });
 const loadRepos = Effect.sync(() => {
   const read = host.repoConfigs(`${DIR}config/repos/`);
   if (!read.ok) throw new Error(read.reason);
@@ -175,7 +223,7 @@ const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// ---------- cf@6: lib/pipeline.ts on the real engine ----------
+// ---------- cf@6 and cf@7: lib/pipeline.ts on the real engine ----------
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
@@ -183,7 +231,7 @@ const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-// The body of the one live version; `version` only names it (the PR body).
+// One body for every live version; `version` is the only switch inside it (cf@7 adds the runtime check).
 const pipelineFor = (version: number) => createPipeline({
   version,
   engine: t3Engine.engine,
@@ -192,6 +240,7 @@ const pipelineFor = (version: number) => createPipeline({
     void: Schema.Void, spec: Spec, plan: Plan, handoff: Handoff, rebase: Rebase, check: Check, review: Review,
     acceptance: Acceptance, pr: Pr, pushed: Pushed, prPoll: PrPoll, prompts: Prompts, live: Live, budgetCheck: BudgetCheck,
     runIds: RunIds, pause: PauseRecord, hold: Hold, redCheck: RedCheck,
+    runtimePlan: RuntimePlan, runtimeStart: RuntimeStart, runtimeStop: RuntimeStop,
   },
   policy: policyModule,
   budget: budgetModule,
@@ -205,6 +254,7 @@ const pipelineFor = (version: number) => createPipeline({
   },
   git: repoOps.git,
   github,
+  runtime,
   spend: {
     read: async (id, limits, now) => {
       const { timeZone, prices } = spendSettings(budgetModule, watchModule, host, `${DIR}config`);
@@ -222,9 +272,12 @@ const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string
   t3Engine.effectOf(() => pipeline.onEnd(task, end));
 
 // The version stays a literal in the `workflow(` call: live-check reads the expected name@version from the source.
-// `cf` is the version-6 definition: new runs, also the fed ones, start on v6.
+// cf@6 keeps its payload and its steps while runs of it are unfinished (`cf ls`).
 const cf6 = pipelineFor(6);
-const cf = workflow("cf", { version: 6, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf6) }, bodyOf(cf6));
+workflow("cf", { version: 6, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf6) }, bodyOf(cf6));
+// `cf` is the version-7 definition: new runs, also the fed ones, start on v7.
+const cf7 = pipelineFor(7);
+const cf = workflow("cf", { version: 7, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf7) }, bodyOf(cf7));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while

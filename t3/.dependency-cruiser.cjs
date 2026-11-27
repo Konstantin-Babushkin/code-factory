@@ -102,9 +102,9 @@ module.exports = {
     {
       name: "pipeline-imports-types-only",
       severity: "error",
-      comment: "pipeline.ts and the engine port import types only (erased at runtime), so a lib change is never served from the T3 module cache, and only the engine and GitHub port, policy and budget types.",
+      comment: "pipeline.ts and the engine port import types only (erased at runtime), so a lib change is never served from the T3 module cache, and only the engine, GitHub and product runtime port, policy and budget types.",
       from: { path: "^workflows/lib/pipeline\\.ts$" },
-      to: { pathNot: "^workflows/lib/(ports/engine|ports/github|policy|budget)\\.ts$" },
+      to: { pathNot: "^workflows/lib/(ports/engine|ports/github|ports/runtime|policy|budget)\\.ts$" },
     },
     {
       name: "pipeline-runtime-imports-nothing",
