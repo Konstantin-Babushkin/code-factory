@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { debtRunState, debtTitle, debtToStart, parseDebtItem } from "../workflows/lib/debt.ts";
+import * as debt from "../workflows/lib/debt.ts";
+
+const { debtRunState, debtTitle, debtToStart, parseDebtItem } = debt;
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
