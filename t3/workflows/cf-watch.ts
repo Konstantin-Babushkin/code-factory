@@ -17,8 +17,8 @@ const { createGitPort } =
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
-  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isImageStale,
-  isRecentlyEnded, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
+  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, homeRepo, isImageStale,
+  isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   remindersFor,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
@@ -78,6 +78,154 @@ const readOr = (path: string): string => {
   return read.ok ? read.value : "";
 };
 
+// What every alert source of one pass shares. `lines` is the pass's report; `deliver` and `once` are bound to it.
+type Pass = {
+  readonly now: number;
+  readonly iso: string;
+  readonly cfg: ReturnType<typeof alertSettings>;
+  readonly prevPass: string | null;
+  readonly lines: string[];
+  readonly runs: ReadonlyArray<T3Types.Run>;
+  // Sends `text`; true when accepted (recorded), false when the next pass should retry.
+  readonly deliver: (text: string) => Effect.Effect<boolean>;
+  // One alert per ledger key, ever.
+  readonly once: (key: string, text: string) => Effect.Effect<void>;
+};
+
+const titleOf = (pass: Pass, id: string): string => String(pass.runs.find((r) => String(r.id) === id)?.title ?? id);
+
+// The one rule that turns a state change into an alert and its ledger record: no move only refreshes a stale record;
+// a move alerts, and is recorded only when the send was accepted, so a refused one is retried on the next pass.
+type Transition<M extends string> = {
+  readonly key: string;
+  readonly prev: string | null;
+  readonly move: M | "none";
+  readonly current: string;
+  readonly text: (move: M) => string;
+};
+const recordTransition = <M extends string>(pass: Pass, t: Transition<M>) =>
+  Effect.gen(function* () {
+    const action = ledgerAction(t.move, t.prev, t.current);
+    if (action === "record") yield* ledger(t.key).set(t.current);
+    else if (action === "deliver" && (yield* pass.deliver(t.text(t.move as M)))) yield* ledger(t.key).set(t.current);
+  });
+
+const questionAlerts = (pass: Pass) =>
+  Effect.gen(function* () {
+    const { now, iso, cfg, prevPass, lines } = pass;
+    const byId = new Map(pass.runs.map((r) => [String(r.id), r]));
+    const asked = yield* Effect.promise(() => t3cli.openQuestions());
+    if (!asked.ok) {
+      lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.reason, 120)}); no question alerts this pass`);
+      return;
+    }
+    const open = new Map(asked.questions.map(openQuestion).filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
+    const reminding: Array<{ q: OpenQuestion; state: typeof QState.Type }> = [];
+    for (const q of open.values()) {
+      const state = yield* qEntry(q.id).get;
+      if (Option.isNone(state)) {
+        if (yield* pass.deliver(formatNewQuestion(titleOf(pass, q.runId), q))) {
+          yield* qEntry(q.id).set({ runId: q.runId, firstSentAt: iso, lastSentAt: iso, title: q.title });
+        }
+      } else reminding.push({ q, state: state.value });
+    }
+    const plan = remindersFor(reminding.map((r) => ({ id: r.q.id, lastSentAt: r.state.lastSentAt })), {
+      now: new Date(now), prevPass, everyMs: parseEvery(cfg.reminderEvery), workHours: cfg.workHours, timeZone: cfg.timezone,
+    });
+    const due = reminding.filter((r) => plan.ids.includes(r.q.id));
+    if (plan.mode !== "none" && (yield* pass.deliver(formatReminders(due.map((r) => ({ runTitle: titleOf(pass, r.q.runId), q: r.q })), plan.mode === "digest")))) {
+      for (const r of due) yield* qEntry(r.q.id).set({ ...r.state, lastSentAt: iso });
+    }
+    // An answered question keeps its state until its run ends: a PR-gate timeout closes human-K briefly.
+    for (const e of yield* store.entries(Q_PREFIX, QState)) {
+      if (!isLiveStatus(byId.get(e.value.runId)?.status)) {
+        yield* store.entry(e.key, QState).delete;
+      }
+    }
+  });
+
+// Stopped (last 24 h) and paused runs
+const runAlerts = (pass: Pass) =>
+  Effect.gen(function* () {
+    for (const r of pass.runs) {
+      const id = String(r.id);
+      const status = String(r.status);
+      const detail = String(r.detail ?? "");
+      if (status === "stopped" && isRecentlyEnded(r.endedAt, pass.now, STOPPED_WINDOW_MS)) {
+        yield* pass.once(`run/${id}/stopped`, formatStopped(String(r.title), id, detail));
+      } else if (status === "paused") {
+        yield* pass.once(`run/${id}/paused-${slugify(detail)}`, formatPaused(String(r.title), id, detail));
+      }
+    }
+  });
+
+const pauseAlert = (pass: Pass) =>
+  Effect.gen(function* () {
+    const pause = Option.getOrNull(yield* pauseEntry.get);
+    const prev = Option.getOrNull(yield* ledger("pause").get);
+    yield* recordTransition(pass, {
+      key: "pause", prev, move: pauseTransition(prev, pause, pass.now), current: pauseRecord(pause, pass.now),
+      text: (move) => formatPause(move, pause),
+    });
+  });
+
+// Repo holds (cf@3 live test failed, or `cf hold`): one alert when a hold turns on, one when it turns off
+const holdAlerts = (pass: Pass) =>
+  Effect.gen(function* () {
+    const holds = yield* store.entries(HOLD_PREFIX, Hold);
+    const recorded = yield* store.entries(HOLD_LEDGER, Schema.String);
+    const heldRepos = new Set([...holds.map((e) => e.key.slice(HOLD_PREFIX.length)), ...recorded.map((e) => e.key.slice(HOLD_LEDGER.length))]);
+    for (const repo of heldRepos) {
+      const hold = holds.find((e) => e.key === `${HOLD_PREFIX}${repo}`)?.value ?? null;
+      const key = `${HOLD_LEDGER_KEY}${repo}`;
+      const prev = Option.getOrNull(yield* ledger(key).get);
+      yield* recordTransition(pass, { key, prev, move: holdTransition(prev, hold), current: holdRecord(hold), text: (move) => formatHold(move, repo, hold) });
+    }
+  });
+
+// A workflow file that failed to load
+const loadAlerts = (pass: Pass) =>
+  Effect.gen(function* () {
+    const since = (pass.prevPass === null ? pass.now : Date.parse(pass.prevPass)) - LOAD_SCAN_OVERLAP_MS;
+    for (const f of loadFailuresSince(t3log.events({ modifiedSinceMs: since }), since)) {
+      yield* pass.once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
+    }
+  });
+
+const diskAlert = (pass: Pass) =>
+  Effect.gen(function* () {
+    const { cfg } = pass;
+    const free = host.freeDiskGb(cfg.diskPath);
+    if (!free.ok) {
+      pass.lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
+      return;
+    }
+    const prev = Option.getOrNull(yield* ledger("disk").get);
+    yield* recordTransition(pass, {
+      key: "disk", prev, move: diskTransition(prev, free.value, cfg.diskMinFreeGb), current: diskRecord(free.value, cfg.diskMinFreeGb),
+      text: (move) => formatDisk(move, cfg.diskPath, free.value, cfg.diskMinFreeGb),
+    });
+  });
+
+// Image behind origin/main
+const imageAlert = (pass: Pass) =>
+  Effect.gen(function* () {
+    const revision = readOr(`${host.env("HOME") ?? ""}/code-factory/t3/REVISION`).trim();
+    const raw = (yield* loadRepos).find((r) => r.repo === "code-factory")?.raw;
+    const home = raw === undefined ? null : homeRepo(raw);
+    if (!isSha(revision) || home === null) {
+      pass.lines.push("image: no REVISION or no code-factory repo config; lag check skipped");
+      return;
+    }
+    const base = `origin/${home.baseRef}`;
+    const head = yield* Effect.promise(() => git.resolveRef(home.project, base));
+    const missed = yield* Effect.promise(() => git.commitsBehind(home.project, revision, base, ["t3", "infra", "Makefile"]));
+    if (!missed.ok || head === null) pass.lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
+    else if (isImageStale(missed.committedAt.join("\n"), pass.now, 2 * 3600000)) {
+      yield* pass.once(`image/${head}`, formatImageStale(missed.committedAt.length, head));
+    }
+  });
+
 const watchOnce = Effect.gen(function* () {
   const alerts = host.configJson(`${DIR}config`, "alerts.json");
   if (!alerts.ok) throw new Error(alerts.reason);
@@ -87,7 +235,6 @@ const watchOnce = Effect.gen(function* () {
   const lines: string[] = [];
   const notify = createNotify({ tokenFile: cfg.telegramTokenFile, chatId: cfg.chatId });
 
-  // Sends `text`; true when accepted (recorded), false when the next pass should retry.
   const deliver = (text: string) =>
     Effect.gen(function* () {
       const attempt = yield* Effect.promise(() => notify.send(text));
@@ -102,107 +249,18 @@ const watchOnce = Effect.gen(function* () {
       if (yield* deliver(text)) yield* ledger(key).set(`${iso} ${cut(text.split("\n")[0] ?? "", 200)}`);
     });
 
-  const all = yield* runs({ workflow: "cf" });
-  const byId = new Map(all.map((r) => [String(r.id), r]));
-  const titleOf = (id: string) => String(byId.get(id)?.title ?? id);
-  const prevPass = Option.getOrNull(yield* ledger("last-pass").get);
-
-  // Questions
-  const asked = yield* Effect.promise(() => t3cli.openQuestions());
-  if (!asked.ok) {
-    lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.reason, 120)}); no question alerts this pass`);
-  } else {
-    const open = new Map(asked.questions.map(openQuestion).filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
-    const reminding: Array<{ q: OpenQuestion; state: typeof QState.Type }> = [];
-    for (const q of open.values()) {
-      const state = yield* qEntry(q.id).get;
-      if (Option.isNone(state)) {
-        if (yield* deliver(formatNewQuestion(titleOf(q.runId), q))) {
-          yield* qEntry(q.id).set({ runId: q.runId, firstSentAt: iso, lastSentAt: iso, title: q.title });
-        }
-      } else reminding.push({ q, state: state.value });
-    }
-    const plan = remindersFor(reminding.map((r) => ({ id: r.q.id, lastSentAt: r.state.lastSentAt })), {
-      now: new Date(now), prevPass, everyMs: parseEvery(cfg.reminderEvery), workHours: cfg.workHours, timeZone: cfg.timezone,
-    });
-    const due = reminding.filter((r) => plan.ids.includes(r.q.id));
-    if (plan.mode !== "none" && (yield* deliver(formatReminders(due.map((r) => ({ runTitle: titleOf(r.q.runId), q: r.q })), plan.mode === "digest")))) {
-      for (const r of due) yield* qEntry(r.q.id).set({ ...r.state, lastSentAt: iso });
-    }
-    // An answered question keeps its state until its run ends: a PR-gate timeout closes human-K briefly.
-    for (const e of yield* store.entries(Q_PREFIX, QState)) {
-      if (!isLiveStatus(byId.get(e.value.runId)?.status)) {
-        yield* store.entry(e.key, QState).delete;
-      }
-    }
-  }
-
-  // Stopped (last 24 h) and paused runs
-  for (const r of all) {
-    const id = String(r.id);
-    const status = String(r.status);
-    const detail = String(r.detail ?? "");
-    if (status === "stopped" && isRecentlyEnded(r.endedAt, now, STOPPED_WINDOW_MS)) {
-      yield* once(`run/${id}/stopped`, formatStopped(String(r.title), id, detail));
-    } else if (status === "paused") {
-      yield* once(`run/${id}/paused-${slugify(detail)}`, formatPaused(String(r.title), id, detail));
-    }
-  }
-
-  // Usage pause
-  const pause = Option.getOrNull(yield* pauseEntry.get);
-  const prevPause = Option.getOrNull(yield* ledger("pause").get);
-  const change = pauseTransition(prevPause, pause, now);
-  const pauseNow = pauseRecord(pause, now);
-  if (change === "none") { if (prevPause !== pauseNow) yield* ledger("pause").set(pauseNow); }
-  else if (yield* deliver(formatPause(change, pause))) yield* ledger("pause").set(pauseNow);
-
-  // Repo holds (cf@3 live test failed, or `cf hold`): one alert when a hold turns on, one when it turns off
-  const holds = yield* store.entries(HOLD_PREFIX, Hold);
-  const recorded = yield* store.entries(HOLD_LEDGER, Schema.String);
-  const heldRepos = new Set([...holds.map((e) => e.key.slice(HOLD_PREFIX.length)), ...recorded.map((e) => e.key.slice(HOLD_LEDGER.length))]);
-  for (const repo of heldRepos) {
-    const hold = holds.find((e) => e.key === `${HOLD_PREFIX}${repo}`)?.value ?? null;
-    const prevHold = Option.getOrNull(yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).get);
-    const move = holdTransition(prevHold, hold);
-    const holdNow = holdRecord(hold);
-    if (move === "none") { if (prevHold !== holdNow) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow); }
-    else if (yield* deliver(formatHold(move, repo, hold))) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow);
-  }
-
-  // A workflow file that failed to load
-  const since = (prevPass === null ? now : Date.parse(prevPass)) - LOAD_SCAN_OVERLAP_MS;
-  const failures = loadFailuresSince(t3log.events({ modifiedSinceMs: since }), since);
-  for (const f of failures) yield* once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
-
-  // Disk
-  const free = host.freeDiskGb(cfg.diskPath);
-  if (!free.ok) {
-    lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
-  } else {
-    const freeGb = free.value;
-    const prevDisk = Option.getOrNull(yield* ledger("disk").get);
-    const move = diskTransition(prevDisk, freeGb, cfg.diskMinFreeGb);
-    const diskNow = diskRecord(freeGb, cfg.diskMinFreeGb);
-    if (move === "none") { if (prevDisk !== diskNow) yield* ledger("disk").set(diskNow); }
-    else if (yield* deliver(formatDisk(move, cfg.diskPath, freeGb, cfg.diskMinFreeGb))) yield* ledger("disk").set(diskNow);
-  }
-
-  // Image behind origin/main
-  const revision = readOr(`${host.env("HOME") ?? ""}/code-factory/t3/REVISION`).trim();
-  const home = (yield* loadRepos).find((r) => r.repo === "code-factory")?.raw;
-  if (!isSha(revision) || home === undefined) {
-    lines.push("image: no REVISION or no code-factory repo config; lag check skipped");
-  } else {
-    const project = String(home.project);
-    const base = `origin/${String(home.baseRef ?? "main")}`;
-    const head = yield* Effect.promise(() => git.resolveRef(project, base));
-    const missed = yield* Effect.promise(() => git.commitsBehind(project, revision, base, ["t3", "infra", "Makefile"]));
-    if (!missed.ok || head === null) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
-    else if (isImageStale(missed.committedAt.join("\n"), now, 2 * 3600000)) {
-      yield* once(`image/${head}`, formatImageStale(missed.committedAt.length, head));
-    }
-  }
+  const pass: Pass = {
+    now, iso, cfg, lines, deliver, once,
+    prevPass: Option.getOrNull(yield* ledger("last-pass").get),
+    runs: yield* runs({ workflow: "cf" }),
+  };
+  yield* questionAlerts(pass);
+  yield* runAlerts(pass);
+  yield* pauseAlert(pass);
+  yield* holdAlerts(pass);
+  yield* loadAlerts(pass);
+  yield* diskAlert(pass);
+  yield* imageAlert(pass);
 
   yield* ledger("last-pass").set(iso);
   return lines;

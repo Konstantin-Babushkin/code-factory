@@ -160,6 +160,20 @@ export const diskTransition = (prevRecorded: string | null, freeGb: number, minG
   return prevRecorded === "low" ? "recovered" : "none";
 };
 
+// What a recorded transition does to its ledger entry: "none" (nothing changed), "record" (no alert, the stored
+// value is stale), "deliver" (alert first, record only when the send is accepted).
+export const ledgerAction = (move: string, recorded: string | null, current: string): "none" | "record" | "deliver" => {
+  if (move !== "none") return "deliver";
+  return recorded === current ? "none" : "record";
+};
+
+export type HomeRepo = { readonly project: string; readonly baseRef: string };
+// The checkout and base branch of the code-factory repo config (config/repos/<repo>.json); null when `project` is missing.
+export const homeRepo = (raw: Readonly<Record<string, unknown>>): HomeRepo | null => {
+  const project = str(raw.project);
+  return project === null ? null : { project, baseRef: str(raw.baseRef) ?? "main" };
+};
+
 // True when origin/main has `count` commits on the image's paths and the oldest is older than `minAgeMs`.
 export const isImageStale = (commitTimes: string, now: number, minAgeMs: number): boolean => {
   const secs = commitTimes.split("\n").map((l) => Number(l.trim())).filter((n) => Number.isFinite(n) && n > 0);
