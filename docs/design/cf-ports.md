@@ -75,7 +75,7 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | Telegram | `cf.ts:855-870`: token read from a file at send time, `fetch` to `api.telegram.org` |
 | Claude transcripts | `lib/ports/transcripts.ts` (task 9; was `lib/spend.ts` `readSpend`), `~/.claude/projects` |
 | shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `cf.ts:281, 288, 369` through `shellArgs` |
-| host disk and config | `statfsSync` (972), `config/repos/*.json`, `config/alerts.json`, `prompts/*.md` (181-193, 876), `process.env.PATH` |
+| host disk and config | `lib/ports/host.ts` (task 10, done; was `statfsSync`, `config/repos/*.json`, `config/alerts.json`, `prompts/*.md`, `process.env.PATH` in `cf.ts` and `cf-watch.ts`) |
 | docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh` (python blocks `BUSY_RUNS`, `PAUSE_STATE`, lines 28-58, run through `in_container python3 -c`) |
 
 ### 1.4 Findings
@@ -113,6 +113,11 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
    reviews and mergeability in a usable shape; revisit with the live contract of tasks 7 and 10, then the
    adapter can read through it and `gh` stays for create only. Also unrecorded (it writes to GitHub): the
    output of `gh pr create` (the PR URL as the last `http` line of stdout, as cf has relied on since cf@2).
+   **Task 10 (T-0157), still open.** `make contract.live` cannot settle it: `T3.pullRequests` (its `read` included) exists only
+   inside a workflow run, the `t3` CLI has no pull-request command, and a probe workflow cannot be deployed without a write
+   into `~/.t3/workflows` that reloads the loader and re-runs other runs' in-flight steps. So reads stay on `gh`, which
+   `contract.live` now reads live (the `github` scene). Settling it takes a probe workflow deployed in a quiet window (no
+   running run) that logs `T3.pullRequests.read` of a smoke PR; that needs the operator's decision. Moving reads off `gh` stays a follow-up.
 
 ## 2. Target layout
 
@@ -221,20 +226,28 @@ the cf-debt wiring (~25 lines after the git listing moves behind the port) stays
 
 ### Level 2: `make contract.live`, after each merge
 
-Called from `live-check.sh` (it already runs as `postMerge.command`, L54) against the live T3:
+Built in task 10: `make contract.live` (`t3/tests/live/`), step 5 of `live-check.sh` (it already runs as `postMerge.command`, L54),
+against the live T3. One scene per port, each the part of the port's contract the live system can show by itself (the fixture
+suites need scenes a test builds: a CONFLICTING PR, a refused merge):
 
-- a probe workflow on the live T3 (start, step, store, wait, signal, end);
-- a PR round trip on `code-factory-smoke`: create a draft PR, ready, read checks, wait, comment, merge,
-  revert;
-- one Telegram message to the test chat;
-- a real transcript read from `~/.claude/projects`.
+- `t3cli` and the engine: **read-only** `t3 workflow list/show --json` and the open questions; the cf-watch and cf-debt runs
+  `live-check.sh` already starts exercise start, step, store and end. **No probe workflow is deployed:** it would need a file
+  written to `~/.t3/workflows`, and a write there reloads the loader and re-runs other runs' in-flight steps;
+- `github`: a PR round trip on `code-factory-smoke` that leaves the base branch as it was: create a draft PR, find it by
+  branch, read it, ready, comment, merge, revert PR through `revertByGit`, merge it. Ready, comment and merge are driven with `gh`
+  because the port does them through `T3.pullRequests`, which exists only inside a workflow run; the port is asked what GitHub shows.
+  `T3.pullRequests.act` and `wait` are therefore proven only by real runs (the pipeline's first merge after an upgrade);
+- `notify`: one Telegram message `[TEST] ...` to the configured chat;
+- `transcripts`: a real transcript read of the last 7 days; `host`: the deployed config, disk, prompts; `t3log`: a real
+  registration event; `git`: the git contract on temp repos.
 
-Bounded retries (attempt count, last error), as the project rules require. A failure is an alert (cf-watch)
-and a YOLO hold on the repo, the same path as a failed post-merge command.
+Bounded retries (3 attempts, growing pause; attempt count and last error in the output), a failed attempt cleans up its PRs.
+A failure exits non-zero: the same path as a failed post-merge command (alert by cf-watch, YOLO hold and revert PR). A scene whose
+token or system is absent prints `skipped: <what>` and passes, so worktrees without tokens stay green.
 
 ### Level 3: upgrades
 
-`make contract.record` on a **canary** instance re-records the fixtures; the fixture diff is in the PR;
+`make contract.record` on a **canary** instance re-records the fixtures (read-only; it refuses when the installed `t3` or `claude` is not the Dockerfile pin); the fixture diff is in the PR;
 adapters are fixed until the contracts pass; `contract.live` runs on the canary; then the main instance
 (section 5).
 
@@ -294,7 +307,7 @@ themselves is covered only by `contract.live`, and each case found there becomes
    existing instance mechanism from L46), with the same `cf` sources.
 4. **Record and check.** `make contract.record` on the canary; read the fixture diff; run `make verify`;
    fix adapters (only `lib/ports/*` and `t3.d.ts` change; policy and pipeline do not). Run
-   `make contract.live` on the canary, then a smoke task end to end.
+   `make contract.live` on the canary (name its scenes: `notify` and `github` act on the real chat and smoke repo), then a smoke task end to end.
 5. **One commit** with: `T3_VERSION` in the Dockerfile, the adapter fixes, the new fixtures, and the
    refreshed vendored `.ai_skills/t3-workflows/SKILL.md` (so the skill and the pins never disagree).
 6. **Main instance.** The image update (L52, L56) restarts T3 and redeploys `t3/`; `make contract.live`
@@ -320,7 +333,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 7 (done) | `ports/t3cli.ts` (`openQuestions()`, the only TS `t3` spawn) and `ports/t3log.ts` (rotated `server.trace.ndjson*` -> typed `registered` / `loadFailure` events); the vendor parsing moved into the adapters, `latestRegistered` / `loadFailuresSince` / `openQuestion` stay pure on typed values; fakes, contracts on fake and real, recorded fixtures `t3/tests/fixtures/t3/<T3_VERSION>/` (the load-failure and open-question ones synthetic, see its README), fixture-version test. The `t3` calls of `live-check.sh`, `update.sh` and the Python CLI stay shell/Python (task 11 and 12) | mid |
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 (done) | `ports/transcripts.ts` (from `spend.ts`): `usageLines({ root, since, taskIds })`, fake, contract on fake and on a temp dir, recorded fixtures `t3/tests/fixtures/claude/<CLAUDE_CODE_VERSION>/`, fixture-version test; `spend.ts` stays as the composition with budget.ts | low |
-| 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |
+| 10 (done) | `ports/host.ts` (free disk, repo and alerts config, prompts, env, a worktree's scratch files; the only lib file that reads files, the OS or `process`: ESLint `no-restricted-globals`/`-imports`, dependency-cruiser `fs-os-only-in-ports`); `t3cli` gains read-only `listRuns`/`showRun`; `make contract.live` (section 4) as step 5 of `live-check.sh`, alert + hold on failure through the existing post-merge path; `make contract.record` | mid |
 | 11 (done) | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
 | 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
 | 13 | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |

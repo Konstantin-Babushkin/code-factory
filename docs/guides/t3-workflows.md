@@ -22,7 +22,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `cf.ts` | wiring only for `cf@5` and `cf@6` (real engine, I/O helpers, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5/cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports, prompt files), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5/cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -50,8 +50,8 @@ For `t3/`, `make verify` runs:
 - `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
-  `t3/workflows/`) and dependency-cruiser (no cycles; `policy`, `watch`, `budget`, `debt` and `livecheck` import no `node:*`, `spend.ts` only
-  `fs`, `path`, and `ports/transcripts.ts` only `fs`, `os`, `path`; the `*-cli.ts` entry files are I/O glue and may import `node:*`);
+  `t3/workflows/`) and dependency-cruiser (no cycles; `policy`, `watch`, `budget`, `debt` and `livecheck` import no `node:*`, `spend.ts` no `node:*`, `ports/host.ts` only `fs`, `os`, `path`, `url`, and `ports/transcripts.ts` only `fs`, `os`, `path`; only `lib/ports/*` import `node:fs` or `node:os`,
+  and the two workflow files keep `statSync` for the mtime of their dynamic imports; the `*-cli.ts` entry files build the host port and may read `process`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
   `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
@@ -288,6 +288,42 @@ Rollback: set both limits to `null`.
 - T3 upgrade: `~/.local` (where `t3` is installed) is not on the persistent volume; the version is
   pinned in `infra/factory/Dockerfile` (`T3_VERSION`). Back up `~/.t3/userdata/statev2.sqlite`
   first: T3 migrations are one-way.
+
+## Contracts against the live systems (`make contract.live`, `make contract.record`)
+
+`t3/bin/live-check.sh` (code-factory's `postMerge.command`) ends with `make contract.live` (step 5). It runs one scene
+per port against the live system the port wraps (`t3/tests/live/`), after the deploy and the cf-watch/cf-debt runs:
+
+| scene | what it asks | needs |
+|---|---|---|
+| `host` | the deployed `config/repos/*.json` (each has a `project`), `alerts.json`, free disk of its `diskPath`, the deployed prompts, `PATH` | the deployed config dir |
+| `t3cli` | `t3 workflow list/show --json` on the live server (typed runs and steps; an unknown run fails), open questions | `t3` and a server |
+| `t3log` | a `Workflows registered` event of the live server log with `name@version` names | the T3 log dir |
+| `transcripts` | a real Claude transcript read of the last 7 days: its usage lines parse | a cf transcript |
+| `git` | the git contract (`tests/git-real.test.ts`) on temp repos | `git` |
+| `notify` | **one** Telegram message `[TEST] code-factory contract.live <time>` to the configured chat | token file and chat id in `alerts.json` |
+| `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`), `gh` marks it ready, comments and merges it, the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config |
+
+A scene is tried up to 3 times with growing pauses; the output has `attempt k/3 failed: <error>` per failure and
+`FAILED after 3/3 attempts, last error: ...` for a lost one, and a failed attempt's PRs and branches are closed before the
+next. Any failed scene makes `make contract.live` exit 1, hence `live-check.sh` exit 1, hence the post-merge path of YOLO:
+alert, hold, revert PR. A scene whose secret or system is absent prints `skipped: <what is missing>` and does not fail: a worktree
+without tokens passes. `make contract.live SCENES="host t3cli"` runs only those; `--config` defaults to
+`$T3_WORKFLOWS/config` (`~/.t3/workflows`). Careful: `notify` and `github` act on the real chat and the real smoke repo
+whenever their secrets are present, so name the scenes when trying it out of a worktree.
+
+**What it cannot reach, and why.** `T3.pullRequests` (the actions ready/merge/close/revert, the checks wait, and `read`) and the
+engine (`step`, `store`, `wait`) exist only inside a workflow run. A probe workflow would need a file written to `~/.t3/workflows`, and
+every write there reloads the loader and re-runs other runs' in-flight steps, so no probe is deployed; `live-check.sh`'s own cf-watch and
+cf-debt runs already start, step and end on the live engine, and the `t3cli` scene reads the engine read-only. The `github` scene
+therefore drives ready, comment and merge with `gh` and asks the port what GitHub shows, instead of exercising `T3.pullRequests.act`.
+Whether `T3.pullRequests.read` covers the reads stays open (docs/design/cf-ports.md finding 7).
+
+`make contract.record` re-records `t3/tests/fixtures/` read-only from this host: `gh` (the commands of `fixtures/gh/recordings.tsv`
+into `gh/<installed version>/`), `t3` (`list`, `show`, a missing run, the empty question list, one `Workflows registered` line into
+`t3/<T3_VERSION>/`) and `claude` (the newest transcript reduced to its usage fields into `claude/<CLAUDE_CODE_VERSION>/`). It refuses
+when the installed `t3` or `claude` is not the Dockerfile pin: record on the canary that runs the new pin
+(cf-ports section 5). `make contract.record RECORD="gh"` limits it. Read the fixture diff in git before committing it.
 
 ## Testing the pipeline: scenarios on the fake engine
 

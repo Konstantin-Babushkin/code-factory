@@ -1,6 +1,6 @@
 # Recorded `gh` 2.106.0 output
 
-Real answers of `gh` (`gh --version`: 2.106.0), recorded 2026-11-27 with read-only commands; no token appears in any
+Real answers of `gh` (`gh --version`: 2.106.0), recorded 2026-11-27 with read-only commands (`make contract.record` re-records every file but `view-open-unknown.json` from the commands of `../recordings.tsv`, byte for byte today); no token appears in any
 file. The GitHub port (`t3/workflows/lib/ports/github.ts`) parses them in `t3/tests/github-contract.test.ts` through
 `t3/tests/fakes/gh-fixtures.ts`. Pull-request texts of `cli/cli` (public) are kept only because no PR of ours has
 failing checks, a changes-requested review or an inline comment.
@@ -24,8 +24,8 @@ failing checks, a changes-requested review or an inline comment.
 | `list-reverts-none.json` | same with `--state open` | `[]` |
 
 Not recorded: `gh pr create` writes to GitHub. Its answers are written by hand in the tests that use them.
-Re-record when `gh` is bumped (it is not pinned in `infra/factory/Dockerfile`, see the tech-debt item) and put the new files in
-`t3/tests/fixtures/gh/<new version>/`.
+Re-record when `gh` is bumped (it is not pinned in `infra/factory/Dockerfile`, see the tech-debt item): `make contract.record RECORD=gh`
+writes `t3/tests/fixtures/gh/<installed version>/`; then set `GH_FIXTURE_VERSION` in `t3/tests/fakes/gh-fixtures.ts`, move this README and delete the old directory.
 
 ## Known gaps against the task (see docs/tech_debt/active/2026-11-27-gh-fixtures-from-third-party-and-hand-kept-unknown.md)
 
