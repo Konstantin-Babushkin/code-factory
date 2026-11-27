@@ -7,7 +7,8 @@
 #   3. none of them is registered twice (the loader accepts a duplicate), no file failed to load
 #   4. a manual cf-watch and a manual cf-debt run end completed or skipped
 #   5. `make contract.live`: each port's contract against the live systems (T3 CLI and server log, config and disk, Claude
-#      transcripts, git, one [TEST] Telegram message, a PR round trip on code-factory-smoke (its ready, merge and checks wait in a probe workflow on a throwaway second T3 server), the engine adapter in a probe workflow on a
+#      transcripts, git, one [TEST] Telegram message, the docker scene (a throwaway Compose stack) and the smoke-product
+#      scene (the smoke repo's own Compose product, checked out from its base under CF_LIVE_ROOT, started, reached, stopped), a PR round trip on code-factory-smoke (its ready, merge and checks wait in a probe workflow on a throwaway second T3 server), the engine adapter in a probe workflow on a
 #      throwaway second T3 server). A scene whose secret is absent
 #      prints `skipped: ...` and passes; a failed scene (bounded retries, last error printed) fails this script
 # Idempotent: a deploy reloads the T3 runtime, which interrupts the cf step running this script and

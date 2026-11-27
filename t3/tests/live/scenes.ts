@@ -4,13 +4,14 @@
 // itself can be checked, so these are the subset of each contract that is checkable live, plus the git contract itself.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 
 import { parseUsageLine, taskDirId } from "../../workflows/lib/budget.ts";
 import * as policy from "../../workflows/lib/policy.ts";
 import { alertSettings } from "../../workflows/lib/watch.ts";
 import { createGitPort } from "../../workflows/lib/ports/git.ts";
-import { createGitHub, execGh, type GhRunner } from "../../workflows/lib/ports/github.ts";
+import { createGitHub, execGh, type GhRunner, type GitHubPort } from "../../workflows/lib/ports/github.ts";
 import type { HostPort } from "../../workflows/lib/ports/host.ts";
 import { createNotify } from "../../workflows/lib/ports/notify.ts";
 import { createShell } from "../../workflows/lib/ports/shell.ts";
@@ -25,11 +26,11 @@ import { engineScene } from "./engine-scene.ts";
 import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
 import { createPrEffectsProbe, type PrEffectsProbe } from "./pr-effects-probe.ts";
 import type { Scene } from "./runner.ts";
+import { runSmokeProduct, SMOKE_REPO, smokeProductSkipReason, type SmokeProductSceneDeps } from "./smoke-product-scene.ts";
 import { pickFreePort, spawnT3Server, startThrowawayServer } from "./throwaway-t3.ts";
 
 const DAY_MS = 24 * 3600 * 1000;
 const PROMPT_NAMES = ["discuss", "plan", "implement", "review", "acceptance", "rules"];
-const SMOKE_REPO = "code-factory-smoke";
 
 export type LiveEnv = {
   // The deployed `config/` (repos/, alerts.json).
@@ -177,6 +178,17 @@ const probeServerDeps = (env: LiveEnv) => {
   };
 };
 
+// The T3 engine and `T3.pullRequests` exist only inside a workflow run: the flows that need them throw here.
+const outsideRunGitHub = (gh: GhRunner): GitHubPort => {
+  const unreachable = (): never => {
+    throw new Error("T3.pullRequests is reachable only inside a workflow run");
+  };
+  return createGitHub({
+    policy, gh, engine: bareEngine().engine, schemas: NO_SCHEMAS,
+    effects: { act: () => new Fx(async () => unreachable()), waitForChecks: () => new Fx(async () => unreachable()) },
+  });
+};
+
 const livePrEffectsProbe = (env: LiveEnv, project: string): PrEffectsProbe =>
   createPrEffectsProbe({ ...probeServerDeps(env), project, loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PR_PROBE_RUN_TIMEOUT_MS });
 
@@ -191,14 +203,7 @@ export const githubScene = (env: LiveEnv, gh: GhRunner = execGh, probeFor: (proj
     const config = smoke();
     assert.ok(config !== undefined, `no ${SMOKE_REPO} repo config`);
     const baseRef = String(config.raw.baseRef ?? "main");
-    // The T3 engine and `T3.pullRequests` exist only inside a workflow run: the flows that need them throw here.
-    const unreachable = (): never => {
-      throw new Error("T3.pullRequests is reachable only inside a workflow run");
-    };
-    const github = createGitHub({
-      policy, gh, engine: bareEngine().engine, schemas: NO_SCHEMAS,
-      effects: { act: () => new Fx(async () => unreachable()), waitForChecks: () => new Fx(async () => unreachable()) },
-    });
+    const github = outsideRunGitHub(gh);
     const shell = createShell({ policy, serverPath: env.host.env("PATH") ?? undefined });
     const git = createGitPort({ log: env.log });
     const ops = createRepoOps({ policy, shell, git, github, host: env.host });
@@ -247,6 +252,19 @@ export const dockerScene = (env: LiveEnv, runner: DockerRunner = execDocker, fet
   return { name: "docker", skipReason: () => dockerSkipReason(deps), run: () => runDockerRoundTrip(deps) };
 };
 
+// The smoke repo's own Compose product, checked out by git under CF_LIVE_ROOT and run through the runtime port (L61 task 5).
+export const smokeProductScene = (env: LiveEnv, runner: DockerRunner = execDocker, fetchText: (url: string) => Promise<string> = httpText): Scene => {
+  const git = createGitPort({ log: env.log });
+  const shell = createShell({ policy, serverPath: env.host.env("PATH") ?? undefined });
+  const deps: SmokeProductSceneDeps = {
+    host: env.host, runner, fetchText, now: env.now, log: env.log, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    configDir: env.configDir, git,
+    baseOps: createRepoOps({ policy, shell, git, github: outsideRunGitHub(execGh), host: env.host, log: env.log }).git,
+    uniqueSuffix: () => randomBytes(4).toString("hex"),
+  };
+  return { name: "smoke-product", skipReason: () => smokeProductSkipReason(deps), run: () => runSmokeProduct(deps) };
+};
+
 // The engine adapter inside a run of a throwaway second T3 server, never the live one (engine-scene.ts).
 export const liveEngineScene = (env: LiveEnv): Scene =>
   engineScene({ ...probeServerDeps(env), loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PROBE_RUN_TIMEOUT_MS });
@@ -260,5 +278,6 @@ export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   notifyScene(env),
   githubScene(env),
   dockerScene(env),
+  smokeProductScene(env),
   liveEngineScene(env),
 ];
