@@ -31,7 +31,7 @@ export const loadProbe = (server: ThrowawayServer, probeFile: string, libDir: st
 };
 
 // A server that has not loaded the file yet refuses the start: asked again until the load timeout.
-const start = async (deps: ProbeRunDeps, cli: T3CliPort, workflow: string, key: string, input: object): Promise<ShownRun> => {
+export const startProbe = async (deps: ProbeRunDeps, cli: T3CliPort, workflow: string, key: string, input: object): Promise<ShownRun> => {
   const started = deps.now();
   for (;;) {
     const result = await cli.startRun(workflow, key, input);
@@ -41,10 +41,10 @@ const start = async (deps: ProbeRunDeps, cli: T3CliPort, workflow: string, key: 
   }
 };
 
-const settle = async (deps: ProbeRunDeps, cli: T3CliPort, first: ShownRun): Promise<ShownRun> => {
+const pollUntil = async (deps: ProbeRunDeps, cli: T3CliPort, first: ShownRun, isDone: (status: string) => boolean): Promise<ShownRun> => {
   const started = deps.now();
   let shown = first;
-  while (!isSettled(shown.run.status)) {
+  while (!isDone(shown.run.status)) {
     if (deps.now() - started >= deps.runTimeoutMs) throw new Error(`run ${shown.run.runId} is still ${shown.run.status} (${shown.run.detail ?? "no detail"}) after ${deps.runTimeoutMs} ms`);
     await deps.sleep(deps.pollMs);
     const again = await cli.showRun(shown.run.runId);
@@ -54,8 +54,14 @@ const settle = async (deps: ProbeRunDeps, cli: T3CliPort, first: ShownRun): Prom
   return shown;
 };
 
+export const settle = (deps: ProbeRunDeps, cli: T3CliPort, first: ShownRun): Promise<ShownRun> => pollUntil(deps, cli, first, isSettled);
+
+// Until the run is blocked on a wait, or ended without ever being: the caller tells which from the status.
+export const awaitWaiting = (deps: ProbeRunDeps, cli: T3CliPort, first: ShownRun): Promise<ShownRun> =>
+  pollUntil(deps, cli, first, (status) => status === "waiting" || isSettled(status));
+
 export const runProbe = async (deps: ProbeRunDeps, cli: T3CliPort, workflow: string, key: string, input: object): Promise<ShownRun> =>
-  settle(deps, cli, await start(deps, cli, workflow, key, input));
+  settle(deps, cli, await startProbe(deps, cli, workflow, key, input));
 
 export type ProbeHostDeps = {
   // The live t3: only decides whether this host can run a probe at all.

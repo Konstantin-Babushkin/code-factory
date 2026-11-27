@@ -2,6 +2,7 @@
 // live ~/.t3/workflows and never a Node test. It drives the real engine adapter (lib/ports/engine-t3.ts) through the real
 // Effect runtime, so the casts of `effectOf` and `agentTry`, `{ returns }`, `{ channel }, null` and the timeout of a wait
 // meet what T3 actually does with them. The run's result is what the scene judges (judgeProbe in tests/live/engine-scene.ts).
+// It holds two workflows: the one run start to end, and the restart probe the scene stops the server under (below).
 // `./lib` is a symlink to the tree under test, made by the scene next to this file's copy.
 import { fileURLToPath } from "node:url";
 
@@ -45,4 +46,26 @@ workflow(WORKFLOW, { version: 1, payload: Schema.Struct({ channel: Schema.String
       return { listed: self !== undefined, tags: self?.tags ?? [] };
     });
     return { sum, store, refused, woken, signalled, own };
+  }));
+
+// The restart probe: what the scene's server restart must not change. Each step counts its own executions in a journaled
+// store entry, the wait outlives the restart, and the last step reads the counts back: a step the replay ran again counts 2.
+const RESTART_WORKFLOW = "cf-engine-restart-probe";
+const Executions = Schema.Struct({ first: Maybe, tried: Maybe });
+
+workflow(RESTART_WORKFLOW, { version: 1, payload: Schema.Struct({ channel: Schema.String }) }, (payload, run) =>
+  effectOf(function* () {
+    const executions = (step: string) => engine.store.entry(`engine-restart-probe/${run.id}/${step}`, Schema.Number);
+    const bump = (step: string) => executions(step).update((current) => (current ?? 0) + 1);
+    const first = yield* engine.step("first", Schema.Number, function* () {
+      return (yield* bump("first")) ?? 0;
+    });
+    const tried = yield* engine.stepTry("tried", Schema.Number, function* () {
+      return (yield* bump("tried")) ?? 0;
+    });
+    const woken = yield* engine.wait("hold", { channel: payload.channel, timeout: "10 minutes" });
+    const executed = yield* engine.step("after", Executions, function* () {
+      return { first: yield* executions("first").get, tried: yield* executions("tried").get };
+    });
+    return { first, tried, woken, executed };
   }));

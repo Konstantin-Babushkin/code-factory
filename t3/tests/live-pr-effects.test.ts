@@ -70,6 +70,7 @@ const probeFor = (answer: (action: PrProbeAction) => RunResult, over: { readonly
       return answer(action);
     },
     addProject: async (path) => { projects.push(path); return over.addProject ?? { ok: true }; },
+    signalChannel: async () => ({ ok: true }),
   };
   let clock = 0;
   const probe = createPrEffectsProbe({
@@ -81,7 +82,7 @@ const probeFor = (answer: (action: PrProbeAction) => RunResult, over: { readonly
       mkdirSync(workflowsDir);
       workflows.push(workflowsDir);
       started.push(baseDir);
-      return { baseDir, workflowsDir, stop: async () => { stops.push(baseDir); } };
+      return { baseDir, workflowsDir, restart: async () => {}, stop: async () => { stops.push(baseDir); } };
     },
   });
   return { probe, calls, stops, started, projects, workflows };

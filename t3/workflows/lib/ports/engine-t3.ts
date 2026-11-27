@@ -6,7 +6,8 @@
 // a throwaway T3 server: the real Effect.gen driving `effectOf`, and T3 accepting `{ returns }`, `{ channel }, null` and
 // a wait with a timeout. `T3.pullRequests` is run there too, by the `github` scene (tests/live/pr-effects-probe.ts, probe
 // workflow tests/live/pr-probe.ts): `act` ready and merge on a PR of code-factory-smoke, and `wait` until checks on it once
-// merged. Journaling across a restart is not reached by either.
+// merged. The `engine` scene also restarts the throwaway server under a probe run's `wait` and judges that the replay ran no
+// journaled step again (tests/live/engine-probe.ts, cf-engine-restart-probe).
 import type {
   AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
   RunInfo, Sch, StepTry, StoreEntry,
