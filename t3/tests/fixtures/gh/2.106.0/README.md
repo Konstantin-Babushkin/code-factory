@@ -25,8 +25,8 @@ The smoke PRs 22, 24, 25 and 26 are kept open (drafts, 24 ready), titled `[FIXTU
 branches are `fixture/*`. Do not merge or close them.
 
 Not recorded: `gh pr create` writes to GitHub. Its answers are written by hand in the tests that use them.
-Re-record when `gh` is bumped (it is not pinned in `infra/factory/Dockerfile`, see the tech-debt item): `make contract.record RECORD=gh`
-writes `t3/tests/fixtures/gh/<installed version>/`; then set `GH_FIXTURE_VERSION` in `t3/tests/fakes/gh-fixtures.ts`, move this README and delete the old directory.
+Re-record when `GH_VERSION` in `infra/factory/Dockerfile` is bumped, on a canary that runs the new pin (`make contract.record` refuses any other `gh`): `make contract.record RECORD=gh`
+writes `t3/tests/fixtures/gh/<pin>/`; then set `GH_FIXTURE_VERSION` in `t3/tests/fakes/gh-fixtures.ts`, move this README and delete the old directory.
 
 ## Known gap (docs/tech_debt/active/2026-11-27-gh-fixture-changes-requested-is-third-party.md)
 

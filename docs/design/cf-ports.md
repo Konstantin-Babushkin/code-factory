@@ -96,8 +96,8 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 5. **Version state today.** `t3 workflow list`: cf@2 has no unfinished run; cf@3 has one (T-0134,
    waiting on the pause), so it cannot be removed yet; cf@4 has the run of this task. *(Corrected from
    the brief: "cf@2 and cf@3 gone" is not true yet.)*
-6. **`gh` is not pinned.** It is installed from apt in the Dockerfile (line 18) with no version, unlike
-   `t3`, `claude`, `codex`. The fixture-version test (section 4) needs a pin or a recorded version.
+6. **`gh` was not pinned** (fixed by T-0163: `GH_VERSION` in the Dockerfile, exact apt version). It was installed from apt
+   with no version, unlike `t3`, `claude`, `codex`; the fixture-version test (section 4) now checks it.
 7. **The GitHub gap list in the brief is smaller than assumed.** T3 0.1.12 `pullRequests` has `list`,
    `read` (state, checks, reviews, mergeability), `comment`, `act` (`merge`, `close`, `ready`,
    `update-branch`, ...) and `wait` (vendored `.ai_skills/t3-workflows/SKILL.md`). So `list` and
@@ -220,7 +220,7 @@ the cf-debt wiring (~25 lines after the git listing moves behind the port) stays
   (real outputs of `gh`, `t3 ... --json`, the server log, a Claude transcript line), replayed through
   the real adapter's parser.
 - A test that fixture versions equal the versions pinned in `infra/factory/Dockerfile` (`T3_VERSION`,
-  `CLAUDE_CODE_VERSION`, and `gh` once pinned, finding 6). A bump of a pin without new fixtures fails.
+  `CLAUDE_CODE_VERSION`, `GH_VERSION`). A bump of a pin without new fixtures fails.
 - Git contract on temp and bare repos (fetch, rebase conflict, push with lease, worktree, merge-commit
   revert).
 - A committed **step-name snapshot** of the live `cf` version: the ordered list of step names and kinds
