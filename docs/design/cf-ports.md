@@ -76,6 +76,7 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | Claude transcripts | `lib/ports/transcripts.ts` (task 9; was `lib/spend.ts` `readSpend`), `~/.claude/projects` |
 | shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `lib/ports/shell.ts` (task 5, done) |
 | host disk and config | `lib/ports/host.ts` (task 10, done; was `statfsSync`, `config/repos/*.json`, `config/alerts.json`, `prompts/*.md`, `process.env.PATH` in `cf.ts` and `cf-watch.ts`) |
+| the product's Compose stack on the host Docker daemon (L61) | `lib/ports/runtime.ts` (task 14, done): `docker compose config/up/down/logs/ls` and `docker network connect/disconnect/ls`; the only file that spawns `docker` (ESLint `noDockerSpawn`, dependency-cruiser `runtime-port-imports-only-child-process`). Nothing in the pipeline calls it yet |
 | docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh`; its state reads (`busy-runs`, pause) in `infra/factory/update_state.py`, piped to the container's `python3` (task 12, done) |
 
 ### 1.4 Findings
@@ -148,6 +149,7 @@ workflows/                                workflows/
                                                 transcripts.ts ~60  Claude transcripts (was spend.ts I/O)
                                                 shell.ts       ~40  configured commands, PATH handling
                                                 host.ts        ~60  disk, config, prompts
+                                                runtime.ts    ~500  the product's Compose stack on the host daemon (L61)
   bin/cf.py        322                      (replaced by bin/cf/ in task 11, done)
   bin/live-check.sh 130                     bin/live-check.sh   ~90  thin: deploy, wait, call lib/livecheck
                                           bin/cf/                   Python package (task 11)
@@ -181,6 +183,7 @@ the cf-debt wiring (~25 lines after the git listing moves behind the port) stays
  cf.ts / cf-watch.ts wire         Transcripts   (ports/transcripts) ─► fs reader        ─► ~/.claude/projects
  ports into pipeline              Shell         (ports/shell)  ─► execFile sh           ─► verify/e2e/postMerge
                                   Host          (ports/host)   ─► fs, statfs, env       ─► disk, config, prompts
+                                  ProductRuntime (ports/runtime) ─► docker (execFile)     ─► the host Docker daemon
 
  every port: typed result values, errors as values · one contract suite run on fake AND real adapter
 ```
@@ -188,7 +191,7 @@ the cf-debt wiring (~25 lines after the git listing moves behind the port) stays
 ## 3. Rules
 
 1. Only files under `lib/ports/` touch `T3.`, `fetch`, `execFile`/`node:child_process`, and spawn `gh`,
-   `git` or `t3`. Everything else (pipeline, policy, watch, budget, debt, livecheck, `cf.ts`,
+   `git`, `t3` or `docker`. Everything else (pipeline, policy, watch, budget, debt, livecheck, `cf.ts`,
    `cf-watch.ts`) imports interfaces and values only.
 2. Port results are typed values. Errors are values too (`{ ok: false, reason }`-style unions), never a
    thrown vendor error or a raw `{ code, out }`; the vendor's shape stops in the adapter.
@@ -243,6 +246,8 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
   because the port does them through `T3.pullRequests`, which exists only inside a workflow run; the port is asked what GitHub shows.
   `T3.pullRequests.act` and `wait` are therefore proven only by real runs (the pipeline's first merge after an upgrade);
 - `notify`: one Telegram message `[TEST] ...` to the configured chat;
+- `docker` (L61): the runtime port against the host daemon, with a throwaway one-service stack under `CF_LIVE_ROOT`: describe, start, connect and an
+  HTTP request to the service name, redacted logs, listOwned, a refused stop of a non-cf stack, stop. Skips without `docker`, a daemon, `CF_INSTANCE` or `CF_LIVE_ROOT`;
 - `transcripts`: a real transcript read of the last 7 days; `host`: the deployed config, disk, prompts; `t3log`: a real
   registration event; `git`: the git contract on temp repos.
 
@@ -363,6 +368,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 10 (done) | `ports/host.ts` (free disk, repo and alerts config, prompts, env, a worktree's scratch files; the only lib file that reads files, the OS or `process`: ESLint `no-restricted-globals`/`-imports`, dependency-cruiser `fs-os-only-in-ports`); `t3cli` gains read-only `listRuns`/`showRun`; `make contract.live` (section 4) as step 5 of `live-check.sh`, alert + hold on failure through the existing post-merge path; `make contract.record` | mid |
 | 11 (done) | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
 | 12 (done) | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
+| 14 (done) | L61 task 2: `ports/runtime.ts` (`ProductRuntimePort`: `describe`, `start`, `connect`, `disconnect`, `logs`, `stop`, `listOwned`), its pure decisions in `policy.ts` (project name, ownership, orphans, isolation conflicts, host visibility, redaction), fake, contract on fake and on the real adapter over recorded Docker output, a `docker` live scene, `RECORD=docker`. The Docker lifecycle itself is unverified until `make contract.live SCENES=docker` runs on a Docker host | mid |
 | 13 (done) | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
 
 Each adapter task ships its fake, fixtures and contract in the same change, and a log line on the

@@ -303,6 +303,7 @@ per port against the live system the port wraps (`t3/tests/live/`), after the de
 | `transcripts` | a real Claude transcript read of the last 7 days: its usage lines parse | a cf transcript |
 | `git` | the git contract (`tests/git-real.test.ts`) on temp repos | `git` |
 | `notify` | **one** Telegram message `[TEST] code-factory contract.live <time>` to the configured chat | token file and chat id in `alerts.json` |
+| `docker` | the product runtime port against the host daemon (L61): a throwaway one-service stack under `CF_LIVE_ROOT`, described, started, joined (an HTTP request to its service name returns the bind-mounted file), redacted logs, listed, a non-cf stack refused by `stop` and left alone, stopped; everything it made is removed in a `finally` | `docker`, a daemon that answers, `CF_INSTANCE`, `CF_LIVE_ROOT` |
 | `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`), `gh` marks it ready, comments and merges it, the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config |
 
 A scene is tried up to 3 times with growing pauses; the output has `attempt k/3 failed: <error>` per failure and
@@ -326,6 +327,37 @@ into `gh/<installed version>/`), `t3` (`list`, `show`, a missing run, the empty 
 `t3/<T3_VERSION>/`) and `claude` (the newest transcript reduced to its usage fields into `claude/<CLAUDE_CODE_VERSION>/`). It refuses
 when the installed `t3` or `claude` is not the Dockerfile pin: record on the canary that runs the new pin
 (cf-ports section 5). `make contract.record RECORD="gh"` limits it. Read the fixture diff in git before committing it.
+
+## Product runtime port (L61, `lib/ports/runtime.ts`)
+
+Starts the product's own Compose stack from a worktree on the host Docker daemon, reaches it, reads its logs and removes it. Nothing in
+the pipeline calls it yet (a later task does). `ProductRuntimePort`: `describe(setup)` (the normalized Compose model from
+`docker compose config --format json`), `start(run)` (`up -d --build --wait` under `cf-<instance>-<pre|post>-<run tail>`), `connect` /
+`disconnect` (the cf container joins and leaves the stack's networks; idempotent), `logs` (known secrets replaced by `[redacted]`),
+`stop` (leave the networks, `down --volumes --remove-orphans` by name, never `--rmi` or `prune`) and `listOwned` (`compose ls --all`,
+this instance's projects only). Results and errors are values: `unavailable` (names what is missing: `CF_INSTANCE`, the `docker`
+binary, a daemon that answers), `refused`, `failed`, `timedOut`.
+
+- **Safety.** `stop`, `connect`, `disconnect` and `logs` refuse a project that `policy.isOwnedProject` does not accept for this
+  instance, before any Docker call. That rule (`cf-<instance>-<pre|post>-<[a-z0-9]+>`, exact) is the only thing between a bug and other
+  people's containers; its table in `t3/tests/runtime-policy.test.ts` and the contract case that proves zero Docker calls are the
+  guard. A `start` whose setup has bind mounts from a directory outside `/home/factory/.t3/worktrees` and `CF_LIVE_ROOT` is refused
+  (the daemon would create empty directories on the host).
+- **No test may run the real `docker`.** The runner is injected (`createRuntime({ runner })`, required); only the wiring and
+  `t3/tests/live/` use `execDocker`. ESLint fails a `docker` spawn outside `runtime.ts` and any use of `execDocker` in a test outside
+  `tests/live/` (`t3/tests/runtime-spawn-lint.test.ts`). Reason: T-0168, a Stryker mutant deleted `/tmp`.
+- **Secrets.** The adapter reads `/run/project.env`, the files under `/run/secrets` and the `--env-file` of the setup through the host
+  port; their values (8 characters or more) never leave it except replaced in text. When a source cannot be read, no log text is returned.
+- **Isolation.** `policy.isolationConflicts(model, projectDir)` lists what defeats the unique project name (explicit `container_name`,
+  fixed published port, external network or volume, bind source outside the project directory): no conflict, runs can overlap;
+  any conflict, they must be serialized (a later task does that).
+- **Tests.** `t3/tests/contract/runtime.contract.ts` runs on the fake (`tests/fakes/runtime.ts`) and on the real adapter over a replay of
+  recorded Docker output (`tests/fakes/docker.ts`, fixtures `tests/fixtures/docker/`). `compose config` output is real (pinned CLI and
+  Compose, no daemon needed); the outputs that need a daemon are hand-written and listed as `ASSUMPTION` in the fixtures README
+  (tech debt: re-record on a Docker host). `make contract.record RECORD=docker` re-records the `config` outputs and refuses unless the
+  installed CLI and Compose are the Dockerfile pins.
+- **Not proven by `make verify`:** the Docker lifecycle. Run `make contract.live SCENES=docker` on an instance with
+  `host-docker.override.yml` (it prints `skipped: ...` anywhere else).
 
 ## Testing the pipeline: scenarios on the fake engine
 
