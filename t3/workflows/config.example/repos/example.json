@@ -38,7 +38,8 @@
     "service": "web",
     "readiness": "healthcheck",
     "startTimeoutMinutes": 15,
-    "stopTimeoutMinutes": 5
+    "stopTimeoutMinutes": 5,
+    "baseline": []
   },
   "debt": {
     "enabled": false,

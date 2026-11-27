@@ -11,6 +11,9 @@
 // cf@7 (L61 task 3) adds steps only on the runtime path (a repo whose config switches `runtime` on): orphans after the
 // start slot, then around each acceptance round plan → lock (only for a setup that cannot run beside another) → start →
 // agent → stop. With the switch off a cf@7 run has exactly the steps of cf@6.
+// cf@7 (L61 task 4), runtime on: after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
+// post-merge check (`pm-*` steps) runs the product on the tip of the base and ends pass, broken (revert PR + hold) or
+// cannot-judge (hold only); it replaces `yolo-live` on that path.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
 //     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
@@ -35,6 +38,7 @@ export type RuntimeBlock = {
   readonly readiness?: string;
   readonly startTimeoutMinutes?: number;
   readonly stopTimeoutMinutes?: number;
+  readonly baseline?: ReadonlyArray<string>;
 };
 export type Cfg = {
   readonly project: string;
@@ -134,6 +138,23 @@ export type RuntimeStop = {
   readonly detail: string;
   readonly accept: Acceptance | null;
 };
+// The merged base put in front of the post-merge check (journaled by `pm-base`): the tip of origin/<base> at that moment, the PR's
+// merge commit, and the host-visible worktree of the tip. `dir` is empty unless the outcome is `ready`.
+export type PostBase = {
+  readonly outcome: PolicyModule.PostBaseOutcome;
+  readonly tip: string;
+  readonly mergeCommit: string;
+  readonly dir: string;
+  readonly detail: string;
+};
+// The stop after the live check (journaled by `pm-stop`) with what the agent said, as cf writes it down: redacted.
+export type PostStop = {
+  readonly project: string;
+  readonly outcome: "stopped" | "failed" | "unavailable" | "refused";
+  readonly detail: string;
+  readonly report: PolicyModule.LiveReport | null;
+  readonly failure: string;
+};
 export type RunResult = { readonly pr: string; readonly outcome: string; readonly changes: number; readonly commit?: string };
 
 // The result schema of every step, built where the T3 globals are (cf.ts) and passed through untouched.
@@ -159,6 +180,9 @@ export type StepSchemas = {
   readonly runtimePlan: Sch<RuntimePlan>;
   readonly runtimeStart: Sch<RuntimeStart>;
   readonly runtimeStop: Sch<RuntimeStop>;
+  readonly postBase: Sch<PostBase>;
+  readonly postStop: Sch<PostStop>;
+  readonly liveReport: Sch<PolicyModule.LiveReport>;
   readonly budgetCheck: Sch<BudgetCheck>;
   readonly runIds: Sch<ReadonlyArray<string>>;
   readonly pause: Sch<PauseRecord>;
@@ -180,6 +204,12 @@ export type GitOps = {
   push(worktree: string, branch: string): Promise<Pushed>;
   // The post-merge command in a fresh detached worktree of origin/<base>, removed again.
   live(args: { project: string; baseRef: string; runId: string; command: string; timeoutMinutes: number }): Promise<Live>;
+  // The merged base now: fetch, the tip of origin/<base>, the PR's merge commit required to be on it, a detached worktree of the
+  // tip under CF_LIVE_ROOT. Every way it cannot is the outcome, never a throw.
+  prepareBase(args: { project: string; baseRef: string; runId: string; mergeCommit: string | null }): Promise<PostBase>;
+  commandIn(args: { dir: string; command: string; timeoutMinutes: number }): Promise<Live>;
+  // Removes the merged base's worktree; "" when it is gone, else why not.
+  dropBase(args: { project: string; runId: string }): Promise<string>;
   revertByGit(args: { project: string; baseRef: string; runId: string; prUrl: string; id: string; title: string }): Promise<string>;
   // Removes the run's live-test worktrees and every worktree and branch whose ref starts with `branchPrefix`.
   cleanup(args: { project: string; runId: string; branchPrefix: string | null }): Promise<void>;
@@ -498,13 +528,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return stopped;
   }
 
-  const planStack = (runId: string, rt: PolicyModule.RuntimeSettings, at: Handoff) => async (): Promise<RuntimePlan> => {
+  const planStack = (runId: string, phase: PolicyModule.RuntimePhase, rt: PolicyModule.RuntimeSettings, dir: string) => async (): Promise<RuntimePlan> => {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const named = d.runtime.instance();
     if (named.kind !== "instance") return { outcome: "unavailable", project: "", detail: safe(P.runtimeProblemText(named)), conflicts: [] };
-    const project = P.runtimeProjectName(named.instance, "pre", runId);
+    const project = P.runtimeProjectName(named.instance, phase, runId);
     if (project === null) return { outcome: "refused", project: "", detail: `run id ${runId} gives no project name`, conflicts: [] };
-    const setup = P.runtimeSetup(rt, at.worktreePath);
+    const setup = P.runtimeSetup(rt, dir);
     const described = await d.runtime.describe(setup);
     if (described.kind === "unavailable") return { outcome: "unavailable", project, detail: safe(P.runtimeProblemText(described)), conflicts: [] };
     if (described.kind === "refused") return { outcome: "refused", project, detail: safe(described.reason), conflicts: [] };
@@ -524,16 +554,20 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     });
 
   // Refuses unless the worktree is at the commit, then starts the stack and joins its network. Never throws for a Docker
-  // outcome: every end is a value, and a stack that failed to start is left for the stop step.
-  const startStack = (ctx: Ctx, rt: PolicyModule.RuntimeSettings, at: Handoff, commit: string, project: string) => async (): Promise<RuntimeStart> => {
-    const setup = P.runtimeSetup(rt, at.worktreePath);
+  // outcome: every end is a value, and a stack that failed to start is left for the stop step. `briefFor` writes the agent's brief
+  // once the stack is up (the acceptance agent's before the merge, the live-check agent's after it).
+  type BriefFor = (project: string, services: ReadonlyArray<PolicyModule.StartedService>, logTail: string) => string;
+  const startStack = (
+    ctx: Ctx, rt: PolicyModule.RuntimeSettings, phase: PolicyModule.RuntimePhase, dir: string, commit: string, project: string, briefFor: BriefFor,
+  ) => async (): Promise<RuntimeStart> => {
+    const setup = P.runtimeSetup(rt, dir);
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const ended = (outcome: RuntimeStart["outcome"], detail: string, logTail = "", services: ReadonlyArray<PolicyModule.StartedService> = [], named = project): RuntimeStart => ({
       commit, project: named, setup, outcome, detail: safe(detail), logTail: P.tail(safe(logTail), RUNTIME_TEXT_CHARS), services, brief: "",
     });
-    const head = await d.git.head(at.worktreePath);
+    const head = await d.git.head(dir);
     if (head !== commit) return ended("refused", `the worktree HEAD is ${head ?? "unknown"}, not the commit ${commit}`);
-    const started = await d.runtime.start({ runId: ctx.runId, phase: "pre", setup, timeoutMinutes: rt.startTimeoutMinutes });
+    const started = await d.runtime.start({ runId: ctx.runId, phase, setup, timeoutMinutes: rt.startTimeoutMinutes });
     if (started.kind === "unavailable") return ended("unavailable", P.runtimeProblemText(started));
     if (started.kind === "refused") return ended("refused", started.reason);
     if (started.kind === "failed") return ended("failed", started.reason, started.logTail, [], started.project);
@@ -545,20 +579,25 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const logs = await d.runtime.logs(started.project, { tailLines: RUNTIME_LOG_TAIL_LINES });
     const logTail = logs.kind === "logs" ? logs.text : `(no logs: ${P.runtimeProblemText(logs)})`;
     const result = ended("started", "", logTail, started.services, started.project);
-    return { ...result, brief: safe(runtimeBrief(ctx, rt, commit, started.project, started.services, result.logTail)) };
+    return { ...result, brief: safe(briefFor(started.project, started.services, result.logTail)) };
   };
 
   // After the verdict, always: leave the network and remove the stack. "Already gone" is success (port.stop). A failure is
   // recorded here and logged, and changes nothing about the verdict. The lock is given back only once the stack is gone.
-  function* stopStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
-    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+  function* stopProject(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan): Flow<{ outcome: RuntimeStop["outcome"]; detail: string }> {
     const result = yield* e.promise(() => d.runtime.stop(plan.project, { timeoutMinutes: rt.stopTimeoutMinutes }));
     if (result.kind === "stopped" && plan.conflicts.length > 0) yield* releaseRuntimeLock(ctx.task.repo, ctx.runId);
+    return { outcome: result.kind, detail: result.kind === "stopped" ? "" : d.runtime.redact(P.runtimeProblemText(result), rt.envFile) };
+  }
+
+  function* stopStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const stopped = yield* stopProject(ctx, rt, plan);
     const accept: Acceptance | null = verdict === null ? null : {
       passed: verdict.passed,
       results: verdict.results.map((x) => ({ criterion: safe(x.criterion), met: x.met, evidence: safe(x.evidence) })),
     };
-    return { project: plan.project, outcome: result.kind, detail: result.kind === "stopped" ? "" : safe(P.runtimeProblemText(result)), accept };
+    return { project: plan.project, ...stopped, accept };
   }
 
   function* stopRound(ctx: Ctx, rt: PolicyModule.RuntimeSettings, tag: string, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
@@ -583,7 +622,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const tag = `${c}-${r}${a === 1 ? "" : `#${a}`}`;
       yield* gateAgent(who, n);
 
-      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, io(planStack(ctx.runId, rt, at)));
+      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, io(planStack(ctx.runId, "pre", rt, at.worktreePath)));
       yield* sayRuntime(ctx, plan.project, `plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`);
       const planVerdict = P.runtimeVerdict(plan.outcome);
       if (planVerdict === "stop") return yield* e.stop(`runtime check ${plan.outcome}: ${plan.detail}`);
@@ -592,7 +631,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       }
       if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, tag, plan.project);
 
-      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, io(startStack(ctx, rt, at, commit, plan.project)));
+      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, io(startStack(
+        ctx, rt, "pre", at.worktreePath, commit, plan.project, (project, services, logTail) => runtimeBrief(ctx, rt, commit, project, services, logTail))));
       yield* sayRuntime(ctx, started.project, `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`);
       const startVerdict = P.runtimeVerdict(started.outcome);
       const services = started.services.map((x) => x.name);
@@ -623,6 +663,146 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       if (res.thread) current = { thread: res.thread, brief: started.brief, returns: S.acceptance, timeout: "1 hour" };
       yield* settleFailure(who, name, n, res.reason);
     }
+  }
+
+  // ---------- cf@7 post-merge live check (L61 task 4) ----------
+  // One flow for every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub): the product runs on the commit
+  // that is really on the base now. Every step name starts with `pm-`; the lock steps are `rt-lock-pm-<i>`. Docker, git and GitHub
+  // are touched only inside steps, so a replay names the stack and the worktree it has and never opens a second revert PR.
+  // The end is a pure verdict (policy.postMergeVerdict): pass, broken (revert PR + hold) or cannot-judge (hold, no revert PR).
+
+  const liveCheckBrief = (ctx: Ctx, rt: PolicyModule.RuntimeSettings, prUrl: string, base: PostBase, project: string,
+    services: ReadonlyArray<PolicyModule.StartedService>, logTail: string): string =>
+    P.fill(ctx.prompts["live-check"] ?? "", {
+      id: ctx.id, title: ctx.task.title, pr: prUrl, sha: base.tip, mergeCommit: base.mergeCommit, baseRef: ctx.cfg.baseRef, dir: base.dir,
+      acceptance: P.bullets(ctx.spec.acceptance), baseline: P.bullets(P.baselineChecks(rt)), service: rt.service, project,
+      services: P.runtimeServicesText(services), logTail,
+    });
+
+  // After the agent, always: stop the stack of the merged base, and write down the agent's report and failure redacted.
+  function* stopPostStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, res: AgentTry<PolicyModule.LiveReport> | null): Flow<PostStop> {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const stopped = yield* stopProject(ctx, rt, plan);
+    const report = res !== null && res.outcome === "done" ? res.value : null;
+    return {
+      project: plan.project, ...stopped,
+      report: report === null ? null : {
+        isLive: { met: report.isLive.met, evidence: safe(report.isLive.evidence) },
+        criteria: report.criteria.map((x) => ({ criterion: safe(x.criterion), isUserVisible: x.isUserVisible, met: x.met, evidence: safe(x.evidence) })),
+        baseline: report.baseline.map((x) => ({ check: safe(x.check), met: x.met, evidence: safe(x.evidence) })),
+      },
+      failure: res !== null && res.outcome === "failed" ? safe(res.reason) : "",
+    };
+  }
+
+  // The stages after the merged base is in place; it ends at the first stage that cannot go on, or at the agent's report.
+  function* checkMergedBase(
+    ctx: Ctx, rt: PolicyModule.RuntimeSettings, prRef: PullRequestRef, postMerge: { command: string | null; timeoutMinutes: number },
+    base: PostBase, say: (line: string) => Eff<void>, at: { project: string },
+  ): Flow<PolicyModule.PostMergeEnd> {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const command = postMerge.command;
+    if (command !== null) {
+      const ran = yield* e.step("pm-command", S.live, io(async () => {
+        const run = await d.git.commandIn({ dir: base.dir, command, timeoutMinutes: postMerge.timeoutMinutes });
+        return { ...run, tail: safe(run.tail) };
+      }));
+      yield* say(`command ${ran.ok ? "passed" : "failed"}`);
+      if (!ran.ok) return { stage: "command", command, tail: ran.tail };
+    }
+    const plan = yield* e.step("pm-plan", S.runtimePlan, io(planStack(ctx.runId, "post", rt, base.dir)));
+    at.project = plan.project === "" ? "-" : plan.project;
+    yield* say(`plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`);
+    if (plan.outcome !== "ready") return { stage: "plan", outcome: plan.outcome, detail: plan.detail };
+    if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, "pm", plan.project);
+
+    const started = yield* e.step("pm-start", S.runtimeStart, io(startStack(
+      ctx, rt, "post", base.dir, base.tip, plan.project, (project, services, logTail) => liveCheckBrief(ctx, rt, prRef.url, base, project, services, logTail))));
+    at.project = started.project;
+    yield* say(`start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`);
+
+    let res: AgentTry<PolicyModule.LiveReport> | null = null;
+    if (started.outcome === "started") {
+      yield* awaitPauseEnd("live-check");
+      res = yield* e.agentTry("live-check", {
+        project: ctx.cfg.project, title: `${ctx.id} live check ${ctx.task.title}`, model: ctx.cfg.reviewer,
+        runtimeMode: "full-access", timeout: "1 hour", returns: S.liveReport,
+        workspace: { type: "worktree", baseRef: base.tip, branch: `${ctx.branch}--live-check` }, brief: started.brief,
+      });
+      yield* say(`agent ${res.outcome}`);
+    }
+    const stopped = yield* e.step("pm-stop", S.postStop, () => stopPostStack(ctx, rt, plan, res));
+    yield* say(stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`);
+
+    if (started.outcome !== "started") return { stage: "start", outcome: started.outcome, detail: started.detail };
+    if (stopped.report === null) return { stage: "agent", reason: stopped.failure };
+    return { stage: "report", report: stopped.report, criteria: ctx.spec.acceptance.length, baseline: P.baselineChecks(rt).length };
+  }
+
+  function* setHold(ctx: Ctx, step: string, reason: string, prUrl: string, revertPr: string | null): Flow<void> {
+    yield* e.step(step, S.void, function* () {
+      yield* holdEntry(ctx.task.repo).set({ since: new Date(d.clock.now()).toISOString(), reason, pr: prUrl, revertPr, runId: ctx.runId });
+    });
+  }
+
+  // L54: the revert PR by GitHub's own act, else `git revert` of the merge commit; then the repo hold. The workflow never
+  // merges the revert PR. `step` prefixes the step names (`yolo` keeps the names of cf@6). Returns what the stop message says of it.
+  function* revertAndHold(ctx: Ctx, pr: PullRequestRef, step: string, reason: string): Flow<string> {
+    const viaAct = yield* d.github.revert(pr, `${step}-revert`);
+    const isRequested = viaAct.kind === "requested";
+    let revertPr: string | null;
+    if (isRequested) {
+      revertPr = yield* e.step(`${step}-revert-find`, S.stringOrNull, io(async () => {
+        const found = await d.github.findRevertPr(pr, `${ctx.id}: ${ctx.task.title}`);
+        return found.kind === "found" ? found.url : null;
+      }));
+    } else {
+      const viaGit = yield* e.stepTry(`${step}-revert-git`, S.string, io(() => d.git.revertByGit({
+        project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, prUrl: pr.url, id: ctx.id, title: ctx.task.title,
+      })));
+      revertPr = viaGit.outcome === "done" ? viaGit.value : null;
+    }
+    yield* setHold(ctx, `${step}-hold`, reason, pr.url, revertPr);
+    return P.revertNoteText(revertPr, isRequested);
+  }
+
+  // Runs after the run knows the PR is merged. `merged` is the result the path would have returned without a check.
+  function* postMergeCheck(
+    ctx: Ctx, rt: PolicyModule.RuntimeSettings, prRef: PullRequestRef, postMerge: { command: string | null; timeoutMinutes: number }, merged: RunResult,
+  ): Flow<RunResult> {
+    const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    const at = { sha: "-", project: "-" };
+    const say = (line: string): Eff<void> => e.logInfo(`${ctx.id} post-merge (run ${ctx.runId}, PR ${prRef.url}, sha ${at.sha}, project ${at.project}): ${line}`);
+
+    const base = yield* e.step("pm-base", S.postBase, io(async (): Promise<PostBase> => {
+      const read = await d.github.readPr(prRef);
+      const found: PostBase = read.kind !== "read"
+        ? { outcome: "not-on-base", tip: "", mergeCommit: "", dir: "", detail: `could not read the PR: ${P.prFailureText(read)}` }
+        : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
+      return { ...found, detail: safe(found.detail) };
+    }));
+    at.sha = base.tip === "" ? "-" : base.tip;
+    yield* say(`base ${base.outcome}${base.detail === "" ? "" : `: ${base.detail}`}; merge commit ${base.mergeCommit === "" ? "-" : base.mergeCommit}`);
+
+    const notReady = base.outcome;
+    const end: PolicyModule.PostMergeEnd = notReady !== "ready"
+      ? { stage: "base", outcome: notReady, detail: base.detail }
+      : yield* checkMergedBase(ctx, rt, prRef, postMerge, base, say, at);
+
+    const dropped = yield* e.step("pm-drop", S.string, io(() => d.git.dropBase({ project: ctx.cfg.project, runId: ctx.runId })));
+    yield* say(dropped === "" ? "worktree removed" : `worktree not removed: ${dropped}`);
+
+    const verdict = P.postMergeVerdict(end);
+    yield* say(`verdict ${verdict.kind}${verdict.kind === "pass" ? "" : `: ${verdict.reason}`}`);
+    if (verdict.kind === "pass") return { ...merged, outcome: "merged, live check passed" };
+
+    const reason = P.postMergeHoldReason(verdict, prRef.url);
+    if (verdict.kind === "cannot-judge") {
+      yield* setHold(ctx, "pm-hold", reason, prRef.url, null);
+      return yield* e.stop(P.postMergeStopMessage(verdict, prRef.url, ctx.task.repo, null));
+    }
+    const note = yield* revertAndHold(ctx, prRef, "pm", reason);
+    return yield* e.stop(P.postMergeStopMessage(verdict, prRef.url, ctx.task.repo, note));
   }
 
   // One cycle: rebase → verify (+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
@@ -801,6 +981,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     // merge for a reason other than a conflict: `mergeRefusal` holds its message). A merge that conflicts with
     // the base is a fix round, counted with the failing-checks rounds. Stops the run on closed PR, no more fix
     // rounds, or a failed live test (revert PR + hold).
+    // A merge somebody else did: with the runtime on the product is checked on the base just the same.
+    function* mergedOnGitHub(result: RunResult): Flow<RunResult> {
+      return ctx.runtime === null ? result : yield* postMergeCheck(ctx, ctx.runtime, prRef, postMerge, result);
+    }
     let mergeRefusal: string | null = null;
     function* yoloMerge(): Flow<RunResult | null> {
       yield* e.step("yolo-ready", S.void, () => readyIfDraft(prRef));
@@ -809,7 +993,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       for (let k = 1; ; k++) {
         const at = yield* d.github.waitForChecks(`yolo-checks-${k}`, prRef, "30 minutes");
         const verdict = P.checksVerdict(at);
-        if (verdict.kind === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes: 0 };
+        if (verdict.kind === "merged") return yield* mergedOnGitHub({ pr: pr.url, outcome: "merged on GitHub", changes: 0 });
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
         if (verdict.kind === "ask") return null;
         if (verdict.kind === "merge") {
@@ -845,6 +1029,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         yield* e.sleep(`yolo-settle-${k}`, "2 minutes");
       }
       const result: RunResult = { pr: pr.url, outcome: "merged", changes: 0, commit: done.handoff.commit };
+      if (ctx.runtime !== null) return yield* postMergeCheck(ctx, ctx.runtime, prRef, postMerge, result);
       const liveCommand = postMerge.command;
       if (liveCommand === null) return result;
 
@@ -853,27 +1038,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       })));
       if (live.ok) return { ...result, outcome: "merged, live test passed" };
 
-      const viaAct = yield* d.github.revert(prRef, "yolo-revert");
-      let revertPr: string | null = null;
-      const isRequested = viaAct.kind === "requested";
-      if (isRequested) {
-        revertPr = yield* e.step("yolo-revert-find", S.stringOrNull, io(async () => {
-          const found = await d.github.findRevertPr(prRef, `${id}: ${task.title}`);
-          return found.kind === "found" ? found.url : null;
-        }));
-      } else {
-        const viaGit = yield* e.stepTry("yolo-revert-git", S.string, io(() => d.git.revertByGit({
-          project: cfg.project, baseRef: cfg.baseRef, runId, prUrl: pr.url, id, title: task.title,
-        })));
-        revertPr = viaGit.outcome === "done" ? viaGit.value : null;
-      }
       const reason = `live test failed after merging ${pr.url} (${liveCommand}): ${P.cut(live.tail.trim().split("\n").slice(-3).join(" | "), 240)}`;
-      yield* e.step("yolo-hold", S.void, function* () {
-        yield* holdEntry(task.repo).set({ since: new Date(d.clock.now()).toISOString(), reason, pr: pr.url, revertPr, runId });
-      });
-      const revertNote = revertPr !== null ? `revert PR ${revertPr}`
-        : isRequested ? "revert requested via GitHub; PR not found yet, check open PRs"
-        : "revert PR not opened (open one by hand)";
+      const revertNote = yield* revertAndHold(ctx, prRef, "yolo", reason);
       return yield* e.stop(`live test failed: ${pr.url} merged, ${revertNote}, ${task.repo} on hold (cf unhold ${task.repo})`);
     }
 
@@ -910,14 +1076,15 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           if (read.kind !== "read") return { state: "unknown", changesRequested: null };
           return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
         }));
-        if (p.state === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes };
+        if (p.state === "merged") return yield* mergedOnGitHub({ pr: pr.url, outcome: "merged on GitHub", changes });
         if (p.state === "closed") return yield* e.stop("PR closed on GitHub");
         if (!p.changesRequested) continue;
         feedback = `GitHub review requested changes — ${p.changesRequested}`;
       } else if (answer.choice === "merge") {
         yield* e.step(`ready-${k}`, S.void, () => readyIfDraft(prRef));
         yield* e.step(`merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
-        return { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
+        const result: RunResult = { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
+        return ctx.runtime === null ? result : yield* postMergeCheck(ctx, ctx.runtime, prRef, postMerge, result);
       } else if (answer.choice === "close") {
         yield* e.step(`close-${k}`, S.void, () => closePr(prRef));
         return yield* e.stop(`closed by reviewer: ${answer.reason ?? ""}`);
@@ -944,7 +1111,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop("human gate: too many polls");
   }
 
-  // cf@7: whatever ended the run (done, stop, error, cancel), this run's `pre` project goes and its runtime lock is given
+  // cf@7: whatever ended the run (done, stop, error, cancel), this run's `pre` and `post` projects go and its runtime lock is given
   // back. Safe when the run never started anything: a stack that is already gone is a success, a lock it does not hold is left.
   function* endRuntime(task: Task, rt: PolicyModule.RuntimeSettings, runId: string): Flow<void> {
     const say = (line: string): Eff<void> => e.logInfo(`${task.id ?? task.title} runtime (run ${runId}): ${line}`);
@@ -952,10 +1119,12 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     if (named.kind !== "instance") {
       yield* say(`end: nothing stopped, ${P.runtimeProblemText(named)}`);
     } else {
-      const project = P.runtimeProjectName(named.instance, "pre", runId);
-      if (project === null) {
-        yield* say(`end: run id gives no project name`);
-      } else {
+      for (const phase of ["pre", "post"] as const) {
+        const project = P.runtimeProjectName(named.instance, phase, runId);
+        if (project === null) {
+          yield* say(`end: run id gives no project name`);
+          continue;
+        }
         const result = yield* e.promise(() => d.runtime.stop(project, { timeoutMinutes: rt.stopTimeoutMinutes }));
         yield* say(`end: project ${project} ${result.kind === "stopped" ? "stopped" : `stop ${result.kind}: ${P.runtimeProblemText(result)}`}`);
       }

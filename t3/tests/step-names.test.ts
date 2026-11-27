@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { webModel } from "./fakes/world.ts";
-import { answer, baseConfig, done, failed, runScenario, yoloConfig } from "./fakes/scenario.ts";
+import { answer, baseConfig, done, failed, livePassed, runScenario, yoloConfig } from "./fakes/scenario.ts";
 
 const snapshotOf = (version: number): URL => new URL(`./snapshots/cf@${version}.steps.json`, import.meta.url);
 const withLive = { ...yoloConfig, postMerge: { command: "scripts/live-check", timeoutMinutes: 30 } };
@@ -37,7 +37,7 @@ const recordedRuntime = async (): Promise<Record<string, ReadonlyArray<string>>>
   const happy = await runScenario({ version: 7, config: withRuntime, task: { id: undefined } });
   const ups = ["fails", "ok"] as const;
   let call = 0;
-  const startFailedRound = await runScenario({ version: 7, config: withRuntime, task: { id: undefined }, runtime: { up: () => ups[call++] } });
+  const startFailedRound = await runScenario({ version: 7, config: withRuntime, task: { id: undefined }, runtime: { up: () => ups[call++] ?? "ok" } });
   const lockWait = await runScenario({
     version: 7, config: withRuntime, task: { id: undefined },
     runtime: { model: (p) => webModel(p, { publishedPorts: [{ hostPort: "8080", containerPort: 8080, protocol: "tcp" }] }) },
@@ -45,7 +45,23 @@ const recordedRuntime = async (): Promise<Record<string, ReadonlyArray<string>>>
     waits: [[/^rt-lock-1-1-1\/wait$/, () => true]],
   });
   assert.equal(lockWait.outcome.status, "waiting");
-  return { "runtime-happy-path": happy.steps, "runtime-start-failed-round": startFailedRound.steps, "runtime-lock-wait": lockWait.steps };
+  // The post-merge live check (L61 task 4): the same steps on the three merge paths, a broken base (revert PR, hold), a base nobody could judge.
+  const humanMerge = await runScenario({
+    version: 7, config: { ...baseConfig, runtime: runtimeBlock }, task: { id: undefined }, asks: [[/^human-/, () => answer("merge")]],
+  });
+  const mergedOnGitHub = await runScenario({
+    version: 7, config: withRuntime, task: { id: undefined }, setup: (w) => { w.github.standings = [{ state: "MERGED", checks: "none" }]; },
+  });
+  const broken = await runScenario({
+    version: 7, config: withRuntime, task: { id: undefined },
+    agents: [[/^live-check$/, () => done({ ...livePassed, isLive: { met: false, evidence: "gone" } })]],
+  });
+  const cannotJudge = await runScenario({ version: 7, config: withRuntime, task: { id: undefined }, setup: (w) => { w.liveRoot = null; } });
+  return {
+    "runtime-happy-path": happy.steps, "runtime-start-failed-round": startFailedRound.steps, "runtime-lock-wait": lockWait.steps,
+    "runtime-human-merge": humanMerge.steps, "runtime-merged-on-github": mergedOnGitHub.steps,
+    "runtime-post-merge-broken": broken.steps, "runtime-post-merge-cannot-judge": cannotJudge.steps,
+  };
 };
 
 test("the step names and kinds of cf@6 equal the committed snapshot", async () => {
@@ -72,4 +88,31 @@ test("the recorded paths of cf@6 really are the happy path and a changes round",
   assert.ok(names["yolo-changes-round"].includes("fix-rebase-1-1-1:agent") && names["yolo-changes-round"].includes("fix-accept-1-1:agent"));
   assert.ok(names["human-gate-changes-round"].includes("fix-human-1:agent"));
   assert.ok(names["yolo-happy-path"].some((s) => /^red-check-\d+-\d+-\d+:step$/.test(s)), "the happy path has a red-check step");
+});
+
+// The merge paths other than the two the snapshots hold: a merge seen on GitHub, with the runtime off, is cf@6's path to the step.
+test("with the runtime off, the merged-on-GitHub paths and the human merge path of cf@7 are cf@6's, and run no post-merge step", async () => {
+  const paths = async (version: number): Promise<Record<string, ReadonlyArray<string>>> => {
+    const yoloMerged = await runScenario({ version, config: withLive, task: { id: undefined }, setup: (w) => { w.github.standings = [{ state: "MERGED", checks: "none" }]; } });
+    const humanMerged = await runScenario({
+      version, config: baseConfig, task: { id: undefined }, asks: [[/^human-/, () => null]], setup: (w) => { w.github.polls = [{ state: "merged", changesRequested: null }]; },
+    });
+    const humanMerge = await runScenario({ version, config: baseConfig, task: { id: undefined }, asks: [[/^human-/, () => answer("merge")]] });
+    return { yoloMerged: yoloMerged.steps, humanMerged: humanMerged.steps, humanMerge: humanMerge.steps };
+  };
+  const seven = await paths(7);
+  assert.deepEqual(seven, await paths(6));
+  assert.equal(seven.yoloMerged.at(-1), "yolo-checks-1:wait");
+  assert.deepEqual(seven.humanMerged.slice(-2), ["human-1:ask", "pr-poll-1:step"]);
+  assert.deepEqual(seven.humanMerge.slice(-2), ["ready-1:step", "merge-1:step"]);
+  for (const steps of Object.values(seven)) assert.ok(!steps.some((s) => s.startsWith("pm-") || s.startsWith("rt-")), steps.join(" "));
+});
+
+test("with the runtime on, the post-merge check replaces yolo-live and its revert steps, and the runtime-off path keeps the revert steps of cf@6", async () => {
+  const on = await runScenario({ version: 7, config: withRuntime, task: { id: undefined } });
+  assert.ok(!on.steps.some((s) => s.startsWith("yolo-live")));
+  const off = await runScenario({
+    version: 7, config: withLive, task: { id: undefined }, setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "broken" }]; },
+  });
+  assert.deepEqual(off.steps.slice(-4), ["yolo-live:step", "yolo-revert:step", "yolo-revert-find:step", "yolo-hold:step"]);
 });

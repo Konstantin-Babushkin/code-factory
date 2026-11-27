@@ -30,14 +30,23 @@ export class FakeRuntime implements ProductRuntimePort {
   daemonCalls = 0;
   // What changed on the daemon, in order: `start:<project>` and `stop:<project>` of a project that was there; the pipeline's scenarios read it.
   readonly events: string[] = [];
+  // Where each stack was started from: the project name and the Compose project directory.
+  readonly starts: { readonly project: string; readonly projectDir: string }[] = [];
   private readonly stacks = new Map<string, Stack>();
   private readonly attached = new Set<string>();
   private readonly cfg: FakeRuntimeConfig;
   private readonly foreign: string[];
+  private docker: DockerState;
 
   constructor(cfg: FakeRuntimeConfig) {
     this.cfg = cfg;
+    this.docker = cfg.docker;
     this.foreign = [...cfg.foreign];
+  }
+
+  // The daemon goes away or comes back while a scenario runs (a scenario's seam, not part of the port).
+  setDocker(state: DockerState): void {
+    this.docker = state;
   }
 
   projects(): ReadonlyArray<string> {
@@ -73,6 +82,7 @@ export class FakeRuntime implements ProductRuntimePort {
       const visibility = policy.hostVisibility(model, run.setup.projectDir, policy.hostVisibleRoots(this.cfg.host.env("CF_LIVE_ROOT")));
       if (!visibility.ok) return { kind: "refused", reason: visibility.reason };
       this.events.push(`start:${project}`);
+      this.starts.push({ project, projectDir: run.setup.projectDir });
       this.stacks.set(project, { networks: policy.joinableNetworks(model), lines: this.cfg.serviceLines });
       const up = typeof this.cfg.up === "function" ? this.cfg.up() : this.cfg.up;
       if (up === "ok") return { kind: "started", project, services: policy.startedServices(model), networks: policy.joinableNetworks(model) };
@@ -143,8 +153,8 @@ export class FakeRuntime implements ProductRuntimePort {
 
   private reachDaemon<T>(body: () => T): T | Unavailable {
     this.daemonCalls++;
-    if (this.cfg.docker === "missing") return { kind: "unavailable", missing: "the docker binary" };
-    if (this.cfg.docker === "no-daemon") return { kind: "unavailable", missing: "a docker daemon that answers" };
+    if (this.docker === "missing") return { kind: "unavailable", missing: "the docker binary" };
+    if (this.docker === "no-daemon") return { kind: "unavailable", missing: "a docker daemon that answers" };
     return body();
   }
 

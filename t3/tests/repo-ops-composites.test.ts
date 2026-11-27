@@ -50,7 +50,7 @@ const overriding = <T extends object>(port: T, overrides: Partial<T>): T =>
 
 const refuses = (reason: string) => async () => ({ ok: false as const, reason });
 
-const setup = async (options: { readonly tempDir?: string; readonly now?: () => number } = {}) => {
+const setup = async (options: { readonly tempDir?: string; readonly now?: () => number; readonly liveRoot?: () => string | null } = {}) => {
   const git = new FakeGit();
   const remote = await git.createRemote({ "a.txt": "base", "b.txt": "base" });
   const project = await git.clone(remote);
@@ -370,4 +370,159 @@ test("cleanup: a worktree without a branch (detached) is left alone while the pr
   await ops.cleanup({ project, runId: "run:x", branchPrefix: "refs/heads/cf/T-1" });
   assert.deepEqual((await git.listWorktrees(project)).map((w) => w.path), [project, "/work/detached"]);
   assert.deepEqual(await git.listBranches(project, "refs/heads/cf/"), []);
+});
+
+// ---------- the merged base for the post-merge live check (L61 task 4) ----------
+
+const LIVE_ROOT = "/srv/cf-live";
+const POST_DIR = `${LIVE_ROOT}/cf-post-runpost1`;
+const mergedSetup = async (liveRoot: string | null = LIVE_ROOT) => {
+  const s = await setup({ tempDir: "/work", liveRoot: () => liveRoot });
+  const other = await s.git.clone(s.remote);
+  const merge = await s.git.commit(other, { "f.txt": "feature" }, "feature (#7)");
+  await s.git.pushBranch(other, "main");
+  const args = (mergeCommit: string | null = merge) => ({ project: s.project, baseRef: "main", runId: "run:post1", mergeCommit });
+  return { ...s, other, merge, args };
+};
+const worktreePaths = async (git: FakeGit, project: string): Promise<string[]> => (await git.listWorktrees(project)).map((w) => w.path);
+
+test("prepareBase: the tip of the fetched base, with the merge commit on it, gets a detached worktree of that very commit under CF_LIVE_ROOT", async () => {
+  const { git, project, merge, args, ops } = await mergedSetup();
+  assert.deepEqual(await ops.prepareBase(args()), { outcome: "ready", tip: merge, mergeCommit: merge, dir: POST_DIR, detail: "" });
+  assert.equal(await git.resolveRef(POST_DIR, "HEAD"), merge);
+  assert.deepEqual(await worktreePaths(git, project), [project, POST_DIR]);
+});
+
+test("prepareBase: when more landed after the merge the worktree is the tip, and the merge commit is still found on it", async () => {
+  const { git, other, project, merge, args, ops } = await mergedSetup();
+  const later = await git.commit(other, { "g.txt": "later" }, "later work");
+  await git.pushBranch(other, "main");
+  assert.deepEqual(await ops.prepareBase(args()), { outcome: "ready", tip: later, mergeCommit: merge, dir: POST_DIR, detail: "" });
+  assert.equal(await git.resolveRef(POST_DIR, "HEAD"), later);
+  assert.notEqual(later, merge);
+  assert.ok((await worktreePaths(git, project)).includes(POST_DIR));
+});
+
+test("prepareBase: a replay after a restart that left the worktree behind starts from a clean one", async () => {
+  const { git, project, merge, args, ops } = await mergedSetup();
+  await ops.prepareBase(args());
+  assert.equal((await ops.prepareBase(args())).outcome, "ready");
+  assert.deepEqual(await worktreePaths(git, project), [project, POST_DIR]);
+  assert.equal(await git.resolveRef(POST_DIR, "HEAD"), merge);
+});
+
+test("prepareBase: a CF_LIVE_ROOT that is unset or empty, or a trailing slash on it, changes nothing but the outcome or the path", async () => {
+  const none = await mergedSetup(null);
+  assert.deepEqual(await none.ops.prepareBase(none.args()), { outcome: "no-live-root", tip: "", mergeCommit: none.merge, dir: "", detail: "CF_LIVE_ROOT is not set" });
+  assert.deepEqual(await worktreePaths(none.git, none.project), [none.project]);
+  const slash = await mergedSetup(`${LIVE_ROOT}/`);
+  assert.equal((await slash.ops.prepareBase(slash.args())).dir, POST_DIR);
+});
+
+test("prepareBase: a merge commit that GitHub does not report, or that git does not know, is not-on-base and makes no worktree", async () => {
+  const { git, project, args, ops } = await mergedSetup();
+  const none = await ops.prepareBase(args(null));
+  assert.deepEqual([none.outcome, none.mergeCommit, none.detail], ["not-on-base", "", "GitHub reports no merge commit for the PR"]);
+  const unknown = await ops.prepareBase(args("a".repeat(40)));
+  assert.deepEqual([unknown.outcome, unknown.dir, unknown.mergeCommit], ["not-on-base", "", "a".repeat(40)]);
+  assert.match(unknown.detail, new RegExp(`merge commit ${"a".repeat(40)} is unknown next to the tip [0-9a-f]{40} of origin/main`));
+  const malformed = await ops.prepareBase(args("not-a-sha"));
+  assert.equal(malformed.outcome, "not-on-base");
+  assert.deepEqual(await worktreePaths(git, project), [project]);
+});
+
+test("prepareBase: a merge commit the clone knows but the base does not hold is `not an ancestor`, with the tip named", async () => {
+  const { git, project, remote, args, ops } = await mergedSetup();
+  const stray = await git.commit(project, { "stray.txt": "x" }, "local only");
+  const off = await ops.prepareBase(args(stray));
+  assert.equal(off.outcome, "not-on-base");
+  assert.match(off.detail, new RegExp(`merge commit ${stray} is not an ancestor of the tip ${await git.remoteHead(remote, "main")} of origin/main`));
+  assert.equal(off.tip, await git.remoteHead(remote, "main"));
+});
+
+test("prepareBase: a base that cannot be fetched or has no tip is not-on-base; a worktree that cannot be made is worktree-failed", async () => {
+  const { git, project, merge, args, build } = await mergedSetup();
+  const lines: string[] = [];
+  const fetchFails = overriding<GitPort>(git, { fetchBase: refuses("fatal: could not read from remote") });
+  const unfetched = await build({ git: fetchFails }).git.prepareBase(args());
+  assert.deepEqual([unfetched.outcome, unfetched.detail], ["not-on-base", "fetching origin/main failed: fatal: could not read from remote"]);
+  const noTip = overriding<GitPort>(git, { resolveRef: async () => null });
+  assert.deepEqual((await build({ git: noTip }).git.prepareBase(args())).detail, "origin/main does not resolve after the fetch");
+  const noWorktree = overriding<GitPort>(git, { addWorktreeAt: refuses("fatal: disk full") });
+  const failed = await createRepoOps({ policy, git: noWorktree, host: new FakeHost(), shell: new ScriptedShell(), github: new FakeGitHub(new FakeClock()), tempDir: "/work", liveRoot: () => LIVE_ROOT, log: (l) => lines.push(l) })
+    .git.prepareBase(args());
+  assert.deepEqual([failed.outcome, failed.tip, failed.mergeCommit, failed.dir], ["worktree-failed", "", merge, ""]);
+  assert.match(failed.detail, /^worktree add failed: fatal: disk full/);
+  assert.ok(lines.some((l) => l.includes(POST_DIR) && l.includes("disk full")), lines.join("\n"));
+  assert.deepEqual(await worktreePaths(git, project), [project]);
+});
+
+test("prepareBase: a directory that cannot be removed is worktree-failed, with the reason", async () => {
+  const { host, args, build } = await mergedSetup();
+  const stuck = overriding<HostPort>(host, { removeTree: () => ({ ok: false, reason: "permission denied" }) });
+  const failed = await build({ host: stuck }).git.prepareBase(args());
+  assert.equal(failed.outcome, "worktree-failed");
+  assert.match(failed.detail, /^remove \/srv\/cf-live\/cf-post-runpost1 failed: permission denied/);
+});
+
+test("commandIn: the post-merge command runs in the worktree of the base under its time limit; ok carries the head and the output", async () => {
+  const { git, shell, args, ops } = await mergedSetup();
+  const seen: string[] = [];
+  shell.teach("make post", (run) => { seen.push(run.cwd); return { exitCode: 0, output: "post ok" }; });
+  const base = await ops.prepareBase(args());
+  assert.deepEqual(await ops.commandIn({ dir: base.dir, command: "make post", timeoutMinutes: 9 }), { ok: true, head: base.tip, tail: "post ok" });
+  assert.deepEqual(seen, [POST_DIR]);
+  assert.deepEqual(shell.ran.map((r) => r.run.timeoutMinutes), [9]);
+  shell.teach("make bad", () => ({ exitCode: 2, output: "no" }));
+  assert.deepEqual(await ops.commandIn({ dir: base.dir, command: "make bad", timeoutMinutes: 9 }), { ok: false, head: base.tip, tail: "no" });
+  assert.equal(await git.resolveRef(POST_DIR, "HEAD"), base.tip);
+});
+
+test("dropBase: the worktree goes and the answer is empty; with nothing there, or no root, it is empty too", async () => {
+  const { git, project, args, ops, build } = await mergedSetup();
+  await ops.prepareBase(args());
+  assert.equal(await ops.dropBase({ project, runId: "run:post1" }), "");
+  assert.deepEqual(await worktreePaths(git, project), [project]);
+  assert.equal(await ops.dropBase({ project, runId: "run:post1" }), "", "already gone");
+  const unset = await mergedSetup(null);
+  assert.equal(await unset.ops.dropBase({ project: unset.project, runId: "run:post1" }), "");
+  assert.ok(build !== undefined);
+});
+
+test("dropBase: a directory that cannot be removed is answered with the reason, never thrown", async () => {
+  const { host, project, args, ops, build } = await mergedSetup();
+  await ops.prepareBase(args());
+  const stuck = overriding<HostPort>(host, { removeTree: () => ({ ok: false, reason: "busy" }) });
+  assert.match(await build({ host: stuck }).git.dropBase({ project, runId: "run:post1" }), /^remove \/srv\/cf-live\/cf-post-runpost1 failed: busy/);
+});
+
+test("cleanup: the merged base's worktree of the run goes with the others; without CF_LIVE_ROOT it is not looked for", async () => {
+  const { git, project, args, ops } = await mergedSetup();
+  await ops.prepareBase(args());
+  await ops.cleanup({ project, runId: "run:post1", branchPrefix: null });
+  assert.deepEqual(await worktreePaths(git, project), [project]);
+  const unset = await mergedSetup(null);
+  await unset.ops.cleanup({ project: unset.project, runId: "run:post1", branchPrefix: null });
+  const other = await mergedSetup();
+  await other.ops.prepareBase({ ...other.args(), runId: "run:post2" });
+  await other.ops.cleanup({ project: other.project, runId: "run:post1", branchPrefix: null });
+  assert.equal((await worktreePaths(other.git, other.project)).length, 2, "the worktree of another run stays");
+});
+
+// A mutant of postDirName made the directory `<CF_LIVE_ROOT>/`; the real host would then remove the whole live root.
+test("a merged base directory name that comes out empty: prepareBase, dropBase and cleanup refuse, and CF_LIVE_ROOT stays", async () => {
+  const s = await setup({ tempDir: "/work", liveRoot: () => LIVE_ROOT });
+  const lines: string[] = [];
+  const emptied = createRepoOps({ policy: { ...policy, postDirName: (): string => "" }, git: s.git, host: s.host, shell: s.shell, github: s.github, tempDir: "/work", liveRoot: () => LIVE_ROOT, log: (l) => lines.push(l) });
+  s.host.writeFile(`${LIVE_ROOT}/sentinel.txt`, "keep");
+  const other = await s.git.clone(s.remote);
+  const merge = await s.git.commit(other, { "f.txt": "feature" }, "feature");
+  await s.git.pushBranch(other, "main");
+  const prepared = await emptied.git.prepareBase({ project: s.project, baseRef: "main", runId: "run:post1", mergeCommit: merge });
+  assert.equal(prepared.outcome, "worktree-failed");
+  assert.match(prepared.detail, new RegExp(`refused to remove ${LIVE_ROOT}/:`));
+  assert.match(await emptied.git.dropBase({ project: s.project, runId: "run:post1" }), new RegExp(`refused to remove ${LIVE_ROOT}/:`));
+  await assert.rejects(emptied.git.cleanup({ project: s.project, runId: "run:post1", branchPrefix: null }), new RegExp(`refused to remove ${LIVE_ROOT}/:`));
+  assert.equal(s.host.pathExists(`${LIVE_ROOT}/sentinel.txt`), true);
+  assert.ok(lines.filter((l) => l.includes(`refused to remove ${LIVE_ROOT}/`)).length >= 2, lines.join("\n"));
 });
