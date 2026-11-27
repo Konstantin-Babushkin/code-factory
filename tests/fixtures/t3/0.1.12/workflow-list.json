@@ -1,0 +1,146 @@
+[
+  {
+    "runId": "e0558db5dcef723d6d3facf50c995c8f",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0146 cf-ports 11: cf CLI as typed Python package with ports (mypy, import-linter, mutmut)",
+    "status": "waiting",
+    "detail": "agent implement",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0146"
+    ],
+    "startedAt": "2026-11-27T02:09:32.799Z",
+    "updatedAt": "2026-11-27T02:10:14.203Z",
+    "endedAt": null
+  },
+  {
+    "runId": "c1b4b71c639ef6fca2c7dd76aa407dad",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0145 cf-ports 2: split policy.ts into policy/budget/debt/livecheck",
+    "status": "waiting",
+    "detail": "agent accept-1-2",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0145"
+    ],
+    "startedAt": "2026-11-27T01:54:31.438Z",
+    "updatedAt": "2026-11-27T02:09:06.749Z",
+    "endedAt": null
+  },
+  {
+    "runId": "5d3e80a8193b857fea8f5db5c54e7b7b",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0144 cf-watch: short Telegram messages with a tag at the start",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/Konstantin-Babushkin/code-factory/pull/100",
+      "outcome": "merged, live test passed",
+      "changes": 0,
+      "commit": "bb9c18eec4b00b9b8b0925909f2b5726a1f23f33"
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0144"
+    ],
+    "startedAt": "2026-11-27T01:39:30.349Z",
+    "updatedAt": "2026-11-27T01:55:08.041Z",
+    "endedAt": "2026-11-27T01:55:08.041Z"
+  },
+  {
+    "runId": "4974f51edd4c3f253737608dfefbb351",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0143 cf-ports 13: archive superseded v1 decisions into decision_log_v1.md",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/Konstantin-Babushkin/code-factory/pull/99",
+      "outcome": "merged, live test passed",
+      "changes": 0,
+      "commit": "20cee76bb08eb2ad6b9db9038b7f35659742273c"
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0143"
+    ],
+    "startedAt": "2026-11-27T01:26:37.864Z",
+    "updatedAt": "2026-11-27T01:44:40.611Z",
+    "endedAt": "2026-11-27T01:44:40.611Z"
+  },
+  {
+    "runId": "4d041019333015b4b921b94957944483",
+    "workflow": "cf-watch",
+    "version": 1,
+    "title": "cf-watch trigger:cf-watch/every:300000:2026-11-27T01:24:13.625Z",
+    "status": "completed",
+    "detail": null,
+    "result": [
+      "sent: cf: T-0141 prompts.test.ts reads cf.ts source and prompt files stopped: review still requests changes after 3 rounds: Spec acceptance not met: 'removing one ar\u2026"
+    ],
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "startedAt": "2026-11-27T01:24:17.677Z",
+    "updatedAt": "2026-11-27T01:24:20.523Z",
+    "endedAt": "2026-11-27T01:24:20.523Z"
+  },
+  {
+    "runId": "1e9b017a7d04381fe21589490d59c613",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0142 cf-ports 1: cf-watch.ts + lib/watch.ts, remove cf@2/cf@3, deploy all workflow files",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/Konstantin-Babushkin/code-factory/pull/98",
+      "outcome": "merged, live test passed",
+      "changes": 0,
+      "commit": "42cfac322c141739f2052258afda7bdc7bd3f901"
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0142"
+    ],
+    "startedAt": "2026-11-27T01:11:45.719Z",
+    "updatedAt": "2026-11-27T01:37:07.348Z",
+    "endedAt": "2026-11-27T01:37:07.348Z"
+  }
+]

@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
+.PHONY: verify test lint typecheck check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test lint-imports
 
 install:
 	uv sync
@@ -8,7 +8,7 @@ hooks:
 
 # ruff covers t3/bin and tests; pytest runs the infra and debt-label tests; t3.test the cf policy;
 # t3.typecheck, t3.lint and t3.mutation-incremental are the TypeScript checks of t3/ (L59).
-verify: lint typecheck check-markers check-no-index test t3.test t3.typecheck t3.lint t3.mutation-incremental
+verify: lint typecheck lint-imports check-markers check-no-index test t3.test t3.typecheck t3.lint t3.mutation-incremental
 
 test:
 	uv run pytest
@@ -19,6 +19,9 @@ lint:
 
 typecheck:
 	uv run mypy
+
+lint-imports: ## import-linter contracts of the cf CLI package: only cf.ports runs processes, layering of the rest
+	PYTHONPATH=t3/bin uv run lint-imports
 
 check-markers: ## fail on fake-done markers in shipped code
 	@! grep -rnE --exclude-dir=node_modules --exclude-dir=reports --exclude-dir=.stryker-tmp --exclude=package-lock.json '\b(TODO|FIXME|XXX)\b|NotImplementedError' t3 infra || { echo "fake-done marker found"; exit 1; }
@@ -155,7 +158,13 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	cp t3/workflows/config.example/repos/example.json $(T3_WORKFLOWS)/config.example/repos/
 	cp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
 	cp t3/workflows/prompts/*.md $(T3_WORKFLOWS)/prompts/
-	install -m 0755 t3/bin/cf.py $(T3_WORKFLOWS)/bin/cf
+	rm -rf $(T3_WORKFLOWS)/bin/cf_pkg.new
+	mkdir -p $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/ports
+	cp t3/bin/cf/*.py $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/
+	cp t3/bin/cf/ports/*.py $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/ports/
+	rm -rf $(T3_WORKFLOWS)/bin/cf_pkg
+	mv $(T3_WORKFLOWS)/bin/cf_pkg.new $(T3_WORKFLOWS)/bin/cf_pkg
+	install -m 0755 t3/bin/launcher.py $(T3_WORKFLOWS)/bin/cf
 	[ -f $(T3_WORKFLOWS)/config/alerts.json ] || cp t3/workflows/config.example/alerts.json $(T3_WORKFLOWS)/config/
 	@# Top-level workflow files. First drop deployed ones this tree no longer has: an older tree's cf.ts still defines
 	@# cf-watch@1, so a leftover cf-watch.ts would be a second definition. Then write cf.ts, then the rest, each only

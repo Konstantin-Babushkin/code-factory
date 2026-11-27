@@ -31,7 +31,7 @@ livecheck() { node "$SRC/workflows/lib/livecheck-cli.ts" "$@"; }
 echo "live-check: tree $(git -C "$ROOT" rev-parse --short HEAD), deployed files in $W"
 
 # 1. deploy unless the deployed files already equal this tree's: every top-level workflow file (minus
-# its lib stamp), no extra one, lib/, prompts/ and bin/cf
+# its lib stamp), no extra one, lib/, prompts/, and bin/cf with the bin/cf_pkg package
 same_as_tree() {
   local f
   for f in "$SRC"/workflows/*.ts; do
@@ -41,7 +41,13 @@ same_as_tree() {
   for f in "$W"/*.ts; do [ ! -e "$f" ] || [ -e "$SRC/workflows/$(basename "$f")" ] || return 1; done
   for f in "$SRC"/workflows/lib/*.ts; do cmp -s "$f" "$W/lib/$(basename "$f")" || return 1; done
   for f in "$SRC"/workflows/prompts/*.md; do cmp -s "$f" "$W/prompts/$(basename "$f")" || return 1; done
-  cmp -s "$SRC/bin/cf.py" "$W/bin/cf" || return 1
+  cmp -s "$SRC/bin/launcher.py" "$W/bin/cf" || return 1
+  for f in "$SRC"/bin/cf/*.py "$SRC"/bin/cf/ports/*.py; do
+    cmp -s "$f" "$W/bin/cf_pkg/${f#"$SRC"/bin/}" || return 1
+  done
+  for f in "$W"/bin/cf_pkg/cf/*.py "$W"/bin/cf_pkg/cf/ports/*.py; do
+    [ -e "$SRC/bin/${f#"$W"/bin/cf_pkg/}" ] || return 1
+  done
 }
 # One hash over every deployed top-level workflow file; empty when there is none.
 workflows_hash() {

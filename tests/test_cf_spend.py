@@ -1,13 +1,12 @@
 import json
 import os
-import sys
 from pathlib import Path
 
+from cf_cmd import CF_ARGV, CF_PYTHONPATH
 from shell import ProcessResult, run
 from stubs import write_script
 
 REPO = Path(__file__).parents[1]
-CF = REPO / "t3" / "bin" / "cf.py"
 RUNS = [
     {"workflow": "cf", "status": "running", "title": "T-0108 YOLO", "runId": "r1"},
     {"workflow": "cf", "status": "completed", "title": "T-0107 done", "runId": "r2"},
@@ -49,10 +48,11 @@ def run_cf(tmp_path: Path, *args: str) -> ProcessResult:
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
         "CF_WORKFLOWS": str(REPO / "t3" / "workflows"),
         "CF_CLAUDE_PROJECTS": str(projects),
     }
-    return run((sys.executable, str(CF), *args), cwd=None, env=env, timeout=60)
+    return run((*CF_ARGV, *args), cwd=None, env=env, timeout=60)
 
 
 def test_spend_lists_live_tasks_and_uses_the_workflow_pricing(tmp_path: Path) -> None:

@@ -1,14 +1,13 @@
 import json
 import os
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
+from cf_cmd import CF_ARGV, CF_PYTHONPATH
 from shell import ProcessResult, run
 from stubs import write_script
 
-CF = Path(__file__).parents[1] / "t3" / "bin" / "cf.py"
 HOLDS = [
     {
         "key": "cf/hold/radar",
@@ -39,8 +38,12 @@ case "$*" in
   "workflow store list cf/") printf 'cf/next-id\\n109\\n' ;;
 esac""",
     )
-    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
-    result = run((sys.executable, str(CF), *args), cwd=None, env=env, timeout=30)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
+    }
+    result = run((*CF_ARGV, *args), cwd=None, env=env, timeout=30)
     calls = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     return result, calls
 
@@ -89,9 +92,13 @@ def test_unhold_succeeds_when_the_signal_fails(tmp_path: Path) -> None:
         bin_dir / "t3",
         f'echo "$*" >> {record}\ncase "$*" in *signal*) exit 1 ;; esac',
     )
-    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
+    }
 
-    result = run((sys.executable, str(CF), "unhold", "radar"), cwd=None, env=env, timeout=30)
+    result = run((*CF_ARGV, "unhold", "radar"), cwd=None, env=env, timeout=30)
 
     assert result.returncode == 0, result.stderr
     assert "radar released" in result.stdout

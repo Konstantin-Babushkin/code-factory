@@ -1,0 +1,396 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from cf.cli import Context, main
+from cf.errors import SpendError
+from cf.model import Run, SpendReport, Step
+from cf_fakes import FakeGit, FakeSpend, FakeT3
+
+NOW = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
+
+
+def run(run_id: str, title: str, status: str = "running", workflow: str = "cf") -> Run:
+    return Run(run_id, workflow, 4, title, status, None)
+
+
+class World:
+    def __init__(self, tmp_path: Path, stdin: str = "") -> None:
+        self.t3 = FakeT3()
+        self.git = FakeGit()
+        self.spend = FakeSpend()
+        self.root = tmp_path / "workflows"
+        self.repos = tmp_path / "repos"
+        self.stdin = stdin
+
+    def cf(self, *argv: str) -> int:
+        ctx = Context(
+            t3=self.t3,
+            git=self.git,
+            spend=self.spend,
+            workflows_root=self.root,
+            repos_dir=self.repos,
+            now=lambda: NOW,
+            read_stdin=lambda: self.stdin,
+        )
+        return main(ctx, list(argv))
+
+    def write_config(self, name: str, text: str) -> Path:
+        path = self.root / "config" / "repos" / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_example(self, text: str = '{"project": null, "verify": "make verify"}') -> None:
+        path = self.root / "config.example" / "repos" / "example.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def test_no_command_and_an_unknown_command_print_usage_and_fail(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf() == 1
+    assert world.cf("bogus") == 1
+    assert capsys.readouterr().err.count("cf add <repo>") == 2
+    assert world.t3.calls == []
+
+
+def test_ls_shows_live_cf_runs_and_all_shows_ended_ones(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.runs = [run("r1", "T-1 live", "waiting"), run("r2", "T-2 done", "completed")]
+
+    assert world.cf("ls") == 0
+    assert capsys.readouterr().out.splitlines() == [f"r1  v4  waiting    {'':28}  T-1 live"]
+    assert world.cf("ls", "--all") == 0
+    assert len(capsys.readouterr().out.splitlines()) == 2
+
+
+def test_show_by_task_id_prints_header_steps_and_no_result_when_absent(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.runs = [run("r1", "T-1 live", "waiting")]
+    world.t3.steps = {
+        "r1": (Step("id", "step", "completed"), Step("implement", "agent", "running"))
+    }
+
+    assert world.cf("show", "T-1") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "T-1 live  [waiting]  ",
+        "  completed  step   id",
+        "  running    agent  implement",
+    ]
+    assert world.t3.calls == ["list", "show r1"]
+
+
+def test_show_a_run_id_does_not_list_runs(world: World) -> None:
+    world.t3.runs = [run("r1", "T-1 live")]
+
+    assert world.cf("show", "r1") == 0
+    assert world.t3.calls == ["show r1"]
+
+
+def test_show_an_unknown_task_fails_with_one_line(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("show", "T-9") == 1
+    assert capsys.readouterr().err == "no cf run for T-9\n"
+
+
+def test_a_failing_port_is_one_line_and_exit_1(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.failing = {"list"}
+
+    assert world.cf("ls") == 1
+    assert capsys.readouterr().err == "t3 workflow list failed: list broke\n"
+
+
+def test_answer_signals_the_last_open_question_with_choice_and_reason(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.runs = [run("r1", "T-1 x", "waiting")]
+    world.t3.steps = {"r1": (Step("human-1", "ask", "running"), Step("human-2", "ask", "running"))}
+
+    assert world.cf("answer", "T-1", "changes", "fix", "the", "bug") == 0
+    assert world.t3.calls[-1] == "answer r1 human-2"
+    assert world.t3.answered == {"choice": "changes", "reason": "fix the bug"}
+    assert capsys.readouterr().out == "signalled\n"
+
+
+def test_answer_without_an_open_question_fails(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.runs = [run("r1", "T-1 x")]
+
+    assert world.cf("answer", "r1", "merge") == 1
+    assert capsys.readouterr().err == "no open question on that run\n"
+    assert not any(c.startswith("answer") for c in world.t3.calls)
+
+
+def test_pause_stores_the_deadline_and_reason(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("pause", "30", "deploy", "window") == 0
+    assert world.t3.store["cf/pause"] == {
+        "until": "2026-11-26T10:30:00+00:00",
+        "reason": "deploy window",
+    }
+    assert capsys.readouterr().out == "paused until 2026-11-26T10:30:00+00:00\n"
+
+
+@pytest.mark.parametrize("argv", [("pause",), ("pause", "soon")])
+def test_pause_needs_a_number_of_minutes(world: World, argv: tuple[str, ...]) -> None:
+    assert world.cf(*argv) == 1
+    assert world.t3.store == {}
+
+
+def test_unpause_wakes_each_run_waiting_on_the_pause_and_survives_a_failed_wake(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.runs = [run("r1", "T-1", "waiting"), run("r2", "T-2", "running")]
+    world.t3.steps = {"r1": (Step("implement/pause-wait-1", "wait", "running"),)}
+    world.t3.failing = {"wake_wait"}
+    world.t3.store["cf/pause"] = {}
+
+    assert world.cf("unpause") == 0
+    captured = capsys.readouterr()
+    assert "cf/pause" not in world.t3.store
+    assert captured.out == "unpaused (1 waiting runs woken)\n"
+    assert "could not wake r1 on implement/pause-wait-1" in captured.err
+    assert "show r2" not in world.t3.calls
+
+
+def test_unpause_without_a_run_list_still_deletes_the_pause(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.failing = {"list"}
+
+    assert world.cf("unpause") == 0
+    captured = capsys.readouterr()
+    assert captured.out == "unpaused (0 waiting runs woken)\n"
+    assert "could not list runs waiting on the pause" in captured.err
+
+
+def test_hold_stores_the_reason_and_unhold_releases_and_wakes_the_runs(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("hold", "radar", "live", "failed") == 0
+    stored = world.t3.store["cf/hold/radar"]
+    assert isinstance(stored, dict)
+    assert stored["reason"] == "live failed"
+    assert stored["since"] == "2026-11-26T10:00:00.000Z"
+
+    assert world.cf("unhold", "radar") == 0
+    assert "cf/hold/radar" not in world.t3.store
+    assert world.t3.calls[-1] == "wake_channel cf cf-hold"
+    assert capsys.readouterr().out == "radar on hold: live failed\nradar released\n"
+
+
+@pytest.mark.parametrize(
+    "argv", [("hold",), ("hold", "radar"), ("hold", "../x", "why"), ("unhold",), ("unhold", "a b")]
+)
+def test_hold_and_unhold_reject_bad_arguments_before_touching_t3(
+    world: World, argv: tuple[str, ...]
+) -> None:
+    assert world.cf(*argv) == 1
+    assert world.t3.calls == []
+
+
+def test_unhold_succeeds_when_the_wake_fails(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.failing = {"wake_channel"}
+
+    assert world.cf("unhold", "radar") == 0
+    assert "radar released" in capsys.readouterr().out
+
+
+def test_status_prints_the_store_and_the_holds(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.store_text_value = "cf/next-id\n109\n"
+    world.t3.store["cf/hold/radar"] = {"since": "s", "reason": "why", "pr": None, "revertPr": "u"}
+
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == (
+        "cf/next-id\n109\n\nholds:\n  radar  since s  why  pr=None  revert=u\n"
+    )
+
+
+def test_status_with_an_empty_store_and_no_holds(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == "(store empty)\n\nholds: none\n"
+
+
+def test_spend_defaults_to_live_tasks(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    world.t3.runs = [
+        run("r1", "T-0110 b"),
+        run("r2", "T-0108 a", "waiting"),
+        run("r3", "T-1", "stopped"),
+    ]
+    world.spend.report_value = SpendReport("UTC", 5.0, {"T-0108": 1.0, "T-0110": 2.0}, ("m",))
+
+    assert world.cf("spend") == 0
+    assert world.spend.asked == [["T-0108", "T-0110"]]
+    assert capsys.readouterr().out.splitlines() == [
+        "today (UTC): $5.00",
+        "  T-0108  $1.00",
+        "  T-0110  $2.00",
+        "unpriced models counted at the dearest known price: m",
+    ]
+
+
+def test_spend_rejects_a_bad_task_id_before_asking(world: World) -> None:
+    assert world.cf("spend", "../x") == 1
+    assert world.spend.asked == []
+
+
+def test_spend_without_node_says_so_and_other_failures_keep_their_detail(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.spend.error = SpendError("spend", 127, "node not on PATH", is_missing_binary=True)
+    assert world.cf("spend", "T-1") == 1
+    assert capsys.readouterr().err == "cf spend needs node on PATH\n"
+
+    world.spend.error = SpendError("spend", 2, "boom")
+    assert world.cf("spend", "T-1") == 1
+    assert capsys.readouterr().err == "spend failed: boom\n"
+
+
+def test_add_starts_a_cf_run_from_the_repo_config_and_stdin_brief(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_config("radar", '{"verify": "make verify", "debt": {"on": true}}')
+    world.stdin = "the brief"
+
+    assert world.cf("add", "radar", "Title", "--brief", "-", "--id", "T-5", "--set", "x=1") == 0
+    assert world.t3.started == {
+        "repo": "radar",
+        "title": "Title",
+        "brief": "the brief",
+        "config": {"verify": "make verify", "x": 1},
+        "id": "T-5",
+    }
+    assert world.t3.calls[0].startswith("start cf cf/radar/")
+    assert capsys.readouterr().out == "new-run  running  Title\n"
+
+
+def test_add_reads_the_brief_from_a_file(world: World, tmp_path: Path) -> None:
+    world.write_config("radar", "{}")
+    brief = tmp_path / "brief.md"
+    brief.write_text("from file", encoding="utf-8")
+
+    assert world.cf("add", "radar", "T", "--brief", str(brief)) == 0
+    assert isinstance(world.t3.started, dict)
+    assert world.t3.started["brief"] == "from file"
+
+
+@pytest.mark.parametrize("argv", [("add",), ("add", "radar"), ("add", "radar", "T")])
+def test_add_without_title_or_brief_fails_and_starts_nothing(
+    world: World, argv: tuple[str, ...]
+) -> None:
+    world.write_config("radar", "{}")
+
+    assert world.cf(*argv) == 1
+    assert world.t3.calls == []
+
+
+def test_add_for_an_unknown_repo_names_the_missing_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("add", "nope", "T", "--brief", "-") == 1
+    assert capsys.readouterr().err.startswith("no repo config ")
+    assert world.t3.calls == []
+
+
+def test_add_with_an_empty_brief_fails(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    world.write_config("radar", "{}")
+
+    assert world.cf("add", "radar", "T", "--brief", "-") == 1
+    assert capsys.readouterr().err == "--brief is required\n"
+
+
+def test_init_clones_registers_the_project_and_writes_the_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_example()
+
+    assert world.cf("init", "https://github.com/org/foo.git") == 0
+    checkout = world.repos / "foo"
+    assert world.git.cloned == [("https://github.com/org/foo.git", checkout)]
+    assert world.t3.calls == [f"add_project {checkout}"]
+    written = json.loads((world.root / "config" / "repos" / "foo.json").read_text("utf-8"))
+    assert written == {"project": str(checkout), "verify": "make verify"}
+    assert f"cloned https://github.com/org/foo.git to {checkout}" in capsys.readouterr().out
+
+
+def test_init_reuses_a_checkout_and_keeps_an_existing_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_example()
+    (world.repos / "foo").mkdir(parents=True)
+    config = world.write_config("foo", '{"mine": true}')
+
+    assert world.cf("init", "https://x/foo.git") == 0
+    assert world.git.cloned == []
+    assert config.read_text(encoding="utf-8") == '{"mine": true}'
+    assert "exists, kept" in capsys.readouterr().out
+
+
+def test_init_treats_an_already_registered_project_as_success(world: World) -> None:
+    world.write_example()
+    world.t3.existing_project = True
+
+    assert world.cf("init", "https://x/foo.git") == 0
+    assert (world.root / "config" / "repos" / "foo.json").exists()
+
+
+def test_init_git_failure_is_one_line_and_leaves_no_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_example()
+    world.git.fails = True
+
+    assert world.cf("init", "https://x/foo.git") == 1
+    assert capsys.readouterr().err == "cf init: git clone failed: fatal: repository not found\n"
+    assert world.t3.calls == []
+    assert not (world.root / "config" / "repos" / "foo.json").exists()
+
+
+def test_init_t3_failure_is_prefixed_and_leaves_no_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_example()
+    world.t3.failing = {"add_project"}
+
+    assert world.cf("init", "https://x/foo.git") == 1
+    assert "cf init: t3 workflow add_project failed" in capsys.readouterr().err
+    assert not (world.root / "config" / "repos" / "foo.json").exists()
+
+
+def test_init_without_the_deployed_example_fails_before_cloning(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("init", "https://x/foo.git") == 1
+    assert "run make t3.deploy" in capsys.readouterr().err
+    assert world.git.cloned == []
+
+
+@pytest.mark.parametrize(
+    "argv", [("init",), ("init", "u", "bad name"), ("init", "u", "n", "extra")]
+)
+def test_init_rejects_bad_arguments(world: World, argv: tuple[str, ...]) -> None:
+    world.write_example()
+
+    assert world.cf(*argv) == 1
+    assert world.git.cloned == []

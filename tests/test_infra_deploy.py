@@ -80,3 +80,24 @@ def test_a_changed_cf_watch_file_is_the_only_one_rewritten(tmp_path: Path) -> No
     result, written = make_deploy(tmp_path, workflows)
     assert result.returncode == 0, result.stdout + result.stderr
     assert written == ["cf-watch.ts"]
+
+
+def test_the_deployed_cf_launcher_runs_the_deployed_package_and_drops_removed_modules(
+    tmp_path: Path,
+) -> None:
+    workflows = tmp_path / "workflows"
+    make_deploy(tmp_path, workflows)
+    removed = workflows / "bin" / "cf_pkg" / "cf" / "removed_module.py"
+    removed.write_text("", encoding="utf-8")
+    make_deploy(tmp_path, workflows)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CF_WORKFLOWS": str(workflows)}
+
+    result = run(
+        (str(workflows / "bin" / "cf"), "unknown-command"), cwd=tmp_path, env=env, timeout=30
+    )
+
+    assert result.returncode == 1
+    assert "cf add <repo>" in result.stderr
+    assert not removed.exists()
+    assert (workflows / "bin" / "cf").stat().st_mode & 0o111
+    assert (workflows / "bin" / "cf_pkg" / "cf" / "ports" / "t3.py").exists()

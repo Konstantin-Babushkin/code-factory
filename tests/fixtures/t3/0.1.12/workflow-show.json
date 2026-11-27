@@ -1,0 +1,571 @@
+{
+  "run": {
+    "runId": "4974f51edd4c3f253737608dfefbb351",
+    "workflow": "cf",
+    "version": 4,
+    "title": "T-0143 cf-ports 13: archive superseded v1 decisions into decision_log_v1.md",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/Konstantin-Babushkin/code-factory/pull/99",
+      "outcome": "merged, live test passed",
+      "changes": 0,
+      "commit": "20cee76bb08eb2ad6b9db9038b7f35659742273c"
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "cf",
+      "code-factory",
+      "T-0143"
+    ],
+    "startedAt": "2026-11-27T01:26:37.864Z",
+    "updatedAt": "2026-11-27T01:44:40.611Z",
+    "endedAt": "2026-11-27T01:44:40.611Z"
+  },
+  "steps": [
+    {
+      "name": "id",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": "T-0143",
+      "said": null,
+      "startedAt": "2026-11-27T01:26:37.879Z",
+      "endedAt": "2026-11-27T01:26:37.881Z"
+    },
+    {
+      "name": "prompts",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "acceptance": "You are the acceptance checker for code-factory task {{id}}: {{title}}.\nDo not edit, commit, push, or comment. You may run commands, tests and the app read-only.\n\nYour worktree is at the head of `{{branch}}`. For each acceptance criterion below, check it\nfor real (run the command, observe the behaviour) and record met + evidence (what you ran, what you saw).\n\nCompare with `origin/{{baseRef}}`, never the local `main`: run `git fetch origin {{baseRef}}` first.\nThe branch may have been rebased since the spec was written. If a criterion names old base content\n(a before-line of a diff, an old sha), judge it by its intent, the end state the task asked for, and say\nin the evidence that you did.\n\n## Acceptance criteria\n{{acceptance}}\n\nLong commands (a full test or coverage run) may outlive your tool's foreground timeout: run them\nin the background and wait for them to finish, then read the result. Never submit while a check\nis still running; \"not verified\" is not a result.\n\nSubmit: passed (all met), results.\n",
+        "discuss": "You are writing the spec for code-factory task {{id}}: {{title}}.\nDo not change any file yet. Read the code and docs the task touches.\n\n## Task\n{{brief}}\n\n## Produce\n- goal: one paragraph, what is true when this is done.\n- acceptance: concrete, checkable criteria (commands to run, behaviour to observe). 2-8 items.\n  Describe the end state and behaviour: file contents, commands and their output, tests. Never\n  quote the before-lines of a diff, a base sha, or the current content of a line the task replaces:\n  the base may move and the branch be rebased before the criterion is checked.\n  Good: \"`HELLO.md` line 1 is `Hello from B3`\". Bad: \"`git diff main` shows `-Hello from B2` / `+Hello from B3`\".\n- ambiguity: 0.0 (fully clear) to 1.0 (cannot start). Above {{maxAmbiguity}} a human must answer first.\n- questions: only questions whose answer changes what you build. Empty if none.\n- e2e: how this is checked end to end, or `waived: <reason>`.\n\n{{rules}}\n",
+        "implement": "Implement code-factory task {{id}}: {{title}} as specified and planned above.\n{{answers}}\n- Commit your work (Conventional Commits, one concern each). Leave the tree clean.\n- Run `{{verifyCommand}}` yourself and make it pass before you finish.\n- Then submit: worktreePath (absolute, `pwd`), branch, commit (HEAD sha), summary.\n\n{{rules}}\n",
+        "plan": "Plan the implementation of the spec you wrote. Do not change any file yet.\n{{answers}}\n## Produce\n- steps: ordered, each small enough for one commit or less.\n- files: files you expect to touch.\n- risks: what could go wrong and how you will check it.\n- ambiguity: 0.0-1.0 as before, after the plan.\n\n{{rules}}\n",
+        "review": "You are the independent reviewer for code-factory task {{id}}: {{title}}.\nReview only: do not edit, commit, push, or comment anywhere.\n\n## Task\n{{brief}}\n\n## Spec (acceptance criteria)\n{{spec}}\n\n## What to review\nYour worktree is at the head of `{{branch}}`. Diff: `git diff origin/{{baseRef}}...HEAD`.\nThe pipeline already ran `{{verifyCommand}}` on it and it passed.\nImplementer's summary:\n{{summary}}\n\nCheck the change meets the task and spec, follows AGENTS.md, and has no correctness bugs or weak tests.\nverdict `changes` only for issues that must be fixed before a human looks; list each concretely.\nSubmit: verdict, goalMet, issues.\n",
+        "rules": "## Rules\n- Work only in your current worktree. Follow the repo's AGENTS.md / CLAUDE.md.\n- Do not push, and do not open or comment on pull requests or issues; the pipeline does that.\n- A command that outlives your tool timeout: run it in the background and wait for it before you\n  rely on its result.\n- When done, call the output tool with exactly the fields asked for. Do not end your turn without it.\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:26:37.893Z",
+      "endedAt": "2026-11-27T01:26:37.893Z"
+    },
+    {
+      "name": "hold-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": false,
+      "said": null,
+      "startedAt": "2026-11-27T01:26:37.898Z",
+      "endedAt": "2026-11-27T01:26:37.898Z"
+    },
+    {
+      "name": "slot-start-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": true,
+      "said": null,
+      "startedAt": "2026-11-27T01:26:37.914Z",
+      "endedAt": "2026-11-27T01:26:37.919Z"
+    },
+    {
+      "name": "discuss/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:26:37.927Z",
+      "endedAt": "2026-11-27T01:26:37.929Z"
+    },
+    {
+      "name": "discuss",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:fa4a1a59fd1766c2f3d5bd216ab41a7181d971589c9fdbd7de59011cb4dc8f90",
+      "environmentId": null,
+      "result": {
+        "goal": "Every superseded v1-runner decision (Lxx) moves verbatim, with id and text unchanged, from docs/architecture/decision_log.md into a new docs/architecture/decision_log_v1.md. That file opens with a short header: \"v1 decisions superseded by L51/L52; kept for history; not binding\". decision_log.md keeps, at each moved entry's old position, a one-line stub `## Lxx \u2014 <title> (superseded, see decision_log_v1.md)`, so old citations (docs, .planning, code comments, other log entries) still resolve. Live entries keep their text byte for byte. An entry that is partly live, or amended by a live entry (L51 to L59, or L52's amends list: L01, L10, L27, L28, L31, L39, L47), stays live; ties go to live. AGENTS.md keeps describing decision_log.md as the single source of locked decisions and gains one line saying decision_log_v1.md holds superseded v1 history. Docs only: no code, tests or Makefile change. The PR body carries the table of moved ids with a one-phrase reason each, plus the ids kept although they mention v1.",
+        "acceptance": [
+          "Every id L01..L59 appears exactly once as a full entry (heading `## Lxx \u2014 ...` without the \"(superseded, see decision_log_v1.md)\" suffix) across decision_log.md and decision_log_v1.md. A script check over the two files finds no duplicates and no missing ids. Each moved id has one stub heading in decision_log.md, in its old position and order, and no stub for a live id.",
+          "Each moved entry in decision_log_v1.md is byte-identical to its former heading and body in decision_log.md at the base commit (compared by id with a script; the order is preserved). The file starts with a header containing the phrase \"v1 decisions superseded by L51/L52; kept for history; not binding\".",
+          "`git diff <base> -- docs/architecture/decision_log.md` has only removed entry bodies and added stub lines. No live entry line is changed, and the file's own header text is untouched. The AGENTS.md line is the only place that needs the new pointer.",
+          "The classification follows these rules. Superseded means the entry describes only the removed v1 Python runner (file task store, tick, stage pipeline/factory.yaml, v1 clients, watchdog, dashboard, daemon, manager, v1 YOLO) or is fully replaced by a later entry. L52's \"stands\" list (L02, L04\u2013L06, L09, L12, L32, L35, L42, L46) stays live, as do L01, L10, L27, L28, L31, L39 and everything from L51 up. Judgment calls to settle and report in the PR body: L47 (replaced by L54), L24 and L26 (amended by L55/L51), L14, L15. Each kept id that mentions v1 is listed in the PR body with its reason.",
+          "`grep -rn 'decision_log.md#' docs AGENTS.md .planning` finds no anchor that no longer resolves, and no link to a removed full heading is left broken. Any Lxx citation in docs/ or AGENTS.md of a moved id still resolves to the stub.",
+          "AGENTS.md has one added line (Decisions section) saying decision_log_v1.md holds superseded v1 history. The existing statement that decision_log.md is the single source of locked decisions stays true and is not rewritten.",
+          "`make verify` exits 0, and its final result line is quoted in the PR. The PR body has the moved-ids table (id, title, one-phrase reason) and the kept-although-v1 list."
+        ],
+        "ambiguity": 0.15,
+        "questions": [],
+        "e2e": "waived: docs only"
+      },
+      "said": "Spec submitted. Ambiguity 0.15, no questions.\n\n- **Judgment calls:** I did not classify L01..L59 in the spec. The rule is that superseded means v1-runner-only or fully replaced, and ties go to live. L47, L24, L26, L14 and L15 are the borderline ids the implementer must settle and report in the PR body.\n- **Not run:** `make verify` was not run, since nothing changed.\n- **Filed:** No debt or idea items.",
+      "startedAt": "2026-11-27T01:26:37.938Z",
+      "endedAt": "2026-11-27T01:27:32.489Z"
+    },
+    {
+      "name": "implement/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:27:32.497Z",
+      "endedAt": "2026-11-27T01:27:32.498Z"
+    },
+    {
+      "name": "implement",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:fa4a1a59fd1766c2f3d5bd216ab41a7181d971589c9fdbd7de59011cb4dc8f90",
+      "environmentId": null,
+      "result": {
+        "worktreePath": "/home/factory/.t3/worktrees/code-factory/cf-T-0143-cf-ports-13-a-a02a76d810dc17da",
+        "branch": "cf/T-0143-cf-ports-13-archive-superseded-v1-decisi",
+        "commit": "3cb1dc35db805e544b102abfdfced16d05624064",
+        "summary": "Moved 30 superseded v1-runner entries verbatim into docs/architecture/decision_log_v1.md (header: v1 decisions superseded by L51/L52; kept for history; not binding) and left a `## Lxx \u2014 <title> (superseded, see decision_log_v1.md)` stub at each old position in decision_log.md. Moved: L03 (file task store), L07 (tick), L08 (tick sends threads), L11 (v1 monitoring), L13 (task store location), L14 (string.Template prompts), L15 (pydantic+pyyaml), L16 (M1 gaps), L17 (init creates T3 project), L18 (yaml pipeline), L19 (watchdog), L20 (v1 build order), L21/L22 (phase 1 lifecycle), L23 (v1 clients), L25 (v1 token usage), L29 (thread status MCP), L30/L36/L40 (dashboard), L33 (drain), L34 (report gate note), L37 (debt feeder gate cap), L38 (gate answer check), L41 (daemon supervisor), L43 (factory.yaml alerts), L45 (daemon job guard), L47 (v1 YOLO, replaced by L54), L49 (manager agent, not ported), L50 (init seeds agents). Kept live although listed in L52's supersedes or mentioning v1: L24 and L26 (amended by L55/L51, L27 relies on L26 D-14), L39 (amended by L52, port pending), L44 and L48 (policy L51 names as ported, usage pause and e2e declare/waive). Also live: L01, L02, L04-L06, L09, L10, L12, L27, L28, L31, L32, L35, L42, L46, L51-L59. Script check: 59 ids each appear once as a full entry across the two files, 30 stubs, moved bodies byte-identical to base, all 29 live entries byte-identical, no decision_log.md# anchor broke (only .planning cites L31, live). AGENTS.md gained one line in Decisions pointing to decision_log_v1.md. make verify: ran to completion (last target t3.mutation-incremental: mutation score 82.74 >= break threshold 80); my pipe through tail masked the exit code, but make stops at the first failing target and the last target ran. No debt or idea item filed."
+      },
+      "said": "I moved 30 superseded v1 entries into `docs/architecture/decision_log_v1.md` and committed as `3cb1dc3` on `cf/T-0143-cf-ports-13-archive-superseded-v1-decisi`. The tree is clean.\n\n- **Archive:** each moved entry is byte-identical to the original and keeps its id. `decision_log.md` has a `(superseded, see decision_log_v1.md)` stub at each old position. A script check found all 59 ids exactly once as a full entry, and the 29 live entries unchanged.\n- **Moved ids:** L03, L07, L08, L11, L13\u2013L23, L25, L29, L30, L33, L34, L36\u2013L38, L40, L41, L43, L45, L47, L49, L50.\n- **Kept live although L52 lists or mentions them:**\n  - L24 and L26 are amended by L55 and L51, and L27 relies on L26 D-14.\n  - L39 is amended by L52 and its port is pending.\n  - L44 and L48 are policy that L51 names as ported (usage pause, e2e declare/waive).\n  - The first four ranges and L47/L49 were judgment calls; push back on any of them.\n- **AGENTS.md:** I added one line in the Decisions section pointing to `decision_log_v1.md`.\n- **Anchors:** no `decision_log.md#` anchor broke. Only one `.planning` file uses one, and it points at L31, which stays live.\n- **`make verify`:** it ran through its last target, the Stryker mutation check (score 82.74, break threshold 80). I piped it through `tail`, which hid the exit code. `make` stops at the first failing target, so all earlier targets passed.\n- **Filed:** no debt or idea items.",
+      "startedAt": "2026-11-27T01:27:32.506Z",
+      "endedAt": "2026-11-27T01:31:06.467Z"
+    },
+    {
+      "name": "rebase-1-1-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "ok": true,
+        "onto": "b2147adf6973ce362f6497d7c8f4a7429b6a7c25",
+        "detail": "Current branch cf/T-0143-cf-ports-13-archive-superseded-v1-decisi is up to date.\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:31:06.474Z",
+      "endedAt": "2026-11-27T01:31:08.956Z"
+    },
+    {
+      "name": "verify-1-1-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "ok": true,
+        "reason": "verify passed",
+        "head": "3cb1dc35db805e544b102abfdfced16d05624064",
+        "tail": "\u2026k id, per local day, in the alerts time zone (0.553167ms)\n\u2714 spendOf names the unknown models once (0.26169ms)\n\u2714 isSameLocalDay across the UTC date boundary (0.31481ms)\n\u2714 nextLocalMidnight is the next 00:00 in the zone, as an ISO instant (0.846136ms)\n\u2714 dayBounds gives the local day of now (0.195867ms)\n\u2714 laterPause never shortens an existing pause (0.11222ms)\n\u2714 budgetVerdict (0.189134ms)\n\u2714 reasons name the spend and the limit (0.275516ms)\n\u2714 readSpend reads only the wanted task dirs, skips bad lines, dedupes, reads subagents (1.837934ms)\n\u2714 readSpend with a day limit adds every cf task dir of today and skips files from before it (1.2701ms)\n\u2714 readSpend: a missing projects dir is zero spend (0.312837ms)\n\u2714 spendSettings: defaults without config, time zone and prices from it (0.791022ms)\n\u2139 tests 88\n\u2139 suites 0\n\u2139 pass 88\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 205.48646\n\u2139 start of coverage report\n\u2139 -------------------------------------------------------------------------\n\u2139 file         | line % | branch % | funcs % | uncovered lines\n\u2139 -------------------------------------------------------------------------\n\u2139 t3           |        |          |         | \n\u2139  workflows   |        |          |         | \n\u2139   lib        |        |          |         | \n\u2139    policy.ts |  99.13 |    93.40 |   97.84 | 168-169 279 532-533 584-585\n\u2139    spend.ts  |  91.75 |    88.89 |  100.00 | 25-26 37-38 49-50 57-58\n\u2139 -------------------------------------------------------------------------\n\u2139 all files    |  98.33 |    93.08 |   97.99 | \n\u2139 -------------------------------------------------------------------------\n\u2139 end of coverage report\ncd t3 && ./node_modules/.bin/tsc -p tsconfig.json\ncd t3 && ./node_modules/.bin/eslint .\ncd t3 && ./node_modules/.bin/depcruise workflows tests --config .dependency-cruiser.cjs\n\n\u2714 no dependency violations found (15 modules, 30 dependencies cruised)\n\ncd t3 && ./node_modules/.bin/stryker run\n\u001b[32m01:31:31 (634493) INFO ProjectReader\u001b[39m Found 3 of 27 file(s) to be mutated using incremental report with 1408 mutant(s), and 4 test(s).\n\u001b[32m01:31:31 (634493) INFO Instrumenter\u001b[39m Instrumented 3 source file(s) with 1408 mutant(s)\n\u001b[32m01:31:31 (634493) INFO ConcurrencyTokenProvider\u001b[39m Creating 11 test runner process(es).\n\u001b[32m01:31:32 (634493) INFO DryRunExecutor\u001b[39m Starting initial test run (tap test runner with \"perTest\" coverage analysis). This may take a while.\n\u001b[32m01:31:32 (634493) INFO DryRunExecutor\u001b[39m Initial test run succeeded. Ran 4 tests in 0 seconds (net 169.844527 ms, overhead 387.15547300000003 ms).\n\u001b[32m01:31:32 (634493) INFO IncrementalDiffer\u001b[39m Incremental report:\n\tMutants:\t0 files changed (+0 -0)\n\tTests:\t\t0 files changed (+0 -0)\n\tResult:\t\t1408 of 1408 mutant result(s) are reused.\n\n--------------|------------------|----------|-----------|------------|----------|----------|\n              | % Mutation score |          |           |            |          |          |\nFile          |  total | covered | # killed | # timeout | # survived | # no cov | # errors |\n--------------|--------|---------|----------|-----------|------------|----------|----------|\nAll files     |  82.74 |   86.10 |     1134 |        31 |        188 |       55 |        0 |\n policy.ts    |  83.85 |   86.38 |     1085 |        31 |        176 |       39 |        0 |\n spend-cli.ts |   0.00 |    0.00 |        0 |         0 |          0 |       11 |        0 |\n spend.ts     |  74.24 |   80.33 |       49 |         0 |         12 |        5 |        0 |\n--------------|--------|---------|----------|-----------|------------|----------|----------|\n\u001b[32m01:31:32 (634493) INFO JsonReporter\u001b[39m Your report can be found at: file:///home/factory/.t3/worktrees/code-factory/cf-T-0143-cf-ports-13-a-a02a76d810dc17da/t3/reports/mutation.json\n\u001b[32m01:31:32 (634493) INFO MutationTestReportHelper\u001b[39m Final mutation score of 82.74 is greater than or equal to break threshold 80\n\u001b[32m01:31:32 (634493) INFO MutationTestExecutor\u001b[39m Done in 1 second.\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:31:09.021Z",
+      "endedAt": "2026-11-27T01:31:33.114Z"
+    },
+    {
+      "name": "review-1-1/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:31:33.187Z",
+      "endedAt": "2026-11-27T01:31:33.187Z"
+    },
+    {
+      "name": "review-1-1",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:20cead014ff0a59538dc0e10cc9edbff795e886775ee251afff4dd543a92aaaa",
+      "environmentId": null,
+      "result": {
+        "verdict": "approve",
+        "goalMet": true,
+        "issues": []
+      },
+      "said": "Verdict: approve, no issues to fix. My script checks found no problems.\n- All 59 ids appear once as full entries across the two files: 30 moved, 29 live. Order matches base, and each of the 30 stubs carries the original title.\n- Moved bodies match base byte for byte, and so do the live entries and the `decision_log.md` header.\n- `AGENTS.md` gained one line; the \"single source of locked decisions\" line is untouched. The only `decision_log.md#` anchor (`#L31` in `.planning`) points to a live entry.\n- I checked the judgment calls against L52 and L54. L47 moved because L54 replaces it; L14 and L15 moved as v1-only; L24, L26, L39, L44 and L48 stay live. All defensible.\n\nI did not rerun `make verify`; the pipeline's pass is the only evidence. No PR body exists yet, so the moved-ids table is still unchecked.",
+      "startedAt": "2026-11-27T01:31:33.192Z",
+      "endedAt": "2026-11-27T01:32:30.485Z"
+    },
+    {
+      "name": "accept-1-1/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:32:30.492Z",
+      "endedAt": "2026-11-27T01:32:30.492Z"
+    },
+    {
+      "name": "accept-1-1",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:18def078ed4bb2c84ed449df99a2aa117f61bc18b17d1cdfec027a352c4ef4d5",
+      "environmentId": null,
+      "result": {
+        "passed": false,
+        "results": [
+          {
+            "criterion": "Every id L01..L59 appears exactly once as a full entry across decision_log.md and decision_log_v1.md; one stub per moved id in old position/order, no stub for a live id",
+            "met": true,
+            "evidence": "Python script parsing '## Lxx \u2014 ' headings in both files: missing [], dups [], extra []. 30 moved ids (L03 L07 L08 L11 L13-L23 L25 L29 L30 L33 L34 L36-L38 L40 L41 L43 L45 L47 L49 L50); stub list == moved list in same order; heading id sequence in decision_log.md identical to origin/main; no stub for a live id."
+          },
+          {
+            "criterion": "Moved entries in decision_log_v1.md byte-identical to base, order preserved; header has the required phrase",
+            "met": true,
+            "evidence": "Script compared each v1 entry (heading+body) to the origin/main (b2147ad) entry by id: all identical; only L50 (last in file) lacks the trailing blank separator line, content otherwise identical. Order matches base. Line 3 of decision_log_v1.md: 'v1 decisions superseded by L51/L52; kept for history; not binding.'"
+          },
+          {
+            "criterion": "git diff of decision_log.md has only removed bodies and added stub lines; live entries and header untouched; AGENTS.md is the only new pointer",
+            "met": true,
+            "evidence": "git diff origin/main -- decision_log.md: added lines are only the 30 '(superseded, see decision_log_v1.md)' stub headings plus blank separator lines; script confirmed every live entry body equals base and text before '## L01' equals base. Branch diff touches only AGENTS.md, decision_log.md, decision_log_v1.md."
+          },
+          {
+            "criterion": "Classification follows the rules (L52 stands list, L01/L10/L27/L28/L31/L39, L51+ live; judgment calls L47/L24/L26/L14/L15 settled and reported)",
+            "met": true,
+            "evidence": "Live: L01 L02 L04-L06 L09 L10 L12 L24 L26 L27 L28 L31 L32 L35 L39 L42 L44 L46 L48 L51-L59 \u2014 all required-live ids kept. L47 moved (replaced by L54), L14/L15 moved (v1 runner only), L24/L26 kept (amended by L55/L51), L44/L48 kept (L51 names them ported). Reporting: the commit message lists moved ids and kept-although-v1 ids with reasons; PR body not yet created (see last criterion)."
+          },
+          {
+            "criterion": "No broken decision_log.md# anchors; Lxx citations of moved ids still resolve to stubs",
+            "met": true,
+            "evidence": "grep -rn 'decision_log.md#' docs AGENTS.md .planning: one hit, .planning/quick/261113-3g7.../PLAN.md -> '#L31', a live id that was not changed (same as on base). Every moved id has a stub heading in decision_log.md, so Lxx citations still resolve."
+          },
+          {
+            "criterion": "AGENTS.md adds one line in Decisions about decision_log_v1.md; single-source statement unchanged",
+            "met": true,
+            "evidence": "git diff origin/main -- AGENTS.md: one added bullet, wrapped over 2 lines, in ## Decisions: 'docs/architecture/decision_log_v1.md holds the superseded v1-runner decisions, kept for history, not binding; decision_log.md keeps a stub per moved id.' The 'single source of locked decisions' line is unchanged."
+          },
+          {
+            "criterion": "make verify exits 0, final result line quoted in PR; PR body has moved-ids table and kept-although-v1 list",
+            "met": false,
+            "evidence": "make verify ran on HEAD 3cb1dc3 and exited 0: ruff 'All checks passed!', pytest '201 passed, 4 skipped', Stryker 'Final mutation score of 82.74 is greater than or equal to break threshold 80'. The PR does not exist yet: gh pr list found none, and cf.ts publish-pr builds the body after acceptance from the spec plus the implementer's handoff summary, which I cannot see. So I could not check the PR-body table/list or the quoted verify line. The commit message lists the moved ids and kept ids but has no per-id reason table and no verify line."
+          }
+        ]
+      },
+      "said": "Submitted `passed: false`. 6 of 7 criteria met, 1 could not be checked.\n\n- **Met:** ids L01..L59 each appear once, with no duplicates or gaps. All 30 moved entries are byte-identical to the base and in order. The 30 stubs sit in their old positions. Live entries and the file header are unchanged, no anchors are broken, and the AGENTS.md line is correct.\n- **`make verify`:** exit 0 (201 passed, 4 skipped; mutation score 82.74).\n- **Not checkable:** the PR doesn't exist yet. The pipeline writes its body after acceptance, from the implementer's summary. So I couldn't check the moved-ids table, the kept-although-v1 list or the quoted verify line. The commit message lists the ids but has no reason per id and no verify line.\n\nI filed no debt or idea items.",
+      "startedAt": "2026-11-27T01:32:30.498Z",
+      "endedAt": "2026-11-27T01:34:59.054Z"
+    },
+    {
+      "name": "fix-accept-1-1/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:34:59.059Z",
+      "endedAt": "2026-11-27T01:34:59.059Z"
+    },
+    {
+      "name": "fix-accept-1-1",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:fa4a1a59fd1766c2f3d5bd216ab41a7181d971589c9fdbd7de59011cb4dc8f90",
+      "environmentId": null,
+      "result": {
+        "worktreePath": "/home/factory/.t3/worktrees/code-factory/cf-T-0143-cf-ports-13-a-a02a76d810dc17da",
+        "branch": "cf/T-0143-cf-ports-13-archive-superseded-v1-decisi",
+        "commit": "20cee76bb08eb2ad6b9db9038b7f35659742273c",
+        "summary": "Archived 30 superseded v1-runner decisions verbatim into docs/architecture/decision_log_v1.md (header: v1 decisions superseded by L51/L52; kept for history; not binding); decision_log.md has a `## Lxx \u2014 <title> (superseded, see decision_log_v1.md)` stub per moved id. Live entries are byte-identical; script check: 59 ids each once as a full entry, bodies identical to base. AGENTS.md Decisions section gained one line pointing to decision_log_v1.md.\n\nMoved ids (table for the PR body):\n| id | reason |\n|---|---|\n| L03 | v1 file task store |\n| L07 | v1 tick and watchdog |\n| L08 | tick drives T3 threads (replaced by workflow run, L51) |\n| L11 | v1 monitoring: tick silence, journal |\n| L13 | v1 task store location |\n| L14 | v1 string.Template prompt lookup |\n| L15 | v1 pydantic+pyyaml runtime deps |\n| L16 | v1 M1 gaps (stage_caps, task.yaml) |\n| L17 | v1 init creates T3 project |\n| L18 | v1 yaml stage pipeline |\n| L19 | v1 watchdog runbook |\n| L20 | v1 MVP build order |\n| L21 | v1 phase 1 lifecycle simplifications |\n| L22 | v1 phase 1 task representation |\n| L23 | v1 clients (git, T3, GitHub, Telegram) |\n| L25 | v1 per-provider token usage readers |\n| L29 | v1 thread status via MCP |\n| L30 | v1 static HTML dashboard |\n| L33 | v1 drain command |\n| L34 | v1 report command gate note |\n| L36 | v1 dashboard refresh |\n| L37 | v1 debt feeder gate cap |\n| L38 | v1 gate answer vs click check |\n| L40 | v1 dashboard filters |\n| L41 | v1 daemon supervisor |\n| L43 | v1 factory.yaml alert fallback |\n| L45 | v1 daemon job guard |\n| L47 | v1 YOLO, replaced by L54 |\n| L49 | v1 manager agent, not ported |\n| L50 | v1 init seeds agents and prices |\n\nKept live although L52 lists them or they mention v1: L24 and L26 (amended by L55 and L51; L27 relies on L26 D-14), L39 (amended by L52, port pending), L44 and L48 (policy that L51 names as ported: usage pause, e2e declare/waive).\n\nVerification: `make verify` on HEAD 20cee76 exited 0 (EXIT=0): ruff 'All checks passed!', pytest '201 passed, 4 skipped in 18.64s', Stryker 'Final mutation score of 82.74 is greater than or equal to break threshold 80'. No debt or idea item filed."
+      },
+      "said": "The PR-body gap is fixed. The submission now carries the moved-ids table with a reason per id, the kept-live list, and the verify result.\n\nI also amended the commit message with the same table and kept list. New HEAD is `20cee76`, and the tree is clean.\n\n`make verify` on `20cee76` exited 0:\n- ruff: \"All checks passed!\"\n- pytest: \"201 passed, 4 skipped in 18.64s\"\n- Stryker: score 82.74, break threshold 80\n\nI filed no debt or idea items.",
+      "startedAt": "2026-11-27T01:34:59.065Z",
+      "endedAt": "2026-11-27T01:35:51.446Z"
+    },
+    {
+      "name": "rebase-1-2-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "ok": true,
+        "onto": "b2147adf6973ce362f6497d7c8f4a7429b6a7c25",
+        "detail": "Current branch cf/T-0143-cf-ports-13-archive-superseded-v1-decisi is up to date.\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:35:51.450Z",
+      "endedAt": "2026-11-27T01:35:53.905Z"
+    },
+    {
+      "name": "verify-1-2-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "ok": true,
+        "reason": "verify passed",
+        "head": "20cee76bb08eb2ad6b9db9038b7f35659742273c",
+        "tail": "\u2026d, per local day, in the alerts time zone (0.51458ms)\n\u2714 spendOf names the unknown models once (0.30764ms)\n\u2714 isSameLocalDay across the UTC date boundary (0.324131ms)\n\u2714 nextLocalMidnight is the next 00:00 in the zone, as an ISO instant (0.90185ms)\n\u2714 dayBounds gives the local day of now (0.226968ms)\n\u2714 laterPause never shortens an existing pause (0.178917ms)\n\u2714 budgetVerdict (0.300306ms)\n\u2714 reasons name the spend and the limit (0.313732ms)\n\u2714 readSpend reads only the wanted task dirs, skips bad lines, dedupes, reads subagents (2.046828ms)\n\u2714 readSpend with a day limit adds every cf task dir of today and skips files from before it (1.418524ms)\n\u2714 readSpend: a missing projects dir is zero spend (0.230254ms)\n\u2714 spendSettings: defaults without config, time zone and prices from it (0.814466ms)\n\u2139 tests 88\n\u2139 suites 0\n\u2139 pass 88\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 197.364518\n\u2139 start of coverage report\n\u2139 -------------------------------------------------------------------------\n\u2139 file         | line % | branch % | funcs % | uncovered lines\n\u2139 -------------------------------------------------------------------------\n\u2139 t3           |        |          |         | \n\u2139  workflows   |        |          |         | \n\u2139   lib        |        |          |         | \n\u2139    policy.ts |  99.13 |    93.40 |   97.84 | 168-169 279 532-533 584-585\n\u2139    spend.ts  |  91.75 |    88.89 |  100.00 | 25-26 37-38 49-50 57-58\n\u2139 -------------------------------------------------------------------------\n\u2139 all files    |  98.33 |    93.08 |   97.99 | \n\u2139 -------------------------------------------------------------------------\n\u2139 end of coverage report\ncd t3 && ./node_modules/.bin/tsc -p tsconfig.json\ncd t3 && ./node_modules/.bin/eslint .\ncd t3 && ./node_modules/.bin/depcruise workflows tests --config .dependency-cruiser.cjs\n\n\u2714 no dependency violations found (15 modules, 30 dependencies cruised)\n\ncd t3 && ./node_modules/.bin/stryker run\n\u001b[32m01:36:16 (674646) INFO ProjectReader\u001b[39m Found 3 of 27 file(s) to be mutated using incremental report with 1408 mutant(s), and 4 test(s).\n\u001b[32m01:36:16 (674646) INFO Instrumenter\u001b[39m Instrumented 3 source file(s) with 1408 mutant(s)\n\u001b[32m01:36:16 (674646) INFO ConcurrencyTokenProvider\u001b[39m Creating 11 test runner process(es).\n\u001b[32m01:36:17 (674646) INFO DryRunExecutor\u001b[39m Starting initial test run (tap test runner with \"perTest\" coverage analysis). This may take a while.\n\u001b[32m01:36:17 (674646) INFO DryRunExecutor\u001b[39m Initial test run succeeded. Ran 4 tests in 0 seconds (net 160.57809500000002 ms, overhead 393.421905 ms).\n\u001b[32m01:36:17 (674646) INFO IncrementalDiffer\u001b[39m Incremental report:\n\tMutants:\t0 files changed (+0 -0)\n\tTests:\t\t0 files changed (+0 -0)\n\tResult:\t\t1408 of 1408 mutant result(s) are reused.\n\n--------------|------------------|----------|-----------|------------|----------|----------|\n              | % Mutation score |          |           |            |          |          |\nFile          |  total | covered | # killed | # timeout | # survived | # no cov | # errors |\n--------------|--------|---------|----------|-----------|------------|----------|----------|\nAll files     |  82.74 |   86.10 |     1134 |        31 |        188 |       55 |        0 |\n policy.ts    |  83.85 |   86.38 |     1085 |        31 |        176 |       39 |        0 |\n spend-cli.ts |   0.00 |    0.00 |        0 |         0 |          0 |       11 |        0 |\n spend.ts     |  74.24 |   80.33 |       49 |         0 |         12 |        5 |        0 |\n--------------|--------|---------|----------|-----------|------------|----------|----------|\n\u001b[32m01:36:17 (674646) INFO JsonReporter\u001b[39m Your report can be found at: file:///home/factory/.t3/worktrees/code-factory/cf-T-0143-cf-ports-13-a-a02a76d810dc17da/t3/reports/mutation.json\n\u001b[32m01:36:17 (674646) INFO MutationTestReportHelper\u001b[39m Final mutation score of 82.74 is greater than or equal to break threshold 80\n\u001b[32m01:36:17 (674646) INFO MutationTestExecutor\u001b[39m Done in 1 second.\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:35:53.988Z",
+      "endedAt": "2026-11-27T01:36:17.953Z"
+    },
+    {
+      "name": "review-1-2/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:36:17.959Z",
+      "endedAt": "2026-11-27T01:36:17.960Z"
+    },
+    {
+      "name": "review-1-2",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:8f28f536840ce053168ce06d4dc59ea70d7b72a4b0238b04fafac13b935cfae4",
+      "environmentId": null,
+      "result": {
+        "verdict": "approve",
+        "goalMet": true,
+        "issues": []
+      },
+      "said": "I approved it with no issues and submitted that result.\n- **Ids:** a script compared both files against `origin/main`. All 59 ids L01\u2013L59 appear exactly once as a full entry. The 30 stubs keep their old order and use the exact format, and no live id got a stub.\n- **Text:** the log's header and all live entries are byte-identical to the base. The moved entries in `decision_log_v1.md` match their old text, and the new file opens with the required header line.\n- **Links:** the only `decision_log.md#` anchor in `.planning` points at L31, which stays live. `AGENTS.md` gained the one pointer line and the single-source line is unchanged.\n- **Judgment calls:** moving L47 is fine. The spec lists it in L52's amends list (stays live) but also names it as a judgment call, and L54 replaces it for the workflow. L14 and L15 moving, and L24, L26, L44 and L48 staying, are all reasonable.\n\nI did not re-run `make verify`; I relied on the pipeline's pass.",
+      "startedAt": "2026-11-27T01:36:17.964Z",
+      "endedAt": "2026-11-27T01:36:57.891Z"
+    },
+    {
+      "name": "accept-1-2/pause-check-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": 0,
+      "said": null,
+      "startedAt": "2026-11-27T01:36:57.896Z",
+      "endedAt": "2026-11-27T01:36:57.897Z"
+    },
+    {
+      "name": "accept-1-2",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:25157ea5ec15491210e4df155ba2493acdd57535abc00b596f10860cd1f8b5e0",
+      "environmentId": null,
+      "result": {
+        "passed": true,
+        "results": [
+          {
+            "criterion": "Every id L01..L59 exactly once as full entry across both files; one stub per moved id in old position/order; no stub for live id",
+            "met": true,
+            "evidence": "Base = merge-base b2147ad (origin/main since advanced to 57dd601, which touches only AGENTS.md/t3-workflows.md, not the decision logs). Python script split both files on '## Lxx ' headings: no duplicates, no missing, no extra ids among full entries; decision_log.md has L01..L59 in order; stub ids == v1 ids in the same order (30 moved: L03,L07,L08,L11,L13-L23,L25,L29,L30,L33,L34,L36-L38,L40,L41,L43,L45,L47,L49,L50); each stub = base heading + ' (superseded, see decision_log_v1.md)' with no body; no live id has a stub."
+          },
+          {
+            "criterion": "Moved entries byte-identical to base, order preserved; v1 header contains required phrase",
+            "met": true,
+            "evidence": "Script compared each v1 entry against the base decision_log.md entry by id: all 30 identical. The only difference is in L50, the last entry in the file: base had a trailing blank separator line before L51, and v1 ends with one newline. Body bytes are otherwise equal. Order matches. Line 3 of decision_log_v1.md: 'v1 decisions superseded by L51/L52; kept for history; not binding.'"
+          },
+          {
+            "criterion": "decision_log.md diff only removes bodies and adds stubs; live entries and header untouched; AGENTS.md only place with new pointer",
+            "met": true,
+            "evidence": "Script: the preamble before the first '## L' is identical to base, and every live entry is byte-identical to base. In git diff b2147ad HEAD, the '+' lines are only the stub headings and blank separator lines. Branch diff touches only AGENTS.md, decision_log.md and decision_log_v1.md."
+          },
+          {
+            "criterion": "Classification follows rules; judgment calls settled; kept-v1 ids listed with reason",
+            "met": true,
+            "evidence": "Moved set excludes the L52 'stands' list (L02,L04-L06,L09,L12,L32,L35,L42,L46), L01,L10,L27,L28,L31,L39 and L51+. Judgment calls: L47 moved (replaced by L54); L24 and L26 kept (amended by L55/L51); L14 and L15 moved (grep found no string.Template in t3/). Kept-although-v1 reasons are in the commit message: L24, L26, L39, L44, L48. No PR exists yet; cf.ts publish-pr creates it after acceptance, from the handoff summary. Judged by intent from the commit message content."
+          },
+          {
+            "criterion": "No broken decision_log.md# anchors; moved-id citations resolve to stubs",
+            "met": true,
+            "evidence": "grep -rn 'decision_log.md#' docs AGENTS.md .planning: one hit, .planning/quick/261113-3g7.../PLAN.md:10 '#L31'. L31 is live and the link is unchanged by this task. No links to removed full-heading slugs. Every moved id keeps a stub heading in decision_log.md, so Lxx citations still resolve."
+          },
+          {
+            "criterion": "AGENTS.md has one added pointer line in Decisions; single-source statement unchanged",
+            "met": true,
+            "evidence": "git diff b2147ad HEAD -- AGENTS.md adds one bullet, wrapped over 2 lines, after the unchanged line '`docs/architecture/decision_log.md` is the single source of locked decisions.': '`docs/architecture/decision_log_v1.md` holds the superseded v1-runner decisions, kept for history, not binding; `decision_log.md` keeps a stub per moved id.'"
+          },
+          {
+            "criterion": "make verify exits 0, result line quoted in PR; PR body has moved-ids table and kept list",
+            "met": true,
+            "evidence": "Ran make verify in the worktree: EXIT 0, last line 'MutationTestExecutor Done in 52 seconds.' after 'Final mutation score of 82.74 is greater than or equal to break threshold 80'. No PR exists yet (gh pr list --head -> []). cf.ts publish-pr creates it after acceptance with a 'Verify: make verify passed at <sha>' line and the handoff summary. The moved-ids list (id: one-phrase reason) and the kept list are in the commit message. Judged by intent; the PR body itself could not be checked."
+          }
+        ]
+      },
+      "said": "I submitted the T-0143 result as passed: all 7 criteria met. Two of them, the classification reasons and the PR-body content, were judged by intent.\n- **No PR yet:** no PR exists for the branch, because the workflow opens the draft PR only after acceptance. So I couldn't check the PR body. The moved-ids list with reasons and the kept-although-v1 list (L24, L26, L39, L44, L48) are in the commit message instead.\n- **Archive check:** a script over both logs found L01..L59 each exactly once, with 30 ids moved. Each moved entry is byte-identical to the base commit. The only difference is one dropped trailing blank line after L50, the last entry in the archive. Stubs sit in the old order and live entries are unchanged.\n- **Gate:** `make verify` exited 0. Its last lines report a mutation score of 82.74 (threshold 80), done in 52 seconds.",
+      "startedAt": "2026-11-27T01:36:57.901Z",
+      "endedAt": "2026-11-27T01:39:46.176Z"
+    },
+    {
+      "name": "publish-pr",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "url": "https://github.com/Konstantin-Babushkin/code-factory/pull/99",
+        "created": true
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:39:46.183Z",
+      "endedAt": "2026-11-27T01:39:55.872Z"
+    },
+    {
+      "name": "pushed-at-0",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": "2026-11-27T01:39:55.877Z",
+      "said": null,
+      "startedAt": "2026-11-27T01:39:55.877Z",
+      "endedAt": "2026-11-27T01:39:55.877Z"
+    },
+    {
+      "name": "yolo-ready",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-11-27T01:39:55.881Z",
+      "endedAt": "2026-11-27T01:40:01.706Z"
+    },
+    {
+      "name": "yolo-settle-0",
+      "kind": "sleep",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-11-27T01:40:01.710Z",
+      "endedAt": "2026-11-27T01:42:07.798Z"
+    },
+    {
+      "name": "yolo-checks-1",
+      "kind": "wait",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "state": "open",
+        "checks": "none",
+        "mergeability": "mergeable",
+        "url": "https://github.com/Konstantin-Babushkin/code-factory/pull/99"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:42:07.803Z",
+      "endedAt": "2026-11-27T01:44:22.594Z"
+    },
+    {
+      "name": "yolo-merge-1",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "outcome": "done",
+        "value": null
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:44:22.599Z",
+      "endedAt": "2026-11-27T01:44:30.019Z"
+    },
+    {
+      "name": "yolo-live",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "ok": true,
+        "head": "5f54aa640c7f0a5e5d4b9c9ca55591ec64fd68bd",
+        "tail": "live-check: tree 5f54aa6, deployed files in /home/factory/.t3/workflows\n1. deploy: skipped, the deployed workflow files, lib/, prompts and bin/cf equal this tree's\nmake: Entering directory '/tmp/cf-live-dd4c3f253737608dfefbb351'\nmarked deployed: 5f54aa640c7f0a5e5d4b9c9ca55591ec64fd68bd 1795743868\nmake: Leaving directory '/tmp/cf-live-dd4c3f253737608dfefbb351'\n2. waiting up to 90s for a 'Workflows registered' event listing: cf-debt@1 cf-watch@1 cf@4 \n   registered: cf-watch@1 cf@4 cf-debt@1 \n3. all of t3/workflows/*.ts registered once, no load failure\n4. cf-watch run cf5490ed705b2f6b0287c7595b55ce4a: skipped\n4. cf-debt run 73856cda6359e0ec7893c24f60a3b79f: skipped\nlive-check: OK\n"
+      },
+      "said": null,
+      "startedAt": "2026-11-27T01:44:30.029Z",
+      "endedAt": "2026-11-27T01:44:38.478Z"
+    },
+    {
+      "name": "onEnd",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-11-27T01:44:38.495Z",
+      "endedAt": "2026-11-27T01:44:40.309Z"
+    }
+  ]
+}

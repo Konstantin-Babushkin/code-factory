@@ -1,13 +1,12 @@
 import json
 import os
-import sys
 from pathlib import Path
 
+from cf_cmd import CF_ARGV, CF_PYTHONPATH
 from shell import ProcessResult, run
 from stubs import write_script
 
 REPO_ROOT = Path(__file__).parents[1]
-CF = REPO_ROOT / "t3" / "bin" / "cf.py"
 EXAMPLE = REPO_ROOT / "t3" / "workflows" / "config.example" / "repos" / "example.json"
 URL = "https://github.com/org/foo.git"
 EXISTS = "ProjectAlreadyExistsError"
@@ -45,10 +44,11 @@ exit {t3_code}""",
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
+        "PYTHONPATH": CF_PYTHONPATH,
         "CF_WORKFLOWS": str(workflows),
         "CF_REPOS": str(tmp_path / "repos"),
     }
-    result = run((sys.executable, str(CF), *args), cwd=None, env=env, timeout=30)
+    result = run((*CF_ARGV, *args), cwd=None, env=env, timeout=30)
     calls = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     return result, calls
 

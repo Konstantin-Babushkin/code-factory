@@ -82,7 +82,8 @@ def test_factory_build_archives_the_commit_and_passes_its_full_sha_to_compose(
         "t3/REVISION",
         "t3/REVISION_TIME",
         "t3/workflows/cf.ts",
-        "t3/bin/cf.py",
+        "t3/bin/launcher.py",
+        "t3/bin/cf/cli.py",
     } <= names
     assert all(name == "Makefile" or name.startswith("t3") for name in names)
     with tarfile.open(archive) as bundle:
