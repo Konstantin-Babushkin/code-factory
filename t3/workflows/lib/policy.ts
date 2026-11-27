@@ -532,6 +532,15 @@ type Field<T> = { readonly value: T } | { readonly problem: string };
 const optionalText = (name: string, v: unknown): Field<string | null> =>
   v === undefined || v === null ? { value: null } : str(v) !== null ? { value: str(v) } : { problem: `runtime.${name} must be a non-empty text or null` };
 
+// Compose would resolve a relative env file against the worktree, but redaction reads it from the server's own directory:
+// its values would be started with and never redacted. So it must be absolute.
+const envFileField = (v: unknown): Field<string | null> => {
+  const text = optionalText("envFile", v);
+  return "value" in text && text.value !== null && !text.value.startsWith("/")
+    ? { problem: `runtime.envFile "${text.value}" must be an absolute path (its values are read to be redacted)` }
+    : text;
+};
+
 const minutesField = (name: string, v: unknown, fallback: number): Field<number> => {
   if (v === undefined) return { value: fallback };
   return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= RUNTIME_MAX_MINUTES
@@ -567,7 +576,7 @@ export const runtimeConfig = (raw: unknown): RuntimeConfig => {
   if (o.enabled !== true) return { kind: "invalid", problems: ["runtime.enabled must be true or false"] };
   const composeFiles = composeFilesField(o.composeFiles);
   const profile = optionalText("profile", o.profile);
-  const envFile = optionalText("envFile", o.envFile);
+  const envFile = envFileField(o.envFile);
   const service = serviceField(o.service);
   const readiness = readinessField(o.readiness);
   const start = minutesField("startTimeoutMinutes", o.startTimeoutMinutes, DEFAULT_START_MINUTES);

@@ -133,7 +133,7 @@ block (or with `enabled: false`) has exactly the steps of cf@6. cf@6 ignores the
   "enabled": false,
   "composeFiles": ["compose.yaml"],   // relative to the worktree, or absolute (required when enabled)
   "profile": null,
-  "envFile": null,                     // e.g. "/run/project.env", for Compose interpolation only
+  "envFile": null,                     // absolute, e.g. "/run/project.env"; Compose interpolation only, values redacted
   "service": "web",                    // the service under test (required when enabled)
   "readiness": "healthcheck",          // or "running"
   "startTimeoutMinutes": 15,           // above 0, at most 120

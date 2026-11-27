@@ -179,6 +179,14 @@ test("an enabled block with problems stops the run before any agent and names ev
   assert.equal(r.world.prs.length, 0);
 });
 
+test("a relative env file, whose values could not be redacted, stops the run before any agent", async () => {
+  const r = await run({ config: { ...runtimeConfig, runtime: { ...block, envFile: ".env" } } });
+  assert.equal(r.outcome.status, "stopped");
+  assert.match(r.outcome.reason ?? "", /envFile "\.env" must be an absolute path/);
+  assert.deepEqual(r.engine.agentCalls, []);
+  assert.deepEqual(r.world.runtime.events, []);
+});
+
 test("a service the Compose model does not have, or one without the healthcheck the block asks for, stops the run before the stack starts", async () => {
   const missing = await run({ runtime: { model: (p) => ({ ...webModel(p), services: [{ ...webModel(p).services[0]!, name: "api" }] }) } });
   assert.equal(missing.outcome.status, "stopped");

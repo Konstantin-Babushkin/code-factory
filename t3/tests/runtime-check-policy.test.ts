@@ -64,6 +64,7 @@ describe("the runtime block of a repo config", () => {
     ["an unknown readiness", on({ ...block, readiness: "http" }), /readiness "http" is neither "healthcheck" nor "running"/],
     ["a profile that is not text", on({ ...block, profile: 3 }), /profile must be a non-empty text or null/],
     ["an empty env file", on({ ...block, envFile: "" }), /envFile must be a non-empty text or null/],
+    ["a relative env file", on({ ...block, envFile: ".env" }), /envFile "\.env" must be an absolute path/],
     ["a start timeout of zero", on({ ...block, startTimeoutMinutes: 0 }), /startTimeoutMinutes must be a number above 0 and at most 120/],
     ["a start timeout over the bound", on({ ...block, startTimeoutMinutes: RUNTIME_MAX_MINUTES + 1 }), /startTimeoutMinutes/],
     ["a start timeout that is not a number", on({ ...block, startTimeoutMinutes: "15" }), /startTimeoutMinutes/],
