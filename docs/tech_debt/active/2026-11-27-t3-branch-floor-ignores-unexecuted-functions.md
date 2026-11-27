@@ -2,8 +2,7 @@
 
 Severity: nice
 Effort: low
-Status: resolved
-Resolved in: T-0165 commit "test(t3): floor lib line and function coverage"
+Status: active
 Date: 2026-11-27
 Source: T-0139 (cf-ports task 0, L59), found while demonstrating a failing check
 Related files:
