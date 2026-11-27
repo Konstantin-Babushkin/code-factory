@@ -110,7 +110,7 @@ test("#82 UNKNOWN mergeability: the PR state is read again until GitHub knows wh
   const pr = { project: "/repo", url: prUrl };
   const unknown = "view-open-unknown.json";
 
-  const settles = readsOf([unknown, unknown, "view-conflicting-changes-requested.json"]);
+  const settles = readsOf([unknown, unknown, "view-conflicting.json"]);
   assert.deepEqual(await settles.port.explainMergeRefusal(pr, "Pull request is not mergeable"), { kind: "conflict" });
   assert.equal(settles.views(), 3);
   assert.deepEqual(settles.pauses, [10, 10]);
