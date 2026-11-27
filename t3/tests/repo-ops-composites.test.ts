@@ -2,7 +2,7 @@
 // e2e and live-test run, the revert PR made with git, what cleanup removes, and the step that stops when a piece
 // of git or the host refuses. Over the fakes of git, shell, GitHub and host; shell commands are scripted programs.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
 import type { GitPort } from "../workflows/lib/ports/git.ts";
@@ -14,6 +14,9 @@ import { FakeClock } from "./fakes/engine.ts";
 import { FakeGit } from "./fakes/git.ts";
 import { FakeGitHub } from "./fakes/github.ts";
 import { FakeHost } from "./fakes/host.ts";
+import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
+
+after(removeTempDirs);
 
 type Program = (run: ShellRun) => { readonly exitCode: number; readonly output: string; readonly runsMinutes?: number };
 
@@ -55,9 +58,10 @@ const setup = async (options: { readonly tempDir?: string; readonly now?: () => 
   const shell = new ScriptedShell();
   const github = new FakeGitHub(new FakeClock());
   const base = (await git.resolveRef(project, "HEAD")) ?? "";
+  const tempDir = options.tempDir ?? makeTempDir("cf-composites-");
   const build = (parts: { git?: GitPort; host?: HostPort } = {}) =>
-    createRepoOps({ policy, git: parts.git ?? git, host: parts.host ?? host, shell, github, ...options });
-  return { git, remote, project, host, shell, github, base, ops: build().git, build };
+    createRepoOps({ policy, git: parts.git ?? git, host: parts.host ?? host, shell, github, ...options, tempDir });
+  return { git, remote, project, host, shell, github, base, tempDir, ops: build().git, build };
 };
 
 const branchWithCommit = async (git: FakeGit, project: string): Promise<string> => {
@@ -171,11 +175,11 @@ test("live: the command runs in a fresh worktree of the base, which is gone afte
   assert.deepEqual((await git.listWorktrees(project)).map((w) => w.path), [project]);
 });
 
-test("live: the worktree is made next to the host's temporary directory when none is configured", async () => {
-  const { host, project, shell, ops } = await setup();
+test("live: the worktree is made directly under the configured temporary directory", async () => {
+  const { tempDir, project, shell, ops } = await setup();
   shell.teach("make live", () => ({ exitCode: 0, output: "" }));
   await ops.live(liveArgs(project));
-  assert.deepEqual(shell.ran.map((r) => r.run.cwd), [`${host.tempDir()}/cf-live-runlive1`]);
+  assert.deepEqual(shell.ran.map((r) => r.run.cwd), [`${tempDir}/cf-live-runlive1`]);
 });
 
 test("live: a failing command is a failed live test, and the worktree is still removed", async () => {

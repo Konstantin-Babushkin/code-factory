@@ -132,12 +132,16 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
     version: 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     prompts: { load: async () => prompts }, git: world.git, github: world.github, spend: world.spend,
   });
-  const outcome = await engine.runWorkflow(
-    RUN_ID,
-    () => pipeline.body(task, { id: RUN_ID }),
-    (end) => pipeline.onEnd(task, { id: RUN_ID, outcome: end }),
-  );
-  return { outcome, world, engine, steps: engine.stepNames() };
+  try {
+    const outcome = await engine.runWorkflow(
+      RUN_ID,
+      () => pipeline.body(task, { id: RUN_ID }),
+      (end) => pipeline.onEnd(task, { id: RUN_ID, outcome: end }),
+    );
+    return { outcome, world, engine, steps: engine.stepNames() };
+  } finally {
+    world.dispose();
+  }
 };
 
 export const answer = (choice: string, reason?: string): Answer => ({ choice, ...(reason === undefined ? {} : { reason }) });

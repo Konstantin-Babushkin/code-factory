@@ -16,6 +16,15 @@ const noSourceReading = [
   },
 ];
 
+// A test that builds repo-ops without its own `tempDir` would remove run directories under the machine's /tmp
+// (a Stryker mutant of liveDirName/redDirName once wiped it). t3/tests/live/ runs on the real host and is exempt.
+const noRepoOpsWithoutTempDir = [
+  {
+    selector: "CallExpression[callee.name='createRepoOps']:not(:has(Property[key.name='tempDir']))",
+    message: "Pass `tempDir: <a mkdtemp directory the test removes>` to createRepoOps; the default is the machine's /tmp.",
+  },
+];
+
 // A static value import of lib/ in a top-level workflow file is served from the T3 loader's module cache
 // after a lib change; cf.ts and cf-watch.ts load lib/ with `await import(\`./lib/x.ts?v=<mtime>\`)` instead.
 // `import type` is erased, so it is fine.
@@ -120,7 +129,8 @@ export default defineConfig(
   { files: ["workflows/lib/ports/t3log.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn] } },
   // The GitHub fake's flows are plain generators: they run on their own state and never wait on an engine effect.
   { files: ["tests/fakes/github.ts"], rules: { "require-yield": "off" } },
-  { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
+  { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading, ...noRepoOpsWithoutTempDir] } },
+  { files: ["tests/live/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
   {
     files: ["workflows/lib/ports/**/*.ts"],
     ignores: ["workflows/lib/ports/engine-t3.ts"],
