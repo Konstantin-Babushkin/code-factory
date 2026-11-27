@@ -120,8 +120,8 @@ export const runsContract = (subject: RunsSubject): void => {
     test("one run is shown with its steps in order", async () => {
       const scene = subject.open();
       scene.holding([{ run: CF_RUN, steps: CF_STEPS }, { run: WATCH_RUN, steps: WATCH_STEPS }]);
-      assert.deepEqual(await scene.port.showRun(CF_RUN.runId), { ok: true, run: CF_RUN, steps: CF_STEPS });
-      assert.deepEqual(await scene.port.showRun(WATCH_RUN.runId), { ok: true, run: WATCH_RUN, steps: WATCH_STEPS });
+      assert.deepEqual(await scene.port.showRun(CF_RUN.runId), { ok: true, run: CF_RUN, steps: CF_STEPS, result: null });
+      assert.deepEqual(await scene.port.showRun(WATCH_RUN.runId), { ok: true, run: WATCH_RUN, steps: WATCH_STEPS, result: null });
     });
 
     test("a run the server does not know is a failure that says so", async () => {
@@ -135,7 +135,7 @@ export const runsContract = (subject: RunsSubject): void => {
     test("a CLI that exits non-zero is a failure that carries what it said", async () => {
       const scene = subject.open();
       scene.exiting("Error: cannot reach the T3 server");
-      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1")]) {
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {})]) {
         assert.equal(result.ok, false);
         assert.match(result.ok ? "" : result.reason, /cannot reach the T3 server/);
       }
@@ -144,7 +144,7 @@ export const runsContract = (subject: RunsSubject): void => {
     test("output that is not a run list or a run is a failure that carries what it said", async () => {
       const scene = subject.open();
       scene.answeringNoList("Error: no server");
-      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1")]) {
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {})]) {
         assert.equal(result.ok, false);
         assert.match(result.ok ? "" : result.reason, /no server/);
       }
@@ -163,6 +163,7 @@ export const runsContract = (subject: RunsSubject): void => {
       scene.missing();
       assert.equal((await scene.port.listRuns()).ok, false);
       assert.equal((await scene.port.showRun("r1")).ok, false);
+      assert.equal((await scene.port.startRun("w", "k", {})).ok, false);
     });
   });
 };

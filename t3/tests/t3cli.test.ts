@@ -154,6 +154,37 @@ describe("t3 cli port, real adapter only", () => {
   });
 });
 
+describe("t3 cli port: starting a run on the server of a base dir", () => {
+  const showFixture = fixture("workflow-show.json");
+  const stub = (baseDir?: string) => {
+    const dir = mkdtempSync(join(tmp, "t3-start-"));
+    const binary = join(dir, "t3");
+    writeFileSync(join(dir, "show"), showFixture);
+    writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(dir, "args")}'\ncat '${join(dir, "show")}'\n`);
+    chmodSync(binary, 0o755);
+    return { port: createT3Cli({ cwd: dir, binary, baseDir, log: () => {} }), args: () => readFileSync(join(dir, "args"), "utf8").trim().split("\n") };
+  };
+
+  test("it asks `t3 workflow start <workflow> --key <key> --input <json> --json` and returns the run with its result", async () => {
+    const t3 = stub();
+    const result = await t3.port.startRun("cf-engine-probe", "k1", { channel: "c" });
+    assert.deepEqual(t3.args(), ["workflow", "start", "cf-engine-probe", "--key", "k1", "--input", '{"channel":"c"}', "--json"]);
+    assert.equal(result.ok && result.run.workflow, "cf-watch");
+    assert.deepEqual(result.ok && result.result, ["sent: [IMG] origin/main 3a3c8f9"]);
+  });
+
+  test("a base dir is passed to every command as --base-dir, and without one nothing is added", async () => {
+    const withDir = stub("/tmp/some-base");
+    await withDir.port.listRuns();
+    assert.deepEqual(withDir.args().slice(-2), ["--base-dir", "/tmp/some-base"]);
+    await withDir.port.showRun("r1");
+    assert.deepEqual(withDir.args(), ["workflow", "show", "r1", "--json", "--base-dir", "/tmp/some-base"]);
+    const without = stub();
+    await without.port.listRuns();
+    assert.deepEqual(without.args(), ["workflow", "list", "--json"]);
+  });
+});
+
 const entry = (over: Record<string, unknown> = {}, request: Record<string, unknown> = {}) => ({
   runId: "r1", name: "human-1", request: { title: "Draft PR ready", choices: ["merge"], links: [], data: {}, ...request }, ...over,
 });
@@ -240,6 +271,7 @@ describe("recorded outputs of the pinned T3", () => {
 
   test("the real `show --json` is a run with its steps", () => {
     const shown = parseRunShow(fixture("workflow-show.json"));
+    assert.deepEqual(shown?.result, ["sent: [IMG] origin/main 3a3c8f9"]);
     assert.equal(shown?.run.runId, "7a9e6022e0243b02e3e0fae10fa84f90");
     assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1 }]);
   });
@@ -277,8 +309,16 @@ describe("parseRuns and parseRunShow", () => {
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry(), steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { kind: "step" }, { name: "b" }] })), {
       run: { runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null },
       steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { name: "b", kind: "", status: "", attempts: 1 }],
+      result: null,
     });
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry() }))?.steps, []);
+  });
+
+  test("the result of a run is what its body returned, null while it has none", () => {
+    assert.deepEqual(parseRunShow(JSON.stringify({ run: entry({ result: { sum: 42 } }) }))?.result, { sum: 42 });
+    assert.equal(parseRunShow(JSON.stringify({ run: entry({ result: 0 }) }))?.result, 0);
+    assert.equal(parseRunShow(JSON.stringify({ run: entry({ result: null }) }))?.result, null);
+    assert.equal(parseRunShow(JSON.stringify({ run: entry() }))?.result, null);
   });
 
   test("anything that is not an object with a run is no data", () => {
