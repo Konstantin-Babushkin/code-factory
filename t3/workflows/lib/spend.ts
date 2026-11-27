@@ -1,14 +1,13 @@
-// Reads Claude Code transcripts for the spend limits (L55). The only I/O of that feature; the
-// parsing, pricing and summing are in budget.ts, passed in so cf.ts and `cf spend` share one copy
-// and a budget hot reload (cf.ts imports both with the mtime in the URL) reaches this file too.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+// The spend limits (L55) as one composition: the transcripts port gives the usage lines, budget.ts parses and sums
+// them. Both come in as arguments so cf.ts and `cf spend` share one copy and a budget hot reload (cf.ts imports both
+// with the mtime in the URL) reaches this file too. The only I/O left here is the optional config JSON.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import type { TranscriptsPort } from "./ports/transcripts.ts";
 
 type Budget = typeof import("./budget.ts");
 type Watch = typeof import("./watch.ts");
-
-export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
 
 export type SpendQuery = {
   readonly root: string;
@@ -19,65 +18,12 @@ export type SpendQuery = {
   readonly isDayNeeded: boolean;
 };
 
-const subdirs = (dir: string): string[] => {
-  try {
-    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  } catch {
-    return [];
-  }
-};
-
-// <dir>/<session>.jsonl, plus <dir>/<session>/subagents/*.jsonl (their usage is billed too; a
-// message listed twice is deduplicated by id).
-const transcripts = (dir: string): string[] => {
-  const files: string[] = [];
-  const add = (d: string) => {
-    try {
-      for (const f of readdirSync(d)) if (f.endsWith(".jsonl")) files.push(join(d, f));
-    } catch {
-      // an unreadable dir counts as empty
-    }
-  };
-  add(dir);
-  for (const s of subdirs(dir)) add(join(dir, s, "subagents"));
-  return files;
-};
-
-const mtimeMs = (path: string): number => {
-  try {
-    return statSync(path).mtimeMs;
-  } catch {
-    return 0;
-  }
-};
-
-const linesOf = (path: string): string[] => {
-  try {
-    return readFileSync(path, "utf8").split("\n");
-  } catch {
-    return [];
-  }
-};
-
-// Only dirs of cf worktrees are opened. Without a day limit only the wanted tasks' dirs are read;
-// with one, every cf dir, but only files modified since the local day started.
-export const readSpend = (p: Budget, q: SpendQuery) => {
-  const dirStart = q.isDayNeeded ? p.dayBounds(q.now, q.timeZone).start : Infinity;
+export const readSpend = (p: Budget, transcripts: TranscriptsPort, q: SpendQuery) => {
+  const since = q.isDayNeeded ? p.dayBounds(q.now, q.timeZone).start : Infinity;
   const usages: import("./budget.ts").TaggedUsage[] = [];
-  if (existsSync(q.root)) {
-    for (const dir of subdirs(q.root)) {
-      const task = p.taskDirId(dir);
-      if (task === null) continue;
-      const isWanted = q.taskIds.includes(task);
-      if (!isWanted && !q.isDayNeeded) continue;
-      for (const file of transcripts(join(q.root, dir))) {
-        if (!isWanted && mtimeMs(file) < dirStart) continue;
-        for (const line of linesOf(file)) {
-          const u = p.parseUsageLine(line);
-          if (u !== null) usages.push({ ...u, task });
-        }
-      }
-    }
+  for (const { task, line } of transcripts.usageLines({ root: q.root, since, taskIds: q.taskIds })) {
+    const u = p.parseUsageLine(line);
+    if (u !== null) usages.push({ ...u, task });
   }
   return p.spendOf(usages, q.prices, q.taskIds, q.now, q.timeZone);
 };

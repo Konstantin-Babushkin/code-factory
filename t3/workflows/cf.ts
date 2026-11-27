@@ -24,10 +24,14 @@ const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
 const { debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
-// The transcript reader gets the budget and watch modules as arguments, so one reload covers all of them.
+// The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
 const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
-const { CLAUDE_PROJECTS, readSpend, spendSettings } =
+const { readSpend, spendSettings } =
   (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
+const TRANSCRIPTS = fileURLToPath(new URL("./lib/ports/transcripts.ts", import.meta.url));
+const { CLAUDE_PROJECTS, createTranscripts } =
+  (await import(`./lib/ports/transcripts.ts?v=${statSync(TRANSCRIPTS).mtimeMs}`)) as typeof import("./lib/ports/transcripts.ts");
+const transcripts = createTranscripts(budgetModule.taskDirId);
 const PIPELINE = fileURLToPath(new URL("./lib/pipeline.ts", import.meta.url));
 const { createPipeline } = (await import(`./lib/pipeline.ts?v=${statSync(PIPELINE).mtimeMs}`)) as typeof import("./lib/pipeline.ts");
 const REPO_OPS = fileURLToPath(new URL("./lib/repo-ops.ts", import.meta.url));
@@ -192,7 +196,7 @@ const pipelineFor = (version: number) => createPipeline({
     read: async (id, limits, now) => {
       const { timeZone, prices } = spendSettings(budgetModule, watchModule, `${DIR}config`);
       const isDayNeeded = limits.perDay !== null;
-      const spend = readSpend(budgetModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
+      const spend = readSpend(budgetModule, transcripts, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
       return { taskUsd: spend.tasks[id] ?? 0, dayUsd: isDayNeeded ? spend.dayUsd : 0, timeZone, unknownModels: spend.unknownModels };
     },
   },

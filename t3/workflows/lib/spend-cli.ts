@@ -2,7 +2,8 @@
 // Standalone process, so a static import of budget is fine here (no T3 module cache).
 import * as budget from "./budget.ts";
 import * as watch from "./watch.ts";
-import { CLAUDE_PROJECTS, readSpend, spendSettings } from "./spend.ts";
+import { CLAUDE_PROJECTS, createTranscripts } from "./ports/transcripts.ts";
+import { readSpend, spendSettings } from "./spend.ts";
 
 const [configDir, ...taskIds] = process.argv.slice(2);
 if (!configDir) {
@@ -11,5 +12,5 @@ if (!configDir) {
 }
 const { timeZone, prices } = spendSettings(budget, watch, configDir);
 const root = process.env.CF_CLAUDE_PROJECTS ?? CLAUDE_PROJECTS;
-const spend = readSpend(budget, { root, now: Date.now(), timeZone, prices, taskIds, isDayNeeded: true });
+const spend = readSpend(budget, createTranscripts(budget.taskDirId), { root, now: Date.now(), timeZone, prices, taskIds, isDayNeeded: true });
 console.log(JSON.stringify({ ...spend, timeZone }));

@@ -16,11 +16,25 @@ module.exports = {
       to: { dependencyTypes: ["core"] },
     },
     {
-      name: "spend-imports-only-fs-os-path",
+      name: "spend-imports-only-fs-path",
       severity: "error",
-      comment: "lib/spend.ts reads transcripts: node:fs, node:os and node:path, nothing else.",
+      comment: "lib/spend.ts composes the transcripts port and budget; its only I/O is the config JSON: node:fs and node:path, nothing else.",
       from: { path: "^workflows/lib/spend\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?(fs|path)$" },
+    },
+    {
+      name: "transcripts-port-imports-only-fs-os-path",
+      severity: "error",
+      comment: "The transcripts port is the one file that reads Claude transcripts: node:fs, node:os and node:path, nothing else.",
+      from: { path: "^workflows/lib/ports/transcripts\\.ts$" },
       to: { dependencyTypes: ["core"], pathNot: "^(node:)?(fs|os|path)$" },
+    },
+    {
+      name: "transcripts-only-in-the-port",
+      severity: "error",
+      comment: "Transcripts are read from disk only through lib/ports/transcripts.ts; the rest of lib/ takes the port as an argument (only the CLI entry and tests build it).",
+      from: { path: "^workflows/lib/", pathNot: "^workflows/lib/(ports/transcripts|spend-cli)\\.ts$" },
+      to: { path: "^workflows/lib/ports/transcripts\\.ts$", dependencyTypesNot: ["type-only"] },
     },
     {
       name: "pipeline-no-node",

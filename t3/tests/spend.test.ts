@@ -7,8 +7,13 @@ import { test } from "node:test";
 import * as budget from "../workflows/lib/budget.ts";
 import { DEFAULT_PRICES } from "../workflows/lib/budget.ts";
 import * as watch from "../workflows/lib/watch.ts";
-import { readSpend, spendSettings } from "../workflows/lib/spend.ts";
+import { createTranscripts } from "../workflows/lib/ports/transcripts.ts";
+import { readSpend as readSpendFrom, spendSettings } from "../workflows/lib/spend.ts";
+import { FakeTranscripts } from "./fakes/transcripts.ts";
 import { at, line, SG } from "./transcript-lines.ts";
+
+const transcripts = createTranscripts(budget.taskDirId);
+const readSpend = (p: typeof budget, q: Parameters<typeof readSpendFrom>[2]) => readSpendFrom(p, transcripts, q);
 
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "cf-spend-"));
@@ -64,4 +69,23 @@ test("spendSettings: defaults without config, time zone and prices from it", () 
   const s = spendSettings(budget, watch, join(root, "cfg"));
   assert.equal(s.timeZone, "UTC");
   assert.equal(s.prices["x-model"].output, 2);
+});
+
+test("readSpend asks the port for the wanted tasks only without a day limit, and for files since the local day start with one", () => {
+  const fake = new FakeTranscripts(budget.taskDirId);
+  const now = at("2026-11-26T17:10:00Z");
+  const query = { root: fake.root, now, timeZone: SG, prices: DEFAULT_PRICES, taskIds: ["T-0108"] };
+  readSpendFrom(budget, fake, { ...query, isDayNeeded: false });
+  readSpendFrom(budget, fake, { ...query, isDayNeeded: true });
+  assert.deepEqual(fake.queries, [
+    { root: fake.root, since: Infinity, taskIds: ["T-0108"] },
+    { root: fake.root, since: at("2026-11-26T16:00:00Z"), taskIds: ["T-0108"] },
+  ]);
+});
+
+test("readSpend sums what the port returns and drops lines that are not usage", () => {
+  const fake = new FakeTranscripts(budget.taskDirId);
+  fake.put("-w-code-factory-cf-T-0108-x-aaaa", "s1.jsonl", [out1m("a", "2026-11-26T10:00:00Z"), "garbage", line({ type: "user" })]);
+  const s = readSpendFrom(budget, fake, { root: fake.root, now: at("2026-11-26T17:10:00Z"), timeZone: SG, prices: DEFAULT_PRICES, taskIds: ["T-0108"], isDayNeeded: false });
+  assert.equal(s.tasks["T-0108"], 20);
 });
