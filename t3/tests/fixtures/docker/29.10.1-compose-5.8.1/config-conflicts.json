@@ -1,0 +1,87 @@
+{
+  "name": "cfrecorded",
+  "networks": {
+    "front": {
+      "name": "cfrecorded_front",
+      "ipam": {}
+    },
+    "shared": {
+      "name": "shared-net",
+      "ipam": {},
+      "external": true
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx:1.27-alpine",
+      "networks": {
+        "front": null,
+        "shared": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/recorded/conflicts/site",
+          "target": "/usr/share/nginx/html",
+          "read_only": true,
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "cache",
+          "target": "/var/cache/nginx",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "shared-data",
+          "target": "/data",
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/etc/hostname",
+          "target": "/host-name",
+          "read_only": true,
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 80,
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "worker": {
+      "container_name": "fixed-worker",
+      "command": [
+        "sleep",
+        "3600"
+      ],
+      "entrypoint": null,
+      "image": "busybox:1.37",
+      "networks": {
+        "front": null
+      }
+    }
+  },
+  "volumes": {
+    "cache": {
+      "name": "cfrecorded_cache"
+    },
+    "shared-data": {
+      "name": "shared-data",
+      "external": true
+    }
+  }
+}

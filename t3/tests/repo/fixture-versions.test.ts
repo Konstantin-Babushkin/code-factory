@@ -4,9 +4,13 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { DOCKER_FIXTURE_VERSION } from "../fakes/docker.ts";
+import { dockerFixtureVersion } from "../live/record.ts";
+
 const CLAUDE_FIXTURES = new URL("../fixtures/claude/", import.meta.url);
 const GH_FIXTURES = new URL("../fixtures/gh/", import.meta.url);
 const T3_FIXTURES = new URL("../fixtures/t3/", import.meta.url);
+const DOCKER_FIXTURES = new URL("../fixtures/docker/", import.meta.url);
 const DOCKERFILE = new URL("../../../infra/factory/Dockerfile", import.meta.url);
 
 test("the recorded Claude Code fixtures are those of the version pinned in the Dockerfile", () => {
@@ -30,4 +34,15 @@ test("the recorded gh fixtures are those of the version pinned in the Dockerfile
 
 test("the Dockerfile installs gh at the pinned version, not whatever apt offers", () => {
   assert.match(readFileSync(DOCKERFILE, "utf8"), /install -y --no-install-recommends gh=\$\{GH_VERSION\}/);
+});
+
+test("the recorded docker fixtures are those of the Docker CLI and Compose plugin pinned in the Dockerfile", () => {
+  const dockerfile = readFileSync(DOCKERFILE, "utf8");
+  const versions = readdirSync(DOCKER_FIXTURES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.deepEqual(versions, [dockerFixtureVersion(dockerfile)], "bump the pin and re-record the fixtures together (make contract.record RECORD=docker, then the hand-written ones: docker/README.md)");
+  assert.equal(DOCKER_FIXTURE_VERSION, dockerFixtureVersion(dockerfile), "set DOCKER_FIXTURE_VERSION in t3/tests/fakes/docker.ts");
+});
+
+test("the Dockerfile installs the Docker CLI and the Compose plugin at the pinned versions", () => {
+  assert.match(readFileSync(DOCKERFILE, "utf8"), /docker-ce-cli=\$\{DOCKER_CLI_VERSION\} docker-compose-plugin=\$\{DOCKER_COMPOSE_VERSION\}/);
 });

@@ -1,0 +1,27 @@
+services:
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+      - "80"
+    volumes:
+      - ./site:/usr/share/nginx/html:ro
+      - cache:/var/cache/nginx
+      - shared-data:/data
+      - /etc/hostname:/host-name:ro
+    networks: [front, shared]
+  worker:
+    image: busybox:1.37
+    container_name: fixed-worker
+    command: ["sleep", "3600"]
+    networks: [front]
+networks:
+  front: {}
+  shared:
+    external: true
+    name: shared-net
+volumes:
+  cache: {}
+  shared-data:
+    external: true
+    name: shared-data

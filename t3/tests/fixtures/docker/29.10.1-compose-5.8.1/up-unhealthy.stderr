@@ -1,0 +1,3 @@
+ Container {{project}}-web-1  Waiting
+ Container {{project}}-web-1  Error
+container {{project}}-web-1 is unhealthy

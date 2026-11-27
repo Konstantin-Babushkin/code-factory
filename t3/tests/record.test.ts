@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { installedGhVersion, parseManifest, pinOf, reduceTranscriptLine, splitArgs } from "./live/record.ts";
+import { dockerFixtureVersion, installedGhVersion, parseManifest, pinOf, recordedDir, reduceTranscriptLine, splitArgs, upstreamVersion } from "./live/record.ts";
 
 test("a gh command line splits on spaces, and a double-quoted argument stays one", () => {
   assert.deepEqual(splitArgs('pr list --search "Revert in:title" --limit 30'), ["pr", "list", "--search", "Revert in:title", "--limit", "30"]);
@@ -41,4 +41,20 @@ test("gh is recorded only when the installed version is the Dockerfile pin", () 
   assert.equal(installedGhVersion("gh version 2.106.0 (2026-11-25)\nhttps://github.com/cli/cli/releases/tag/v2.106.0\n", "2.106.0"), "2.106.0");
   assert.throws(() => installedGhVersion("gh version 2.107.0 (2026-12-01)\n", "2.106.0"), /gh on this host is 2.107.0, the Dockerfile pins 2.106.0/);
   assert.throws(() => installedGhVersion("not gh\n", "2.106.0"), /cannot read the gh version/);
+});
+
+test("the upstream version of an apt pin has no epoch and no package revision", () => {
+  assert.equal(upstreamVersion("5:29.10.1-1~debian.12~bookworm"), "29.10.1");
+  assert.equal(upstreamVersion("5.8.1-1~debian.12~bookworm"), "5.8.1");
+  assert.equal(upstreamVersion("2.106.0"), "2.106.0");
+});
+
+test("the docker fixtures directory names the CLI and the Compose plugin of the Dockerfile", () => {
+  const dockerfile = "ARG DOCKER_CLI_VERSION=5:29.10.1-1~debian.12~bookworm\nARG DOCKER_COMPOSE_VERSION=5.8.1-1~debian.12~bookworm\n";
+  assert.equal(dockerFixtureVersion(dockerfile), "29.10.1-compose-5.8.1");
+  assert.throws(() => dockerFixtureVersion("ARG DOCKER_CLI_VERSION=1\n"), /no DOCKER_COMPOSE_VERSION/);
+});
+
+test("a recorded setup directory is rewritten to a path no host has", () => {
+  assert.equal(recordedDir("web"), "/recorded/web");
 });

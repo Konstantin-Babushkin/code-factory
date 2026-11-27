@@ -1,0 +1,42 @@
+{
+  "name": "cfrecorded",
+  "networks": {
+    "default": {
+      "name": "cfrecorded_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": [
+        "httpd",
+        "-f",
+        "-p",
+        "3000"
+      ],
+      "entrypoint": null,
+      "image": "busybox:1.37",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "worker": {
+      "command": [
+        "sleep",
+        "3600"
+      ],
+      "entrypoint": null,
+      "image": "busybox:1.37",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

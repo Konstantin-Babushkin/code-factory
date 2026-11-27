@@ -79,6 +79,20 @@ module.exports = {
       to: { path: "^workflows/lib/ports/t3(cli|log)\\.ts$", dependencyTypesNot: ["type-only"] },
     },
     {
+      name: "runtime-port-imports-only-child-process",
+      severity: "error",
+      comment: "The product runtime port is the one file that spawns docker: node:child_process, nothing else. Files and the OS (secrets, hostname) come through the host port.",
+      from: { path: "^workflows/lib/ports/runtime\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?child_process$" },
+    },
+    {
+      name: "runtime-only-in-the-port",
+      severity: "error",
+      comment: "Docker is reached only through lib/ports/runtime.ts; the rest of lib/ takes its types (the wiring builds it, and only the wiring and t3/tests/live/ build the real runner, ESLint noRealDockerRunner).",
+      from: { path: "^workflows/lib/", pathNot: "^workflows/lib/ports/runtime\\.ts$" },
+      to: { path: "^workflows/lib/ports/runtime\\.ts$", dependencyTypesNot: ["type-only"] },
+    },
+    {
       name: "pipeline-no-node",
       severity: "error",
       comment: "lib/pipeline.ts does no I/O: no node:* import. The engine and the I/O helpers come in as typed arguments (cf-ports, L59).",

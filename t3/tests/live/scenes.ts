@@ -13,11 +13,13 @@ import { createGitHub, execGh, type GhRunner } from "../../workflows/lib/ports/g
 import type { HostPort } from "../../workflows/lib/ports/host.ts";
 import { createNotify } from "../../workflows/lib/ports/notify.ts";
 import { createShell } from "../../workflows/lib/ports/shell.ts";
+import { execDocker, type DockerRunner } from "../../workflows/lib/ports/runtime.ts";
 import { createT3Cli, type T3CliPort } from "../../workflows/lib/ports/t3cli.ts";
 import { createT3Log, T3_LOG_DIR } from "../../workflows/lib/ports/t3log.ts";
 import { CLAUDE_PROJECTS, createTranscripts } from "../../workflows/lib/ports/transcripts.ts";
 import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
 import { bareEngine, Fx, NO_SCHEMAS } from "../fakes/engine.ts";
+import { dockerSkipReason, runDockerRoundTrip, type DockerSceneDeps } from "./docker-scene.ts";
 import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
 import type { Scene } from "./runner.ts";
 
@@ -189,6 +191,16 @@ export const githubScene = (env: LiveEnv, gh: GhRunner = execGh): Scene => {
   };
 };
 
+const httpText = async (url: string): Promise<string> => (await fetch(url, { signal: AbortSignal.timeout(5000) })).text();
+
+// The product runtime port against the host's Docker daemon (L61). It starts a throwaway stack under CF_LIVE_ROOT and removes it.
+export const dockerScene = (env: LiveEnv, runner: DockerRunner = execDocker, fetchText: (url: string) => Promise<string> = httpText): Scene => {
+  const deps: DockerSceneDeps = {
+    host: env.host, runner, fetchText, now: env.now, log: env.log, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+  return { name: "docker", skipReason: () => dockerSkipReason(deps), run: () => runDockerRoundTrip(deps) };
+};
+
 export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   hostScene(env),
   t3cliScene(env, createT3Cli({ cwd: env.t3Dir, log: () => {} })),
@@ -197,4 +209,5 @@ export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   gitScene(env),
   notifyScene(env),
   githubScene(env),
+  dockerScene(env),
 ];

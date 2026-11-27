@@ -331,3 +331,168 @@ export const NO_RED_TEST_REASON = "no test reproduces the bug";
 
 // The directory of the temporary worktree of origin/<base> the red check runs in: one per run.
 export const redDirName = (runId: string): string => `cf-red-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
+
+// --- Product runtime (L61 task 2): decisions about the product's own Compose stack on the host daemon ---
+// The port (lib/ports/runtime.ts) turns `docker compose config` into this model and asks these functions what it means.
+
+export type RuntimePhase = "pre" | "post";
+
+export const PROJECT_NAME_MAX = 63;
+const MIN_RUN_TAIL = 8;
+const PROJECT_PREFIX = "cf-";
+const LONGEST_PHASE_SEGMENT = "-post-";
+// Room is kept for MIN_RUN_TAIL characters of the run id after the longest `cf-<instance>-post-`.
+export const MAX_INSTANCE_LENGTH = PROJECT_NAME_MAX - PROJECT_PREFIX.length - LONGEST_PHASE_SEGMENT.length - MIN_RUN_TAIL;
+const INSTANCE_NAME = /^[a-z0-9][a-z0-9_-]*$/;
+// The run tail has no `-` or `_`: the last two `-` separated parts of an owned name are always phase and tail, so no
+// name can belong to two instances (`a` and `a-pre` would otherwise both own `cf-a-pre-pre-x`).
+const OWNED_SUFFIX = /^(pre|post)-[a-z0-9]+$/;
+
+export const isValidInstance = (instance: string): boolean => INSTANCE_NAME.test(instance) && instance.length <= MAX_INSTANCE_LENGTH;
+
+// null: the instance cannot own names, or the run id has no letter or digit to tell runs apart.
+export const runtimeProjectName = (instance: string, phase: RuntimePhase, runId: string): string | null => {
+  if (!isValidInstance(instance)) return null;
+  const prefix = `${PROJECT_PREFIX}${instance}-${phase}-`;
+  const tail = runId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(-(PROJECT_NAME_MAX - prefix.length));
+  return tail === "" ? null : `${prefix}${tail}`;
+};
+
+// The only test between a bug and somebody else's containers: stop and connect act on a project only when this is true.
+export const isOwnedProject = (instance: string, name: string): boolean => {
+  if (!isValidInstance(instance) || name.length > PROJECT_NAME_MAX) return false;
+  const prefix = `${PROJECT_PREFIX}${instance}-`;
+  return name.startsWith(prefix) && OWNED_SUFFIX.test(name.slice(prefix.length));
+};
+
+export const ownedProjects = (instance: string, names: ReadonlyArray<string>): ReadonlyArray<string> =>
+  names.filter((name) => isOwnedProject(instance, name));
+
+// Owned projects no live run can name: a crashed run left them.
+export const orphanProjects = (instance: string, names: ReadonlyArray<string>, liveRunIds: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const phases: ReadonlyArray<RuntimePhase> = ["pre", "post"];
+  const live = new Set(liveRunIds.flatMap((runId) => phases.flatMap((phase) => runtimeProjectName(instance, phase, runId) ?? [])));
+  return ownedProjects(instance, names).filter((name) => !live.has(name));
+};
+
+export type PublishedPort = { readonly hostPort: string; readonly containerPort: number; readonly protocol: string };
+export type ComposeService = {
+  readonly name: string;
+  // null: Compose names the container itself.
+  readonly containerName: string | null;
+  // Only ports with a fixed host port; a port Docker picks is not listed.
+  readonly publishedPorts: ReadonlyArray<PublishedPort>;
+  // Every port the service listens on in its container (`ports` targets and `expose`), ascending.
+  readonly containerPorts: ReadonlyArray<number>;
+  readonly bindSources: ReadonlyArray<string>;
+  // Keys into ComposeModel.networks / .volumes (named volumes only).
+  readonly networks: ReadonlyArray<string>;
+  readonly volumes: ReadonlyArray<string>;
+};
+// `name` is the name on the daemon; `isExternal`: Compose did not create it and will not remove it.
+export type ComposeResource = { readonly key: string; readonly name: string; readonly isExternal: boolean };
+export type ComposeModel = {
+  readonly services: ReadonlyArray<ComposeService>;
+  readonly networks: ReadonlyArray<ComposeResource>;
+  readonly volumes: ReadonlyArray<ComposeResource>;
+};
+
+const normalizeAbsolute = (path: string): string | null => {
+  if (!path.startsWith("/")) return null;
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return `/${parts.join("/")}`;
+};
+
+// `path` is `dir` or inside it, after resolving `.` and `..` (symlinks are not resolved); relative paths are never inside.
+export const isUnder = (path: string, dir: string): boolean => {
+  const p = normalizeAbsolute(path);
+  const d = normalizeAbsolute(dir);
+  if (p === null || d === null) return false;
+  return p === d || p.startsWith(d === "/" ? "/" : `${d}/`);
+};
+
+export type IsolationConflict = { readonly service: string; readonly setting: string };
+
+// Anything here defeats the unique project name: two runs of the setup would collide, so they must run one at a time.
+export const isolationConflicts = (model: ComposeModel, projectDir: string): ReadonlyArray<IsolationConflict> => {
+  const externalIn = (resources: ReadonlyArray<ComposeResource>, key: string): ComposeResource | undefined =>
+    resources.find((r) => r.key === key && r.isExternal);
+  return model.services.flatMap((service): ReadonlyArray<IsolationConflict> => [
+    ...(service.containerName === null ? [] : [{ service: service.name, setting: `container_name: ${service.containerName}` }]),
+    ...service.publishedPorts.map((p) => ({ service: service.name, setting: `ports: ${p.hostPort}:${p.containerPort}/${p.protocol}` })),
+    ...service.networks.flatMap((key) => externalIn(model.networks, key) ?? []).map((n) => ({ service: service.name, setting: `networks: ${n.key} is external (${n.name})` })),
+    ...service.volumes.flatMap((key) => externalIn(model.volumes, key) ?? []).map((v) => ({ service: service.name, setting: `volumes: ${v.key} is external (${v.name})` })),
+    ...service.bindSources.filter((source) => !isUnder(source, projectDir)).map((source) => ({ service: service.name, setting: `bind source ${source} is outside the project directory` })),
+  ]);
+};
+
+export const WORKTREES_ROOT = "/home/factory/.t3/worktrees";
+
+// Where the host daemon sees the same files at the same paths: the task worktrees, and CF_LIVE_ROOT when it is set.
+export const hostVisibleRoots = (liveRoot: string | null): ReadonlyArray<string> =>
+  liveRoot === null || liveRoot === "" ? [WORKTREES_ROOT] : [WORKTREES_ROOT, liveRoot];
+
+export type HostVisibility = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+// A bind source the daemon cannot see is created empty on the host, silently. No bind mount, no constraint.
+export const hostVisibility = (model: ComposeModel, projectDir: string, roots: ReadonlyArray<string>): HostVisibility => {
+  const hasBindMounts = model.services.some((service) => service.bindSources.length > 0);
+  if (!hasBindMounts || roots.some((root) => isUnder(projectDir, root))) return { ok: true };
+  return {
+    ok: false,
+    reason: `project directory ${projectDir} is not under a host-visible root (${roots.join(", ")}); the daemon would create empty directories on the host for its bind mounts`,
+  };
+};
+
+export type StartedService = { readonly name: string; readonly dnsName: string; readonly containerPorts: ReadonlyArray<number> };
+
+export const startedServices = (model: ComposeModel): ReadonlyArray<StartedService> =>
+  model.services.map((service) => ({ name: service.name, dnsName: service.name, containerPorts: service.containerPorts }));
+
+// The networks the stack's own services sit on (an external network is not the stack's to join), by name on the daemon.
+export const joinableNetworks = (model: ComposeModel): ReadonlyArray<string> => {
+  const used = new Set(model.services.flatMap((service) => service.networks));
+  const names = model.networks.filter((n) => !n.isExternal && used.has(n.key)).map((n) => n.name);
+  return [...new Set(names)].sort();
+};
+
+export const REDACTED = "[redacted]";
+export const MIN_SECRET_LENGTH = 8;
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// One pass, longest value first at each position, so a secret that holds another is replaced whole and the marker is never rescanned.
+export const redactSecrets = (text: string, secrets: ReadonlyArray<string>): string => {
+  const known = [...new Set(secrets)].filter((s) => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length);
+  if (known.length === 0) return text;
+  return text.replace(new RegExp(known.map(escapeRegExp).join("|"), "g"), REDACTED);
+};
+
+const DOTENV_LINE = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(.*)$/;
+const DOUBLE_QUOTED = /^"((?:[^"\\]|\\.)*)"/;
+const SINGLE_QUOTED = /^'([^']*)'/;
+const UNCLOSED_QUOTE = /^["'](.*)$/;
+const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r" };
+
+const dotenvValue = (written: string): string => {
+  const double = DOUBLE_QUOTED.exec(written);
+  if (double) return double[1]!.replace(/\\(.)/g, (_m, c: string) => ESCAPES[c] ?? c);
+  const single = SINGLE_QUOTED.exec(written);
+  if (single) return single[1]!;
+  const unclosed = UNCLOSED_QUOTE.exec(written);
+  if (unclosed) return unclosed[1]!;
+  return written.replace(/\s+#.*$/, "").trim();
+};
+
+// The values of a dotenv text (`KEY=value`, `export KEY=value`, quotes, `# comments`, blank lines); empty values are dropped.
+export const dotenvValues = (text: string): ReadonlyArray<string> =>
+  text.split(/\r?\n/).flatMap((line) => {
+    const written = DOTENV_LINE.exec(line)?.[1];
+    const value = written === undefined ? "" : dotenvValue(written.trim());
+    return value === "" ? [] : [value];
+  });

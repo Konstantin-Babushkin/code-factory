@@ -1,0 +1,8 @@
+services:
+  api:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "3000"]
+    ports: ["3000"]
+  worker:
+    image: busybox:1.37
+    command: ["sleep", "3600"]

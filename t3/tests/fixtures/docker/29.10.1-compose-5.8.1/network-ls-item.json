@@ -1,0 +1,1 @@
+{"CreatedAt":"2026-11-27 10:00:00.000000000 +0000 UTC","Driver":"bridge","ID":"0123456789ab","IPv6":"false","Internal":"false","Labels":"com.docker.compose.network=default,com.docker.compose.project={{project}}","Name":"{{network}}","Scope":"local"}
