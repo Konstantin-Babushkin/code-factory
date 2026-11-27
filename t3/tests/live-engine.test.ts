@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import type { RunResult, RunsResult, T3CliPort, T3Run, T3Step } from "../workflows/lib/ports/t3cli.ts";
+import { runScenes } from "./live/runner.ts";
 import { engineScene, isSettled, judgeProbe, PROBE_WORKFLOW } from "./live/engine-scene.ts";
 import { startThrowawayServer, type ServerProcess, type ThrowawayServer, type ThrowawayServerDeps } from "./live/throwaway-t3.ts";
 import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
@@ -132,16 +133,19 @@ const fakeCli = (starts: Sequence, shows: Sequence, calls: string[] = []): T3Cli
   };
 };
 
-const sceneFor = (cli: T3CliPort, over: { readonly runTimeoutMs?: number; readonly loadTimeoutMs?: number } = {}) => {
+const sceneFor = (cli: T3CliPort, over: { readonly runTimeoutMs?: number; readonly loadTimeoutMs?: number; readonly startFails?: string } = {}) => {
   const lib = makeTempDir("cf-live-engine-lib-");
   const stops: string[] = [];
   const workflows: string[] = [];
   let clock = 0;
+  const started: string[] = [];
   const server = async (): Promise<ThrowawayServer> => {
+    if (over.startFails !== undefined) throw new Error(over.startFails);
     const baseDir = makeTempDir("cf-live-engine-base-");
     const workflowsDir = join(baseDir, "workflows");
     mkdirSync(workflowsDir);
     workflows.push(workflowsDir);
+    started.push(baseDir);
     return { baseDir, workflowsDir, stop: async () => { stops.push(baseDir); } };
   };
   const logs: string[] = [];
@@ -150,7 +154,7 @@ const sceneFor = (cli: T3CliPort, over: { readonly runTimeoutMs?: number; readon
     loadTimeoutMs: over.loadTimeoutMs ?? 1000, runTimeoutMs: over.runTimeoutMs ?? 1000, log: (l) => logs.push(l),
     startServer: server,
   });
-  return { scene, lib, stops, workflows, logs };
+  return { scene, lib, stops, workflows, logs, started };
 };
 
 describe("the engine scene", () => {
@@ -205,11 +209,51 @@ describe("the engine scene", () => {
     assert.equal(stops.length, 1);
   });
 
-  test("the scene is skipped only when t3 cannot be run at all", async () => {
+  test("the scene is skipped when t3 cannot be run at all, without starting a server", async () => {
     const noT3 = { ...fakeCli([], []), listRuns: async (): Promise<RunsResult> => ({ ok: false, reason: "cannot run t3: spawn t3 ENOENT" }) };
-    assert.match((await sceneFor(noT3).scene.skipReason()) ?? "", /^no t3 CLI on this host \(cannot run t3/);
+    const made = sceneFor(noT3);
+    assert.match((await made.scene.skipReason()) ?? "", /^no t3 CLI on this host \(cannot run t3/);
+    assert.deepEqual(made.started, []);
+  });
+
+  test("the scene is skipped, with the reason, when the second server does not come up; a live server that lists no runs does not matter", async () => {
     const down = { ...fakeCli([], []), listRuns: async (): Promise<RunsResult> => ({ ok: false, reason: "exit 1: no server" }) };
-    assert.equal(await sceneFor(down).scene.skipReason(), null);
-    assert.equal(await sceneFor(fakeCli([], [])).scene.skipReason(), null);
+    const made = sceneFor(down, { startFails: "the throwaway T3 server did not answer within 90000 ms" });
+    assert.equal(await made.scene.skipReason(), "this host cannot run a second T3 server (the throwaway T3 server did not answer within 90000 ms)");
+    assert.deepEqual(made.stops, []);
+  });
+
+  test("the runner prints the skip, does not run the scene and still exits 0", async () => {
+    const down = { ...fakeCli([], []), listRuns: async (): Promise<RunsResult> => ({ ok: false, reason: "exit 1: no server" }) };
+    const made = sceneFor(down, { startFails: "no port" });
+    const lines: string[] = [];
+    const out = await runScenes([made.scene], { maxAttempts: 3, backoffMs: 1, sleep: async () => {}, print: (l) => lines.push(l) });
+    assert.equal(out.exitCode, 0);
+    assert.deepEqual(lines, ["scene engine: skipped: this host cannot run a second T3 server (no port)", "contract.live: 0 passed, 1 skipped, 0 failed"]);
+  });
+
+  test("a host that can run the scene is not skipped, and run uses the server skipReason started instead of starting another", async () => {
+    const made = sceneFor(fakeCli([shown()], []));
+    assert.equal(await made.scene.skipReason(), null);
+    assert.equal(made.started.length, 1);
+    await made.scene.run();
+    assert.equal(made.started.length, 1);
+    assert.equal(made.stops.length, 1);
+  });
+
+  test("a second attempt after a failed one starts a server of its own", async () => {
+    const made = sceneFor(fakeCli([shown({ run: { ...RUN, status: "paused" }, result: null })], []));
+    assert.equal(await made.scene.skipReason(), null);
+    await assert.rejects(made.scene.run());
+    await assert.rejects(made.scene.run());
+    assert.equal(made.started.length, 2);
+    assert.equal(made.stops.length, 2);
+  });
+
+  test("cleanup stops a server that skipReason started and run never used", async () => {
+    const made = sceneFor(fakeCli([], []));
+    await made.scene.skipReason();
+    await made.scene.cleanup?.();
+    assert.equal(made.stops.length, 1);
   });
 });

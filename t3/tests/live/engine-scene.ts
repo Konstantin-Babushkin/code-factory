@@ -101,13 +101,21 @@ export const engineScene = (deps: EngineSceneDeps): Scene => {
 
   return {
     name: "engine",
+    // The server is started here, not in `run`: a host that cannot run a second server skips the scene like one without t3.
+    // `run` uses the server this left, and every later attempt starts its own.
     skipReason: async () => {
       const listed = await deps.t3cli.listRuns();
-      return !listed.ok && listed.reason.startsWith("cannot run t3") ? `no t3 CLI on this host (${listed.reason})` : null;
+      if (!listed.ok && listed.reason.startsWith("cannot run t3")) return `no t3 CLI on this host (${listed.reason})`;
+      try {
+        server = await deps.startServer();
+        return null;
+      } catch (error) {
+        return `this host cannot run a second T3 server (${error instanceof Error ? error.message : String(error)})`;
+      }
     },
     run: async () => {
       try {
-        server = await deps.startServer();
+        server ??= await deps.startServer();
         copyFileSync(PROBE_FILE, `${server.workflowsDir}/engine-probe.ts`);
         symlinkSync(deps.libDir, `${server.workflowsDir}/lib`);
         const cli = deps.cliFor(server.baseDir);

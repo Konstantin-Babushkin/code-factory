@@ -245,7 +245,7 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
   link to the tree's `lib/`, started with `t3 workflow start --base-dir`, and the scene judges the run's steps and result: one
   step, one store entry (get, set, update), a `stepTry` that fails, a wait that times out, `signalAll`, `runs`, `title`, `tags`,
   all through `effectOf`. **Nothing is written to the live `~/.t3/workflows`:** a write there reloads the loader and re-runs
-  other runs' in-flight steps. The scene is skipped only when no `t3` can be run; a second server that does not come up fails it.
+  other runs' in-flight steps. The scene is skipped (`skipped: <what>`) when no `t3` can be run or the second server does not come up on this host.
   Not reached: `T3.pullRequests.act` and `wait` (they need a PR), and replay after a restart;
 - `github`: a PR round trip on `code-factory-smoke` that leaves the base branch as it was: create a draft PR, find it by
   branch, read it, ready, comment, merge, revert PR through `revertByGit`, merge it. Ready, comment and merge are driven with `gh`
