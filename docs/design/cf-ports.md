@@ -102,9 +102,17 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
    `read` (state, checks, reviews, mergeability), `comment`, `act` (`merge`, `close`, `ready`,
    `update-branch`, ...) and `wait` (vendored `.ai_skills/t3-workflows/SKILL.md`). So `list` and
    comments are **not** gaps. The gap is **create PR**; check names/links and the
-   "changes requested after `since`" read are covered only if `read` returns them. ASSUMPTION: to be
-   settled by the GitHub contract recorded against the live T3 (task 7), not by this document. Today
-   cf.ts reads all of it through `gh` and uses `T3.pullRequests` only for `act` and `wait`.
+   "changes requested after `since`" read are covered only if `read` returns them.
+   **Settled by task 6 (T-0154), as far as it can be settled offline.** Verified: `t3/types/t3.d.ts` (T3 0.1.12)
+   declares only `pullRequests.act` and `pullRequests.wait`; the vendored skill documents `list`, `read` and
+   `comment` but no shape for them, and the `t3` CLI has no pull-request command (`t3 --help`), so there is no way
+   to record a `read` result without deploying a workflow file, which would re-run other runs' in-flight steps.
+   Therefore all reads (state, draft, mergeability, check names and links, reviews, conversation and inline
+   comments, the revert PR lookup) and create stay on `gh`, whose output is recorded in
+   `t3/tests/fixtures/gh/2.106.0/`. Still ASSUMPTION: that `T3.pullRequests.read` returns check names/links,
+   reviews and mergeability in a usable shape; revisit with the live contract of tasks 7 and 10, then the
+   adapter can read through it and `gh` stays for create only. Also unrecorded (it writes to GitHub): the
+   output of `gh pr create` (the PR URL as the last `http` line of stdout, as cf has relied on since cf@2).
 
 ## 2. Target layout
 
@@ -308,7 +316,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 3b (done) | Red-first step in the cf pipeline (section 4a, item 5): pure decision in `policy.ts` + a `red-check` step after verify, new `cf` version; `kind: fix` in the spec prompt | mid (new step, new version) |
 | 4 (done) | `ports/git.ts`: fake, contract on temp/bare repos (git has no recorded fixtures: the contract runs the real binary) | mid |
 | 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
-| 6 | `ports/github.ts`: `T3.pullRequests` where it covers, `gh` for create PR and any gap from finding 7; fake, fixtures, contract | high (merge and revert path) |
+| 6 (done) | `ports/github.ts`: `T3.pullRequests` (`act`, `wait`, the only calls T3 0.1.12 types) for ready, merge, close, revert and the checks wait; `gh` for create PR and every read (finding 7); fake, recorded `gh` fixtures, contract. The PR helpers left `repo-ops.ts` (it still holds the git composites and the file loaders, so it stays) | high (merge and revert path) |
 | 7 | `ports/t3cli.ts` and the t3log reader (server log parsing) | mid |
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 (done) | `ports/transcripts.ts` (from `spend.ts`): `usageLines({ root, since, taskIds })`, fake, contract on fake and on a temp dir, recorded fixtures `t3/tests/fixtures/claude/<CLAUDE_CODE_VERSION>/`, fixture-version test; `spend.ts` stays as the composition with budget.ts | low |
