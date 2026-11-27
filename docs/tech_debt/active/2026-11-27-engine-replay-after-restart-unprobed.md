@@ -4,7 +4,7 @@ Severity: nice
 Effort: high
 Status: active
 Date: 2026-11-27
-Source: T-0177 (resolved 2026-11-27-engine-t3-pull-requests-act-wait-unprobed)
+Source: T-0177
 Related files:
 - t3/workflows/lib/ports/engine-t3.ts
 - t3/tests/live/engine-scene.ts

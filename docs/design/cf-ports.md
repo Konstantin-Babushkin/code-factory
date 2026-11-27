@@ -114,10 +114,10 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
    reviews and mergeability in a usable shape; revisit with the live contract of tasks 7 and 10, then the
    adapter can read through it and `gh` stays for create only. Also unrecorded (it writes to GitHub): the
    output of `gh pr create` (the PR URL as the last `http` line of stdout, as cf has relied on since cf@2).
-   **Settled by task 10 (T-0157), observed live on 2026-11-27.** `make contract.live` cannot reach `T3.pullRequests` (it exists
-   only inside a workflow run, and a probe written into the live `~/.t3/workflows` would re-run other runs' steps), so the probe ran on
+   **Settled by task 10 (T-0157), observed live on 2026-11-27.** `T3.pullRequests` exists only inside a workflow run, and a probe
+   written into the live `~/.t3/workflows` would re-run other runs' steps, so the `read` probe ran on
    a throwaway second T3 server (`t3 serve --base-dir <tmp> --port 7399`, its own `workflows/`, the checkout added with `t3 project add`;
-   source and recordings in `t3/tests/fixtures/t3/0.1.12/`, pinned by `t3/tests/pull-requests-read.test.ts`). `read` returns:
+   source and recordings in `t3/tests/fixtures/t3/0.1.12/`, pinned by `t3/tests/pull-requests-read.test.ts`). `act` and `wait` are run since T-0177 by the `github` live scene's PR probe (`t3/tests/live/pr-probe.ts`, section 4), the same way. `read` returns:
    **state** (`open|merged|closed`), `isDraft`, **mergeability** (`mergeable|conflicting|unknown`), `mergeCommitSha`, `headSha`,
    `behindBy`, and **checks** as `{ name, status: success|failure|skipped|..., url, required }`: it covers the state, draft, mergeability and
    check reads. It does **not** return reviews (cli/cli#13982 has four on GitHub, `reviewers` is `[]` and there is no review field),
