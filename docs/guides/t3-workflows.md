@@ -317,7 +317,7 @@ engine (`step`, `store`, `wait`) exist only inside a workflow run. A probe workf
 every write there reloads the loader and re-runs other runs' in-flight steps, so no probe is deployed; `live-check.sh`'s own cf-watch and
 cf-debt runs already start, step and end on the live engine, and the `t3cli` scene reads the engine read-only. The `github` scene
 therefore drives ready, comment and merge with `gh` and asks the port what GitHub shows, instead of exercising `T3.pullRequests.act`.
-Whether `T3.pullRequests.read` covers the reads stays open (docs/design/cf-ports.md finding 7).
+What `T3.pullRequests.read` covers was settled with a probe on a throwaway second T3 server (docs/design/cf-ports.md finding 7): state, draft, mergeability and checks yes; reviews, comments and merge status no.
 
 `make contract.record` re-records `t3/tests/fixtures/` read-only from this host: `gh` (the commands of `fixtures/gh/recordings.tsv`
 into `gh/<installed version>/`), `t3` (`list`, `show`, a missing run, the empty question list, one `Workflows registered` line into

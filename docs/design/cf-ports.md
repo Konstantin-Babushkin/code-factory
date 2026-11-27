@@ -109,15 +109,20 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
    to record a `read` result without deploying a workflow file, which would re-run other runs' in-flight steps.
    Therefore all reads (state, draft, mergeability, check names and links, reviews, conversation and inline
    comments, the revert PR lookup) and create stay on `gh`, whose output is recorded in
-   `t3/tests/fixtures/gh/2.106.0/`. Still ASSUMPTION: that `T3.pullRequests.read` returns check names/links,
+   `t3/tests/fixtures/gh/2.106.0/`. Was an ASSUMPTION, settled below by task 10: that `T3.pullRequests.read` returns check names/links,
    reviews and mergeability in a usable shape; revisit with the live contract of tasks 7 and 10, then the
    adapter can read through it and `gh` stays for create only. Also unrecorded (it writes to GitHub): the
    output of `gh pr create` (the PR URL as the last `http` line of stdout, as cf has relied on since cf@2).
-   **Task 10 (T-0157), still open.** `make contract.live` cannot settle it: `T3.pullRequests` (its `read` included) exists only
-   inside a workflow run, the `t3` CLI has no pull-request command, and a probe workflow cannot be deployed without a write
-   into `~/.t3/workflows` that reloads the loader and re-runs other runs' in-flight steps. So reads stay on `gh`, which
-   `contract.live` now reads live (the `github` scene). Settling it takes a probe workflow deployed in a quiet window (no
-   running run) that logs `T3.pullRequests.read` of a smoke PR; that needs the operator's decision. Moving reads off `gh` stays a follow-up.
+   **Settled by task 10 (T-0157), observed live on 2026-11-27.** `make contract.live` cannot reach `T3.pullRequests` (it exists
+   only inside a workflow run, and a probe written into the live `~/.t3/workflows` would re-run other runs' steps), so the probe ran on
+   a throwaway second T3 server (`t3 serve --base-dir <tmp> --port 7399`, its own `workflows/`, the checkout added with `t3 project add`;
+   source and recordings in `t3/tests/fixtures/t3/0.1.12/`, pinned by `t3/tests/pull-requests-read.test.ts`). `read` returns:
+   **state** (`open|merged|closed`), `isDraft`, **mergeability** (`mergeable|conflicting|unknown`), `mergeCommitSha`, `headSha`,
+   `behindBy`, and **checks** as `{ name, status: success|failure|skipped|..., url, required }`: it covers the state, draft, mergeability and
+   check reads. It does **not** return reviews (cli/cli#13982 has four on GitHub, `reviewers` is `[]` and there is no review field),
+   conversation or inline comments, or the merge status (`CLEAN/BLOCKED/BEHIND/...`) that `explainMergeRefusal` uses. So reviews and comments stay on `gh`
+   whatever else moves; moving state, checks and mergeability reads off `gh` is possible and stays a follow-up. Check statuses use
+   other words than `gh`'s buckets (`failure` for `fail`, `success` for `pass`), so that move needs its own mapping and contract.
 
 ## 2. Target layout
 
@@ -244,6 +249,28 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
 Bounded retries (3 attempts, growing pause; attempt count and last error in the output), a failed attempt cleans up its PRs.
 A failure exits non-zero: the same path as a failed post-merge command (alert by cf-watch, YOLO hold and revert PR). A scene whose
 token or system is absent prints `skipped: <what>` and passes, so worktrees without tokens stay green.
+
+First full run, 2026-11-27, from the T-0157 worktree on the live host (`make contract.live`, exit 0; the smoke repo kept no branch,
+no open PR and no `contract/` file; PRs #18 to #21 of code-factory-smoke are the two round trips):
+
+```
+contract.live: config /home/factory/.t3/workflows/config, scenes host t3cli t3log transcripts git notify github
+scene host: passed (attempt 1/3)
+t3cli: 123 runs listed, newest cf@6 (waiting)
+scene t3cli: passed (attempt 1/3)
+t3log: 3 registrations, newest lists cf-watch@1 cf@5 cf@6 cf-debt@1
+scene t3log: passed (attempt 1/3)
+transcripts: 34757 lines read, 6625 are usage lines
+scene transcripts: passed (attempt 1/3)
+scene git: passed (attempt 1/3)
+scene notify: passed (attempt 1/3)
+github: created draft PR https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/20
+github: merged https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/20 as 0315c671a05ad12928205c307086ac75c31877a1
+github: revert PR https://github.com/Konstantin-Babushkin/code-factory-smoke/pull/21
+github: reverted, contract/20261127T081156696.txt is gone from main
+scene github: passed (attempt 1/3)
+contract.live: 7 passed, 0 skipped, 0 failed
+```
 
 ### Level 3: upgrades
 
