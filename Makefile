@@ -6,8 +6,9 @@ install:
 hooks:
 	uv run pre-commit install
 
-# ruff covers t3/bin and tests; pytest runs the infra and debt-label tests; t3.test the cf policy.
-verify: lint typecheck check-markers check-no-index test t3.test
+# ruff covers t3/bin and tests; pytest runs the infra and debt-label tests; t3.test the cf policy;
+# t3.typecheck, t3.lint and t3.mutation-incremental are the TypeScript checks of t3/ (L59).
+verify: lint typecheck check-markers check-no-index test t3.test t3.typecheck t3.lint t3.mutation-incremental
 
 test:
 	uv run pytest
@@ -20,7 +21,7 @@ typecheck:
 	uv run mypy
 
 check-markers: ## fail on fake-done markers in shipped code
-	@! grep -rnE '\b(TODO|FIXME|XXX)\b|NotImplementedError' t3 infra || { echo "fake-done marker found"; exit 1; }
+	@! grep -rnE --exclude-dir=node_modules --exclude-dir=reports --exclude-dir=.stryker-tmp --exclude=package-lock.json '\b(TODO|FIXME|XXX)\b|NotImplementedError' t3 infra || { echo "fake-done marker found"; exit 1; }
 
 check-no-index: ## fail if a tech-debt or ideas INDEX.md comes back (L35)
 	@! find docs/tech_debt docs/ideas -name INDEX.md | grep . || { echo "INDEX.md is dropped (L35); the directories are the index"; exit 1; }
@@ -127,8 +128,26 @@ worktree.land: ## make worktree.land SLUG=<slug> MSG="<commit>" : verify, squash
 
 T3_WORKFLOWS ?= $(HOME)/.t3/workflows
 
-t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping)
-	node --test t3/tests/*.test.ts
+.PHONY: t3.install t3.typecheck t3.lint t3.mutation t3.mutation-incremental
+
+t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 93% (measured 93.08% on 2026-11-27, T-0139): raise it as tests land, never lower it
+	node --test --experimental-test-coverage --test-coverage-include='t3/workflows/lib/**' --test-coverage-branches=93 t3/tests/*.test.ts
+
+t3.install: ## npm ci for the t3/ dev tooling (L59); skipped while node_modules is newer than package.json and the lockfile
+	@cd t3 && if [ ! -e node_modules/.package-lock.json ] || [ package.json -nt node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then npm ci --no-audit --no-fund; fi
+
+t3.typecheck: t3.install ## tsc --strict over t3/ with the injected globals of t3/types/t3.d.ts
+	cd t3 && ./node_modules/.bin/tsc -p tsconfig.json
+
+t3.lint: t3.install ## ESLint and dependency-cruiser over t3/
+	cd t3 && ./node_modules/.bin/eslint .
+	cd t3 && ./node_modules/.bin/depcruise workflows tests --config .dependency-cruiser.cjs
+
+t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed (what verify runs); fails below thresholds.break
+	cd t3 && ./node_modules/.bin/stryker run
+
+t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file, survivors in t3/reports/mutation.json
+	cd t3 && ./node_modules/.bin/stryker run --force
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
 	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos

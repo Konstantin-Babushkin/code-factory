@@ -16,6 +16,27 @@ change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mt
 | `prompts/*.md` | stage prompts, `{{var}}` placeholders; pinned per run at start (`prompts` step) |
 | `bin/cf` | CLI (below), from `t3/bin/cf.py` |
 
+## Checks (`make verify`)
+
+For `t3/`, `make verify` runs:
+
+- `make t3.test`: `node --test` over `t3/tests`, failing when the branch coverage of `t3/workflows/lib`
+  drops below the literal in the `t3.test` recipe of the Makefile (`--test-coverage-branches`, 93; raise it, never lower it);
+- `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
+  declared in `t3/types/t3.d.ts`;
+- `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
+  `t3/workflows/`) and dependency-cruiser (no cycles; `policy.ts` imports no `node:*`, `spend.ts` only
+  `fs`, `os`, `path`);
+- `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
+  tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
+  `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
+  file is `t3/reports/stryker-incremental.json`, gitignored because it changes on every lib edit.
+
+`make t3.install` (`npm ci`, exact pins in `t3/package.json`) runs first when `t3/node_modules` is missing
+or older than the lockfile. The tooling is never deployed. `make t3.mutation` is the full Stryker run: it
+re-tests every mutant and writes the survivors to `t3/reports/mutation.json`; run it after a tooling change or to find tests to
+strengthen. A test that only greps source or asserts a mock was called kills no mutant and lowers the score.
+
 ## Daily use
 
 ```sh

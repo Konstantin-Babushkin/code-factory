@@ -23,3 +23,8 @@ infra/factory/cf/
 
 # Local secrets and smoke vars (FACTORY_*_TOKEN, TELEGRAM_BOT_TOKEN, CF_SMOKE_*)
 .env
+
+# t3/ dev tooling (L59): npm install, Stryker report and incremental file (1 MB, changes on every lib edit), sandbox
+t3/node_modules/
+t3/reports/
+t3/.stryker-tmp/

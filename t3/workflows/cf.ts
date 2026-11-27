@@ -766,7 +766,7 @@ const cfBodyFor = (version: 2 | 3 | 4) => Effect.fn(function* (task: TaskT, runC
         ...(mergeRefusal !== null ? { mergeRefused: mergeRefusal } : {}) },
       timeout: "2 hours",
     });
-    let feedback: string | null = null;
+    let feedback: string;
     if (Option.isNone(answer)) {
       const p = yield* step(`pr-poll-${k}`, { returns: PrPoll }, pollPr(cfg, pr.url, since));
       if (p.state === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes };
@@ -1001,7 +1001,7 @@ const watchOnce = Effect.gen(function* () {
 });
 
 workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("5 minutes")] },
-  Effect.fn(function* (tick) {
+  Effect.fn(function* () {
     const sent = yield* step("watch", { returns: Schema.Array(Schema.String) }, watchOnce);
     if (sent.length === 0) return yield* skip("nothing to alert");
     return sent;
@@ -1012,6 +1012,7 @@ workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("5 minutes")]
 // fewer than debt.maxQueued fed runs are live, best-ranked first (Severity, Effort, filed date, path;
 // debt.prefer: "effort" swaps the first two). The run key makes each item start at most once.
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the schema exists only to define the type below
 const DebtCfg = Schema.Struct({
   enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number,
   prefer: Schema.optional(Schema.Literals(["severity", "effort"])),

@@ -5,7 +5,9 @@ import { test } from "node:test";
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 test("every placeholder in acceptance.md is filled by the variables cf.ts passes", () => {
+  // eslint-disable-next-line no-restricted-syntax -- debt prompts-test-reads-workflow-files
   const vars = new Set([...read("../workflows/prompts/acceptance.md").matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]));
+  // eslint-disable-next-line no-restricted-syntax -- debt prompts-test-reads-workflow-files
   const call = /fill\(prompts\.acceptance, \{([^}]*)\}\)/.exec(read("../workflows/cf.ts"));
   assert.ok(call, "fill(prompts.acceptance, ...) not found in cf.ts");
   const passed = new Set([...call[1].matchAll(/(\w+)\s*(?::|,|$)/gm)].map((m) => m[1]));
@@ -14,6 +16,7 @@ test("every placeholder in acceptance.md is filled by the variables cf.ts passes
 });
 
 test("acceptance.md compares with origin/{{baseRef}} after a fetch, not the local main", () => {
+  // eslint-disable-next-line no-restricted-syntax -- debt prompts-test-reads-workflow-files
   const md = read("../workflows/prompts/acceptance.md");
   assert.match(md, /git fetch origin \{\{baseRef\}\}/);
   assert.match(md, /origin\/\{\{baseRef\}\}/);
@@ -21,6 +24,7 @@ test("acceptance.md compares with origin/{{baseRef}} after a fetch, not the loca
 });
 
 test("discuss.md asks for end-state criteria with a good and a bad example", () => {
+  // eslint-disable-next-line no-restricted-syntax -- debt prompts-test-reads-workflow-files
   const md = read("../workflows/prompts/discuss.md");
   assert.match(md, /end state/);
   assert.match(md, /Good:/);
