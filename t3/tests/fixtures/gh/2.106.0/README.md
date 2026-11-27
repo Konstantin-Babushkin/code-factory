@@ -26,3 +26,9 @@ failing checks, a changes-requested review or an inline comment.
 Not recorded: `gh pr create` writes to GitHub. Its answers are written by hand in the tests that use them.
 Re-record when `gh` is bumped (it is not pinned in `infra/factory/Dockerfile`, see the tech-debt item) and put the new files in
 `t3/tests/fixtures/gh/<new version>/`.
+
+## Known gaps against the task (see docs/tech_debt/active/2026-11-27-gh-fixtures-from-third-party-and-hand-kept-unknown.md)
+
+Neither code-factory nor code-factory-smoke has a PR with a review, an inline comment, a check run, or an open PR in
+CONFLICTING state, so those fixtures are `cli/cli` recordings. `view-open-unknown.json` is not a recording of a file
+`gh` wrote: it is the verbatim output seen once, written back by hand.
