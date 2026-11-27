@@ -3,7 +3,7 @@
 // log line (t3/<T3_VERSION>/), and a Claude transcript reduced to its usage fields (claude/<CLAUDE_CODE_VERSION>/).
 // Read-only everywhere: nothing is written to GitHub, T3 or the transcripts. The T3 and Claude versions on this host must
 // equal the pins of infra/factory/Dockerfile (a canary runs the new pin, section 5 step 3), so the directory name tells the
-// truth; gh is not pinned, its fixtures go to a directory named after the installed version.
+// truth.
 // usage: node record.ts [--out <fixtures dir>] [gh|t3|claude ...]
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -59,6 +59,8 @@ const write = (path: string, text: string): void => {
 const recordGh = (out: string): void => {
   const version = /gh version (\S+)/.exec(execFileSync("gh", ["--version"], { encoding: "utf8" }))?.[1];
   if (!version) throw new Error("cannot read the gh version");
+  const pin = pinOf(readFileSync(DOCKERFILE, "utf8"), "GH_VERSION");
+  if (version !== pin) throw new Error(`gh on this host is ${version}, the Dockerfile pins ${pin}: record on a canary that runs the pin`);
   const dir = join(out, "gh", version);
   for (const r of parseManifest(readFileSync(join(out, "gh", "recordings.tsv"), "utf8"))) {
     const ran = run("gh", r.args);
@@ -72,7 +74,7 @@ const recordGh = (out: string): void => {
       write(join(dir, `${r.name}.exit`), `${ran.status}\n`);
     }
   }
-  console.log(`gh ${version}: if this is a new version, set GH_FIXTURE_VERSION in t3/tests/fakes/gh-fixtures.ts, move the README and delete the old directory`);
+  console.log(`gh ${version}: after a pin bump, set GH_FIXTURE_VERSION in t3/tests/fakes/gh-fixtures.ts, move the README and delete the old directory`);
 };
 
 const recordT3 = (out: string): void => {

@@ -5,6 +5,7 @@ ARG T3_VERSION=0.1.12
 ARG CLAUDE_CODE_VERSION=2.1.322
 ARG CODEX_VERSION=0.167.2
 ARG GSD_VERSION=1.20.1
+ARG GH_VERSION=2.106.0
 ARG PNPM_VERSION=12.18.0
 ARG UV_VERSION=0.12.21
 ARG PYTHON_VERSION=3.14
@@ -15,7 +16,7 @@ RUN apt-get update \
  && curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends gh \
+ && apt-get install -y --no-install-recommends gh=${GH_VERSION} \
  && rm -rf /var/lib/apt/lists/*
 
 # node image ships uid 1000 as `node`; rename it so paths read as the factory user.
