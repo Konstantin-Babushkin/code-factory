@@ -50,10 +50,12 @@ def test_the_worktree_and_live_roots_are_host_binds_at_the_same_absolute_path() 
 
 
 def test_the_group_comes_from_a_required_variable_whose_message_names_it() -> None:
-    [group] = factory_service()["group_add"]  # type: ignore[misc]
+    groups = factory_service()["group_add"]
+    assert isinstance(groups, list)
+    [group] = [str(item) for item in groups]
 
-    assert str(group).startswith("${INSTANCE_DOCKER_GID:?")
-    assert "INSTANCE_DOCKER_GID" in str(group).split(":?", 1)[1]
+    assert group.startswith("${INSTANCE_DOCKER_GID:?")
+    assert "INSTANCE_DOCKER_GID" in group.split(":?", 1)[1]
 
 
 def test_the_override_names_the_live_root_and_a_stable_owner() -> None:

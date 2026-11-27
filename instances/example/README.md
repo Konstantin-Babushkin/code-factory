@@ -49,6 +49,9 @@ What `make` runs, from `instances/<name>/`:
 docker compose -p <name> --env-file .env -f ../../infra/factory/compose.yaml -f ../../infra/factory/instance.override.yml up -d
 ```
 
+With `INSTANCE_HOST_DOCKER=1` in `.env`, `make` adds a third file,
+`-f ../../infra/factory/host-docker.override.yml` (see "Host Docker access (L61)" below).
+
 ## Secrets
 
 - `.env` and `project.env` are git-ignored (`instances/.gitignore`) and left out
@@ -69,3 +72,53 @@ env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN \
   and the network belong to the project name, so no instance sees another's
   workflow runs, sessions or secrets.
 - `make factory.update` (and its host timer) updates `DEFAULT_INSTANCE` only.
+
+## Host Docker access (L61)
+
+Off by default. One line in `.env` gives this instance the host's Docker daemon, so a later
+task can start a product's Compose stack from a cf worktree.
+
+**What it grants: root on the host.** Whoever controls the agent controls the machine. Plainly:
+
+- The realistic risk is prompt injection (a page opened in chromium, a dependency README, issue
+  text), not a "malicious agent". On a `yolo: true` repo no person stands between the injected
+  text and the host.
+- The daemon is shared. An agent can destroy unrelated containers and volumes (`system prune`,
+  `down -v`), and can reach every other container on it, other factory instances and their secrets
+  included. "Never delete what cf does not own" is cf's own code and prompt text, nothing more.
+- The agent can read the project env file, cf's own GitHub, Claude and Telegram tokens, and any
+  product container's environment. A `project.env` with production or paid credentials makes every
+  runtime check a production or paid call. Use dev credentials.
+- Use a dedicated machine, a VPS or a VM. A daily laptop does not qualify.
+
+Prepare the host once (the paths are fixed and are the same inside the container):
+
+```
+stat -c %g /var/run/docker.sock                          # the socket's group id
+sudo install -d -o 1000 -g 1000 /home/factory/.t3/worktrees /home/factory/cf-live
+```
+
+Switch on, in `instances/<name>/.env` (the lines are in `.env.example`, commented out):
+
+```
+INSTANCE_HOST_DOCKER=1
+INSTANCE_DOCKER_GID=<the number from stat>
+```
+
+then `make factory.down INSTANCE=<name>` and `make factory.up INSTANCE=<name>`. Only the exact line
+`INSTANCE_HOST_DOCKER=1` counts. Any other value except an empty one is refused by the guard, and
+`1` without a numeric `INSTANCE_DOCKER_GID` is refused too. A missing host directory or socket
+fails `up` (nothing is created root-owned). The entrypoint logs `factory-entrypoint host-docker:
+off | on | unreachable: <error>` at every start; `docker logs factory-<name>` shows it.
+
+Switch off: delete the two lines (or set `INSTANCE_HOST_DOCKER=`), then `down` and `up`. The Docker
+CLI in the image does nothing without the socket.
+
+An instance that already has data needs a migration first: the guide
+`docs/guides/factory-container.md` ("Host Docker access") has the steps.
+
+Only **one** socket-enabled instance per host is supported for now: both would bind the same
+host paths. A second one would share worktrees with the first.
+
+Not proven yet: the image build, the socket, the group and the nested binds. The operator's live
+test on a separate `spike` instance comes first; keep every real repo's runtime off until then.

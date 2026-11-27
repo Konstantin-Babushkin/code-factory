@@ -177,6 +177,40 @@ Read the pin from the image label:
 docker image inspect code-factory/factory:dev --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
 ```
 
+## Host Docker access (L61)
+
+An instance can get the host's Docker daemon, so a later task can start a product's Compose stack
+from a cf worktree. **It is root on the host**: read the residuals in
+`instances/example/README.md` ("Host Docker access (L61)") and `docs/architecture/decision_log.md`
+(L61) first. Off by default; every instance without the switch runs as before.
+
+On: prepare the host (`stat -c %g /var/run/docker.sock`; `sudo install -d -o 1000 -g 1000
+/home/factory/.t3/worktrees /home/factory/cf-live`), put `INSTANCE_HOST_DOCKER=1` and
+`INSTANCE_DOCKER_GID=<gid>` into the instance `.env`, then `make factory.down` and `make
+factory.up`. The Makefile adds `infra/factory/host-docker.override.yml` for exactly that line; the
+guard refuses any other value or a missing numeric gid. The start log shows `factory-entrypoint
+host-docker: off | on | unreachable: <error>`. One socket-enabled instance per host for now.
+
+**The image change is under `infra/factory/`, so `update.sh` skips it** (`rule infra/factory/`).
+The operator pulls the host checkout, runs `make factory.build REF=<sha>`, and switches the
+instance on by hand.
+
+**Migration.** The override puts a host bind over `/home/factory/.t3/worktrees`, so the worktrees
+stored in the instance's `t3-home` volume are hidden. An instance that already has data:
+
+1. No live run: `docker exec factory-<name> cf ls` shows nothing running or waiting.
+2. `make factory.down INSTANCE=<name>`.
+3. Copy the volume's worktrees into the host directory, keeping ownership:
+   `docker run --rm --user root --entrypoint cp -v <name>_t3-home:/from:ro -v
+   /home/factory/.t3/worktrees:/to code-factory/factory:dev -a /from/worktrees/. /to/`
+4. Edit `.env`, then `make factory.up INSTANCE=<name>`.
+
+**Way back.** Again no live run and `down`. Copy the host directory into the volume:
+`docker run --rm --user root --entrypoint cp -v /home/factory/.t3/worktrees:/from:ro -v
+<name>_t3-home:/to code-factory/factory:dev -a /from/. /to/worktrees/`. Remove
+`INSTANCE_HOST_DOCKER` and `INSTANCE_DOCKER_GID` from `.env`, then `up`. The Docker CLI left in the
+image is inert without the socket.
+
 ## Claude sessions survive recreation
 
 `/home/factory/.claude/projects` holds the Claude session transcripts, and T3 resumes a
