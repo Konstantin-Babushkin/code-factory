@@ -56,11 +56,15 @@ const write = (path: string, text: string): void => {
   console.log(`recorded ${path}`);
 };
 
-const recordGh = (out: string): void => {
-  const version = /gh version (\S+)/.exec(execFileSync("gh", ["--version"], { encoding: "utf8" }))?.[1];
+export const installedGhVersion = (versionOutput: string, pin: string): string => {
+  const version = /gh version (\S+)/.exec(versionOutput)?.[1];
   if (!version) throw new Error("cannot read the gh version");
-  const pin = pinOf(readFileSync(DOCKERFILE, "utf8"), "GH_VERSION");
   if (version !== pin) throw new Error(`gh on this host is ${version}, the Dockerfile pins ${pin}: record on a canary that runs the pin`);
+  return version;
+};
+
+const recordGh = (out: string): void => {
+  const version = installedGhVersion(execFileSync("gh", ["--version"], { encoding: "utf8" }), pinOf(readFileSync(DOCKERFILE, "utf8"), "GH_VERSION"));
   const dir = join(out, "gh", version);
   for (const r of parseManifest(readFileSync(join(out, "gh", "recordings.tsv"), "utf8"))) {
     const ran = run("gh", r.args);

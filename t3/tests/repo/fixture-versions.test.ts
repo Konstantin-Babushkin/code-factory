@@ -27,3 +27,7 @@ test("the recorded gh fixtures are those of the version pinned in the Dockerfile
   const versions = readdirSync(GH_FIXTURES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   assert.deepEqual(versions, [pin], "bump the pin and re-record the fixtures together (docs/design/cf-ports.md section 4)");
 });
+
+test("the Dockerfile installs gh at the pinned version, not whatever apt offers", () => {
+  assert.match(readFileSync(DOCKERFILE, "utf8"), /install -y --no-install-recommends gh=\$\{GH_VERSION\}/);
+});

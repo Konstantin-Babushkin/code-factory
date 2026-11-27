@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { parseManifest, pinOf, reduceTranscriptLine, splitArgs } from "./live/record.ts";
+import { installedGhVersion, parseManifest, pinOf, reduceTranscriptLine, splitArgs } from "./live/record.ts";
 
 test("a gh command line splits on spaces, and a double-quoted argument stays one", () => {
   assert.deepEqual(splitArgs('pr list --search "Revert in:title" --limit 30'), ["pr", "list", "--search", "Revert in:title", "--limit", "30"]);
@@ -35,4 +35,10 @@ test("a transcript line is reduced to the fields the usage parser reads; other l
   assert.equal(reduceTranscriptLine(JSON.stringify({ type: "user", timestamp: "t", message: { content: "secret" } })), JSON.stringify({ type: "user", timestamp: "t" }));
   assert.equal(reduceTranscriptLine(JSON.stringify({ type: "assistant", timestamp: "t", message: { id: "m" } })), null);
   assert.equal(reduceTranscriptLine("not json"), null);
+});
+
+test("gh is recorded only when the installed version is the Dockerfile pin", () => {
+  assert.equal(installedGhVersion("gh version 2.106.0 (2026-11-25)\nhttps://github.com/cli/cli/releases/tag/v2.106.0\n", "2.106.0"), "2.106.0");
+  assert.throws(() => installedGhVersion("gh version 2.107.0 (2026-12-01)\n", "2.106.0"), /gh on this host is 2.107.0, the Dockerfile pins 2.106.0/);
+  assert.throws(() => installedGhVersion("not gh\n", "2.106.0"), /cannot read the gh version/);
 });
