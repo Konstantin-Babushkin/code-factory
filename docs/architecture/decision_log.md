@@ -1876,3 +1876,28 @@ Compose stack at the task commit, and again on the merged base.
   only with no unfinished v7 run.
 
 Reason: operator decision (2026-11-27); `docs/ideas/2026-11-27-run-products-from-cf-tasks.md`.
+
+## L62 — cf@8: a refused YOLO merge is read inside the merge step (amends L54, L59)
+
+L54's amendment (T-0113) journaled the merge as `step.try` `yolo-merge-<k>` and, after a refusal, a second
+step `yolo-merge-state-<k>`: T3's `act` failure can only be caught by a step, so the verdict on the refusal
+needed a step of its own. The GitHub port (L59) then had to know the names of two pipeline steps, and policy
+kept `mergeOutcome`, the reader of the state JSON that cf@5 and cf@6 journaled there.
+
+- **Probed, 2026-11-27, T3 0.1.12, throwaway second T3 server** (`t3/tests/live/`, section 4 of `docs/design/cf-ports.md`):
+  inside a step body a try/catch around `yield* T3.pullRequests.act(...)` does **not** catch a refused `act` (the step
+  fails); `Effect.match`, `Effect.exit`, `Effect.result` and `Effect.catch` do, and the failure carries GitHub's text
+  (`Could not merge the pull request: ... GitHub said: ...`). `Effect.either` and `Effect.catchAll` do not exist (Effect v4).
+  The engine port gained `attempt`, built on `Effect.match`; the `github` live scene runs it on a real refusal (a second merge of a merged PR).
+- **Decision.** cf@8 merges in one journaled step `yolo-merge-<k>`: the attempt, the refusal and the read of the PR happen
+  inside it (`GitHubPort.mergeInOneStep`), and its journaled value is the verdict (`merged | conflict | failed`, with GitHub's
+  refusal text). cf@8 has no `yolo-merge-state-<k>`. New runs start on cf@8 (`cf add`, `cf-debt`).
+- **cf@6 and cf@7 are unchanged** (same step names, kinds and order; their snapshots are untouched): `merge`, `mergeVerdictText`,
+  `journaledMergeOutcome` and the state-JSON reader `mergeOutcome` stay until `cf ls --all` shows no unfinished cf@6 or cf@7
+  run. Then the cf@6/cf@7 branch is deleted with the registrations (debt item `2026-11-27-yolo-merge-state-step-redundant.md`).
+- **Rollback.** Register `cf` with `version: 7` as the definition `cf-debt` and `cf add` start (and drop the cf@8 registration once no
+  cf@8 run is unfinished): runs of cf@7 replay as before. A cf@8 run in flight finishes on cf@8, so keep its registration until `cf ls` shows none.
+- **Not chosen.** Editing cf@7 in place (three runs of it were live: a replay would not find `yolo-merge-state-<k>`); a
+  second step inside cf@8 "for symmetry" (it would only restate the verdict).
+
+Reason: debt item `2026-11-27-yolo-merge-state-step-redundant.md` (T-0154), re-queued as T-0182 after cf@7 landed.
