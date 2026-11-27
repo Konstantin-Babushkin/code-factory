@@ -1,4 +1,4 @@
-// Scenarios of the cf@5 pipeline on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
+// Scenarios of the cf pipeline (cf@5, and cf@6 where a scenario sets `version`) on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
 // outside world answers and asserts only what is observable from outside: the run outcome, the pull requests, the
 // hold, what a person was asked, what an agent was told. Never which function was called.
 import assert from "node:assert/strict";

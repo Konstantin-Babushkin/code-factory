@@ -99,7 +99,7 @@ def pause_waits(ctx: Context) -> list[tuple[str, str]]:
 
 def cmd_unpause(ctx: Context, _: list[str]) -> None:
     ctx.t3.store_delete("cf/pause")
-    # cf@4 runs wait on the pause (L57) and are woken one by one: a channel signal wakes only one.
+    # cf@4 and later runs wait on the pause (L57) and are woken one by one: a channel signal wakes only one.
     # A failure here is not an error: a waiting run re-reads the pause within 10 minutes anyway.
     try:
         waits = pause_waits(ctx)

@@ -219,7 +219,7 @@ export type Pause = { readonly until: string; readonly reason: string } | null;
 export const pauseRemainingMinutes = (pause: Pause, now: number): number =>
   pause === null ? 0 : Math.max(0, Math.ceil((Date.parse(pause.until) - now) / 60000));
 
-// cf@4 waits on the cf-pause channel at most this long before it re-reads the pause, so a pause that
+// cf@4 and later wait on the cf-pause channel at most this long before it re-reads the pause, so a pause that
 // was extended or shortened is noticed even when no signal comes (L57).
 export const PAUSE_RECHECK_MINUTES = 10;
 export const pauseWaitMinutes = (remaining: number): number => Math.min(remaining, PAUSE_RECHECK_MINUTES);

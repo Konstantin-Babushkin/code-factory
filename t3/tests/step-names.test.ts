@@ -15,7 +15,7 @@ const withLive = { ...yoloConfig, postMerge: { command: "scripts/live-check", ti
 
 const recorded = async (version: number): Promise<Record<string, ReadonlyArray<string>>> => {
   const happy = await runScenario({ version, config: withLive, task: { id: undefined } });
-  // The path of a real cf@4 run (T-0145): a rebase conflict in the first round, a failed acceptance, a second round.
+  // The path of a real run (T-0145): a rebase conflict in the first round, a failed acceptance, a second round.
   const changesRound = await runScenario({
     version,
     config: withLive,

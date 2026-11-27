@@ -1,4 +1,4 @@
-// Runs the cf@5 pipeline on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// Runs the cf pipeline (cf@5, and cf@6 where a scenario sets `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
 // the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
