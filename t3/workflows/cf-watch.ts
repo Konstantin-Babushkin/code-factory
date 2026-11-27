@@ -4,7 +4,6 @@
 //
 // The store keys below (`cf/pause`, `cf/hold/<repo>`, `cf/alerts/*`) are cf.ts's layout, read here only;
 // this file cannot import cf.ts (the loader would register its workflows twice), hence the small copies.
-import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -20,11 +19,15 @@ const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isImageStale,
-  isRecentlyEnded, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  isRecentlyEnded, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   remindersFor,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const NOTIFY = fileURLToPath(new URL("./lib/ports/notify.ts", import.meta.url));
 const { createNotify } = (await import(`./lib/ports/notify.ts?v=${statSync(NOTIFY).mtimeMs}`)) as typeof import("./lib/ports/notify.ts");
+const T3CLI = fileURLToPath(new URL("./lib/ports/t3cli.ts", import.meta.url));
+const { createT3Cli } = (await import(`./lib/ports/t3cli.ts?v=${statSync(T3CLI).mtimeMs}`)) as typeof import("./lib/ports/t3cli.ts");
+const T3LOG = fileURLToPath(new URL("./lib/ports/t3log.ts", import.meta.url));
+const { T3_LOG_DIR, createT3Log } = (await import(`./lib/ports/t3log.ts?v=${statSync(T3LOG).mtimeMs}`)) as typeof import("./lib/ports/t3log.ts");
 type OpenQuestion = import("./lib/watch.ts").OpenQuestion;
 
 const { workflow, step, skip, store, runs, every, Tick } = T3;
@@ -33,18 +36,8 @@ const DIR = fileURLToPath(new URL(".", import.meta.url));
 
 const git = createGitPort({ log: (line) => console.error(line) });
 
-type Out = { code: number; out: string };
-const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin = 45) =>
-  Effect.promise(
-    () =>
-      new Promise<Out>((resolve) => {
-        execFile(cmd, [...args], { cwd, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMin * 60 * 1000 },
-          (error, stdout, stderr) => {
-            const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-            resolve({ code, out: `${stdout}${stderr}` });
-          });
-      }),
-  );
+const t3cli = createT3Cli({ cwd: DIR, log: (line) => console.error(line) });
+const t3log = createT3Log({ dir: T3_LOG_DIR, log: (line) => console.error(line) });
 
 const loadRepos = Effect.sync(() => {
   const dir = `${DIR}config/repos/`;
@@ -77,7 +70,6 @@ const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState
 const ledger = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
 const HOLD_LEDGER_KEY = "hold/";
 const HOLD_LEDGER = `cf/alerts/${HOLD_LEDGER_KEY}`;
-const LOG_DIR = `${homedir()}/.t3/userdata/logs/`;
 const STOPPED_WINDOW_MS = 24 * 3600000;
 const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
 
@@ -113,12 +105,11 @@ const watchOnce = Effect.gen(function* () {
   const prevPass = Option.getOrNull(yield* ledger("last-pass").get);
 
   // Questions
-  const asked = yield* run("t3", ["workflow", "questions", "--json"], DIR, 2);
-  const parsed = asked.code === 0 ? parseQuestions(asked.out) : null;
-  if (parsed === null) {
-    lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.out.trim(), 120)}); no question alerts this pass`);
+  const asked = yield* Effect.promise(() => t3cli.openQuestions());
+  if (!asked.ok) {
+    lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.reason, 120)}); no question alerts this pass`);
   } else {
-    const open = new Map(parsed.filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
+    const open = new Map(asked.questions.map(openQuestion).filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
     const reminding: Array<{ q: OpenQuestion; state: typeof QState.Type }> = [];
     for (const q of open.values()) {
       const state = yield* qEntry(q.id).get;
@@ -178,7 +169,7 @@ const watchOnce = Effect.gen(function* () {
 
   // A workflow file that failed to load
   const since = (prevPass === null ? now : Date.parse(prevPass)) - LOAD_SCAN_OVERLAP_MS;
-  const failures = parseLoadFailures(`${readOr(`${LOG_DIR}server.trace.ndjson`)}\n${readOr(`${LOG_DIR}server.trace.ndjson.1`)}`, since);
+  const failures = loadFailuresSince(t3log.events({ modifiedSinceMs: since }), since);
   for (const f of failures) yield* once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
 
   // Disk

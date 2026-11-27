@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistered, registerSince, workflowVersions,
+  duplicateWorkflows, latestRegistered, missingWorkflows, registerSince, workflowVersions,
 } from "../workflows/lib/livecheck.ts";
+import { loadFailure, registered } from "./server-log-lines.ts";
 
 test("workflowVersions reads name@version from the definitions", () => {
   const src = [
@@ -17,23 +18,28 @@ test("workflowVersions reads name@version from the definitions", () => {
   assert.deepEqual(workflowVersions(""), []);
 });
 
-test("parseRegistered / latestRegistered / missingWorkflows", () => {
-  const ev = (iso: string, list: string[]) => ({
-    name: JSON.stringify(["Workflows registered", { directory: "/w", workflows: list }], null, 2),
-    timeUnixNano: `${BigInt(Date.parse(iso)) * 1000000n}`,
-  });
-  const span = (events: unknown[]) => JSON.stringify({ type: "effect-span", events });
-  const text = [
-    span([ev("2026-11-26T10:00:00Z", ["cf@2"]), ev("2026-11-26T11:00:00Z", ["cf@2", "cf@3", "cf-watch@1"])]),
-    span([{ name: JSON.stringify(["Workflows registered later"]), timeUnixNano: "1" }]),
-    "not json Workflows registered",
-  ].join("\n");
-  const all = parseRegistered(text);
-  assert.equal(all.length, 2);
-  assert.deepEqual(latestRegistered(all, Date.parse("2026-11-26T09:00:00Z"))?.workflows, ["cf@2", "cf@3", "cf-watch@1"]);
-  assert.equal(latestRegistered(all, Date.parse("2026-11-26T10:30:00Z"))?.workflows.length, 3);
-  assert.equal(latestRegistered(all, Date.parse("2026-11-26T12:00:00Z")), null);
-  assert.deepEqual(parseRegistered(""), []);
+test("latestRegistered: the newest registration at or after the time, whatever the order of the events", () => {
+  const events = [
+    registered("2026-11-26T11:00:00Z", ["cf@2", "cf@3", "cf-watch@1"]),
+    registered("2026-11-26T10:00:00Z", ["cf@2"]),
+    loadFailure("2026-11-26T11:30:00Z", "cf.ts", "bad"),
+  ];
+  const since = (iso: string) => latestRegistered(events, Date.parse(iso));
+  assert.deepEqual(since("2026-11-26T09:00:00Z")?.workflows, ["cf@2", "cf@3", "cf-watch@1"]);
+  assert.deepEqual(since("2026-11-26T11:00:00Z")?.workflows, ["cf@2", "cf@3", "cf-watch@1"]);
+  assert.equal(since("2026-11-26T10:30:00Z")?.workflows.length, 3);
+  assert.equal(since("2026-11-26T11:00:00.001Z"), null);
+  assert.equal(latestRegistered([], 0), null);
+  assert.equal(latestRegistered(events.slice(2), 0), null, "a load failure is not a registration");
+});
+
+test("latestRegistered: of two registrations at one instant the later in the list stands", () => {
+  const first = registered("2026-11-26T10:00:00Z", ["a@1"]);
+  const second = registered("2026-11-26T10:00:00Z", ["b@1"]);
+  assert.deepEqual(latestRegistered([first, second], 0), second);
+});
+
+test("missingWorkflows lists what is expected and not registered", () => {
   assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
   assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
 });

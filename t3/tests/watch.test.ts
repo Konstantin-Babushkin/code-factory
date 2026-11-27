@@ -4,11 +4,13 @@ import { test } from "node:test";
 import {
   alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
-  isRecentlyEnded, isReminderDue, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
+  isRecentlyEnded, isReminderDue, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   questionId, remindersFor, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
+import type { T3Question } from "../workflows/lib/ports/t3cli.ts";
+import type { T3LogEvent } from "../workflows/lib/ports/t3log.ts";
 
 const HOLD: Hold = { since: "2026-11-26T10:00:00.000Z", reason: "live test failed", pr: "https://x/pull/7", revertPr: "https://x/pull/8", runId: "r1" };
 
@@ -16,18 +18,18 @@ const SGT = "Asia/Singapore";
 const at = (iso: string) => new Date(iso);
 
 test("questionId: re-asks of one PR commit are one question", () => {
-  const cases: ReadonlyArray<[string, string, unknown, string]> = [
-    ["r1", "human-1", { commit: "abc" }, "r1/review/abc"],
-    ["r1", "human-2", { commit: "abc" }, "r1/review/abc"],
-    ["r1", "human-3", { commit: "def" }, "r1/review/def"],
-    ["r1", "human-1", {}, "r1/human-1"],
+  const cases: ReadonlyArray<[string, string, string | null, string]> = [
+    ["r1", "human-1", "abc", "r1/review/abc"],
+    ["r1", "human-2", "abc", "r1/review/abc"],
+    ["r1", "human-3", "def", "r1/review/def"],
     ["r1", "human-1", null, "r1/human-1"],
-    ["r1", "spec-gate-1", { text: "x" }, "r1/spec-gate-1"],
-    ["r1", "spec-gate-2", { text: "x" }, "r1/spec-gate-2"],
-    ["r1", "implement#2/failed", { reason: "x" }, "r1/implement#2/failed"],
-    ["r1", "human-x", { commit: "abc" }, "r1/human-x"],
+    ["r1", "spec-gate-1", null, "r1/spec-gate-1"],
+    ["r1", "spec-gate-2", null, "r1/spec-gate-2"],
+    ["r1", "implement#2/failed", null, "r1/implement#2/failed"],
+    ["r1", "human-x", "abc", "r1/human-x"],
+    ["r1", "spec-gate-1", "abc", "r1/spec-gate-1"],
   ];
-  for (const [run, name, data, want] of cases) assert.equal(questionId(run, name, data), want, name);
+  for (const [run, name, commit, want] of cases) assert.equal(questionId(run, name, commit), want, name);
 });
 
 test("ledgerKey keeps safe characters only", () => {
@@ -174,32 +176,21 @@ test("alertSettings fills defaults and ignores unknown fields", () => {
   assert.equal(alertSettings({}).timezone, DEFAULT_TIMEZONE);
 });
 
-const raw = (name: string, data: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-  runId: "r1", name, kind: "review", askedAt: "2026-11-26T10:00:00Z", thread: "t",
-  request: { title: "Draft PR ready", choices: ["merge", "changes", "close"], choiceDetails: [], links: [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }], kind: "review", data, ...extra },
+const asked = (over: Partial<T3Question> = {}): T3Question => ({
+  runId: "r1", name: "human-1", title: "Draft PR ready", choices: ["merge", "changes", "close"],
+  links: [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }], commit: null, detail: "", ...over,
 });
 
-test("parseQuestions", () => {
-  const long = "x".repeat(2000);
-  const qs = parseQuestions(JSON.stringify([
-    raw("human-1", { text: long, commit: "abc" }),
-    raw("spec-gate-1", { text: "the spec" }, { links: [] }),
-    raw("implement/failed", { reason: "boom" }),
-    { runId: "r2" },
-  ]));
-  assert.ok(qs);
-  assert.equal(qs.length, 3);
-  assert.equal(qs[0]!.id, "r1/review/abc");
-  assert.equal(qs[0]!.excerpt.length, 600);
-  assert.deepEqual(qs[0]!.choices, ["merge", "changes", "close"]);
-  assert.deepEqual(qs[0]!.links, [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }]);
-  assert.equal(qs[1]!.excerpt, "the spec");
-  assert.equal(qs[2]!.excerpt, "boom");
-  assert.equal(parseQuestions(JSON.stringify([raw("human-1", { summary: "handoff", commit: "abc" })]))![0]!.excerpt, "");
-  assert.deepEqual(parseQuestions("[]"), []);
-  assert.equal(parseQuestions("Error: no server"), null);
-  assert.equal(parseQuestions("{}"), null);
-  assert.equal(parseQuestions(`warning\n${JSON.stringify([raw("human-1", {})])}\n`)?.length, 1);
+test("openQuestion: the identity, the shown fields and a text cut to the excerpt limit", () => {
+  const long = openQuestion(asked({ detail: "x".repeat(2000), commit: "abc" }));
+  assert.equal(long.id, "r1/review/abc");
+  assert.equal(long.excerpt.length, 600);
+  assert.equal(openQuestion(asked({ detail: "x".repeat(600) })).excerpt.length, 600);
+  assert.deepEqual(long.choices, ["merge", "changes", "close"]);
+  assert.deepEqual(long.links, [{ label: "Pull request", url: "https://github.com/o/r/pull/7" }]);
+  assert.deepEqual([long.runId, long.name, long.title], ["r1", "human-1", "Draft PR ready"]);
+  assert.equal(openQuestion(asked({ name: "spec-gate-1", detail: "the spec" })).excerpt, "the spec");
+  assert.equal(openQuestion(asked()).excerpt, "");
 });
 
 const question: OpenQuestion = {
@@ -305,22 +296,17 @@ test("[PAUSE], [HOLD], [DISK], [LOAD], [IMG]: exact shapes, off and ok in the ta
   }
 });
 
-test("parseLoadFailures reads the T3 log event", () => {
-  const ev = (iso: string, message: string, file: string) => ({
-    name: JSON.stringify(["A workflow definitions file was not loaded", { message, file, line: 3 }], null, 2),
-    timeUnixNano: `${BigInt(Date.parse(iso)) * 1000000n}`,
-    attributes: {},
-  });
-  const span = (events: unknown[]) => JSON.stringify({ type: "effect-span", name: "WorkflowRuntime.reload", events });
-  const text = [
-    span([ev("2026-11-26T10:00:00Z", "SyntaxError: bad\n at x", "cf.ts"), ev("2026-11-26T10:06:00Z", "later", "cf-b.ts")]),
-    JSON.stringify({ type: "effect-span", name: "other", events: [] }),
-    "not json was not loaded",
-    span([{ name: JSON.stringify(["something else"]), timeUnixNano: "1" }]),
-  ].join("\n");
-  assert.deepEqual(parseLoadFailures(text, Date.parse("2026-11-26T09:59:00Z")), [
-    { file: "cf.ts", reason: "SyntaxError: bad" }, { file: "cf-b.ts", reason: "later" },
+test("loadFailuresSince: the load failures logged at or after the time, with the reason cut to 300", () => {
+  const events: ReadonlyArray<T3LogEvent> = [
+    { kind: "registered", atMs: Date.parse("2026-11-26T10:03:00Z"), workflows: ["cf@6"] },
+    { kind: "loadFailure", atMs: Date.parse("2026-11-26T10:00:00Z"), file: "cf.ts", reason: "SyntaxError: bad" },
+    { kind: "loadFailure", atMs: Date.parse("2026-11-26T10:06:00Z"), file: "cf-b.ts", reason: "x".repeat(400) },
+  ];
+  assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T09:59:00Z")), [
+    { file: "cf.ts", reason: "SyntaxError: bad" }, { file: "cf-b.ts", reason: `${"x".repeat(299)}…` },
   ]);
-  assert.deepEqual(parseLoadFailures(text, Date.parse("2026-11-26T10:05:00Z")), [{ file: "cf-b.ts", reason: "later" }]);
-  assert.deepEqual(parseLoadFailures("", 0), []);
+  assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T10:00:00Z")).map((f) => f.file), ["cf.ts", "cf-b.ts"]);
+  assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T10:05:00Z")).map((f) => f.file), ["cf-b.ts"]);
+  assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T10:07:00Z")), []);
+  assert.deepEqual(loadFailuresSince([], 0), []);
 });

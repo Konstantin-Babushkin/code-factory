@@ -4,11 +4,10 @@
 // after a policy-only change, so the few helpers it needs from there are private copies below.
 import type { Hold, Pause } from "./policy.ts";
 import type { NotifyResult } from "./ports/notify.ts";
+import type { T3Question } from "./ports/t3cli.ts";
+import type { T3LogEvent } from "./ports/t3log.ts";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
-const asRecord = (v: unknown): Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-const strings = (v: unknown): ReadonlyArray<string> => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export const EXCERPT_LIMIT = 600;
@@ -62,46 +61,16 @@ export type OpenQuestion = {
 
 // One identity per question: the PR gate re-asks `human-K` every 2 h for the same commit, which is
 // one question; a new commit, a revised spec (spec-gate-2) or a re-failed step is a new one.
-export const questionId = (runId: string, name: string, data: unknown): string => {
-  const commit = str(asRecord(data).commit);
-  return /^human-\d+$/.test(name) && commit !== null ? `${runId}/review/${commit}` : `${runId}/${name}`;
-};
+export const questionId = (runId: string, name: string, commit: string | null): string =>
+  /^human-\d+$/.test(name) && commit !== null ? `${runId}/review/${commit}` : `${runId}/${name}`;
 
 // The store key part of an identity: only characters that are safe in a key.
 export const ledgerKey = (id: string): string => id.replace(/[^A-Za-z0-9._/-]/g, "_");
 
-// null when `json` is not the list `t3 workflow questions --json` prints (bad output = no data).
-export const parseQuestions = (json: string): ReadonlyArray<OpenQuestion> | null => {
-  const text = json.trim();
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    try {
-      value = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1));
-    } catch {
-      return null;
-    }
-  }
-  if (!Array.isArray(value)) return null;
-  const out: OpenQuestion[] = [];
-  for (const item of value) {
-    const q = asRecord(item);
-    const runId = str(q.runId);
-    const name = str(q.name);
-    if (runId === null || name === null) continue;
-    const request = asRecord(q.request);
-    const data = asRecord(request.data);
-    const links = (Array.isArray(request.links) ? request.links : []).map(asRecord)
-      .flatMap((l) => (str(l.url) === null ? [] : [{ label: str(l.label) ?? "Link", url: String(l.url) }]));
-    out.push({
-      id: questionId(runId, name, data), runId, name, title: str(request.title) ?? name,
-      choices: strings(request.choices), links,
-      excerpt: cut(str(data.text) ?? str(data.reason) ?? "", EXCERPT_LIMIT),
-    });
-  }
-  return out;
-};
+export const openQuestion = (q: T3Question): OpenQuestion => ({
+  id: questionId(q.runId, q.name, q.commit), runId: q.runId, name: q.name, title: q.title,
+  choices: q.choices, links: q.links, excerpt: cut(q.detail, EXCERPT_LIMIT),
+});
 
 export const parseEvery = (text: string, fallbackMs: number = DEFAULT_REMINDER_MS): number => {
   const m = /^\s*(\d+)\s*(minutes?|hours?)\s*$/i.exec(text);
@@ -198,34 +167,9 @@ export const isImageStale = (commitTimes: string, now: number, minAgeMs: number)
 };
 
 export type LoadFailure = { readonly file: string; readonly reason: string };
-// T3 0.1.12 logs `A workflow definitions file was not loaded` with {message, file, line?} as a span
-// event of server.trace.ndjson (the event name is the pretty-printed JSON array of the log arguments).
-export const parseLoadFailures = (ndjson: string, sinceMs: number): ReadonlyArray<LoadFailure> => {
-  const out: LoadFailure[] = [];
-  for (const line of ndjson.split("\n")) {
-    if (!line.includes("was not loaded")) continue;
-    let events: unknown;
-    try {
-      events = asRecord(JSON.parse(line)).events;
-    } catch {
-      continue;
-    }
-    for (const ev of Array.isArray(events) ? events : []) {
-      const e = asRecord(ev);
-      if (Number(e.timeUnixNano) / 1e6 < sinceMs || typeof e.name !== "string") continue;
-      try {
-        const args: unknown = JSON.parse(e.name);
-        const [msg, detail] = Array.isArray(args) ? args : [];
-        if (typeof msg !== "string" || !msg.includes("definitions file was not loaded")) continue;
-        const d = asRecord(detail);
-        out.push({ file: str(d.file) ?? "(unknown file)", reason: cut((str(d.message) ?? "").split("\n")[0] ?? "", 300) });
-      } catch {
-        continue;
-      }
-    }
-  }
-  return out;
-};
+// The load failures logged at or after `sinceMs`.
+export const loadFailuresSince = (events: ReadonlyArray<T3LogEvent>, sinceMs: number): ReadonlyArray<LoadFailure> =>
+  events.flatMap((e) => (e.kind === "loadFailure" && e.atMs >= sinceMs ? [{ file: e.file, reason: cut(e.reason, 300) }] : []));
 
 // "recorded": the send was accepted or only logged; "retry": the next pass sends it again.
 export const deliveryOutcome = (a: NotifyResult): "recorded" | "retry" =>

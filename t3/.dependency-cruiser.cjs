@@ -37,6 +37,27 @@ module.exports = {
       to: { path: "^workflows/lib/ports/transcripts\\.ts$", dependencyTypesNot: ["type-only"] },
     },
     {
+      name: "t3cli-port-imports-only-child-process",
+      severity: "error",
+      comment: "The t3 CLI port is the one file that spawns t3: node:child_process, nothing else.",
+      from: { path: "^workflows/lib/ports/t3cli\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?child_process$" },
+    },
+    {
+      name: "t3log-port-imports-only-fs-os-path",
+      severity: "error",
+      comment: "The T3 server log port is the one file that reads server.trace.ndjson*: node:fs, node:os and node:path, nothing else.",
+      from: { path: "^workflows/lib/ports/t3log\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?(fs|os|path)$" },
+    },
+    {
+      name: "t3-ports-only-in-the-port",
+      severity: "error",
+      comment: "The t3 CLI and the T3 server log are reached only through lib/ports/t3cli.ts and t3log.ts; the rest of lib/ takes their types (pure decisions) or the CLI entry builds the log port. cf-watch.ts loads them dynamically.",
+      from: { path: "^workflows/lib/", pathNot: "^workflows/lib/(ports/t3(cli|log)|livecheck-cli)\\.ts$" },
+      to: { path: "^workflows/lib/ports/t3(cli|log)\\.ts$", dependencyTypesNot: ["type-only"] },
+    },
+    {
       name: "pipeline-no-node",
       severity: "error",
       comment: "lib/pipeline.ts does no I/O: no node:* import. The engine and the I/O helpers come in as typed arguments (cf-ports, L59).",

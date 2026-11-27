@@ -67,8 +67,8 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | System | Called from |
 |---|---|
 | T3 engine (`agent`, `ask`, `step`, `wait`, `sleep`, `store`, `signalAll`, `runs`, `start`) | everywhere in `cf.ts`; globals `T3`, `Effect`, `Schema` |
-| `t3` CLI | `cf.ts:902` (`workflow questions --json`); `bin/cf.py:36` (`workflow ...`, signals at 164 and 200, `project add` at 291); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
-| T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `cf.ts` `LOG_DIR` (851), `parseRegistered`/`parseLoadFailures`; `live-check.sh` |
+| `t3` CLI | TS: `lib/ports/t3cli.ts` (`openQuestions`: `workflow questions --json`, used by `cf-watch.ts`; task 7, done). Shell and Python, unchanged: `bin/cf/ports/t3.py` (`workflow ...`, signals, `project add`); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
+| T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `lib/ports/t3log.ts` (typed `registered` / `loadFailure` events; used by `cf-watch.ts` and `lib/livecheck-cli.ts`, which `live-check.sh` runs; task 7, done). No other reader |
 | GitHub via `T3.pullRequests` | `cf.ts:330, 335, 685, 727, 777-781`: `act` ready, merge, close, revert; `wait` until checks |
 | GitHub via `gh` | `cf.ts:302-345, 379-402, 659-666`: `pr view` (state, reviews, comments, mergeable), `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
 | git | `cf.ts:263-295` (fetch, rebase, push), 354-393 (worktree, revert), 819-827 (cleanup), 991-992, 1029-1037 (debt); `cf.py` `git clone` (287) |
@@ -317,7 +317,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 4 (done) | `ports/git.ts`: fake, contract on temp/bare repos (git has no recorded fixtures: the contract runs the real binary) | mid |
 | 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
 | 6 (done) | `ports/github.ts`: `T3.pullRequests` (`act`, `wait`, the only calls T3 0.1.12 types) for ready, merge, close, revert and the checks wait; `gh` for create PR and every read (finding 7); fake, recorded `gh` fixtures, contract. The PR helpers left `repo-ops.ts` (it still holds the git composites and the file loaders, so it stays) | high (merge and revert path) |
-| 7 | `ports/t3cli.ts` and the t3log reader (server log parsing) | mid |
+| 7 (done) | `ports/t3cli.ts` (`openQuestions()`, the only TS `t3` spawn) and `ports/t3log.ts` (rotated `server.trace.ndjson*` -> typed `registered` / `loadFailure` events); the vendor parsing moved into the adapters, `latestRegistered` / `loadFailuresSince` / `openQuestion` stay pure on typed values; fakes, contracts on fake and real, recorded fixtures `t3/tests/fixtures/t3/<T3_VERSION>/` (the load-failure and open-question ones synthetic, see its README), fixture-version test. The `t3` calls of `live-check.sh`, `update.sh` and the Python CLI stay shell/Python (task 11 and 12) | mid |
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 (done) | `ports/transcripts.ts` (from `spend.ts`): `usageLines({ root, since, taskIds })`, fake, contract on fake and on a temp dir, recorded fixtures `t3/tests/fixtures/claude/<CLAUDE_CODE_VERSION>/`, fixture-version test; `spend.ts` stays as the composition with budget.ts | low |
 | 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |

@@ -57,6 +57,25 @@ const noPullRequestsGlobal = [
   },
 ];
 
+// `t3` is spawned only by lib/ports/t3cli.ts and the T3 server log is read only by lib/ports/t3log.ts (cf-ports task 7).
+const noT3Spawn = [
+  {
+    selector: "CallExpression > Literal.arguments:first-child[value='t3']",
+    message: "Spawn t3 only through lib/ports/t3cli.ts (the t3 CLI port); see docs/design/cf-ports.md rule 1.",
+  },
+];
+const SERVER_LOG_NAME = String.raw`/server\.trace\.ndjson/`;
+const noServerLogRead = [
+  {
+    selector: `Literal[value=${SERVER_LOG_NAME}]`,
+    message: "Read the T3 server log only through lib/ports/t3log.ts (the server log port); see docs/design/cf-ports.md rule 1.",
+  },
+  {
+    selector: `TemplateElement[value.raw=${SERVER_LOG_NAME}]`,
+    message: "Read the T3 server log only through lib/ports/t3log.ts (the server log port); see docs/design/cf-ports.md rule 1.",
+  },
+];
+
 const injectedGlobals = ["T3", "Effect", "Schema", "Option"];
 const noGlobals = (names) => names.map((name) => ({
   name,
@@ -74,15 +93,20 @@ export default defineConfig(
   { rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] } },
   { files: [".dependency-cruiser.cjs"], languageOptions: { globals: { module: "writable" } } },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
-  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal] } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
   {
     files: ["workflows/lib/**/*.ts"],
-    ignores: ["workflows/lib/ports/git.ts", "workflows/lib/ports/github.ts", "workflows/lib/ports/engine-t3.ts"],
-    rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal] },
+    ignores: [
+      "workflows/lib/ports/git.ts", "workflows/lib/ports/github.ts", "workflows/lib/ports/engine-t3.ts",
+      "workflows/lib/ports/t3cli.ts", "workflows/lib/ports/t3log.ts",
+    ],
+    rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] },
   },
-  { files: ["workflows/lib/ports/git.ts"], rules: { "no-restricted-syntax": ["error", ...noGhSpawn, ...noPullRequestsGlobal] } },
-  { files: ["workflows/lib/ports/github.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noPullRequestsGlobal] } },
-  { files: ["workflows/lib/ports/engine-t3.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn] } },
+  { files: ["workflows/lib/ports/git.ts"], rules: { "no-restricted-syntax": ["error", ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/github.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/engine-t3.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/t3cli.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/t3log.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn] } },
   // The GitHub fake's flows are plain generators: they run on their own state and never wait on an engine effect.
   { files: ["tests/fakes/github.ts"], rules: { "require-yield": "off" } },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
@@ -104,7 +128,7 @@ export default defineConfig(
     rules: {
       "no-restricted-globals": ["error", ...noGlobals([...injectedGlobals, "process", "fetch", "require", "Buffer", "setTimeout"])],
       "no-restricted-imports": ["error", { patterns: [{ group: ["node:*"], message: "pipeline.ts and the engine port do no I/O; use a typed dependency." }] }],
-      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal],
+      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead],
     },
   },
 );
