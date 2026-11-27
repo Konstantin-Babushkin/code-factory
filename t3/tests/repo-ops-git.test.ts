@@ -103,7 +103,7 @@ const redSetup = async () => {
   const git = new FakeGit();
   const remote = await git.createRemote({ "lib.ts": "base lib", "t3/tests/old.test.ts": "old", "t3/tests/gone.test.ts": "gone" });
   const project = await git.clone(remote);
-  const tempDir = makeTempDir("cf-red-test-");
+  const tempDir = makeTempDir("cf-redtest-tmp-");
   const shell = new FakeShell();
   const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host });
   await git.checkout(project, "feat", true);
@@ -160,8 +160,8 @@ const redWithInstalledDependency = async (o: Installed, host_: HostPort = host) 
   const { projectDir = "t3", lockfileOnBase = "lock 1", lockfileOnBranch = "lock 1", installedOnBranch = true } = o;
   const at = (path: string): string => (projectDir === "." ? path : `${projectDir}/${path}`);
   const git = FakeGit.forScenario("a".repeat(40), "main");
-  const project = makeTempDir("cf-red-branch-");
-  const tempDir = makeTempDir("cf-red-test-");
+  const project = makeTempDir("cf-redtest-branch-");
+  const tempDir = makeTempDir("cf-redtest-tmp-");
   const shell = new FakeShell();
   const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host: host_ });
   await git.commit(project, {
