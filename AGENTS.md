@@ -101,8 +101,8 @@ Ask format: the trigger, 2-3 options, your recommendation, then wait.
 
 ## Project invariants
 
-- The T3 workflow journal is the only task state; only cf workflow steps and `cf` (through
-  `t3 workflow`) change it. Agents write only their stage artifacts in the worktree.
+- The T3 workflow journal is the only task state; only cf workflow steps (live versions in
+  `t3/workflows/cf.ts`) and `cf` (through `t3 workflow`) change it. Agents write only their stage artifacts in the worktree.
 - Every step is replay-safe: the body replays from the top after a wait or restart, so side
   effects, I/O, clock reads and store reads live inside `step` or `agent`, and code between
   them is deterministic.
