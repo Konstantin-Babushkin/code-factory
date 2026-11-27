@@ -1,7 +1,7 @@
 // The t3 CLI port (cf-ports task 7, L59): the one place the TS side spawns `t3`. Today that is the open questions
 // (`t3 workflow questions --json`) and, read-only, the runs (`t3 workflow list --json`, `t3 workflow show <run> --json`),
 // which `make contract.live` uses to see the live engine without writing a workflow file (task 10), and starting a run
-// (`t3 workflow start`), which only the `engine` live scene does, on a throwaway server selected by `baseDir`. The adapter owns the process, the timeout and the shape of the vendor JSON; the
+// (`t3 workflow start`) and adding a project (`t3 project add`), which only the live scenes do, on a throwaway server selected by `baseDir`. The adapter owns the process, the timeout and the shape of the vendor JSON; the
 // pipeline sees a typed list or a failure reason, never an exit code, raw output or a vendor object. The real adapter and
 // the fake (t3/tests/fakes/t3cli.ts) run one contract suite (t3/tests/contract/t3cli.contract.ts); the recorded
 // outputs of the pinned T3 are replayed in t3/tests/t3cli.test.ts.
@@ -47,6 +47,8 @@ export type RunResult =
   | { readonly ok: true; readonly run: T3Run; readonly steps: ReadonlyArray<T3Step>; readonly result: unknown }
   | { readonly ok: false; readonly reason: string };
 
+export type ProjectResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
 export interface T3CliPort {
   openQuestions(): Promise<QuestionsResult>;
   // Every run, newest first.
@@ -54,6 +56,8 @@ export interface T3CliPort {
   showRun(runId: string): Promise<RunResult>;
   // Starts `workflow` under `key` (the same key is the same run) with `input` as its payload; the run as it stands then.
   startRun(workflow: string, key: string, input: object): Promise<RunResult>;
+  // Registers the checkout at `path` as a project of the server: `T3.pullRequests` answers nothing (its wait times out) for a project the server does not know.
+  addProject(path: string): Promise<ProjectResult>;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -204,6 +208,10 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
     startRun: async (workflow, key, input) => {
       const asked = await ask(`start ${workflow} ${key}`, ["workflow", "start", workflow, "--key", key, "--input", JSON.stringify(input), "--json"], parseRunShow, "output is not a run");
       return asked.ok ? { ok: true, ...asked.value } : asked;
+    },
+    addProject: async (path) => {
+      const asked = await ask(`add project ${path}`, ["project", "add", path], () => true, "unreachable");
+      return asked.ok ? { ok: true } : asked;
     },
   };
 };

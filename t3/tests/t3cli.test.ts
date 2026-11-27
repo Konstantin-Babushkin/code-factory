@@ -173,6 +173,12 @@ describe("t3 cli port: starting a run on the server of a base dir", () => {
     assert.deepEqual(result.ok && result.result, ["sent: [IMG] origin/main 3a3c8f9"]);
   });
 
+  test("it asks `t3 project add <path>` on the server of the base dir and says whether the CLI accepted it", async () => {
+    const t3 = stub("/tmp/some-base");
+    assert.deepEqual(await t3.port.addProject("/factory/repos/smoke"), { ok: true });
+    assert.deepEqual(t3.args(), ["project", "add", "/factory/repos/smoke", "--base-dir", "/tmp/some-base"]);
+  });
+
   test("a base dir is passed to every command as --base-dir, and without one nothing is added", async () => {
     const withDir = stub("/tmp/some-base");
     await withDir.port.listRuns();

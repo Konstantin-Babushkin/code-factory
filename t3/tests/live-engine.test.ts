@@ -64,7 +64,7 @@ const fakeServerDeps = (over: Partial<ThrowawayServerDeps> = {}, released: Relea
     pickPort: async () => 4000,
     isReady: async () => true,
     sleep: async () => {},
-    readyTimeoutMs: 1000, pollMs: 100, log: () => {},
+    readyTimeoutMs: 1000, pollMs: 100, graceMs: 0, log: () => {},
     ...over,
   };
   return { deps, released, baseDirs };
@@ -89,6 +89,14 @@ describe("startThrowawayServer", () => {
     const { deps } = fakeServerDeps({ isReady: async () => ++asked === 3, sleep: async (ms) => { sleeps.push(ms); } });
     const server = await startThrowawayServer(deps);
     assert.deepEqual(sleeps, [100, 100]);
+    await server.stop();
+  });
+
+  test("nothing asks the server during the grace period, then it is polled as usual", async () => {
+    const events: string[] = [];
+    const { deps } = fakeServerDeps({ graceMs: 2000, isReady: async () => { events.push("asked"); return true; }, sleep: async (ms) => { events.push(`sleep ${ms}`); } });
+    const server = await startThrowawayServer(deps);
+    assert.deepEqual(events, ["sleep 2000", "asked"]);
     await server.stop();
   });
 
@@ -130,6 +138,7 @@ const fakeCli = (starts: Sequence, shows: Sequence, calls: string[] = []): T3Cli
     openQuestions: async () => ({ ok: true, questions: [] }),
     showRun: async (id) => { calls.push(`show ${id}`); return last(shows, showed++); },
     startRun: async (workflow, key, input) => { calls.push(`start ${workflow} ${key} ${JSON.stringify(input)}`); return last(starts, started++); },
+    addProject: async () => ({ ok: true }),
   };
 };
 
