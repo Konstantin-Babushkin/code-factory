@@ -13,6 +13,7 @@ import { parseLogEvents } from "../workflows/lib/ports/t3log.ts";
 import { createShell } from "../workflows/lib/ports/shell.ts";
 import { createGitHub } from "../workflows/lib/ports/github.ts";
 import type { PullRequestEffects } from "../workflows/lib/ports/engine.ts";
+import { createHost } from "../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../workflows/lib/repo-ops.ts";
 import { Fx, FakeClock, NO_SCHEMAS, bareEngine } from "./fakes/engine.ts";
 import { FakeGitHub } from "./fakes/github.ts";
@@ -22,6 +23,7 @@ import { runScenario, yoloConfig } from "./fakes/scenario.ts";
 
 const noServerPath = createShell({ policy, serverPath: undefined });
 const noGitHub = new FakeGitHub(new FakeClock());
+const host = createHost({ log: () => {} });
 const noEffects: PullRequestEffects = {
   act: () => new Fx(async () => { throw new Error("no pull request action expected"); }),
   waitForChecks: () => new Fx(async () => { throw new Error("no checks wait expected"); }),
@@ -58,11 +60,11 @@ test("#81 PATH: a configured command run through the login shell still finds wha
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   try {
-    const ops = createRepoOps({ policy, git: new FakeGit(), shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }), github: noGitHub });
+    const ops = createRepoOps({ policy, git: new FakeGit(), shell: createShell({ policy, serverPath: `${bin}:/usr/bin:/bin` }), github: noGitHub, host });
     const check = await ops.git.e2e(work, "t3-like-tool");
     assert.equal(check.ok, true, check.tail);
     assert.match(check.tail, /tool-found/);
-    const without = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath, github: noGitHub });
+    const without = createRepoOps({ policy, git: new FakeGit(), shell: noServerPath, github: noGitHub, host });
     assert.equal((await without.git.e2e(work, "t3-like-tool")).ok, false, "the same command is lost without the server PATH");
   } finally {
     if (savedHome === undefined) delete process.env.HOME;
@@ -108,7 +110,7 @@ test("#82 UNKNOWN mergeability: the PR state is read again until GitHub knows wh
   const pr = { project: "/repo", url: prUrl };
   const unknown = "view-open-unknown.json";
 
-  const settles = readsOf([unknown, unknown, "view-conflicting-changes-requested.json"]);
+  const settles = readsOf([unknown, unknown, "view-conflicting.json"]);
   assert.deepEqual(await settles.port.explainMergeRefusal(pr, "Pull request is not mergeable"), { kind: "conflict" });
   assert.equal(settles.views(), 3);
   assert.deepEqual(settles.pauses, [10, 10]);

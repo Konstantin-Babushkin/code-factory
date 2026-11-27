@@ -2,6 +2,7 @@
 // transcripts. It keeps what a scenario asserts on: which PRs exist and in what state, what was pushed, merged
 // and cleaned up. Answers are scripted per call (the nth rebase, the nth verify, ...) and default to success.
 import * as policy from "../../workflows/lib/policy.ts";
+import { createHost } from "../../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
 import type { Check, GitOps, Live, Pushed, RedCheck, Rebase, SpendReader } from "../../workflows/lib/pipeline.ts";
 import type { FakeClock } from "./engine.ts";
@@ -47,7 +48,7 @@ export class FakeWorld {
     this.clock = clock;
     this.github = new FakeGitHub(clock, repoUrl);
     this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
-    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github });
+    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }) });
   }
 
   nextCommit(): string {

@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: 67f26e2 (T-0157, cf-ports task 10): conflict, failing check, inline comment and UNKNOWN fixtures re-recorded from code-factory-smoke PRs. The CHANGES_REQUESTED remainder moved to 2026-11-27-gh-fixture-changes-requested-is-third-party.md (needs a second GitHub account).
 Date: 2026-11-27
 Source: T-0154 (cf-ports task 6, L59), acceptance check
 Related files:

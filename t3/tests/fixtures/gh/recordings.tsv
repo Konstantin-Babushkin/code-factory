@@ -1,0 +1,18 @@
+# name	mode	gh arguments (double quotes group an argument)
+# mode json: stdout of a successful call is the fixture <name>.json. mode fail: stdout, stderr and exit code of a call that must fail go to <name>.stdout/.stderr/.exit.
+view-merged	json	pr view 108 -R Konstantin-Babushkin/code-factory --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+view-closed-with-comment	json	pr view 87 -R Konstantin-Babushkin/code-factory --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+view-draft-clean	json	pr view 3 -R Konstantin-Babushkin/code-factory-smoke --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+view-closed-changes-requested	json	pr view 13094 -R cli/cli --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+checks-none	fail	pr checks 108 -R Konstantin-Babushkin/code-factory --json name,state,link,bucket
+inline-comments-none	json	api repos/Konstantin-Babushkin/code-factory/pulls/87/comments
+view-branch-not-found	fail	pr view nonexistent-branch -R Konstantin-Babushkin/code-factory --json url
+view-number-not-found	fail	pr view 99999 -R Konstantin-Babushkin/code-factory --json url
+list-reverts	json	pr list -R Konstantin-Babushkin/code-factory --state all --search "Revert in:title" --limit 30 --json url,title,body
+list-reverts-none	json	pr list -R Konstantin-Babushkin/code-factory --state open --search "Revert in:title" --limit 30 --json url,title,body
+view-conflicting	json	pr view 24 -R Konstantin-Babushkin/code-factory-smoke --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+view-failing-check	json	pr view 22 -R Konstantin-Babushkin/code-factory-smoke --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+checks-failing	json	pr checks 22 -R Konstantin-Babushkin/code-factory-smoke --json name,state,link,bucket
+view-inline-comment	json	pr view 25 -R Konstantin-Babushkin/code-factory-smoke --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
+inline-comments	json	api repos/Konstantin-Babushkin/code-factory-smoke/pulls/25/comments
+inline-comments-changes-requested	json	api repos/cli/cli/pulls/13094/comments

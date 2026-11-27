@@ -6,11 +6,11 @@ import { test } from "node:test";
 
 import { yoloSettings } from "../workflows/lib/policy.ts";
 import { budgetSettings, isBudgetOn } from "../workflows/lib/budget.ts";
-import { EXAMPLE_REPOS_DIR, loadPrompts, loadRepoConfigs } from "../workflows/lib/repo-ops.ts";
+import { createHost, EXAMPLE_REPOS_DIR } from "../workflows/lib/ports/host.ts";
 import type { FakeEngine } from "./fakes/engine.ts";
 import type { FakeWorld } from "./fakes/world.ts";
 import {
-  answer, approve, baseConfig, changes, done, failed, failedAgent, plan, runScenario, spec, yoloConfig,
+  answer, approve, baseConfig, changes, done, failed, failedAgent, loadPrompts, plan, runScenario, spec, yoloConfig,
   type ScenarioResult,
 } from "./fakes/scenario.ts";
 
@@ -669,7 +669,8 @@ test("the rules prompt reaches discuss, plan and implement", async () => {
 });
 
 test("the example repo config ships with YOLO, the post-merge command and both spend limits off", () => {
-  const example = loadRepoConfigs(EXAMPLE_REPOS_DIR).find((c) => c.repo === "example")?.raw;
+  const configs = createHost({ log: () => {} }).repoConfigs(EXAMPLE_REPOS_DIR);
+  const example = configs.ok ? configs.value.find((c) => c.repo === "example")?.raw : undefined;
   assert.ok(example);
   assert.equal(yoloSettings(example).isYolo, false);
   assert.equal(yoloSettings(example).postMerge.command, null);

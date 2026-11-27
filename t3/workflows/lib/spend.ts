@@ -1,9 +1,7 @@
 // The spend limits (L55) as one composition: the transcripts port gives the usage lines, budget.ts parses and sums
 // them. Both come in as arguments so cf.ts and `cf spend` share one copy and a budget hot reload (cf.ts imports both
-// with the mtime in the URL) reaches this file too. The only I/O left here is the optional config JSON.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
+// with the mtime in the URL) reaches this file too. No I/O here: the optional config JSON comes through the host port.
+import type { HostPort } from "./ports/host.ts";
 import type { TranscriptsPort } from "./ports/transcripts.ts";
 
 type Budget = typeof import("./budget.ts");
@@ -28,17 +26,15 @@ export const readSpend = (p: Budget, transcripts: TranscriptsPort, q: SpendQuery
   return p.spendOf(usages, q.prices, q.taskIds, q.now, q.timeZone);
 };
 
-const jsonOrNull = (path: string): unknown => {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return null;
-  }
-};
-
 // Time zone from config/alerts.json and prices from the optional config/prices.json; a missing or
 // unreadable file means the defaults.
-export const spendSettings = (p: Budget, w: Watch, configDir: string) => ({
-  timeZone: w.alertSettings(jsonOrNull(join(configDir, "alerts.json"))).timezone,
-  prices: p.priceTable(jsonOrNull(join(configDir, "prices.json"))),
-});
+export const spendSettings = (p: Budget, w: Watch, host: HostPort, configDir: string) => {
+  const jsonOrNull = (name: "alerts.json" | "prices.json"): unknown => {
+    const read = host.configJson(configDir, name);
+    return read.ok ? read.value : null;
+  };
+  return {
+    timeZone: w.alertSettings(jsonOrNull("alerts.json")).timezone,
+    prices: p.priceTable(jsonOrNull("prices.json")),
+  };
+};

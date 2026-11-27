@@ -57,7 +57,7 @@ const checks = (counts: { passing: number; skipped: number }, failing: ReadonlyA
 const view = (v: Omit<PrView, "checks" | "reviews" | "comments"> & Partial<Pick<PrView, "checks" | "reviews" | "comments">>): PrView =>
   ({ checks: [], reviews: [], comments: [], ...v });
 
-const FAILING_BUILD = { name: "build (windows-latest)", link: "https://github.com/cli/cli/actions/runs/41720844033/job/126212878432" };
+const FAILING_CHECK = { name: "fail", link: "https://github.com/Konstantin-Babushkin/code-factory-smoke/actions/runs/45964581207/job/140390101460" };
 
 export const SCENES = {
   merged: {
@@ -84,28 +84,29 @@ export const SCENES = {
   },
   unknownMergeability: {
     name: "open, mergeability not computed yet",
-    files: { url: `${SMOKE}/pull/8`, view: "view-open-unknown.json", checks: null, inline: "inline-comments-none.json" },
-    seed: view({ url: `${SMOKE}/pull/8`, state: "open", isDraft: true, mergeability: "unknown", mergeStatus: "unknown", mergeCommit: null }),
+    files: { url: `${SMOKE}/pull/26`, view: "view-open-unknown.json", checks: null, inline: "inline-comments-none.json" },
+    seed: view({ url: `${SMOKE}/pull/26`, state: "open", isDraft: true, mergeability: "unknown", mergeStatus: "unknown", mergeCommit: null }),
     hasExactBodies: true,
   },
   conflicting: {
-    name: "open, conflicting, reviewed",
-    files: { url: `${CLI}/pull/13982`, view: "view-conflicting-changes-requested.json", checks: null, inline: "inline-comments-none.json" },
+    name: "open, conflicting",
+    files: { url: `${SMOKE}/pull/24`, view: "view-conflicting.json", checks: null, inline: "inline-comments-none.json" },
+    seed: view({ url: `${SMOKE}/pull/24`, state: "open", isDraft: false, mergeability: "conflicting", mergeStatus: "dirty", mergeCommit: null }),
+    hasExactBodies: true,
+  },
+  inlineComment: {
+    name: "open draft, one inline review comment",
+    files: { url: `${SMOKE}/pull/25`, view: "view-inline-comment.json", checks: null, inline: "inline-comments.json" },
     seed: view({
-      url: `${CLI}/pull/13982`, state: "open", isDraft: false, mergeability: "conflicting", mergeStatus: "dirty", mergeCommit: null,
-      reviews: [
-        review("commented", "copilot-pull-request-reviewer", "2026-07-27T15:11:14Z", 2397),
-        review("changes-requested", "BagToad", "2026-07-28T05:42:11Z", 365),
-        review("commented", "offbyone", "2026-08-02T04:28:16Z", ""),
-        review("commented", "offbyone", "2026-08-03T15:58:40Z", ""),
-      ],
-      comments: [comment("github-actions", "2026-07-27T15:06:43Z", 677), comment("offbyone", "2026-08-02T03:30:12Z", 143)],
+      url: `${SMOKE}/pull/25`, state: "open", isDraft: true, mergeability: "mergeable", mergeStatus: "clean", mergeCommit: null,
+      reviews: [review("commented", "Konstantin-Babushkin", "2026-11-27T08:19:22Z", "")],
+      comments: [comment("Konstantin-Babushkin", "2026-11-27T08:19:23Z", "This line looks off (fixture: an inline review comment).", "fixtures/inline.txt", 2)],
     }),
-    hasExactBodies: false,
+    hasExactBodies: true,
   },
   changesRequestedInline: {
     name: "closed, changes requested, one inline comment",
-    files: { url: `${CLI}/pull/13094`, view: "view-closed-changes-requested.json", checks: null, inline: "inline-comments.json" },
+    files: { url: `${CLI}/pull/13094`, view: "view-closed-changes-requested.json", checks: null, inline: "inline-comments-changes-requested.json" },
     seed: view({
       url: `${CLI}/pull/13094`, state: "closed", isDraft: false, mergeability: "mergeable", mergeStatus: "blocked", mergeCommit: null,
       reviews: [review("changes-requested", "babakks", "2026-04-04T09:48:40Z",
@@ -120,13 +121,12 @@ export const SCENES = {
   },
   failingCheck: {
     name: "open draft with one failing check",
-    files: { url: `${CLI}/pull/14927`, view: "view-open-failing-checks.json", checks: "checks-failing.json", inline: "inline-comments-none.json" },
+    files: { url: `${SMOKE}/pull/22`, view: "view-failing-check.json", checks: "checks-failing.json", inline: "inline-comments-none.json" },
     seed: view({
-      url: `${CLI}/pull/14927`, state: "open", isDraft: true, mergeability: "mergeable", mergeStatus: "blocked", mergeCommit: null,
-      checks: checks({ passing: 11, skipped: 8 }, [FAILING_BUILD]),
-      reviews: [review("commented", "copilot-pull-request-reviewer", "2026-11-03T21:27:59Z", 5456)],
+      url: `${SMOKE}/pull/22`, state: "open", isDraft: true, mergeability: "mergeable", mergeStatus: "unstable", mergeCommit: null,
+      checks: checks({ passing: 0, skipped: 0 }, [FAILING_CHECK]),
     }),
-    hasExactBodies: false,
+    hasExactBodies: true,
   },
 } satisfies Record<string, Scene>;
 

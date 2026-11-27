@@ -1,0 +1,69 @@
+{
+ "provider": "github",
+ "repository": "cli/cli",
+ "number": 14927,
+ "url": "https://github.com/cli/cli/pull/14927",
+ "state": "open",
+ "isDraft": true,
+ "mergeability": "mergeable",
+ "additions": 4835,
+ "deletions": 1,
+ "changedFiles": 21,
+ "headBranch": "williammartin-multiaccount-draft-08-evaluation",
+ "headRepositoryNameWithOwner": "cli/cli",
+ "headSha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+ "baseBranch": "williammartin-multiaccount-draft-07-explain",
+ "createdAt": "2026-11-03T21:20:00Z",
+ "updatedAt": "2026-11-13T12:06:21Z",
+ "observedAt": 1795766973424,
+ "mergedAt": null,
+ "closedAt": null,
+ "reviewers": [
+  {
+   "login": "babakks",
+   "name": null,
+   "avatarUrl": null
+  }
+ ],
+ "labels": [],
+ "checks": [
+  {
+   "name": "build (windows-latest)",
+   "status": "failure",
+   "description": null,
+   "url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878432",
+   "required": true
+  },
+  {
+   "name": "label-external",
+   "status": "skipped",
+   "description": null,
+   "url": "https://github.com/cli/cli/actions/runs/41722208901/job/126217657403",
+   "required": false
+  },
+  {
+   "name": "CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)",
+   "status": "success",
+   "description": null,
+   "url": "https://github.com/cli/cli/actions/runs/41721000240/job/126213408501",
+   "required": false
+  },
+  {
+   "name": "lint",
+   "status": "success",
+   "description": null,
+   "url": "https://github.com/cli/cli/actions/runs/41720843855/job/126212878043",
+   "required": false
+  }
+ ],
+ "mergeCapabilities": {
+  "merge": true,
+  "squash": true,
+  "rebase": true
+ },
+ "baseComparison": "up-to-date",
+ "behindBy": 0,
+ "autoMergeEnabled": false,
+ "maintainerCanModify": false,
+ "workflowApprovalsRequired": 0
+}

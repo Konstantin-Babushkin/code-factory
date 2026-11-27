@@ -1,5 +1,6 @@
 // The t3 CLI port (cf-ports task 7, L59): the one place the TS side spawns `t3`. Today that is the open questions
-// (`t3 workflow questions --json`). The adapter owns the process, the timeout and the shape of the vendor JSON; the
+// (`t3 workflow questions --json`) and, read-only, the runs (`t3 workflow list --json`, `t3 workflow show <run> --json`),
+// which `make contract.live` uses to see the live engine without writing a workflow file (task 10). The adapter owns the process, the timeout and the shape of the vendor JSON; the
 // pipeline sees a typed list or a failure reason, never an exit code, raw output or a vendor object. The real adapter and
 // the fake (t3/tests/fakes/t3cli.ts) run one contract suite (t3/tests/contract/t3cli.contract.ts); the recorded
 // outputs of the pinned T3 are replayed in t3/tests/t3cli.test.ts.
@@ -23,8 +24,32 @@ export type QuestionsResult =
   | { readonly ok: true; readonly questions: ReadonlyArray<T3Question> }
   | { readonly ok: false; readonly reason: string };
 
+export type T3Run = {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly version: number;
+  readonly title: string;
+  readonly status: string;
+  readonly detail: string | null;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+};
+
+export type T3Step = { readonly name: string; readonly kind: string; readonly status: string; readonly attempts: number };
+
+export type RunsResult =
+  | { readonly ok: true; readonly runs: ReadonlyArray<T3Run> }
+  | { readonly ok: false; readonly reason: string };
+
+export type RunResult =
+  | { readonly ok: true; readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> }
+  | { readonly ok: false; readonly reason: string };
+
 export interface T3CliPort {
   openQuestions(): Promise<QuestionsResult>;
+  // Every run, newest first.
+  listRuns(): Promise<RunsResult>;
+  showRun(runId: string): Promise<RunResult>;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -70,6 +95,45 @@ export const parseQuestions = (output: string): ReadonlyArray<T3Question> | null
   return list === null ? null : list.flatMap((item) => toQuestion(item) ?? []);
 };
 
+const num = (v: unknown, otherwise: number): number => (typeof v === "number" && Number.isFinite(v) ? v : otherwise);
+
+const toRun = (item: unknown): T3Run | null => {
+  const r = asRecord(item);
+  const runId = str(r.runId);
+  const workflow = str(r.workflow);
+  const status = str(r.status);
+  if (runId === null || workflow === null || status === null) return null;
+  return {
+    runId, workflow, version: num(r.version, 0), title: str(r.title) ?? "", status, detail: str(r.detail),
+    startedAt: str(r.startedAt) ?? "", endedAt: str(r.endedAt),
+  };
+};
+
+// null when `output` is not the list `t3 workflow list --json` prints; an entry without a run id, a workflow and a
+// status is skipped.
+export const parseRuns = (output: string): ReadonlyArray<T3Run> | null => {
+  const list = parseJsonList(output);
+  return list === null ? null : list.flatMap((item) => toRun(item) ?? []);
+};
+
+// null when `output` is not what `t3 workflow show <run> --json` prints (an object with a run).
+export const parseRunShow = (output: string): { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> } | null => {
+  let value: unknown;
+  try {
+    value = JSON.parse(output.trim());
+  } catch {
+    return null;
+  }
+  const shown = asRecord(value);
+  const run = toRun(shown.run);
+  if (run === null) return null;
+  const steps = (Array.isArray(shown.steps) ? shown.steps : []).map(asRecord).flatMap((s) => {
+    const name = str(s.name);
+    return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1) }];
+  });
+  return { run, steps };
+};
+
 export type T3CliConfig = {
   // Where `t3` is run from.
   readonly cwd: string;
@@ -90,28 +154,46 @@ const lastChars = (text: string): string => {
   return trimmed.length > REASON_CHARS ? `…${trimmed.slice(-REASON_CHARS)}` : trimmed;
 };
 
+type Ran = { readonly ok: true; readonly stdout: string; readonly stderr: string } | { readonly ok: false; readonly reason: string };
+
 export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
   const log = cfg.log ?? ((line: string): void => console.error(line));
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxOutputBytes = cfg.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const failed = (reason: string): QuestionsResult => {
-    log(`t3cli: open questions failed: ${reason}`);
-    return { ok: false, reason };
+  const spawnT3 = (args: ReadonlyArray<string>): Promise<Ran> =>
+    new Promise<Ran>((resolve) => {
+      execFile(cfg.binary ?? "t3", [...args], { cwd: cfg.cwd, maxBuffer: maxOutputBytes, timeout: timeoutMs }, (error, stdout, stderr) => {
+        // execFile kills the child for both a timeout and an output over maxBuffer
+        if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ ok: false, reason: `output over ${maxOutputBytes} bytes` });
+        if (error?.killed) return resolve({ ok: false, reason: `timed out after ${Math.round(timeoutMs / 1000)}s` });
+        if (error && typeof error.code !== "number") return resolve({ ok: false, reason: `cannot run t3: ${error.message}` });
+        if (error) return resolve({ ok: false, reason: `exit ${error.code}: ${lastChars(`${stdout}${stderr}`)}` });
+        resolve({ ok: true, stdout, stderr });
+      });
+    });
+  // One failure path for every call: the reason is logged once, with what was asked.
+  const ask = async <T>(what: string, args: ReadonlyArray<string>, parse: (stdout: string) => T | null, notData: string): Promise<{ ok: true; value: T } | { ok: false; reason: string }> => {
+    const ran = await spawnT3(args);
+    const fail = (reason: string) => {
+      log(`t3cli: ${what} failed: ${reason}`);
+      return { ok: false, reason } as const;
+    };
+    if (!ran.ok) return fail(ran.reason);
+    const value = parse(ran.stdout);
+    return value === null ? fail(`${notData}: ${lastChars(`${ran.stdout}${ran.stderr}`)}`) : { ok: true, value };
   };
   return {
-    openQuestions: () =>
-      new Promise<QuestionsResult>((resolve) => {
-        execFile(cfg.binary ?? "t3", ["workflow", "questions", "--json"], { cwd: cfg.cwd, maxBuffer: maxOutputBytes, timeout: timeoutMs },
-          (error, stdout, stderr) => {
-            // execFile kills the child for both a timeout and an output over maxBuffer
-            if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve(failed(`output over ${maxOutputBytes} bytes`));
-            if (error?.killed) return resolve(failed(`timed out after ${Math.round(timeoutMs / 1000)}s`));
-            if (error && typeof error.code !== "number") return resolve(failed(`cannot run t3: ${error.message}`));
-            if (error) return resolve(failed(`exit ${error.code}: ${lastChars(`${stdout}${stderr}`)}`));
-            const questions = parseQuestions(stdout);
-            if (questions === null) return resolve(failed(`output is not a question list: ${lastChars(`${stdout}${stderr}`)}`));
-            resolve({ ok: true, questions });
-          });
-      }),
+    openQuestions: async () => {
+      const asked = await ask("open questions", ["workflow", "questions", "--json"], parseQuestions, "output is not a question list");
+      return asked.ok ? { ok: true, questions: asked.value } : asked;
+    },
+    listRuns: async () => {
+      const asked = await ask("list runs", ["workflow", "list", "--json"], parseRuns, "output is not a run list");
+      return asked.ok ? { ok: true, runs: asked.value } : asked;
+    },
+    showRun: async (runId) => {
+      const asked = await ask(`show run ${runId}`, ["workflow", "show", runId, "--json"], parseRunShow, "output is not a run");
+      return asked.ok ? { ok: true, ...asked.value } : asked;
+    },
   };
 };

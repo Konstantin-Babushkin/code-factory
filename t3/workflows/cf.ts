@@ -9,7 +9,7 @@
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 //
 // Also here: cf-debt (debt feeder). cf-watch (alerts and reminders) is cf-watch.ts.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
@@ -35,8 +35,11 @@ const transcripts = createTranscripts(budgetModule.taskDirId);
 const PIPELINE = fileURLToPath(new URL("./lib/pipeline.ts", import.meta.url));
 const { createPipeline } = (await import(`./lib/pipeline.ts?v=${statSync(PIPELINE).mtimeMs}`)) as typeof import("./lib/pipeline.ts");
 const REPO_OPS = fileURLToPath(new URL("./lib/repo-ops.ts", import.meta.url));
-const { createRepoOps, loadPrompts: readPromptFiles } =
+const { createRepoOps } =
   (await import(`./lib/repo-ops.ts?v=${statSync(REPO_OPS).mtimeMs}`)) as typeof import("./lib/repo-ops.ts");
+const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
+const { createHost } =
+  (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
 const SHELL = fileURLToPath(new URL("./lib/ports/shell.ts", import.meta.url));
 const { createShell } = (await import(`./lib/ports/shell.ts?v=${statSync(SHELL).mtimeMs}`)) as typeof import("./lib/ports/shell.ts");
 const GIT_PORT = fileURLToPath(new URL("./lib/ports/git.ts", import.meta.url));
@@ -157,14 +160,13 @@ const Hold = Schema.Struct({
   runId: Schema.NullOr(Schema.String),
 });
 
-const shell = createShell({ policy: policyModule, serverPath: process.env.PATH });
+const host = createHost({ log: (line) => console.error(line) });
+const shell = createShell({ policy: policyModule, serverPath: host.env("PATH") ?? undefined });
 const git = createGitPort({ log: (line) => console.error(line) });
 const loadRepos = Effect.sync(() => {
-  const dir = `${DIR}config/repos/`;
-  return readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => ({
-    repo: f.slice(0, -5),
-    raw: JSON.parse(readFileSync(dir + f, "utf8")) as Record<string, unknown>,
-  }));
+  const read = host.repoConfigs(`${DIR}config/repos/`);
+  if (!read.ok) throw new Error(read.reason);
+  return read.value;
 });
 
 const RunIds = Schema.Array(Schema.String);
@@ -181,7 +183,7 @@ const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
 });
-const repoOps = createRepoOps({ policy: policyModule, git, shell, github });
+const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
 // One body for every live version; `version` is the only switch inside it (cf@6 adds the red check).
 const pipelineFor = (version: number) => createPipeline({
   version,
@@ -195,12 +197,18 @@ const pipelineFor = (version: number) => createPipeline({
   policy: policyModule,
   budget: budgetModule,
   clock: { now: Date.now },
-  prompts: { load: async () => readPromptFiles(`${DIR}prompts/`) },
+  prompts: {
+    load: async () => {
+      const read = host.prompts(`${DIR}prompts/`);
+      if (!read.ok) throw new Error(read.reason);
+      return read.value;
+    },
+  },
   git: repoOps.git,
   github,
   spend: {
     read: async (id, limits, now) => {
-      const { timeZone, prices } = spendSettings(budgetModule, watchModule, `${DIR}config`);
+      const { timeZone, prices } = spendSettings(budgetModule, watchModule, host, `${DIR}config`);
       const isDayNeeded = limits.perDay !== null;
       const spend = readSpend(budgetModule, transcripts, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
       return { taskUsd: spend.tasks[id] ?? 0, dayUsd: isDayNeeded ? spend.dayUsd : 0, timeZone, unknownModels: spend.unknownModels };

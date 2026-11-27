@@ -1,36 +1,62 @@
-// A fake of the t3 CLI port (cf-ports task 7): the test says what `t3 workflow questions` answers. It models what the
-// contract (tests/contract/t3cli.contract.ts) pins and nothing else; the same contract runs on the real adapter, so a
-// behaviour this fake has wrong fails there.
-import type { QuestionsResult, T3CliPort, T3Question } from "../../workflows/lib/ports/t3cli.ts";
-import type { QuestionsScene } from "../contract/t3cli.contract.ts";
+// A fake of the t3 CLI port (cf-ports task 7, 10): the test says what `t3 workflow questions`, `list` and `show` answer.
+// It models what the contracts (tests/contract/t3cli.contract.ts) pin and nothing else; the same contracts run on the
+// real adapter, so a behaviour this fake has wrong fails there.
+import type { QuestionsResult, RunResult, RunsResult, T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
+import type { QuestionsScene, RunsScene } from "../contract/t3cli.contract.ts";
 
-export class FakeT3Cli implements T3CliPort, QuestionsScene {
+type Held = { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> };
+type Failure = { readonly ok: false; readonly reason: string };
+
+export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
   readonly port: T3CliPort = this;
   calls = 0;
   private answer: QuestionsResult = { ok: true, questions: [] };
+  private held: ReadonlyArray<Held> = [];
+  // Every call fails like this (the CLI exited, printed junk, hung or is missing).
+  private failure: ((noun: string) => Failure) | null = null;
 
   asking(questions: ReadonlyArray<T3Question>): void {
     this.answer = { ok: true, questions };
   }
 
+  holding(runs: ReadonlyArray<Held>): void {
+    this.held = runs;
+  }
+
   exiting(output: string): void {
     this.answer = { ok: false, reason: `exit 1: ${output}` };
+    this.failure = () => ({ ok: false, reason: `exit 1: ${output}` });
   }
 
   answeringNoList(output: string): void {
     this.answer = { ok: false, reason: `output is not a question list: ${output}` };
+    this.failure = (noun) => ({ ok: false, reason: `output is not ${noun}: ${output}` });
   }
 
   hanging(): void {
     this.answer = { ok: false, reason: "timed out" };
+    this.failure = () => ({ ok: false, reason: "timed out" });
   }
 
   missing(): void {
     this.answer = { ok: false, reason: "cannot run t3: not found" };
+    this.failure = () => ({ ok: false, reason: "cannot run t3: not found" });
   }
 
   async openQuestions(): Promise<QuestionsResult> {
     this.calls += 1;
     return this.answer;
+  }
+
+  async listRuns(): Promise<RunsResult> {
+    this.calls += 1;
+    return this.failure?.("a run list") ?? { ok: true, runs: this.held.map((h) => h.run) };
+  }
+
+  async showRun(runId: string): Promise<RunResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a run");
+    const found = this.held.find((h) => h.run.runId === runId);
+    return found ? { ok: true, run: found.run, steps: found.steps } : { ok: false, reason: `exit 1: Workflow run ${runId} was not found.` };
   }
 }

@@ -146,7 +146,7 @@ worktree.land: ## make worktree.land SLUG=<slug> MSG="<commit>" : verify, squash
 T3_WORKFLOWS ?= $(HOME)/.t3/workflows
 T3_TOP_FILES = cf.ts $(filter-out cf.ts,$(notdir $(sort $(wildcard t3/workflows/*.ts))))
 
-.PHONY: t3.install t3.typecheck t3.lint t3.mutation t3.mutation-incremental
+.PHONY: t3.install t3.typecheck t3.lint t3.mutation t3.mutation-incremental contract.live contract.record
 
 t3.test: t3.install ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 94% (measured 94.72% on 2026-11-27, T-0147): raise it as tests land, never lower it
 	node --test --experimental-test-coverage --test-coverage-include='t3/workflows/lib/**' --test-coverage-branches=94 t3/tests/*.test.ts t3/tests/repo/*.test.ts
@@ -193,6 +193,14 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	done
 	$(MAKE) --no-print-directory t3.mark
 	@echo "deployed; the T3 server reloads the workflow files (cf.ts, cf-watch.ts) and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
+
+# --- Contracts of the ports against the live systems (cf-ports task 10, docs/design/cf-ports.md section 4 level 2) ---
+
+contract.live: ## each port's contract against the live systems of this host (run by live-check.sh after every merge): make contract.live [SCENES="host t3cli t3log transcripts git notify github"]. A scene whose token or system is absent prints `skipped: <what>` and passes; a failure exits 1. `notify` sends one [TEST] Telegram message, `github` opens, merges and reverts a PR on code-factory-smoke
+	node t3/tests/live/contract-live.ts --config $(T3_WORKFLOWS)/config $(SCENES)
+
+contract.record: ## re-record t3/tests/fixtures/{gh,t3,claude} from the live systems of this host (read-only; T3 and Claude must run the Dockerfile pins): make contract.record [RECORD="gh t3 claude"]
+	node t3/tests/live/record.ts $(RECORD)
 
 t3.mark: ## record this tree's commit and commit time as the deployed one; the entrypoint compares it with the image's (L56)
 	@if grep -qx '[0-9a-f]\{40\}' t3/REVISION; then sha=$$(cat t3/REVISION); ct=$$(cat t3/REVISION_TIME); \
