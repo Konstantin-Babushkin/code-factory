@@ -85,6 +85,22 @@ const noServerLogRead = [
   },
 ];
 
+// docker is spawned only by lib/ports/runtime.ts (the product runtime port, L61): a "docker" command name passed to a call anywhere
+// else is a bypass of the port. The real docker runner (`execDocker`) is built only by the wiring and t3/tests/live/: a test that
+// ran it, even under a mutant of the ownership rule, would reach other people's containers (T-0168 deleted /tmp that way).
+const noDockerSpawn = [
+  {
+    selector: "CallExpression > Literal.arguments:first-child[value='docker']",
+    message: "Spawn docker only through lib/ports/runtime.ts (the product runtime port); see docs/design/cf-ports.md rule 1.",
+  },
+];
+const noRealDockerRunner = [
+  {
+    selector: "Identifier[name='execDocker'], Literal[value='execDocker']",
+    message: "Only t3/tests/live/ may use the real docker runner (execDocker); other tests inject a runner (L61, T-0168).",
+  },
+];
+
 const injectedGlobals = ["T3", "Effect", "Schema", "Option"];
 const noGlobals = (names) => names.map((name) => ({
   name,
@@ -113,24 +129,25 @@ export default defineConfig(
   { rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] } },
   { files: [".dependency-cruiser.cjs"], languageOptions: { globals: { module: "writable" } } },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
-  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
   {
     files: ["workflows/lib/**/*.ts"],
     ignores: [
       "workflows/lib/ports/git.ts", "workflows/lib/ports/github.ts", "workflows/lib/ports/engine-t3.ts",
-      "workflows/lib/ports/t3cli.ts", "workflows/lib/ports/t3log.ts",
+      "workflows/lib/ports/t3cli.ts", "workflows/lib/ports/t3log.ts", "workflows/lib/ports/runtime.ts",
     ],
-    rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] },
+    rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] },
   },
-  { files: ["workflows/lib/ports/git.ts"], rules: { "no-restricted-syntax": ["error", ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
-  { files: ["workflows/lib/ports/github.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
-  { files: ["workflows/lib/ports/engine-t3.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noT3Spawn, ...noServerLogRead] } },
-  { files: ["workflows/lib/ports/t3cli.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noServerLogRead] } },
-  { files: ["workflows/lib/ports/t3log.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn] } },
+  { files: ["workflows/lib/ports/git.ts"], rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/github.ts"], rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGitSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/engine-t3.ts"], rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/t3cli.ts"], rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/runtime.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead] } },
+  { files: ["workflows/lib/ports/t3log.ts"], rules: { "no-restricted-syntax": ["error", ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn] } },
   // The GitHub fake's flows are plain generators: they run on their own state and never wait on an engine effect.
   { files: ["tests/fakes/github.ts"], rules: { "require-yield": "off" } },
-  { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading, ...noRepoOpsWithoutTempDir] } },
-  { files: ["tests/live/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
+  { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading, ...noRepoOpsWithoutTempDir, ...noDockerSpawn, ...noRealDockerRunner] } },
+  { files: ["tests/live/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading, ...noDockerSpawn] } },
   {
     files: ["workflows/lib/ports/**/*.ts"],
     ignores: ["workflows/lib/ports/engine-t3.ts"],
@@ -159,7 +176,7 @@ export default defineConfig(
     rules: {
       "no-restricted-globals": ["error", ...noGlobals([...injectedGlobals, "process", "fetch", "require", "Buffer", "setTimeout"])],
       "no-restricted-imports": ["error", { patterns: [{ group: ["node:*"], message: "pipeline.ts and the engine port do no I/O; use a typed dependency." }] }],
-      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead],
+      "no-restricted-syntax": ["error", ...noDynamicImport, ...noDockerSpawn, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal, ...noT3Spawn, ...noServerLogRead],
     },
   },
 );
