@@ -3,7 +3,7 @@
 Severity: nice
 Effort: high
 Status: resolved
-Resolved in: a43e8972c5c64296e750bb3324e90a832aa361ff (the engine scene; 1e4883ea6669878a66a24f7aa2c4e71643a7830e makes it skip on a host that cannot run a second server; this move is the next commit)
+Resolved in: b6640b1203e617481315a3309e42bfd74758f68e (the engine scene; 1e4883ea6669878a66a24f7aa2c4e71643a7830e makes it skip on a host that cannot run a second server; this move is the next commit)
 Date: 2026-11-27
 Source: T-0161 (resolved 2026-11-27-repo-ops-untested-and-unmutated)
 Related files:

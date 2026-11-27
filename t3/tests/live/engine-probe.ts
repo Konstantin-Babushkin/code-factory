@@ -1,7 +1,7 @@
 // The workflow file of the `engine` live scene (tests/live/engine-scene.ts): a throwaway T3 server loads it, never the
 // live ~/.t3/workflows and never a Node test. It drives the real engine adapter (lib/ports/engine-t3.ts) through the real
 // Effect runtime, so the casts of `effectOf` and `agentTry`, `{ returns }`, `{ channel }, null` and the timeout of a wait
-// meet what T3 actually does with them. The run's result is what the scene judges (engine-probe-verdict.ts).
+// meet what T3 actually does with them. The run's result is what the scene judges (judgeProbe in tests/live/engine-scene.ts).
 // `./lib` is a symlink to the tree under test, made by the scene next to this file's copy.
 import { fileURLToPath } from "node:url";
 
