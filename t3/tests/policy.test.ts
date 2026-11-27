@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
-  mergeOutcome, pickRevertPr, shellArgs, settleRun, describeRun, revertArgs, yoloSettings,
+  mergeOutcome, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
@@ -212,11 +212,6 @@ test("pickRevertPr: by the Reverts line in the body, else by title", () => {
   assert.equal(pickRevertPr("[]", "7", "t"), null);
   assert.equal(pickRevertPr("not json", "7", "t"), null);
   assert.equal(pickRevertPr(list, "7|.*", "t"), null);
-});
-
-test("revertArgs: -m 1 only for a merge commit", () => {
-  assert.deepEqual(revertArgs("abc", 2), ["revert", "--no-edit", "-m", "1", "abc"]);
-  assert.deepEqual(revertArgs("abc", 1), ["revert", "--no-edit", "abc"]);
 });
 
 test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {

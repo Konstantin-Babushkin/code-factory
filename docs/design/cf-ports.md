@@ -306,7 +306,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 2 | Split `policy.ts` into `policy.ts` / `budget.ts` / `debt.ts` / `livecheck.ts`, move tests with the code; move the inlined node script of `live-check.sh` into `lib/livecheck.ts` | low (pure moves, tests prove it) |
 | 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot; scenarios for the four YOLO bugs of 2026-11-26, each shown to fail with its fix reverted (section 4a, item 4); delete the grep tests of `loader.test.ts`. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
 | 3b | Red-first step in the cf pipeline (section 4a, item 5): pure decision in `policy.ts` + a `red-check` step after verify, new `cf` version; `kind: fix` in the spec prompt | mid (new step, new version) |
-| 4 | `ports/git.ts`: fake, recorded fixtures, contract on temp/bare repos | mid |
+| 4 (done) | `ports/git.ts`: fake, contract on temp/bare repos (git has no recorded fixtures: the contract runs the real binary) | mid |
 | 5 | `ports/shell.ts` (`shellArgs`, PATH, timeouts) | low |
 | 6 | `ports/github.ts`: `T3.pullRequests` where it covers, `gh` for create PR and any gap from finding 7; fake, fixtures, contract | high (merge and revert path) |
 | 7 | `ports/t3cli.ts` and the t3log reader (server log parsing) | mid |

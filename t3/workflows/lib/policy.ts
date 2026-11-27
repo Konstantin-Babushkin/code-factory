@@ -157,11 +157,6 @@ export const pickRevertPr = (listJson: string, number: string, prTitle: string):
   return hit?.url ?? null;
 };
 
-// `git revert` arguments for a merge commit with `parents` parents: a merge commit needs `-m 1`.
-export const revertArgs = (sha: string, parents: number): ReadonlyArray<string> =>
-  parents > 1 ? ["revert", "--no-edit", "-m", "1", sha] : ["revert", "--no-edit", sha];
-
-
 // "pass" goes on without a person; "ask" puts the stage's output to one.
 export const gateDecision = (
   mode: GateMode, ambiguity: number, questions: ReadonlyArray<string>, maxAmbiguity: number,

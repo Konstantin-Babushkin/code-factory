@@ -1,11 +1,15 @@
 // A fake of the outside world the pipeline touches besides the engine: a git remote, GitHub, the spend
 // transcripts. It keeps what a scenario asserts on: which PRs exist and in what state, what was pushed, merged
 // and cleaned up. Answers are scripted per call (the nth rebase, the nth verify, ...) and default to success.
+import * as policy from "../../workflows/lib/policy.ts";
+import { createRepoOps, type Exec } from "../../workflows/lib/repo-ops.ts";
 import type {
   Check, GitHubOps, GitOps, Live, PrPoll, Pushed, Rebase, SpendReader,
 } from "../../workflows/lib/pipeline.ts";
 import type { PullRequestAction, PullRequestRef, PullRequestStanding } from "../../workflows/lib/ports/engine.ts";
 import { BLOCK, type FakeClock, type PullRequestsFake } from "./engine.ts";
+import { FakeGit } from "./git.ts";
+import { FakeShell } from "./shell.ts";
 
 export type FakePrState = "draft" | "open" | "merged" | "closed";
 export type FakePr = {
@@ -32,7 +36,32 @@ const nth = <A>(list: Scripted<A> | undefined, call: number, fallback: A): A => 
   return typeof item === "function" ? (item as () => A)() : item;
 };
 
+// Calls beyond the script (and no repeating last item) go to `otherwise`.
+const scripted = <A>(list: Scripted<A>, call: number, otherwise: () => Promise<A>): Promise<A> => {
+  const last = list[list.length - 1];
+  if (call >= list.length && typeof last !== "function") return otherwise();
+  return Promise.resolve(nth(list, call, undefined as A));
+};
+
 export class FakeWorld {
+  // Rebase, push, revert-by-git and cleanup run the real repo-ops code over this git; verify, e2e and the live test
+  // (shell commands) and the `gh` reads stay scripted here until their ports exist.
+  readonly fakeGit: FakeGit;
+  private readonly exec: Exec = async (cmd, args) => {
+    const flag = (name: string): string => args[args.indexOf(name) + 1] ?? "";
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args.includes("url")) {
+      const pr = this.prs.find((p) => p.head === args[2]);
+      return pr ? { code: 0, out: pr.url } : { code: 1, out: "no pull requests found" };
+    }
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args.includes("mergeCommit")) return { code: 0, out: MERGE_SHA };
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "create") {
+      if (this.isRevertByGitBroken) return { code: 1, out: "gh: could not create the pull request" };
+      return { code: 0, out: this.newPr(flag("--head"), flag("--title"), flag("--body"), true, "open").url };
+    }
+    return { code: 1, out: `fake exec: unexpected ${cmd} ${args.join(" ")}` };
+  };
+  private readonly ops: ReturnType<typeof createRepoOps>;
+
   readonly prs: FakePr[] = [];
   readonly pushes: { readonly worktree: string; readonly branch: string }[] = [];
   readonly cleaned: { readonly runId: string; readonly branchPrefix: string | null }[] = [];
@@ -63,9 +92,11 @@ export class FakeWorld {
   readonly clock: FakeClock;
   readonly repoUrl: string;
 
-  constructor(clock: FakeClock, repoUrl = "https://github.com/acme/app") {
+  constructor(clock: FakeClock, baseRef = "main", repoUrl = "https://github.com/acme/app") {
     this.clock = clock;
     this.repoUrl = repoUrl;
+    this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
+    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), exec: this.exec });
   }
 
   private newPr(head: string, title: string, body: string, isRevert: boolean, state: FakePrState): FakePr {
@@ -86,7 +117,7 @@ export class FakeWorld {
   readonly reverts = (): FakePr[] => this.prs.filter((p) => p.isRevert);
 
   readonly git: GitOps = {
-    rebase: async () => nth(this.rebases, this.calls.rebase++, { ok: true, onto: "base0", detail: "" }),
+    rebase: (worktree, baseRef) => scripted(this.rebases, this.calls.rebase++, () => this.ops.git.rebase(worktree, baseRef)),
     verify: async (worktree, _baseRef, command) => {
       this.verifyRuns.push({ worktree, command });
       return nth(this.verifies, this.calls.verify++, { ok: true, reason: "verify passed", head: "head0", tail: "" });
@@ -94,18 +125,16 @@ export class FakeWorld {
     e2e: async () => nth(this.e2es, this.calls.e2e++, { ok: true, reason: "e2e passed", head: "head0", tail: "" }),
     push: async (worktree, branch): Promise<Pushed> => {
       this.pushes.push({ worktree, branch });
-      return { at: new Date(this.clock.now()).toISOString(), log: "pushed" };
+      return this.ops.git.push(worktree, branch);
     },
     live: async ({ command, timeoutMinutes }) => {
       this.liveRuns.push({ command, timeoutMinutes });
       return nth(this.lives, this.calls.live++, { ok: true, head: "livehead", tail: "live ok" });
     },
-    revertByGit: async ({ id, title, prUrl }) => {
-      if (this.isRevertByGitBroken) throw new Error("git revert failed");
-      return this.newPr(`cf/${id}-revert`, `Revert ${id}: ${title}`, `Reverts ${prUrl}`, true, "open").url;
-    },
-    cleanup: async ({ runId, branchPrefix }) => {
-      this.cleaned.push({ runId, branchPrefix });
+    revertByGit: (args) => this.ops.git.revertByGit(args),
+    cleanup: async (args) => {
+      this.cleaned.push({ runId: args.runId, branchPrefix: args.branchPrefix });
+      await this.ops.git.cleanup(args);
     },
   };
 
