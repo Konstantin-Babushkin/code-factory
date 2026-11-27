@@ -18,17 +18,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
-# Agents drive chromium headless. The container drops every capability, so chromium's own sandbox
-# cannot start; the container is the sandbox (L53). The Debian wrapper sources /etc/chromium.d/*.
-RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/factory-container
-ENV CHROME_BIN=/usr/bin/chromium \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
-
-# Managed settings outrank user and project settings, so no repo can switch the operator's output
-# style off (L58). The style file itself comes from the ~/.t3 volume; a missing file is ignored.
-RUN mkdir -p /etc/claude-code \
- && echo '{"outputStyle":"strict-realistic-agent"}' > /etc/claude-code/managed-settings.json
-
 # node image ships uid 1000 as `node`; rename it so paths read as the factory user.
 RUN usermod -l factory -d /home/factory -m node \
  && groupmod -n factory node \
@@ -55,6 +44,23 @@ RUN for attempt in 1 2 3 4 5; do t3 --version && exit 0; sleep $((attempt * 5));
 # gsd only for Claude: Claude implements via /gsd-quick; Codex only verifies with our own prompt.
 RUN pnpm dlx @opengsd/gsd-core@${GSD_VERSION} --claude --global < /dev/null \
  && cat /home/factory/.claude/gsd-core/VERSION
+
+# Layers run slowest-changing first: the tool downloads above take minutes, so a cheap config
+# edit below must not invalidate their cache.
+USER root
+
+# Agents drive chromium headless. The container drops every capability, so chromium's own sandbox
+# cannot start; the container is the sandbox (L53). The Debian wrapper sources /etc/chromium.d/*.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/factory-container
+ENV CHROME_BIN=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+
+# Managed settings outrank user and project settings, so no repo can switch the operator's output
+# style off (L58). The style file itself comes from the ~/.t3 volume; a missing file is ignored.
+RUN mkdir -p /etc/claude-code \
+ && echo '{"outputStyle":"strict-realistic-agent"}' > /etc/claude-code/managed-settings.json
+
+USER factory
 
 # Claude resumes a task thread from its session transcript; the compose file mounts a volume here
 # so a container recreation does not strand every open thread (created now so it is factory-owned).
