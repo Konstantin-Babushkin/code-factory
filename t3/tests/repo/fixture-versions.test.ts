@@ -5,10 +5,17 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const CLAUDE_FIXTURES = new URL("../fixtures/claude/", import.meta.url);
+const T3_FIXTURES = new URL("../fixtures/t3/", import.meta.url);
 const DOCKERFILE = new URL("../../../infra/factory/Dockerfile", import.meta.url);
 
 test("the recorded Claude Code fixtures are those of the version pinned in the Dockerfile", () => {
   const pin = /^ARG CLAUDE_CODE_VERSION=(\S+)$/m.exec(readFileSync(DOCKERFILE, "utf8"))?.[1];
   assert.ok(pin, "no CLAUDE_CODE_VERSION in the Dockerfile");
   assert.deepEqual(readdirSync(CLAUDE_FIXTURES), [pin], "bump the pin and re-record the fixtures together (docs/design/cf-ports.md section 4)");
+});
+
+test("the recorded T3 fixtures are those of the version pinned in the Dockerfile", () => {
+  const pin = /^ARG T3_VERSION=(\S+)$/m.exec(readFileSync(DOCKERFILE, "utf8"))?.[1];
+  assert.ok(pin, "no T3_VERSION in the Dockerfile");
+  assert.deepEqual(readdirSync(T3_FIXTURES), [pin], "bump the pin and re-record the fixtures together (docs/design/cf-ports.md section 4)");
 });

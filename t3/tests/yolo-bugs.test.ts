@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistered, registerSince } from "../workflows/lib/livecheck.ts";
+import { duplicateWorkflows, latestRegistered, missingWorkflows, registerSince } from "../workflows/lib/livecheck.ts";
 import * as policy from "../workflows/lib/policy.ts";
+import { parseLogEvents } from "../workflows/lib/ports/t3log.ts";
 import { createShell } from "../workflows/lib/ports/shell.ts";
 import { createGitHub } from "../workflows/lib/ports/github.ts";
 import type { PullRequestEffects } from "../workflows/lib/ports/engine.ts";
@@ -137,7 +138,7 @@ const deployedAt = Date.parse("2026-11-26T12:00:00Z");
 
 // What live-check.sh does after a deploy: from when does a registration event count, and is every workflow in it.
 const check = (log: string, beforeHash: string, afterHash: string): { isWaiting: boolean; missing: ReadonlyArray<string> } => {
-  const event = latestRegistered(parseRegistered(log), registerSince(beforeHash, afterHash, deployedAt));
+  const event = latestRegistered(parseLogEvents(log), registerSince(beforeHash, afterHash, deployedAt));
   return event === null ? { isWaiting: true, missing: EXPECTED } : { isWaiting: false, missing: missingWorkflows(EXPECTED, event.workflows) };
 };
 

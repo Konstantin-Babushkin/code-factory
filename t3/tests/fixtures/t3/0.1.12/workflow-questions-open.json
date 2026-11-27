@@ -1,0 +1,49 @@
+[
+  {
+    "runId": "4f1c0e9a2b7d4c58a3e1f6d09b2c7a11",
+    "name": "human-2",
+    "kind": "review",
+    "askedAt": "2026-11-27T07:10:00.000Z",
+    "thread": "thread-1",
+    "request": {
+      "title": "Draft PR ready",
+      "choices": [
+        "merge",
+        "changes",
+        "close"
+      ],
+      "choiceDetails": [],
+      "links": [
+        {
+          "label": "Pull request",
+          "url": "https://github.com/acme/app/pull/7"
+        }
+      ],
+      "kind": "review",
+      "data": {
+        "summary": "handoff",
+        "commit": "abc1234def5678"
+      }
+    }
+  },
+  {
+    "runId": "9b2e7a6c1d3f4e80b5a4c7d2e1f09a33",
+    "name": "spec-gate-1",
+    "kind": "review",
+    "askedAt": "2026-11-27T07:12:00.000Z",
+    "thread": "thread-2",
+    "request": {
+      "title": "Spec ready",
+      "choices": [
+        "approve",
+        "revise"
+      ],
+      "choiceDetails": [],
+      "links": [],
+      "kind": "review",
+      "data": {
+        "text": "Goal: ..."
+      }
+    }
+  }
+]
