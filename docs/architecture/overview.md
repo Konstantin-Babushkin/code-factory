@@ -49,11 +49,10 @@ Built so far, all under `src/code_factory/`:
   override) and parse the task's pinned copy; validation is delegated to
   `pipeline_rules`.
 - `pipeline_rules`: the pure L18 rule checks behind `check_pipeline`; imports
-  only `models` and `reports` (enforced by import-linter and an AST test).
+  only `models` and `reports`.
 - `reports`: typed report models built from each stage's `produces` schema.
 - `lifecycle`: pure transition and dispatch policy that interprets each task's
-  pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22,
-  enforced by import-linter and an AST test).
+  pinned pipeline; imports only `models` and `status` (ARCH-01 widened by L22).
 - `task_store`: task dirs, atomic writes, journal, tick lock, run dirs, artifacts,
   feedback, STOP, DRAIN and `last_tick_at`; written only through runner commands (L03).
 - `tick`: the orchestrator. Guards (STOP, config, gsd pin), reconcile every run
@@ -126,9 +125,8 @@ Built so far, all under `src/code_factory/`:
 Write path: `cli` -> `operations` (or `tick`) -> `lifecycle.transition` -> atomic
 `task.yaml` -> one `journal.jsonl` line. `tick` saves a run's lease before it
 calls the IDE (intent first), so a crash is reconciled by the next tick. Stage ids appear only in the pipeline
-yaml; an AST test in `tests/test_architecture.py` fails when any module names a
-default stage id, or when a module other than `status` and `lifecycle` names a
-status. Rest of the proposed layout:
+yaml; no module names a default stage id, and no module other than `status`
+and `lifecycle` names a status. Rest of the proposed layout:
 `docs/design/v0.md` §Modules.
 
 ## Source of truth
