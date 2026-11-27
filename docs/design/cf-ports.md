@@ -59,7 +59,7 @@ logic.
 | budget (L55) | 603-801 (~199) | `budgetSettings`, `priceTable`, `parseUsageLine`, `dedupeUsage`, `usageUsd`, `taskDirId`, `dayBounds`, `spendOf`, `budgetVerdict`, `usdText` |
 | other | inside the groups above | `ModelRef`/`isSameModel`, pause constants (`PAUSE_RECHECK_MINUTES`, `pauseWaitMinutes`, 485-486, cf@4) |
 
-`lib/spend.ts` (97) reads the Claude transcripts (`readSpend`) and takes the policy module as an
+`lib/spend.ts` (97; since task 9 it composes `ports/transcripts.ts` and `budget.ts`) reads the Claude transcripts (`readSpend`) and takes the policy module as an
 argument; `lib/spend-cli.ts` (14) is its CLI entry.
 
 ### 1.3 External systems and where they are called
@@ -73,7 +73,7 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | GitHub via `gh` | `cf.ts:302-345, 379-402, 659-666`: `pr view` (state, reviews, comments, mergeable), `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
 | git | `cf.ts:263-295` (fetch, rebase, push), 354-393 (worktree, revert), 819-827 (cleanup), 991-992, 1029-1037 (debt); `cf.py` `git clone` (287) |
 | Telegram | `cf.ts:855-870`: token read from a file at send time, `fetch` to `api.telegram.org` |
-| Claude transcripts | `lib/spend.ts` `readSpend`, `~/.claude/projects` |
+| Claude transcripts | `lib/ports/transcripts.ts` (task 9; was `lib/spend.ts` `readSpend`), `~/.claude/projects` |
 | shell commands from repo config (`verifyCommand`, `e2eCommand`, `postMerge.command`) | `cf.ts:281, 288, 369` through `shellArgs` |
 | host disk and config | `statfsSync` (972), `config/repos/*.json`, `config/alerts.json`, `prompts/*.md` (181-193, 876), `process.env.PATH` |
 | docker / make on the host | `Makefile` `factory.*`, `infra/factory/update.sh` (python blocks `BUSY_RUNS`, `PAUSE_STATE`, lines 28-58, run through `in_container python3 -c`) |
@@ -311,7 +311,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 6 | `ports/github.ts`: `T3.pullRequests` where it covers, `gh` for create PR and any gap from finding 7; fake, fixtures, contract | high (merge and revert path) |
 | 7 | `ports/t3cli.ts` and the t3log reader (server log parsing) | mid |
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
-| 9 | `ports/transcripts.ts` (from `spend.ts`) | low |
+| 9 (done) | `ports/transcripts.ts` (from `spend.ts`): `usageLines({ root, since, taskIds })`, fake, contract on fake and on a temp dir, recorded fixtures `t3/tests/fixtures/claude/<CLAUDE_CODE_VERSION>/`, fixture-version test; `spend.ts` stays as the composition with budget.ts | low |
 | 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |
 | 11 (done) | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
 | 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |

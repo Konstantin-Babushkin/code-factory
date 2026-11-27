@@ -5,7 +5,7 @@
 > and the pipeline is the T3 workflow cf@2: `t3/workflows/cf.ts` (pipeline,
 > `cf-debt`), `t3/workflows/cf-watch.ts` (`cf-watch`), the `cf` CLI in the package `t3/bin/cf/`. Pure decisions in
 > `t3/workflows/lib/`: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts` (alerts), `budget.ts` (spend limits),
-> `debt.ts` (debt ranking), `livecheck.ts` (live-check decisions; none of them import `node:*`). I/O: `spend.ts`, `spend-cli.ts`,
+> `debt.ts` (debt ranking), `livecheck.ts` (live-check decisions; none of them import `node:*`). I/O: `ports/transcripts.ts`, `spend.ts`, `spend-cli.ts`,
 > `livecheck-cli.ts`.
 > Read `docs/design/t3-workflows.md` instead. Kept as history.
 

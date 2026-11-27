@@ -22,7 +22,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `cf.ts` | wiring only for `cf@5` and `cf@6` (real engine, I/O helpers, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5/cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git, gh, shell, prompt files), `spend.ts`, `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5/cf@6 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git, gh, shell, prompt files), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass) |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -51,7 +51,7 @@ For `t3/`, `make verify` runs:
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
   `t3/workflows/`) and dependency-cruiser (no cycles; `policy`, `watch`, `budget`, `debt` and `livecheck` import no `node:*`, `spend.ts` only
-  `fs`, `os`, `path`; the `*-cli.ts` entry files are I/O glue and may import `node:*`);
+  `fs`, `path`, and `ports/transcripts.ts` only `fs`, `os`, `path`; the `*-cli.ts` entry files are I/O glue and may import `node:*`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
   `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
