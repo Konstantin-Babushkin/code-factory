@@ -272,6 +272,22 @@ test("the human gate's fix round takes a slot without the review cap, and gives 
   assert.deepEqual(r.steps.filter((s) => s.startsWith("slot-h1") || s.startsWith("slot-release")), ["slot-release-0:step", "slot-h1-1:step", "slot-release-1:step"]);
 });
 
+test("cf@8 reads a refused merge inside the merge step: no yolo-merge-state step; cf@6 and cf@7 keep it", async () => {
+  const mergeSteps = async (version: number) =>
+    (await runScenario({
+      version, config: yoloConfig,
+      setup: (w) => {
+        w.github.refusals = ["merge conflicts"];
+        w.github.mergeStates = [{ mergeability: "conflicting", mergeStatus: "dirty" }];
+      },
+    })).steps.filter((s) => s.startsWith("yolo-merge"));
+  assert.deepEqual(await mergeSteps(8), ["yolo-merge-1:step", "yolo-merge-push-1:step", "yolo-merge-settle-1:sleep", "yolo-merge-2:step"]);
+  for (const version of [6, 7]) {
+    assert.deepEqual(await mergeSteps(version),
+      ["yolo-merge-1:step", "yolo-merge-state-1:step", "yolo-merge-push-1:step", "yolo-merge-settle-1:sleep", "yolo-merge-2:step"], `cf@${version}`);
+  }
+});
+
 test("the time the YOLO merge waits for checks and settles is fixed", async () => {
   const r = await runScenario({
     config: yoloConfig,
