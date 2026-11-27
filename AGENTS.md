@@ -27,10 +27,10 @@ T3's workflow journal. The `factory` Docker container runs only `t3 serve` with 
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
 
-## The T3 workflow pipeline (cf@5, L51)
+## The T3 workflow pipeline (cf@6, L51)
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
-`workflows/cf.ts` (wires and registers cf@5, keeps cf@4, `cf-debt`), `workflows/lib/pipeline.ts` (the cf@5 body on the
+`workflows/cf.ts` (wires and registers cf@6, keeps cf@5, `cf-debt`), `workflows/lib/pipeline.ts` (the cf@5/cf@6 body on the
 engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table tests and fake-engine scenarios in `t3/tests/` (`make t3.test`), prompts,
 the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
