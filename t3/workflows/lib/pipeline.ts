@@ -8,8 +8,12 @@
 // same names, kinds and result types for a cf@4-equivalent config, YOLO on or off. Do not rename, reorder or
 // re-type a step of a version that still has runs (`cf ls`); change the body only under a new version.
 //
+// cf@6 (cf-ports task 3b) is cf@5 plus one step, `red-check-<c>-<r>-<i>`, after verify: the test files the branch
+// added or changed run on the base's code, and a spec of `kind: fix` needs one that fails there, else the cycle
+// sends it back like a failed verify. `d.version >= 6` is the only switch; the cf@5 path is unchanged.
+//
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
-//     → cycle [rebase → verify(+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+//     → cycle [rebase → verify(+e2e) → red check (cf@6) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 import type { AgentOptions, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
@@ -37,6 +41,8 @@ export type Cfg = {
   readonly wipReviewCap: number;
   readonly mergeMethod: "squash" | "merge" | "rebase";
   readonly yolo?: boolean;
+  // Runs one test file of the red check; `{{file}}` is its quoted path. null: the built-in runner of the file's kind.
+  readonly testCommand?: string | null;
   readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
   readonly budgetUsd?: { readonly perTask?: number | null; readonly perDay?: number | null };
 };
@@ -54,6 +60,8 @@ export type Spec = {
   readonly ambiguity: number;
   readonly questions: ReadonlyArray<string>;
   readonly e2e: string;
+  // Missing (a spec of an older journal) = "change".
+  readonly kind?: PolicyModule.SpecKind;
 };
 export type Plan = {
   readonly steps: ReadonlyArray<string>;
@@ -72,6 +80,7 @@ export type Acceptance = {
 export type Pr = { readonly url: string; readonly created: boolean };
 export type Pushed = { readonly at: string; readonly log: string };
 export type PrPoll = { readonly state: string; readonly changesRequested: string | null };
+export type RedCheck = { readonly files: ReadonlyArray<PolicyModule.RedCheckFile> };
 export type Live = { readonly ok: boolean; readonly head: string; readonly tail: string };
 export type BudgetCheck = {
   readonly taskUsd: number;
@@ -102,6 +111,7 @@ export type StepSchemas = {
   readonly prPoll: Sch<PrPoll>;
   readonly prompts: Sch<Prompts>;
   readonly live: Sch<Live>;
+  readonly redCheck: Sch<RedCheck>;
   readonly budgetCheck: Sch<BudgetCheck>;
   readonly runIds: Sch<ReadonlyArray<string>>;
   readonly pause: Sch<PauseRecord>;
@@ -115,6 +125,9 @@ export type GitOps = {
   rebase(worktree: string, baseRef: string): Promise<Rebase>;
   verify(worktree: string, baseRef: string, command: string): Promise<Check>;
   e2e(worktree: string, command: string | null): Promise<Check>;
+  // The test files the branch added or changed against origin/<base>, each run on the base's code (a temporary
+  // worktree of origin/<base> with only those files copied in); what each did there.
+  redCheck(args: { worktree: string; project: string; baseRef: string; runId: string; testCommand: string | null }): Promise<RedCheck>;
   push(worktree: string, branch: string): Promise<Pushed>;
   // The post-merge command in a fresh detached worktree of origin/<base>, removed again.
   live(args: { project: string; baseRef: string; runId: string; command: string; timeoutMinutes: number }): Promise<Live>;
@@ -161,7 +174,7 @@ export type Pipeline = {
 };
 
 type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
-type Ctx = { task: Task; cfg: Cfg; id: string; who: Who; branch: string; spec: Spec; prompts: Prompts };
+type Ctx = { task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts };
 
 export const createPipeline = (d: PipelineDeps): Pipeline => {
   const e = d.engine;
@@ -171,6 +184,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
 
   const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
   const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  const isRedFirst = d.version >= 6;
   const specText = (s: Spec) => [`Goal: ${s.goal}`, "Acceptance:", P.bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
 
   // ---------- store layout (all under cf/): ids counter, pause switch, per-repo slot sets, hold ----------
@@ -341,7 +355,23 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop(`${stage} gate: no approval after 5 rounds`);
   }
 
-  // One cycle: rebase → verify (+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
+  // cf@6: the branch's test files run on the base. A fix with none failing there is a failed gate, so the cycle
+  // hands it to the implementer like a failed verify (same cap); null = go on to the review.
+  function* redCheck(ctx: Ctx, at: Handoff, k: string, head: string): Flow<Check | null> {
+    const { cfg, spec } = ctx;
+    const found = yield* e.step(`red-check-${k}`, S.redCheck, io(() => d.git.redCheck({
+      worktree: at.worktreePath, project: cfg.project, baseRef: cfg.baseRef, runId: ctx.runId, testCommand: cfg.testCommand ?? null,
+    })));
+    const verdict = P.redCheckVerdict(spec.kind, found.files);
+    const note = P.redCheckNote(cfg.baseRef, found.files);
+    yield* e.logInfo(`${ctx.id} red-check-${k}: kind ${spec.kind ?? "change"}, ${verdict}\n${note}`);
+    if (verdict === "pass") return null;
+    const tail = [note, "", `This task is a fix (spec kind: fix). Add or change a test that FAILS on origin/${cfg.baseRef}'s code`,
+      "and passes on this branch, so the bug cannot come back unnoticed."].join("\n");
+    return { ok: false, reason: P.NO_RED_TEST_REASON, head, tail };
+  }
+
+  // One cycle: rebase → verify (+e2e) → red check (cf@6) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
   function* cycle(ctx: Ctx, thread: Thread, start: Handoff, c: number): Flow<{
     handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number;
   }> {
@@ -369,6 +399,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
             const x = yield* e.step(`e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
             failed = x.ok ? null : x;
           }
+          if (!failed && isRedFirst) failed = yield* redCheck(ctx, at, k, v.head);
           if (!failed) { verifiedSha = v.head; break; }
         }
         if (i > cfg.maxVerifyFixes) {
@@ -468,7 +499,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         answers: allAnswers.length ? `\nHuman answers:\n${P.bullets(allAnswers)}\n` : "",
       }),
     });
-    const ctx: Ctx = { task, cfg, id, who, branch, spec, prompts };
+    const ctx: Ctx = { task, cfg, id, runId, who, branch, spec, prompts };
     let done = yield* cycle(ctx, thread, impl.value, 1);
 
     const pr = yield* e.step("publish-pr", S.pr, function* () {

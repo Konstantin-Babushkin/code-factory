@@ -1,4 +1,4 @@
-// Runs the cf@5 pipeline on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// Runs the cf pipeline (cf@5, and cf@6 where a scenario sets `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
 // the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
@@ -51,6 +51,8 @@ export type AskRule = readonly [RegExp, (call: number, name: string) => Answer |
 export type WaitRule = readonly [RegExp, (call: number, name: string) => boolean | typeof BLOCK];
 
 export type ScenarioOptions = {
+  // The cf version of the pipeline body; 5 unless a scenario is about a later one.
+  readonly version?: number;
   readonly config?: Cfg;
   readonly task?: Partial<Task>;
   // First matching rule wins; agents without a rule do the obvious thing (see `defaultAgent`).
@@ -122,7 +124,7 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
 
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
-    version: 5, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    version: opts.version ?? 5, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     prompts: { load: async () => prompts }, git: world.git, github: world.github, spend: world.spend,
   });
   const outcome = await engine.runWorkflow(

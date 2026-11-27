@@ -272,6 +272,35 @@ export const defineGitContract = (open: OpenScene): void => {
     assert.equal((await s.port.commitsBehind(mine, "0".repeat(40), "origin/main", ["t3"])).ok, false);
   });
 
+  scenario("changedFiles lists what the branch added, modified and deleted since it left the base, not what the base did meanwhile", async (s) => {
+    const remote = await s.createRemote({ "keep.txt": "1", "edit.txt": "1", "gone.txt": "1" });
+    const mine = await s.clone(remote);
+    const other = await s.clone(remote);
+    await s.checkout(mine, "feat", true);
+    assert.deepEqual(await s.port.changedFiles(mine, "origin/main"), { ok: true, files: [] });
+    await s.commit(mine, { "new/b.txt": "b", "edit.txt": "2", "gone.txt": null }, "branch work");
+    await s.commit(mine, { "a.txt": "a" }, "more work");
+    await s.commit(other, { "base-only.txt": "x" }, "base moved");
+    await s.pushBranch(other, "main");
+    assert.deepEqual(await s.port.fetchBase(mine, "main"), { ok: true });
+    assert.deepEqual(await s.port.changedFiles(mine, "origin/main"), {
+      ok: true,
+      files: [
+        { path: "a.txt", status: "added" },
+        { path: "edit.txt", status: "modified" },
+        { path: "gone.txt", status: "deleted" },
+        { path: "new/b.txt", status: "added" },
+      ],
+    });
+  });
+
+  scenario("changedFiles fails as a value for a ref git cannot read", async (s) => {
+    const remote = await s.createRemote({ "a.txt": "1" });
+    const mine = await s.clone(remote);
+    assert.equal((await s.port.changedFiles(mine, "origin/no-such-branch")).ok, false);
+    assert.equal((await s.port.changedFiles(await s.plainDir(), "origin/main")).ok, false);
+  });
+
   scenario("listFiles and showFile read a ref without a checkout", async (s) => {
     const remote = await s.createRemote({ "docs/debt/b.md": "B", "docs/debt/a.md": "A", "src/x.ts": "x" });
     const mine = await s.clone(remote);

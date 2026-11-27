@@ -4,7 +4,7 @@
 import * as policy from "../../workflows/lib/policy.ts";
 import { createRepoOps, type Exec } from "../../workflows/lib/repo-ops.ts";
 import type {
-  Check, GitHubOps, GitOps, Live, PrPoll, Pushed, Rebase, SpendReader,
+  Check, GitHubOps, GitOps, Live, PrPoll, Pushed, RedCheck, Rebase, SpendReader,
 } from "../../workflows/lib/pipeline.ts";
 import type { PullRequestAction, PullRequestRef, PullRequestStanding } from "../../workflows/lib/ports/engine.ts";
 import { BLOCK, type FakeClock, type PullRequestsFake } from "./engine.ts";
@@ -66,6 +66,7 @@ export class FakeWorld {
   readonly pushes: { readonly worktree: string; readonly branch: string }[] = [];
   readonly cleaned: { readonly runId: string; readonly branchPrefix: string | null }[] = [];
   readonly liveRuns: { readonly command: string; readonly timeoutMinutes: number }[] = [];
+  readonly redCheckRuns: { readonly worktree: string; readonly testCommand: string | null }[] = [];
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
   readonly mergeAttempts: string[] = [];
   readonly feedbackReads: string[] = [];
@@ -84,10 +85,12 @@ export class FakeWorld {
   rebases: Scripted<Rebase> = [];
   verifies: Scripted<Check> = [];
   e2es: Scripted<Check> = [];
+  // What each red check finds: by default one new test file that fails on the base.
+  redChecks: Scripted<RedCheck> = [];
   lives: Scripted<Live> = [];
   polls: Scripted<PrPoll> = [];
   spent: { taskUsd: number; dayUsd: number } = { taskUsd: 0, dayUsd: 0 };
-  private calls = { rebase: 0, verify: 0, e2e: 0, live: 0, poll: 0, mergeState: 0, standing: 0, commit: 0 };
+  private calls = { rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, poll: 0, mergeState: 0, standing: 0, commit: 0 };
 
   readonly clock: FakeClock;
   readonly repoUrl: string;
@@ -123,6 +126,10 @@ export class FakeWorld {
       return nth(this.verifies, this.calls.verify++, { ok: true, reason: "verify passed", head: "head0", tail: "" });
     },
     e2e: async () => nth(this.e2es, this.calls.e2e++, { ok: true, reason: "e2e passed", head: "head0", tail: "" }),
+    redCheck: async ({ worktree, testCommand }) => {
+      this.redCheckRuns.push({ worktree, testCommand });
+      return nth(this.redChecks, this.calls.redCheck++, { files: [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "fails" }] });
+    },
     push: async (worktree, branch): Promise<Pushed> => {
       this.pushes.push({ worktree, branch });
       return this.ops.git.push(worktree, branch);

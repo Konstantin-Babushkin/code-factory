@@ -1,4 +1,4 @@
-# code-factory on T3 workflows (cf@5; cf@4 until its runs end)
+# code-factory on T3 workflows (cf@6; cf@5 until its runs end)
 
 Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
 `docs/guides/t3-workflows.md`.
@@ -111,8 +111,9 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
 - **Dependencies** (`PipelineDeps`): policy and budget modules as arguments (a static import would be
   served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
   typed groups. Today they are `lib/repo-ops.ts`; later cf-ports tasks replace each with a port.
-- **cf@4** stays registered with its body untouched in `cf.ts` until it has no unfinished run (`cf ls`);
-  `cf add` and `cf-debt` start the highest version, cf@5. Both versions share the store layout (`cf/slots/*`,
+- **cf@5 and cf@6** are one body switched by `version` (cf@6 adds the `red-check-<c>-<r>-<i>` step after
+  verify, cf-ports task 3b, L60). cf@5 stays registered until it has no unfinished run (`cf ls`);
+  `cf add` and `cf-debt` start the highest version, cf@6. cf@4 was removed once it had none. Both versions share the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across them.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.

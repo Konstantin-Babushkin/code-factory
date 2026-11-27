@@ -4,7 +4,7 @@
 // rebases. The same contract runs on the real adapter, so a behaviour this fake has wrong fails there.
 // The scene methods at the end build state the way a person would with git (clone, commit, push).
 import type {
-  CommitTimes, FileList, FileText, GitPort, GitStep, NewWorktree, PushResult, RebaseResult, WorkingTree, WorktreeEntry,
+  ChangedFiles, CommitTimes, FileList, FileText, GitPort, GitStep, NewWorktree, PushResult, RebaseResult, WorkingTree, WorktreeEntry,
 } from "../../workflows/lib/ports/git.ts";
 import type { Files, GitScene } from "../contract/git.contract.ts";
 
@@ -265,6 +265,22 @@ export class FakeGit implements GitPort, GitScene {
     }
     this.moveHead(co, this.makeCommit([head], this.withFiles(current, files), `Revert "${target.message}"`, undefined).sha);
     return ok;
+  }
+
+  async changedFiles(dir: string, ref: string): Promise<ChangedFiles> {
+    const co = this.at(dir);
+    const head = co === null ? null : this.headSha(co);
+    const from = co === null ? null : this.refSha(co, ref);
+    if (head === null || from === null) return fail(`fatal: bad revision '${ref}...HEAD'`);
+    const base = this.mergeBase(from, head);
+    const before = base === null ? EMPTY_TREE : this.commitAt(base).tree;
+    const after = this.commitAt(head).tree;
+    return {
+      ok: true,
+      files: this.changedPaths(before, after).map((path) => ({
+        path, status: !before.has(path) ? "added" : !after.has(path) ? "deleted" : "modified",
+      })),
+    };
   }
 
   async listFiles(dir: string, ref: string, path: string): Promise<FileList> {

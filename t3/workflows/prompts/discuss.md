@@ -15,5 +15,7 @@ Do not change any file yet. Read the code and docs the task touches.
 - ambiguity: 0.0 (fully clear) to 1.0 (cannot start). Above {{maxAmbiguity}} a human must answer first.
 - questions: only questions whose answer changes what you build. Empty if none.
 - e2e: how this is checked end to end, or `waived: <reason>`.
+- kind: `fix` when the task repairs a bug (something that exists behaves wrongly), else `change`. A `fix` must
+  come with a test that fails on the code before your change and passes after it; the pipeline checks that.
 
 {{rules}}

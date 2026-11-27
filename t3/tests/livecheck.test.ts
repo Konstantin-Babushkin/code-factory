@@ -40,8 +40,8 @@ test("parseRegistered / latestRegistered / missingWorkflows", () => {
 
 test("duplicateWorkflows lists each name@version registered more than once, sorted, once", () => {
   assert.deepEqual(duplicateWorkflows([]), []);
-  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1"]), []);
-  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1", "cf-watch@1"]), ["cf-watch@1"]);
+  assert.deepEqual(duplicateWorkflows(["cf@6", "cf-watch@1", "cf-debt@1"]), []);
+  assert.deepEqual(duplicateWorkflows(["cf@6", "cf-watch@1", "cf-debt@1", "cf-watch@1"]), ["cf-watch@1"]);
   assert.deepEqual(duplicateWorkflows(["b@1", "a@1", "b@1", "a@1", "b@1"]), ["a@1", "b@1"]);
   assert.deepEqual(duplicateWorkflows(["cf-watch@1", "cf-watch@2"]), []);
 });

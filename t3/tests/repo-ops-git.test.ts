@@ -1,6 +1,8 @@
 // What the cf@5 pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
 // a conflict, a refused push, a dirty tree and the cleanup of a run's worktrees and branches.
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
@@ -85,4 +87,78 @@ test("cleanup: the run's worktrees and branches under the prefix go, other tasks
   assert.deepEqual((await git.listWorktrees(project)).map((w) => w.path), [project, dirs["cf/T-2-b"]]);
   await ops.git.cleanup({ project, runId: "run:x", branchPrefix: null });
   assert.deepEqual(await git.listBranches(project, "refs/heads/cf/"), ["cf/T-2-b"]);
+});
+
+// ---------- the red check: the branch's test files on the base's code ----------
+
+const redSetup = async () => {
+  const git = new FakeGit();
+  const remote = await git.createRemote({ "lib.ts": "base lib", "t3/tests/old.test.ts": "old", "t3/tests/gone.test.ts": "gone" });
+  const project = await git.clone(remote);
+  const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
+  const shell = new FakeShell();
+  const ops = createRepoOps({ policy, git, shell, tempDir, exec: async () => ({ code: 0, out: "" }) });
+  await git.checkout(project, "feat", true);
+  return { git, project, tempDir, shell, ops };
+};
+const redArgs = (project: string) => ({ worktree: project, project, baseRef: "main", runId: "run:red1", testCommand: null });
+
+test("redCheck: each added or changed test file runs alone, in a worktree of the base, with the branch's content", async () => {
+  const { git, project, tempDir, shell, ops } = await redSetup();
+  const seen: string[] = [];
+  const runsOnBase = (name: string, exitCode: number, output = ""): void => shell.teach(`node --test '${name}'`, ({ cwd }) => {
+    seen.push(`${name}=${readFileSync(`${cwd}/${name}`, "utf8")}`);
+    return { exitCode, output };
+  });
+  runsOnBase("t3/tests/new.test.ts", 1, "AssertionError");
+  runsOnBase("t3/tests/old.test.ts", 0);
+  shell.teach("uv run pytest 'tests/test_x.py'", () => ({ exitCode: 1, output: "ModuleNotFoundError: No module named 'x'" }));
+  await git.commit(project, {
+    "lib.ts": "fixed lib", "t3/tests/new.test.ts": "new test", "t3/tests/old.test.ts": "old, changed", "t3/tests/gone.test.ts": null,
+    "tests/test_x.py": "py", "t3/tests/fakes/helper.ts": "helper", "a/b.spec.ts": "spec",
+  }, "fix with tests");
+  const result = await ops.git.redCheck(redArgs(project));
+  assert.deepEqual(result.files, [
+    { path: "a/b.spec.ts", isNew: true, outcome: "unrunnable" },
+    { path: "t3/tests/new.test.ts", isNew: true, outcome: "fails" },
+    { path: "t3/tests/old.test.ts", isNew: false, outcome: "passes" },
+    { path: "tests/test_x.py", isNew: true, outcome: "errors" },
+  ]);
+  assert.deepEqual(seen, [
+    "t3/tests/new.test.ts=new test",
+    "t3/tests/old.test.ts=old, changed",
+  ]);
+  assert.deepEqual(readdirSync(tempDir), [], "the temporary worktree is gone again");
+  assert.deepEqual((await git.listWorktrees(project)).map((w) => w.path), [project]);
+});
+
+test("redCheck: a configured test command runs every changed test file", async () => {
+  const { git, project, shell, ops } = await redSetup();
+  shell.teach("vitest run 'a/b.spec.ts'", () => ({ exitCode: 1, output: "1 failed" }));
+  await git.commit(project, { "a/b.spec.ts": "spec" }, "spec");
+  const result = await ops.git.redCheck({ ...redArgs(project), testCommand: "vitest run {{file}}" });
+  assert.deepEqual(result.files, [{ path: "a/b.spec.ts", isNew: true, outcome: "fails" }]);
+});
+
+test("redCheck: no test file on the branch runs nothing and makes no worktree", async () => {
+  const { git, project, tempDir, shell, ops } = await redSetup();
+  await git.commit(project, { "lib.ts": "fixed", "t3/tests/gone.test.ts": null }, "no test added");
+  assert.deepEqual(await ops.git.redCheck(redArgs(project)), { files: [] });
+  assert.deepEqual(shell.calls, []);
+  assert.deepEqual(readdirSync(tempDir), []);
+});
+
+test("redCheck: a replay after a restart that left the directory behind runs again from a clean worktree", async () => {
+  const { git, project, tempDir, shell, ops } = await redSetup();
+  shell.teach("node --test 't3/tests/new.test.ts'", () => ({ exitCode: 1, output: "AssertionError" }));
+  await git.commit(project, { "t3/tests/new.test.ts": "new" }, "test");
+  assert.deepEqual(await git.addWorktree({ project, dir: `${tempDir}/cf-red-runred1`, baseRef: "main", branch: null }), { ok: true });
+  const result = await ops.git.redCheck(redArgs(project));
+  assert.equal(result.files[0]?.outcome, "fails");
+  assert.equal(existsSync(`${tempDir}/cf-red-runred1`), false);
+});
+
+test("redCheck: a worktree that is not a repository stops the step", async () => {
+  const { git, ops } = await redSetup();
+  await assert.rejects(ops.git.redCheck({ ...redArgs(await git.plainDir()), project: "/x" }), /changed files failed/);
 });

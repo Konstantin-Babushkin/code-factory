@@ -36,6 +36,12 @@ export type FileText =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly reason: string };
 
+export type ChangedFile = { readonly path: string; readonly status: "added" | "modified" | "deleted" };
+
+export type ChangedFiles =
+  | { readonly ok: true; readonly files: ReadonlyArray<ChangedFile> }
+  | { readonly ok: false; readonly reason: string };
+
 export type NewWorktree = {
   readonly project: string;
   readonly dir: string;
@@ -67,6 +73,9 @@ export interface GitPort {
   deleteBranch(project: string, branch: string): Promise<GitStep>;
   // A new commit that undoes `sha` on HEAD; for a merge commit the first parent is kept (`-m 1`).
   revertCommit(dir: string, sha: string): Promise<GitStep>;
+  // The files HEAD changed since it left `ref` (the merge base, so a base that moved on is not counted), sorted by
+  // path; a rename is a deleted and an added file.
+  changedFiles(dir: string, ref: string): Promise<ChangedFiles>;
   listFiles(dir: string, ref: string, path: string): Promise<FileList>;
   showFile(dir: string, ref: string, path: string): Promise<FileText>;
 }
@@ -166,6 +175,16 @@ export const createGitPort = ({ log }: GitAdapterConfig): GitPort => {
       if (parents.code !== 0) return { ok: false, reason: reasonOf(parents) };
       const isMerge = parents.stdout.trim().split(/\s+/).length - 1 > 1;
       return step(isMerge ? ["revert", "--no-edit", "-m", "1", sha] : ["revert", "--no-edit", sha], dir);
+    },
+    changedFiles: async (dir, ref) => {
+      const r = await run(["diff", "--name-status", "--no-renames", `${ref}...HEAD`], dir);
+      if (r.code !== 0) return { ok: false, reason: reasonOf(r) };
+      const files = lines(r.stdout).flatMap((line): ReadonlyArray<ChangedFile> => {
+        const [code, path] = line.split("\t");
+        const status = code === "A" ? "added" : code === "D" ? "deleted" : "modified";
+        return path === undefined ? [] : [{ path, status }];
+      });
+      return { ok: true, files: [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) };
     },
     listFiles: async (dir, ref, path) => {
       const r = await run(["ls-tree", "-r", "--name-only", ref, "--", path], dir);

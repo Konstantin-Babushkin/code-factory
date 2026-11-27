@@ -1762,3 +1762,33 @@ live runs.
   order.
 
 Reason: `docs/design/cf-ports.md`, approved by the operator 2026-11-27; T-0139.
+
+## L60 — cf@6: a fix must come with a test that fails on the base (amends L59)
+
+L59 asked for a red-first pipeline step (docs/design/cf-ports.md 4a, item 5): a rule in a brief is not a
+guarantee that a bug fix has a test that reproduces the bug.
+
+- **What.** The spec has `kind: "fix" | "change"` (optional in the schema, missing = `change`, so journals
+  of older runs replay). cf@6 adds the step `red-check-<c>-<r>-<i>` after verify (and e2e) in the cycle:
+  the test files the branch added or changed against `origin/<base>` (`GitPort.changedFiles`) are copied
+  into a temporary detached worktree of `origin/<base>` and run one by one through the shell port; each is
+  `fails`, `passes`, `errors` or `unrunnable` on the base. The pure `redCheckVerdict(kind, results)` in
+  `policy.ts` returns `pass` or `send-back`. A `fix` passes with one file that fails on the base; an
+  `errors` result counts only for a NEW file (it imports a module the base lacks: red for the right
+  reason), not for a changed one (which broke for another reason). A `change` always passes; the results
+  are logged. A send-back is a failed gate of the verify loop: the implementer gets "no test reproduces
+  the bug", bounded by `maxVerifyFixes` and the review rounds. `errors` is a non-zero exit whose output
+  shows a file that did not load or a missing runner (ASSUMPTION: matched by `LOAD_ERROR` in `policy.ts`).
+- **Test command.** The repo config has an optional `testCommand` (`{{file}}` = the quoted path); `null` or
+  missing = built in: `node --test <file>` for `*.test.ts`, `uv run pytest <file>` for Python tests. A file
+  with no known runner is `unrunnable` and never counts as red. `verifyCommand` cannot be used: it is the
+  whole gate, not one file.
+- **Version.** cf@5 and cf@6 are one body in `lib/pipeline.ts` switched by `version` (cf@5 path unchanged,
+  `cf@5.steps.json` unchanged, new `cf@6.steps.json`); `cf add` and `cf-debt` start cf@6. cf@4 was
+  removed: `t3 workflow list --json` showed no unfinished cf@4 run.
+- **Not chosen.** Asking the agent for a red test in the brief only (no guarantee); running the whole
+  `verifyCommand` on the base (a fix always fails it for other reasons too and says nothing per file).
+- **Rollback.** Revert the commit; live cf@6 runs would then be unregistered, so first let them end (`cf ls`),
+  or keep cf@6 and set `kind` of every spec to `change` (never sent back).
+
+Reason: `docs/design/cf-ports.md` task 3b; T-0152.
