@@ -1,15 +1,12 @@
 // The I/O the cf@5 pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
 // the revert by git, cleanup) over the git port (ports/git.ts), the shell port (ports/shell.ts) and the GitHub port
-// (ports/github.ts), and the prompt and repo-config files. Moved out of cf.ts unchanged in behaviour (cf-ports task 3);
-// the files go behind the host port (task 10). Plain promises, no T3 globals; pipeline.ts sees only the type
+// (ports/github.ts), with the scratch files of a worktree behind the host port (ports/host.ts, task 10). Moved out of
+// cf.ts unchanged in behaviour (cf-ports task 3). Plain promises, no T3 globals; pipeline.ts sees only the type
 // GitOps it declares. policy.ts comes in as an argument (a static import would be served from the
 // T3 module cache after a change there); cf.ts imports this file dynamically with its mtime in the URL.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 import type { GitHubPort } from "./ports/github.ts";
 import type { GitPort, GitStep } from "./ports/git.ts";
+import type { HostPort, HostStep } from "./ports/host.ts";
 import type * as PolicyModule from "./policy.ts";
 import type { Check, GitOps, Live, Pushed, RedCheck, Rebase } from "./pipeline.ts";
 import type { ShellPort } from "./ports/shell.ts";
@@ -19,6 +16,7 @@ export type RepoOpsConfig = {
   readonly shell: ShellPort;
   readonly git: GitPort;
   readonly github: GitHubPort;
+  readonly host: HostPort;
   readonly tempDir?: string;
   readonly now?: () => number;
 };
@@ -33,9 +31,10 @@ const NODE_PROJECT_DIRS: ReadonlyArray<string> = [".", "t3"];
 export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const P = cfg.policy;
   const git = cfg.git;
-  const tempDir = cfg.tempDir ?? tmpdir();
+  const host = cfg.host;
+  const tempDir = cfg.tempDir ?? host.tempDir();
   const now = cfg.now ?? Date.now;
-  const mustStep = (what: string, s: GitStep): void => {
+  const mustStep = (what: string, s: GitStep | HostStep): void => {
     if (!s.ok) throw new Error(`${what} failed: ${P.tail(s.reason, 800)}`);
   };
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
@@ -43,7 +42,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
 
   const dropWorktree = async (project: string, dir: string): Promise<void> => {
     await git.removeWorktree(project, dir);
-    rmSync(dir, { recursive: true, force: true });
+    mustStep(`remove ${dir}`, host.removeTree(dir));
     await git.pruneWorktrees(project);
   };
 
@@ -107,8 +106,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
       for (const t of tests) {
         const shown = await git.showFile(a.worktree, "HEAD", t.path);
         if (!shown.ok) throw new Error(`read ${t.path} failed: ${P.tail(shown.reason, 800)}`);
-        mkdirSync(dirname(`${dir}/${t.path}`), { recursive: true });
-        writeFileSync(`${dir}/${t.path}`, shown.text);
+        mustStep(`write ${t.path}`, host.writeFile(`${dir}/${t.path}`, shown.text));
       }
       const files: PolicyModule.RedCheckFile[] = [];
       for (const t of tests) {
@@ -137,12 +135,11 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const linkNodeModules = async (branchDir: string, baseDir: string, baseRef: string): Promise<void> => {
     for (const rel of NODE_PROJECT_DIRS) {
       const installed = `${branchDir}/${rel}/node_modules`;
-      if (!existsSync(installed) || existsSync(`${baseDir}/${rel}/node_modules`)) continue;
+      if (!host.pathExists(installed) || host.pathExists(`${baseDir}/${rel}/node_modules`)) continue;
       const lockfile = `${rel === "." ? "" : `${rel}/`}package-lock.json`;
       const onBranch = await lockfileText(branchDir, "HEAD", lockfile);
       if (onBranch === null || onBranch !== (await lockfileText(branchDir, `origin/${baseRef}`, lockfile))) continue;
-      mkdirSync(`${baseDir}/${rel}`, { recursive: true });
-      symlinkSync(installed, `${baseDir}/${rel}/node_modules`, "dir");
+      mustStep(`link ${rel}/node_modules`, host.linkDir(installed, `${baseDir}/${rel}/node_modules`));
     }
   };
 
@@ -176,7 +173,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   // always, then every worktree and branch under `branchPrefix`.
   const cleanup = async (a: { project: string; runId: string; branchPrefix: string | null }): Promise<void> => {
     for (const dir of [liveDir(a.runId), `${liveDir(a.runId)}-revert`, redDir(a.runId)]) {
-      if (existsSync(dir)) await dropWorktree(a.project, dir);
+      if (host.pathExists(dir)) await dropWorktree(a.project, dir);
     }
     const prefix = a.branchPrefix;
     if (prefix === null) return;
@@ -189,21 +186,3 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
 
   return { git: { rebase, verify, e2e, redCheck, push, live, revertByGit, cleanup } };
 };
-
-// ---------- files next to the workflow (prompts, example config) ----------
-
-export const PROMPTS_DIR = fileURLToPath(new URL("../prompts/", import.meta.url));
-
-export const loadPrompts = (dir: string = PROMPTS_DIR): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const f of readdirSync(dir)) if (f.endsWith(".md")) out[f.slice(0, -3)] = readFileSync(dir + f, "utf8");
-  return out;
-};
-
-export const loadRepoConfigs = (dir: string): ReadonlyArray<{ repo: string; raw: Record<string, unknown> }> =>
-  readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => ({
-    repo: f.slice(0, -5),
-    raw: JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as Record<string, unknown>,
-  }));
-
-export const EXAMPLE_REPOS_DIR = fileURLToPath(new URL("../config.example/repos/", import.meta.url));

@@ -1,18 +1,12 @@
 // live-check.sh's decisions, one subcommand per call: node livecheck-cli.ts <cmd> <args...>. The server log is
 // read by ports/t3log.ts; the only other file reads of live-check are here; every decision is in livecheck.ts (and watch.ts for load failures).
 // Standalone process, so static imports are fine (no T3 module cache).
-import { readdirSync, readFileSync } from "node:fs";
 import { missingWorkflows, duplicateWorkflows, latestRegistered, registerSince, workflowVersions } from "./livecheck.ts";
+import { createHost } from "./ports/host.ts";
 import { createT3Log } from "./ports/t3log.ts";
 import { loadFailuresSince } from "./watch.ts";
 
-const read = (file: string): string => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
-};
+const host = createHost();
 
 // All rotated files (10 MB each, a rotation every few minutes under load), so a registration
 // from before the last rotations is still found when the run skipped the deploy.
@@ -28,7 +22,12 @@ const field = (json: string, path: string): string => {
 const [cmd, ...a] = process.argv.slice(2);
 if (cmd === "expected") {
   const dir = `${a[0]}/workflows`;
-  const source = readdirSync(dir).filter((f) => f.endsWith(".ts")).map((f) => read(`${dir}/${f}`)).join("\n");
+  const names = host.listFiles(dir, ".ts");
+  if (!names.ok) {
+    console.error(names.reason);
+    process.exit(1);
+  }
+  const source = names.value.map((f) => { const text = host.readText(`${dir}/${f}`); return text.ok ? text.value : ""; }).join("\n");
   console.log(workflowVersions(source).join("\n"));
 } else if (cmd === "registered") {
   const since = Number(a[1]);

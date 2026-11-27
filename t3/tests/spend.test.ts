@@ -7,12 +7,14 @@ import { test } from "node:test";
 import * as budget from "../workflows/lib/budget.ts";
 import { DEFAULT_PRICES } from "../workflows/lib/budget.ts";
 import * as watch from "../workflows/lib/watch.ts";
+import { createHost } from "../workflows/lib/ports/host.ts";
 import { createTranscripts } from "../workflows/lib/ports/transcripts.ts";
 import { readSpend as readSpendFrom, spendSettings } from "../workflows/lib/spend.ts";
 import { FakeTranscripts } from "./fakes/transcripts.ts";
 import { at, line, SG } from "./transcript-lines.ts";
 
 const transcripts = createTranscripts(budget.taskDirId);
+const host = createHost({ log: () => {} });
 const readSpend = (p: typeof budget, q: Parameters<typeof readSpendFrom>[2]) => readSpendFrom(p, transcripts, q);
 
 const fixture = () => {
@@ -63,10 +65,10 @@ test("readSpend: a missing projects dir is zero spend", () => {
 
 test("spendSettings: defaults without config, time zone and prices from it", () => {
   const { root, put } = fixture();
-  assert.equal(spendSettings(budget, watch, join(root, "nope")).timeZone, "Asia/Singapore");
+  assert.equal(spendSettings(budget, watch, host, join(root, "nope")).timeZone, "Asia/Singapore");
   put("cfg", "alerts.json", [JSON.stringify({ timezone: "UTC" })]);
   put("cfg", "prices.json", [JSON.stringify({ "x-model": { input: 1, output: 2 } })]);
-  const s = spendSettings(budget, watch, join(root, "cfg"));
+  const s = spendSettings(budget, watch, host, join(root, "cfg"));
   assert.equal(s.timeZone, "UTC");
   assert.equal(s.prices["x-model"].output, 2);
 });

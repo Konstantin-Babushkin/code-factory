@@ -4,8 +4,7 @@
 //
 // The store keys below (`cf/pause`, `cf/hold/<repo>`, `cf/alerts/*`) are cf.ts's layout, read here only;
 // this file cannot import cf.ts (the loader would register its workflows twice), hence the small copies.
-import { readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // lib/ is loaded with the file's mtime in the URL (a static import is cached by the T3 loader); see cf.ts.
@@ -22,6 +21,8 @@ const {
   isRecentlyEnded, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   remindersFor,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
+const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
+const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
 const NOTIFY = fileURLToPath(new URL("./lib/ports/notify.ts", import.meta.url));
 const { createNotify } = (await import(`./lib/ports/notify.ts?v=${statSync(NOTIFY).mtimeMs}`)) as typeof import("./lib/ports/notify.ts");
 const T3CLI = fileURLToPath(new URL("./lib/ports/t3cli.ts", import.meta.url));
@@ -39,12 +40,11 @@ const git = createGitPort({ log: (line) => console.error(line) });
 const t3cli = createT3Cli({ cwd: DIR, log: (line) => console.error(line) });
 const t3log = createT3Log({ dir: T3_LOG_DIR, log: (line) => console.error(line) });
 
+const host = createHost({ log: (line) => console.error(line) });
 const loadRepos = Effect.sync(() => {
-  const dir = `${DIR}config/repos/`;
-  return readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => ({
-    repo: f.slice(0, -5),
-    raw: JSON.parse(readFileSync(dir + f, "utf8")) as Record<string, unknown>,
-  }));
+  const read = host.repoConfigs(`${DIR}config/repos/`);
+  if (!read.ok) throw new Error(read.reason);
+  return read.value;
 });
 
 const pauseEntry = store.entry("cf/pause", Schema.Struct({ until: Schema.String, reason: Schema.String }));
@@ -74,11 +74,14 @@ const STOPPED_WINDOW_MS = 24 * 3600000;
 const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
 
 const readOr = (path: string): string => {
-  try { return readFileSync(path, "utf8"); } catch { return ""; }
+  const read = host.readText(path);
+  return read.ok ? read.value : "";
 };
 
 const watchOnce = Effect.gen(function* () {
-  const cfg = alertSettings(JSON.parse(readFileSync(`${DIR}config/alerts.json`, "utf8")));
+  const alerts = host.configJson(`${DIR}config`, "alerts.json");
+  if (!alerts.ok) throw new Error(alerts.reason);
+  const cfg = alertSettings(alerts.value);
   const now = Date.now();
   const iso = new Date(now).toISOString();
   const lines: string[] = [];
@@ -173,20 +176,20 @@ const watchOnce = Effect.gen(function* () {
   for (const f of failures) yield* once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
 
   // Disk
-  try {
-    const fs = statfsSync(cfg.diskPath);
-    const freeGb = (fs.bavail * fs.bsize) / 1024 ** 3;
+  const free = host.freeDiskGb(cfg.diskPath);
+  if (!free.ok) {
+    lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
+  } else {
+    const freeGb = free.value;
     const prevDisk = Option.getOrNull(yield* ledger("disk").get);
     const move = diskTransition(prevDisk, freeGb, cfg.diskMinFreeGb);
     const diskNow = diskRecord(freeGb, cfg.diskMinFreeGb);
     if (move === "none") { if (prevDisk !== diskNow) yield* ledger("disk").set(diskNow); }
     else if (yield* deliver(formatDisk(move, cfg.diskPath, freeGb, cfg.diskMinFreeGb))) yield* ledger("disk").set(diskNow);
-  } catch {
-    lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
   }
 
   // Image behind origin/main
-  const revision = readOr(`${homedir()}/code-factory/t3/REVISION`).trim();
+  const revision = readOr(`${host.env("HOME") ?? ""}/code-factory/t3/REVISION`).trim();
   const home = (yield* loadRepos).find((r) => r.repo === "code-factory")?.raw;
   if (!isSha(revision) || home === undefined) {
     lines.push("image: no REVISION or no code-factory repo config; lag check skipped");

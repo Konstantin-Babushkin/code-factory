@@ -6,17 +6,20 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
+import { createHost } from "../workflows/lib/ports/host.ts";
 import { createRepoOps } from "../workflows/lib/repo-ops.ts";
 import { FakeClock } from "./fakes/engine.ts";
 import { FakeGit } from "./fakes/git.ts";
 import { FakeGitHub } from "./fakes/github.ts";
 import { FakeShell } from "./fakes/shell.ts";
 
+const host = createHost({ log: () => {} });
+
 const setup = async () => {
   const git = new FakeGit();
   const remote = await git.createRemote({ "a.txt": "base" });
   const project = await git.clone(remote);
-  const ops = createRepoOps({ policy, git, shell: new FakeShell(), github: new FakeGitHub(new FakeClock()) });
+  const ops = createRepoOps({ policy, git, shell: new FakeShell(), github: new FakeGitHub(new FakeClock()), host });
   return { git, remote, project, ops };
 };
 
@@ -99,7 +102,7 @@ const redSetup = async () => {
   const project = await git.clone(remote);
   const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
   const shell = new FakeShell();
-  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()) });
+  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host });
   await git.checkout(project, "feat", true);
   return { git, project, tempDir, shell, ops };
 };
@@ -148,7 +151,7 @@ const redWithInstalledDependency = async (lockfileOnBranch: string) => {
   const project = mkdtempSync(`${tmpdir()}/cf-red-branch-`);
   const tempDir = mkdtempSync(`${tmpdir()}/cf-red-test-`);
   const shell = new FakeShell();
-  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()) });
+  const ops = createRepoOps({ policy, git, shell, tempDir, github: new FakeGitHub(new FakeClock()), host });
   await git.commit(project, { "t3/package-lock.json": "lock 1" }, "lockfile on the base");
   await git.pushBranch(project, "main");
   await git.checkout(project, "feat", true);

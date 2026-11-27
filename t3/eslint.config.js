@@ -81,6 +81,17 @@ const noGlobals = (names) => names.map((name) => ({
   name,
   message: `${name} is read only in cf.ts, cf-watch.ts and lib/ports/engine-t3.ts; take it from the engine or a typed dependency.`,
 }));
+const noProcess = { name: "process", message: "process is read only in lib/ports/* (host port: env) and the two CLI entries (livecheck-cli.ts, spend-cli.ts); use the host port." };
+// Files and the OS are reached through lib/ports/host.ts (cf-ports task 10). The two wiring files keep `statSync`: the
+// mtime in the URL of their dynamic imports (see cf.ts).
+const noFsOs = [
+  { group: ["node:fs", "node:fs/*", "fs", "fs/*", "node:os", "os"], message: "Files and the OS are reached through lib/ports/host.ts (cf-ports task 10)." },
+];
+const noFsOsExceptStat = [
+  { group: ["node:fs", "fs"], allowImportNames: ["statSync"], message: "Only statSync (the mtime of a dynamic import) may come from node:fs here; the rest goes through lib/ports/host.ts." },
+  { group: ["node:fs/*", "fs/*", "node:os", "os"], message: "Files and the OS are reached through lib/ports/host.ts (cf-ports task 10)." },
+];
+const CLI_ENTRIES = ["workflows/lib/livecheck-cli.ts", "workflows/lib/spend-cli.ts"];
 const noFetch = { name: "fetch", message: "fetch is called only in lib/ports/* (L59); add or extend a port." };
 const noDynamicImport = [
   { selector: "ImportExpression", message: "pipeline.ts imports nothing at runtime; cf.ts loads it dynamically." },
@@ -119,10 +130,20 @@ export default defineConfig(
   // globals because a later block for the same rule replaces an earlier one instead of merging with it.
   {
     files: ["workflows/lib/**/*.ts"],
-    ignores: ["workflows/lib/ports/**"],
+    ignores: ["workflows/lib/ports/**", ...CLI_ENTRIES],
+    rules: { "no-restricted-globals": ["error", ...noGlobals(injectedGlobals), noFetch, noProcess] },
+  },
+  {
+    files: CLI_ENTRIES,
     rules: { "no-restricted-globals": ["error", ...noGlobals(injectedGlobals), noFetch] },
   },
-  { files: ["workflows/*.ts"], rules: { "no-restricted-globals": ["error", noFetch] } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-globals": ["error", noFetch, noProcess] } },
+  {
+    files: ["workflows/lib/**/*.ts"],
+    ignores: ["workflows/lib/ports/**"],
+    rules: { "no-restricted-imports": ["error", { patterns: noFsOs }] },
+  },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-imports": ["error", { patterns: noFsOsExceptStat }] } },
   {
     files: ["workflows/lib/pipeline.ts", "workflows/lib/ports/engine.ts"],
     rules: {

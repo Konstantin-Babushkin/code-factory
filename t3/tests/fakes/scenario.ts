@@ -5,7 +5,7 @@ import * as budget from "../../workflows/lib/budget.ts";
 import { createPipeline, type Acceptance, type Cfg, type Handoff, type Plan, type Review, type Spec, type StepSchemas, type Task } from "../../workflows/lib/pipeline.ts";
 import type { AgentTry, Answer, Thread } from "../../workflows/lib/ports/engine.ts";
 import * as policy from "../../workflows/lib/policy.ts";
-import { loadPrompts } from "../../workflows/lib/repo-ops.ts";
+import { createHost, PROMPTS_DIR } from "../../workflows/lib/ports/host.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
 import { FakeWorld } from "./world.ts";
 
@@ -98,6 +98,12 @@ const ruleBook = () => {
     calls.set(rule[0], call + 1);
     return { rule, call };
   };
+};
+
+export const loadPrompts = (): Record<string, string> => {
+  const read = createHost({ log: () => {} }).prompts(PROMPTS_DIR);
+  if (!read.ok) throw new Error(read.reason);
+  return { ...read.value };
 };
 
 export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioResult> => {
