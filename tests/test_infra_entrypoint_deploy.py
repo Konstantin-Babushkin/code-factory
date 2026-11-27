@@ -79,6 +79,46 @@ def test_entrypoint_keeps_a_deploy_that_is_not_older_than_the_image(
     assert marker.read_text(encoding="utf-8") == f"{DEPLOYED_SHA} {marker_time}\n"
 
 
+def test_entrypoint_links_the_global_claude_rules_kept_in_the_volume(tmp_path: Path) -> None:
+    volume = tmp_path / ".t3"
+    volume.mkdir()
+    (volume / "CLAUDE.md").write_text("global rules\n", encoding="utf-8")
+
+    result, _ = run_entrypoint(tmp_path, f"{DEPLOYED_SHA} {IMAGE_TIME}\n")
+
+    assert result.returncode == 0, result.stderr
+    linked = tmp_path / ".claude" / "CLAUDE.md"
+    assert linked.is_symlink()
+    assert linked.read_text(encoding="utf-8") == "global rules\n"
+
+
+def test_entrypoint_links_the_operator_output_style_kept_in_the_volume(tmp_path: Path) -> None:
+    volume = tmp_path / ".t3"
+    volume.mkdir()
+    (volume / "strict-realistic-agent.md").write_text("style\n", encoding="utf-8")
+
+    result, _ = run_entrypoint(tmp_path, f"{DEPLOYED_SHA} {IMAGE_TIME}\n")
+
+    assert result.returncode == 0, result.stderr
+    linked = tmp_path / ".claude" / "output-styles" / "strict-realistic-agent.md"
+    assert linked.is_symlink()
+    assert linked.read_text(encoding="utf-8") == "style\n"
+
+
+def test_the_image_pins_the_output_style_in_managed_settings() -> None:
+    text = (REPO_ROOT / "infra" / "factory" / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "/etc/claude-code/managed-settings.json" in text
+    assert '{"outputStyle":"strict-realistic-agent"}' in text
+
+
+def test_entrypoint_adds_no_global_claude_rules_when_the_volume_has_none(tmp_path: Path) -> None:
+    result, _ = run_entrypoint(tmp_path, f"{DEPLOYED_SHA} {IMAGE_TIME}\n")
+
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / ".claude" / "CLAUDE.md").exists()
+
+
 def test_make_t3_mark_in_a_checkout_records_head_sha_and_commit_time(tmp_path: Path) -> None:
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     result = run(

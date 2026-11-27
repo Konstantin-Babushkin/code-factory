@@ -15,6 +15,19 @@ fi
 
 mkdir -p "$CODEX_HOME"
 
+# ~/.claude is image layer, ~/.t3 is a volume: the operator's global rules live in the volume
+# and are linked in on every start (L58).
+mkdir -p "$HOME/.claude"
+if [ -f "$HOME/.t3/CLAUDE.md" ]; then
+  ln -sf "$HOME/.t3/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+  echo "factory-entrypoint claude-md: linked ~/.t3/CLAUDE.md"
+fi
+if [ -f "$HOME/.t3/strict-realistic-agent.md" ]; then
+  mkdir -p "$HOME/.claude/output-styles"
+  ln -sf "$HOME/.t3/strict-realistic-agent.md" "$HOME/.claude/output-styles/strict-realistic-agent.md"
+  echo "factory-entrypoint output-style: linked ~/.t3/strict-realistic-agent.md"
+fi
+
 # The host T3 desktop links this server as an environment; both sides must enable it (Labs).
 # cf@2 is a T3 workflow, also a Labs feature (L51).
 python3 - <<'EOF'
