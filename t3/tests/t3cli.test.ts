@@ -17,7 +17,7 @@ questionsContract({ name: "fake", open: () => new FakeT3Cli() });
 const tmp = mkdtempSync(join(tmpdir(), "cf-t3cli-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-type StubScene = QuestionsScene & { printing(stdout: string, exitCode?: number, stderr?: string): void; readonly lines: string[] };
+type StubScene = QuestionsScene & { printing(stdout: string, exitCode?: number, stderr?: string): void; limitOutput(bytes: number): void; readonly lines: string[] };
 
 // What `t3 workflow questions --json` prints for `q`: the entry shape recorded in fixtures/t3/0.1.12/workflow-questions-open.json.
 const vendorEntry = (q: T3Question): unknown => ({
@@ -33,6 +33,7 @@ const openReal = (): StubScene => {
   const binary = join(dir, "t3");
   const lines: string[] = [];
   let timeoutMs = 10_000;
+  let maxOutputBytes: number | undefined;
   const script = (body: string): void => {
     writeFileSync(binary, `#!/bin/sh\n${body}\n`);
     chmodSync(binary, 0o755);
@@ -46,9 +47,10 @@ const openReal = (): StubScene => {
   return {
     lines,
     get port() {
-      return createT3Cli({ cwd: dir, binary, timeoutMs, log: (line) => lines.push(line) });
+      return createT3Cli({ cwd: dir, binary, timeoutMs, maxOutputBytes, log: (line) => lines.push(line) });
     },
     printing,
+    limitOutput: (bytes) => { maxOutputBytes = bytes; },
     asking: (questions) => printing(JSON.stringify(questions.map(vendorEntry))),
     exiting: (output) => printing(output, 1),
     answeringNoList: (output) => printing(output),
@@ -94,6 +96,13 @@ describe("t3 cli port, real adapter only", () => {
     const scene = openReal();
     scene.printing("", 3, "Error: bad token");
     assert.deepEqual(await scene.port.openQuestions(), { ok: false, reason: "exit 3: Error: bad token" });
+  });
+
+  test("an output over the limit is reported as that, not as a timeout", async () => {
+    const scene = openReal();
+    scene.limitOutput(100);
+    scene.printing(`[${" ".repeat(500)}]`);
+    assert.deepEqual(await scene.port.openQuestions(), { ok: false, reason: "output over 100 bytes" });
   });
 
   test("a missing t3 says so", async () => {

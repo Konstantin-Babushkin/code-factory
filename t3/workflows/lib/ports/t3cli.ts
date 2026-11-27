@@ -76,11 +76,13 @@ export type T3CliConfig = {
   // The executable; tests point it at a stub.
   readonly binary?: string;
   readonly timeoutMs?: number;
+  // Output beyond this is a failure (the CLI is killed), not a list.
+  readonly maxOutputBytes?: number;
   readonly log?: (line: string) => void;
 };
 
 const DEFAULT_TIMEOUT_MS = 2 * 60_000;
-const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const REASON_CHARS = 200;
 
 const lastChars = (text: string): string => {
@@ -91,6 +93,7 @@ const lastChars = (text: string): string => {
 export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
   const log = cfg.log ?? ((line: string): void => console.error(line));
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxOutputBytes = cfg.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const failed = (reason: string): QuestionsResult => {
     log(`t3cli: open questions failed: ${reason}`);
     return { ok: false, reason };
@@ -98,8 +101,10 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
   return {
     openQuestions: () =>
       new Promise<QuestionsResult>((resolve) => {
-        execFile(cfg.binary ?? "t3", ["workflow", "questions", "--json"], { cwd: cfg.cwd, maxBuffer: MAX_OUTPUT_BYTES, timeout: timeoutMs },
+        execFile(cfg.binary ?? "t3", ["workflow", "questions", "--json"], { cwd: cfg.cwd, maxBuffer: maxOutputBytes, timeout: timeoutMs },
           (error, stdout, stderr) => {
+            // execFile kills the child for both a timeout and an output over maxBuffer
+            if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve(failed(`output over ${maxOutputBytes} bytes`));
             if (error?.killed) return resolve(failed(`timed out after ${Math.round(timeoutMs / 1000)}s`));
             if (error && typeof error.code !== "number") return resolve(failed(`cannot run t3: ${error.message}`));
             if (error) return resolve(failed(`exit ${error.code}: ${lastChars(`${stdout}${stderr}`)}`));

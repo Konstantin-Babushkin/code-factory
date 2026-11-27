@@ -67,8 +67,8 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | System | Called from |
 |---|---|
 | T3 engine (`agent`, `ask`, `step`, `wait`, `sleep`, `store`, `signalAll`, `runs`, `start`) | everywhere in `cf.ts`; globals `T3`, `Effect`, `Schema` |
-| `t3` CLI | `cf.ts:902` (`workflow questions --json`); `bin/cf.py:36` (`workflow ...`, signals at 164 and 200, `project add` at 291); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
-| T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `cf.ts` `LOG_DIR` (851), `parseRegistered`/`parseLoadFailures`; `live-check.sh` |
+| `t3` CLI | TS: `lib/ports/t3cli.ts` (`openQuestions`: `workflow questions --json`, used by `cf-watch.ts`; task 7, done). Shell and Python, unchanged: `bin/cf/ports/t3.py` (`workflow ...`, signals, `project add`); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
+| T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `lib/ports/t3log.ts` (typed `registered` / `loadFailure` events; used by `cf-watch.ts` and `lib/livecheck-cli.ts`, which `live-check.sh` runs; task 7, done). No other reader |
 | GitHub via `T3.pullRequests` | `cf.ts:330, 335, 685, 727, 777-781`: `act` ready, merge, close, revert; `wait` until checks |
 | GitHub via `gh` | `cf.ts:302-345, 379-402, 659-666`: `pr view` (state, reviews, comments, mergeable), `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
 | git | `cf.ts:263-295` (fetch, rebase, push), 354-393 (worktree, revert), 819-827 (cleanup), 991-992, 1029-1037 (debt); `cf.py` `git clone` (287) |
