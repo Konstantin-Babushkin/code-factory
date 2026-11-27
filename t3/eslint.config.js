@@ -38,6 +38,25 @@ const noGitSpawn = [
   },
 ];
 
+// gh is spawned only by lib/ports/github.ts (docs/design/cf-ports.md rule 1), and T3.pullRequests is read only by the
+// engine adapter (lib/ports/engine-t3.ts), which hands it to that port.
+const noGhSpawn = [
+  {
+    selector: "CallExpression > Literal.arguments:first-child[value='gh']",
+    message: "Spawn gh only through lib/ports/github.ts (the GitHub port); see docs/design/cf-ports.md rule 1.",
+  },
+];
+const noPullRequestsGlobal = [
+  {
+    selector: "MemberExpression[object.name='T3'][property.name='pullRequests']",
+    message: "T3.pullRequests is read only in lib/ports/engine-t3.ts, which hands it to lib/ports/github.ts.",
+  },
+  {
+    selector: "VariableDeclarator[init.name='T3'] > ObjectPattern > Property[key.name='pullRequests']",
+    message: "T3.pullRequests is read only in lib/ports/engine-t3.ts, which hands it to lib/ports/github.ts.",
+  },
+];
+
 const injectedGlobals = ["T3", "Effect", "Schema", "Option"];
 const noGlobals = (names) => names.map((name) => ({
   name,
@@ -55,12 +74,17 @@ export default defineConfig(
   { rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] } },
   { files: [".dependency-cruiser.cjs"], languageOptions: { globals: { module: "writable" } } },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
-  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn] } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal] } },
   {
     files: ["workflows/lib/**/*.ts"],
-    ignores: ["workflows/lib/ports/git.ts"],
-    rules: { "no-restricted-syntax": ["error", ...noGitSpawn] },
+    ignores: ["workflows/lib/ports/git.ts", "workflows/lib/ports/github.ts", "workflows/lib/ports/engine-t3.ts"],
+    rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal] },
   },
+  { files: ["workflows/lib/ports/git.ts"], rules: { "no-restricted-syntax": ["error", ...noGhSpawn, ...noPullRequestsGlobal] } },
+  { files: ["workflows/lib/ports/github.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noPullRequestsGlobal] } },
+  { files: ["workflows/lib/ports/engine-t3.ts"], rules: { "no-restricted-syntax": ["error", ...noGitSpawn, ...noGhSpawn] } },
+  // The GitHub fake's flows are plain generators: they run on their own state and never wait on an engine effect.
+  { files: ["tests/fakes/github.ts"], rules: { "require-yield": "off" } },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
   {
     files: ["workflows/lib/ports/**/*.ts"],
@@ -80,7 +104,7 @@ export default defineConfig(
     rules: {
       "no-restricted-globals": ["error", ...noGlobals([...injectedGlobals, "process", "fetch", "require", "Buffer", "setTimeout"])],
       "no-restricted-imports": ["error", { patterns: [{ group: ["node:*"], message: "pipeline.ts and the engine port do no I/O; use a typed dependency." }] }],
-      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn],
+      "no-restricted-syntax": ["error", ...noDynamicImport, ...noGitSpawn, ...noGhSpawn, ...noPullRequestsGlobal],
     },
   },
 );

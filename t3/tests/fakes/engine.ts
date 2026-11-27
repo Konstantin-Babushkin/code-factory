@@ -3,7 +3,7 @@
 // twice. A scenario scripts what the outside world answers (agents, asks, waits, pull-request checks) and reads
 // the observable result: the run's outcome, the journal, the store, what was asked.
 import type {
-  AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, PullRequestAction, PullRequestRef, PullRequestStanding,
+  AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
   RunInfo, Sch, StepTry, StoreEntry, Thread,
 } from "../../workflows/lib/ports/engine.ts";
 
@@ -25,8 +25,8 @@ export type CrashPoint = {
   readonly when: "after-effect" | "after-journal";
 };
 
-export interface PullRequestsFake {
-  act(pr: PullRequestRef, action: PullRequestAction, options?: { readonly mergeMethod?: string }): Promise<void>;
+// What `pullRequests.wait(..., until checks)` returns for the wait `name` (null = timed out; BLOCK = it never returns).
+export interface ChecksScript {
   standing(name: string, pr: PullRequestRef): PullRequestStanding | null | typeof BLOCK;
 }
 
@@ -65,7 +65,7 @@ export type RunOutcome = {
 const MAX_JOURNAL = 2000;
 const isSentinel = (err: unknown): boolean => err instanceof Stopped || err instanceof Blocked || err instanceof Crash;
 
-class Fx<A> implements Eff<A> {
+export class Fx<A> implements Eff<A> {
   readonly exec: () => Promise<A>;
   constructor(exec: () => Promise<A>) {
     this.exec = exec;
@@ -74,6 +74,22 @@ class Fx<A> implements Eff<A> {
     return (yield this) as A;
   }
 }
+
+// Runs a flow made of `Fx` effects to its result (a throw inside an effect is thrown into the flow, as T3 does for a failed step).
+export const driveFlow = async <A>(flow: Flow<A>): Promise<A> => {
+  let r = flow.next();
+  while (!r.done) {
+    let value: unknown;
+    try {
+      value = await (r.value as Fx<unknown>).exec();
+    } catch (err) {
+      r = flow.throw(err);
+      continue;
+    }
+    r = flow.next(value);
+  }
+  return r.value;
+};
 
 export class FakeEngine {
   readonly journal: JournalEntry[] = [];
@@ -93,29 +109,16 @@ export class FakeEngine {
   private current: RunInfo = { id: "", status: "running", tags: [] };
 
   private readonly script: EngineScript;
-  private readonly pullRequestsFake: PullRequestsFake;
+  private readonly checks: ChecksScript;
   private readonly clock: FakeClock;
 
-  constructor(script: EngineScript, pullRequestsFake: PullRequestsFake, clock: FakeClock) {
+  constructor(script: EngineScript, checks: ChecksScript, clock: FakeClock) {
     this.script = script;
-    this.pullRequestsFake = pullRequestsFake;
+    this.checks = checks;
     this.clock = clock;
   }
 
-  private async drive<A>(flow: Flow<A>): Promise<A> {
-    let r = flow.next();
-    while (!r.done) {
-      let value: unknown;
-      try {
-        value = await (r.value as Fx<unknown>).exec();
-      } catch (err) {
-        r = flow.throw(err);
-        continue;
-      }
-      r = flow.next(value);
-    }
-    return r.value;
-  }
+  private drive = <A>(flow: Flow<A>): Promise<A> => driveFlow(flow);
 
   // The journaled primitive every named step, agent, ask, wait and sleep goes through.
   private async journaled(name: string, kind: JournalKind, produce: () => Promise<unknown>): Promise<unknown> {
@@ -216,15 +219,16 @@ export class FakeEngine {
       return 0;
     }),
     runs: (workflow) => new Fx(async () => (workflow === "cf" ? [this.current, ...this.otherRuns] : [])),
-    pullRequests: {
-      act: (pr, action, options) => new Fx(() => this.pullRequestsFake.act(pr, action, options)),
-      waitForChecks: (name, pr) =>
-        new Fx(() => this.journaled(name, "wait", async () => {
-          const res = this.pullRequestsFake.standing(name, pr);
-          if (res === BLOCK) throw new Blocked(name);
-          return res;
-        }) as Promise<PullRequestStanding | null>),
-    },
+  };
+
+  // The checks wait of T3.pullRequests, journaled by name like T3 does; the GitHub fake's waitForChecks goes through it.
+  readonly pullRequests: Pick<PullRequestEffects, "waitForChecks"> = {
+    waitForChecks: (name, pr) =>
+      new Fx(() => this.journaled(name, "wait", async () => {
+        const res = this.checks.standing(name, pr);
+        if (res === BLOCK) throw new Blocked(name);
+        return res;
+      }) as Promise<PullRequestStanding | null>),
   };
 
   // What T3 does with a workflow: run the body, replay it from the top after a restart, then the end hook.
@@ -267,3 +271,9 @@ export class FakeEngine {
     return this.journal.map((j) => `${j.name}:${j.kind}`);
   }
 }
+
+// An engine with nothing scripted, for code that only needs journaled steps (a port's contract, a unit test).
+export const bareEngine = (): FakeEngine =>
+  new FakeEngine({ agent: () => BLOCK, ask: () => BLOCK, wait: () => BLOCK }, { standing: () => BLOCK }, new FakeClock());
+// The fake engine ignores result schemas.
+export const NO_SCHEMAS = { void: {} as Sch<void>, string: {} as Sch<string> };

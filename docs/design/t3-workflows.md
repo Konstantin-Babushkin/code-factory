@@ -103,14 +103,19 @@ cf@5 is cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/
 from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports nothing at run time:
 
 - **Engine port** (`lib/ports/engine.ts`, types only): `step`, `stepTry`, `agentTry`, `ask`, `wait`,
-  `sleep`, `title`, `tags`, `stop`, store entries, `signalAll`, `runs`, `pullRequests.act/waitForChecks`,
-  `promise` (a promise-returning dependency inside a step). Results are plain values (no `Option`);
+  `sleep`, `title`, `tags`, `stop`, store entries, `signalAll`, `runs`,
+  `promise` (a promise-returning dependency inside a step). `T3.pullRequests` is not on the engine: the real adapter
+  hands it as `PullRequestEffects` (`act`, `waitForChecks`) to the GitHub port, its only user. Results are plain values (no `Option`);
   an `Eff<A>` is what a flow `yield*`s, so the body is a generator the engine drives.
 - **Real adapter** (`lib/ports/engine-t3.ts`): takes `T3`, `Effect`, `Option`, `Schema` as arguments;
   `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 5 ...`.
 - **Dependencies** (`PipelineDeps`): policy and budget modules as arguments (a static import would be
   served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
-  typed groups. Today they are `lib/repo-ops.ts`; later cf-ports tasks replace each with a port.
+  typed groups. The git composites are `lib/repo-ops.ts` over the git, shell and GitHub ports; `github` is the
+  GitHub port itself (`lib/ports/github.ts`: promise methods for `gh` reads and create, flow methods for the
+  `T3.pullRequests` actions; `merge` and `revert` run their own journaled try steps, named by the pipeline, because
+  only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
+  caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
 - **cf@5 and cf@6** are one body switched by `version` (cf@6 adds the `red-check-<c>-<r>-<i>` step after
   verify, cf-ports task 3b, L60). cf@5 stays registered until it has no unfinished run (`cf ls`);
   `cf add` and `cf-debt` start the highest version, cf@6. cf@4 was removed once it had none. Both versions share the store layout (`cf/slots/*`,

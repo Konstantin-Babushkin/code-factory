@@ -18,5 +18,7 @@ A wrong branch in a rebase, push, revert or cleanup helper, or a wrong mapping i
 
 Update (T-0149, cf-ports 5): the configured shell commands moved behind `lib/ports/shell.ts` with a fake and a contract suite on real `sh`; the file is mutated by Stryker. What remains here is the `gh` helpers (git moved behind `lib/ports/git.ts` in T-0148) and the engine adapter.
 
+Update (T-0154, cf-ports 6): the `gh` helpers moved behind `lib/ports/github.ts` (fake, recorded fixtures, contract; mutated by Stryker). `repo-ops.ts` no longer spawns anything. It is not empty: it holds the git composites (rebase, verify, e2e, red check, push, live test, revert by git, cleanup), covered by `repo-ops-git.test.ts` and the scenarios over the fakes, and the prompt and repo-config file loaders (host port, task 10). It stays excluded from Stryker until the composites have tests that kill their mutants. What remains here is that file and the engine adapter.
+
 ## Next step
-Revisit with cf-ports tasks 6 (github), 10 (host) and the engine contract (4, git, is done: `lib/ports/git.ts` with fake and contract): each replaces its part of `repo-ops.ts` by a port with a fake, recorded fixtures and a contract suite, then drops the Stryker exclusion; the adapter gets its contract with `make contract.live` (task 10).
+Revisit with cf-ports task 10 (host: the file loaders) and a mutation pass over the git composites that remain in `repo-ops.ts` (git, shell and github are done: each has a fake and a contract suite); then drop the Stryker exclusion, or delete the file if nothing is left. The engine adapter gets its contract with `make contract.live` (task 10).

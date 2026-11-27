@@ -42,6 +42,9 @@ const { createShell } = (await import(`./lib/ports/shell.ts?v=${statSync(SHELL).
 const GIT_PORT = fileURLToPath(new URL("./lib/ports/git.ts", import.meta.url));
 const { createGitPort } =
   (await import(`./lib/ports/git.ts?v=${statSync(GIT_PORT).mtimeMs}`)) as typeof import("./lib/ports/git.ts");
+const GITHUB_PORT = fileURLToPath(new URL("./lib/ports/github.ts", import.meta.url));
+const { createGitHub } =
+  (await import(`./lib/ports/github.ts?v=${statSync(GITHUB_PORT).mtimeMs}`)) as typeof import("./lib/ports/github.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
@@ -175,7 +178,10 @@ const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", r
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
-const repoOps = createRepoOps({ policy: policyModule, git, shell });
+const github = createGitHub({
+  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
+});
+const repoOps = createRepoOps({ policy: policyModule, git, shell, github });
 // One body for every live version; `version` is the only switch inside it (cf@6 adds the red check).
 const pipelineFor = (version: number) => createPipeline({
   version,
@@ -191,7 +197,7 @@ const pipelineFor = (version: number) => createPipeline({
   clock: { now: Date.now },
   prompts: { load: async () => readPromptFiles(`${DIR}prompts/`) },
   git: repoOps.git,
-  github: repoOps.github,
+  github,
   spend: {
     read: async (id, limits, now) => {
       const { timeZone, prices } = spendSettings(budgetModule, watchModule, `${DIR}config`);

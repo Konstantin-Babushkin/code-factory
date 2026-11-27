@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
-  mergeOutcome, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
@@ -103,9 +103,9 @@ test("taskId", () => {
 
 test("changesRequestedSince picks the newest one after the last push", () => {
   const reviews = [
-    { state: "CHANGES_REQUESTED", submittedAt: "2026-11-26T10:00:00Z", body: "old" },
-    { state: "APPROVED", submittedAt: "2026-11-26T12:00:00Z", body: "ok" },
-    { state: "CHANGES_REQUESTED", submittedAt: "2026-11-26T13:00:00Z", body: "", author: { login: "kb" } },
+    { state: "changes-requested", submittedAt: "2026-11-26T10:00:00Z", body: "old", author: "" },
+    { state: "approved", submittedAt: "2026-11-26T12:00:00Z", body: "ok", author: "kb" },
+    { state: "changes-requested", submittedAt: "2026-11-26T13:00:00Z", body: "", author: "kb" },
   ];
   assert.equal(changesRequestedSince(reviews, "2026-11-26T11:00:00Z"), "kb: (no summary; see inline comments)");
   assert.equal(changesRequestedSince(reviews, "2026-11-26T14:00:00Z"), null);
@@ -202,16 +202,17 @@ test("liveTail keeps the end and never exceeds 4000 characters", () => {
 });
 
 test("pickRevertPr: by the Reverts line in the body, else by title", () => {
-  const list = JSON.stringify([
+  const list = [
     { url: "https://x/pull/9", title: 'Revert "Other"', body: "Reverts org/repo#70" },
     { url: "https://x/pull/10", title: 'Revert "T-0108: yolo"', body: "Reverts org/repo#7" },
-  ]);
+  ];
   assert.equal(pickRevertPr(list, "7", "T-0108: yolo"), "https://x/pull/10");
   assert.equal(pickRevertPr(list, "70", "x"), "https://x/pull/9");
-  assert.equal(pickRevertPr(JSON.stringify([{ url: "https://x/pull/11", title: 'Revert "T-0108: yolo"', body: "" }]), "7", "T-0108: yolo"), "https://x/pull/11");
+  assert.equal(pickRevertPr([{ url: "https://x/pull/11", title: 'Revert "T-0108: yolo"', body: "" }], "7", "T-0108: yolo"), "https://x/pull/11");
+  assert.equal(pickRevertPr([{ url: "", title: 'Revert "T-0108: yolo"', body: "Reverts org/repo#7" }], "7", "T-0108: yolo"), null);
+  assert.equal(pickRevertPr([{ url: "https://x/pull/12", title: 'Fix "T-0108: yolo"', body: "" }], "7", "T-0108: yolo"), null);
   assert.equal(pickRevertPr(list, "71", "nothing"), null);
-  assert.equal(pickRevertPr("[]", "7", "t"), null);
-  assert.equal(pickRevertPr("not json", "7", "t"), null);
+  assert.equal(pickRevertPr([], "7", "t"), null);
   assert.equal(pickRevertPr(list, "7|.*", "t"), null);
 });
 
@@ -391,4 +392,63 @@ test("redCheckNote lists each file with its outcome, or says that none changed",
 test("redDirName: one directory per run, safe characters only", () => {
   assert.equal(redDirName("run:ab-12"), "cf-red-runab12");
   assert.equal(redDirName("x".repeat(40)), `cf-red-${"x".repeat(24)}`);
+});
+
+test("mergeOutcomeOf: the typed decision the GitHub port makes after a refused merge", () => {
+  const view = (state: string, mergeability: string, mergeStatus: string) => ({ state, mergeability, mergeStatus });
+  const cases: ReadonlyArray<[ReturnType<typeof view>, string, string, string]> = [
+    [view("merged", "unknown", "unknown"), "", "merged", "merged elsewhere"],
+    [view("open", "conflicting", "dirty"), "", "conflict", "conflicts with the base"],
+    [view("open", "conflicting", "blocked"), "", "conflict", "conflicting alone decides"],
+    [view("open", "mergeable", "dirty"), "", "conflict", "dirty alone decides"],
+    [view("open", "mergeable", "behind"), "", "conflict", "base moved"],
+    [view("open", "unknown", "unknown"), "Pull Request has merge conflicts", "conflict", "unknown while the refusal names conflicts"],
+    [view("open", "unknown", "unknown"), "base branch policy prohibits the merge", "other", "unknown, other refusal"],
+    [view("open", "mergeable", "blocked"), "merge conflicts", "other", "conflict text counts only while mergeability is unknown"],
+    [view("open", "mergeable", "clean"), "", "other", "refused though clean"],
+    [view("closed", "conflicting", "dirty"), "", "other", "closed PR"],
+  ];
+  for (const [v, refusal, want, why] of cases) assert.equal(mergeOutcomeOf(v, refusal), want, why);
+});
+
+test("the merge verdict is journaled as one word; a state JSON journaled before the port is still read", () => {
+  assert.equal(mergeVerdictText({ kind: "merged" }), "merged");
+  assert.equal(mergeVerdictText({ kind: "conflict" }), "conflict");
+  assert.equal(mergeVerdictText({ kind: "failed" }), "other");
+  assert.equal(mergeVerdictText({ kind: "not-found" }), "other");
+  assert.equal(journaledMergeOutcome("conflict", ""), "conflict");
+  assert.equal(journaledMergeOutcome("merged", ""), "merged");
+  assert.equal(journaledMergeOutcome("other", "merge conflicts"), "other");
+  assert.equal(journaledMergeOutcome('{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', ""), "conflict");
+  assert.equal(journaledMergeOutcome('{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","state":"OPEN"}', "merge conflicts"), "conflict");
+});
+
+test("prFailureText says why, or that the PR is gone", () => {
+  assert.equal(prFailureText({ kind: "failed", reason: "boom" }), "boom");
+  assert.equal(prFailureText({ kind: "not-found" }), "pull request not found");
+});
+
+test("failingChecksText lists the checks that are failing or pending with their links, nothing else", () => {
+  const checks = [
+    { name: "build", state: "failing", link: "https://ci/1" },
+    { name: "lint", state: "passing", link: "https://ci/2" },
+    { name: "docs", state: "skipped", link: "https://ci/3" },
+    { name: "e2e", state: "pending", link: "https://ci/4" },
+  ];
+  assert.equal(failingChecksText(checks), "- build (failing) https://ci/1\n- e2e (pending) https://ci/4");
+  assert.equal(failingChecksText(checks.slice(1, 3)), "(no check is failing or pending now)");
+  assert.equal(failingChecksText([]), "(no check is failing or pending now)");
+});
+
+test("feedbackText puts the conversation first and the inline comments, with file and line, after it", () => {
+  const text = feedbackText([
+    { author: "ann", body: "please split it", path: null, line: null },
+    { author: "bob", body: "rename this", path: "a.ts", line: 12 },
+    { author: "cy", body: "outdated", path: "b.ts", line: null },
+  ]);
+  assert.equal(text, "ann: please split it\n--- inline ---\na.ts:12 bob: rename this\nb.ts:? cy: outdated");
+  assert.equal(feedbackText([]), "\n--- inline ---\n");
+  const long = feedbackText([{ author: "x", body: "y".repeat(9000), path: null, line: null }, { author: "z", body: "last", path: "a.ts", line: 1 }]);
+  assert.equal(long.length, 6001, "the end of the text, marked with an ellipsis");
+  assert.ok(long.startsWith("…") && long.endsWith("a.ts:1 z: last"));
 });

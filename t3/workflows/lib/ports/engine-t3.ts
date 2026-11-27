@@ -3,8 +3,8 @@
 // Effect) stop in this file. Nothing here is unit-tested: the fake engine covers the pipeline, `tsc` against
 // types/t3.d.ts covers the shapes, and the post-merge live check covers loading (a contract suite is a later task).
 import type {
-  AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestRef, PullRequestStanding, RunInfo, Sch,
-  StepTry, StoreEntry,
+  AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
+  RunInfo, Sch, StepTry, StoreEntry,
 } from "./engine.ts";
 
 export type T3Globals = {
@@ -15,6 +15,8 @@ export type T3Globals = {
 };
 export type T3Engine = {
   readonly engine: Engine;
+  // T3.pullRequests, handed to the GitHub port (ports/github.ts) and to nothing else.
+  readonly pullRequests: PullRequestEffects;
   // A flow as the Effect T3 runs: the body and end hook of a workflow.
   effectOf<A>(flow: () => Flow<A>): Effect.Effect<A>;
 };
@@ -53,12 +55,12 @@ export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Eng
     signalAll: (channel) => wrap(T3.signalAll({ channel }, null)),
     runs: (workflow) =>
       wrap(Effect.map(T3.runs({ workflow }), (rs): ReadonlyArray<RunInfo> => rs.map((r) => ({ id: r.id, status: r.status, tags: r.tags })))),
-    pullRequests: {
-      act: (pr: PullRequestRef, action, options) => wrap(T3.pullRequests.act(pr, action, options)),
-      waitForChecks: (name, pr, timeout) =>
-        wrap(Effect.map(T3.pullRequests.wait(name, pr, { until: "checks", timeout }),
-          (o): PullRequestStanding | null => (Option.isNone(o) ? null : { state: o.value.state, checks: o.value.checks }))),
-    },
   };
-  return { engine, effectOf };
+  const pullRequests: PullRequestEffects = {
+    act: (pr: PullRequestRef, action, options) => wrap(T3.pullRequests.act(pr, action, options)),
+    waitForChecks: (name, pr, timeout) =>
+      wrap(Effect.map(T3.pullRequests.wait(name, pr, { until: "checks", timeout }),
+        (o): PullRequestStanding | null => (Option.isNone(o) ? null : { state: o.value.state, checks: o.value.checks }))),
+  };
+  return { engine, pullRequests, effectOf };
 };
