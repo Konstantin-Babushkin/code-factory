@@ -69,12 +69,18 @@ export class FakeWorld {
   readonly fakeGit: FakeGit;
   private readonly ops: ReturnType<typeof createRepoOps>;
   private readonly tempDir = mkdtempSync(join(tmpdir(), "cf-world-"));
+  // CF_LIVE_ROOT of the server: the merged base's worktree goes here. null: not set.
+  liveRoot: string | null = join(this.tempDir, "live-root");
 
   // Pull requests, merges, polls, checks standings and the revert: the GitHub fake (fakes/github.ts).
   readonly github: FakeGitHub;
   readonly pushes: { readonly worktree: string; readonly branch: string }[] = [];
   readonly cleaned: { readonly runId: string; readonly branchPrefix: string | null }[] = [];
   readonly liveRuns: { readonly command: string; readonly timeoutMinutes: number }[] = [];
+  // The post-merge command of the live check, and where it ran.
+  readonly postCommandRuns: { readonly dir: string; readonly command: string; readonly timeoutMinutes: number }[] = [];
+  // The merge commits the live check was asked to find on the base.
+  readonly baseRequests: { readonly mergeCommit: string | null }[] = [];
   readonly redCheckRuns: { readonly worktree: string; readonly testCommand: string | null }[] = [];
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
   rebases: Scripted<Rebase> = [];
@@ -83,8 +89,9 @@ export class FakeWorld {
   // What each red check finds: by default one new test file that fails on the base.
   redChecks: Scripted<RedCheck> = [];
   lives: Scripted<Live> = [];
+  postCommands: Scripted<Live> = [];
   spent: { taskUsd: number; dayUsd: number } = { taskUsd: 0, dayUsd: 0 };
-  private calls = { rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, commit: 0 };
+  private calls = { rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, postCommand: 0, commit: 0 };
 
   readonly clock: FakeClock;
   // The product's Compose stack on the daemon: what a scenario asserts on is what this saw (`events`, `projects()`).
@@ -103,7 +110,7 @@ export class FakeWorld {
     this.runtime = new FakeRuntime({ ...world, host, models: (_dir, project) => world.model(project) });
     this.github = new FakeGitHub(clock, repoUrl);
     this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
-    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }), tempDir: this.tempDir });
+    this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }), tempDir: this.tempDir, liveRoot: () => this.liveRoot });
   }
 
   // The run directories repo-ops makes live here, never in the machine's /tmp; runScenario removes them.
@@ -122,7 +129,7 @@ export class FakeWorld {
 
   readonly git: GitOps = {
     rebase: (worktree, baseRef) => scripted(this.rebases, this.calls.rebase++, () => this.ops.git.rebase(worktree, baseRef)),
-    head: async () => this.headOverride ?? this.lastVerifiedHead,
+    head: async (worktree) => (this.liveRoot !== null && worktree.startsWith(`${this.liveRoot}/`) ? this.ops.git.head(worktree) : this.headOverride ?? this.lastVerifiedHead),
     verify: async (worktree, _baseRef, command) => {
       this.verifyRuns.push({ worktree, command });
       const result = nth(this.verifies, this.calls.verify++, { ok: true, reason: "verify passed", head: "head0", tail: "" });
@@ -142,6 +149,15 @@ export class FakeWorld {
       this.liveRuns.push({ command, timeoutMinutes });
       return nth(this.lives, this.calls.live++, { ok: true, head: "livehead", tail: "live ok" });
     },
+    prepareBase: async (args) => {
+      this.baseRequests.push({ mergeCommit: args.mergeCommit });
+      return this.ops.git.prepareBase(args);
+    },
+    commandIn: async ({ dir, command, timeoutMinutes }) => {
+      this.postCommandRuns.push({ dir, command, timeoutMinutes });
+      return nth(this.postCommands, this.calls.postCommand++, { ok: true, head: "", tail: "post-merge command ok" });
+    },
+    dropBase: (args) => this.ops.git.dropBase(args),
     revertByGit: (args) => this.ops.git.revertByGit(args),
     cleanup: async (args) => {
       this.cleaned.push({ runId: args.runId, branchPrefix: args.branchPrefix });

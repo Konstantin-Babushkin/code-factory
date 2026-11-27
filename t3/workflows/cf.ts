@@ -1,6 +1,7 @@
 // code-factory on T3 workflows: cf@6 and cf@7, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
 // and registers both. cf@7 (L61 task 3) starts the product's Compose stack before the acceptance agent for a repo that
-// switches `runtime` on; with the switch off it runs as cf@6. cf@2 to cf@5 were removed once no run of them was unfinished
+// switches `runtime` on, and checks the product running on the merged base after every merge path (L61 task 4); with the switch
+// off it runs as cf@6. cf@2 to cf@5 were removed once no run of them was unfinished
 // (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
@@ -107,6 +108,7 @@ const RuntimeBlock = Schema.Struct({
   readiness: Schema.optional(Schema.String),
   startTimeoutMinutes: Schema.optional(Schema.Number),
   stopTimeoutMinutes: Schema.optional(Schema.Number),
+  baseline: Schema.optional(Schema.Array(Schema.String)),
 });
 const RepoConfigV7 = Schema.Struct({ ...repoFields, ...optionalRepoFields, runtime: Schema.optional(RuntimeBlock) });
 
@@ -192,6 +194,25 @@ const RuntimeStop = Schema.Struct({
   detail: Schema.String,
   accept: Schema.NullOr(Acceptance),
 });
+const PostBase = Schema.Struct({
+  outcome: Schema.Literals(["ready", "no-live-root", "not-on-base", "worktree-failed"]),
+  tip: Schema.String,
+  mergeCommit: Schema.String,
+  dir: Schema.String,
+  detail: Schema.String,
+});
+const LiveReport = Schema.Struct({
+  isLive: Schema.Struct({ met: Schema.Boolean, evidence: Schema.String }),
+  criteria: Schema.Array(Schema.Struct({ criterion: Schema.String, isUserVisible: Schema.Boolean, met: Schema.Boolean, evidence: Schema.String })),
+  baseline: Schema.Array(Schema.Struct({ check: Schema.String, met: Schema.Boolean, evidence: Schema.String })),
+});
+const PostStop = Schema.Struct({
+  project: Schema.String,
+  outcome: Schema.Literals(["stopped", "failed", "unavailable", "refused"]),
+  detail: Schema.String,
+  report: Schema.NullOr(LiveReport),
+  failure: Schema.String,
+});
 const BudgetCheck = Schema.Struct({
   taskUsd: Schema.Number,
   dayUsd: Schema.Number,
@@ -241,6 +262,7 @@ const pipelineFor = (version: number) => createPipeline({
     acceptance: Acceptance, pr: Pr, pushed: Pushed, prPoll: PrPoll, prompts: Prompts, live: Live, budgetCheck: BudgetCheck,
     runIds: RunIds, pause: PauseRecord, hold: Hold, redCheck: RedCheck,
     runtimePlan: RuntimePlan, runtimeStart: RuntimeStart, runtimeStop: RuntimeStop,
+    postBase: PostBase, postStop: PostStop, liveReport: LiveReport,
   },
   policy: policyModule,
   budget: budgetModule,

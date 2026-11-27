@@ -5,6 +5,7 @@ import * as budget from "../../workflows/lib/budget.ts";
 import { createPipeline, type Acceptance, type Cfg, type Handoff, type Plan, type Review, type Spec, type StepSchemas, type Task } from "../../workflows/lib/pipeline.ts";
 import type { AgentTry, Answer, Thread } from "../../workflows/lib/ports/engine.ts";
 import * as policy from "../../workflows/lib/policy.ts";
+import type { LiveReport } from "../../workflows/lib/policy.ts";
 import { createHost, PROMPTS_DIR } from "../../workflows/lib/ports/host.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
 import { FakeWorld, type RuntimeWorld } from "./world.ts";
@@ -42,6 +43,13 @@ export const approve: Review = { verdict: "approve", goalMet: true, issues: [] }
 export const changes = (...issues: string[]): Review => ({ verdict: "changes", goalMet: false, issues });
 export const passed: Acceptance = { passed: true, results: [{ criterion: "the thing works", met: true, evidence: "ran it" }] };
 export const failed: Acceptance = { passed: false, results: [{ criterion: "the thing works", met: false, evidence: "it did not" }] };
+
+// The live-check agent's report when everything holds: the default spec has one criterion, the default baseline one check.
+export const livePassed: LiveReport = {
+  isLive: { met: true, evidence: "GET /thing returned the new field" },
+  criteria: [{ criterion: "the thing works", isUserVisible: true, met: true, evidence: "GET /thing returned 200" }],
+  baseline: [{ check: "The service under test (web) answers requests and is healthy", met: true, evidence: "GET /health returned ok" }],
+};
 
 export const done = <A>(value: A): AgentTry<A> => ({ outcome: "done", value } as AgentTry<A>);
 export const failedAgent = (reason: string, thread?: Thread): AgentTry<never> => ({ outcome: "failed", reason, ...(thread ? { thread } : {}) });
@@ -86,6 +94,7 @@ const defaultAgent = (world: FakeWorld, name: string): AgentTry<unknown> => {
   if (name.startsWith("plan")) return done(plan());
   if (name.startsWith("review")) return done(approve);
   if (name.startsWith("accept")) return done(passed);
+  if (name === "live-check") return done(livePassed);
   return done(handoffOf(world, `did ${name}`));
 };
 

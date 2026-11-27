@@ -137,7 +137,8 @@ block (or with `enabled: false`) has exactly the steps of cf@6. cf@6 ignores the
   "service": "web",                    // the service under test (required when enabled)
   "readiness": "healthcheck",          // or "running"
   "startTimeoutMinutes": 15,           // above 0, at most 120
-  "stopTimeoutMinutes": 5              // above 0, at most 120
+  "stopTimeoutMinutes": 5,             // above 0, at most 120
+  "baseline": []                       // sentences the merged base must still satisfy (see "Post-merge live check")
 }
 ```
 
@@ -191,6 +192,59 @@ runtime (`t3/tests/pipeline-runtime.test.ts`). The real Docker lifecycle is the 
 `spike` instance. ASSUMPTION, not exercised against a real T3 here: `onEnd` runs on a cancel and waits for a
 step that is in flight (`.ai_skills/t3-workflows/SKILL.md`), so a cancel during `rt-start` stops the stack
 only after the start returns. Rollback: `enabled: false`, or no `runtime` block; cf@7 then runs as cf@6.
+
+## Post-merge live check (cf@7, L61 task 4)
+
+For a repo with `runtime.enabled`, a cf@7 run checks the product running on the commit that is really on the base branch after the
+merge, whatever merged it: the YOLO merge, a person's `merge` answer at the human gate, or a merge the run only sees on GitHub (the
+YOLO checks wait, or the human gate's poll). It replaces `yolo-live` and its revert steps on that path. A run that ended before the
+merge, or a merge after the run ended, is not checked. With the runtime off nothing changes: YOLO still runs `yolo-live`, the L54
+revert and hold, and the human gate ends as before. Decisions: L61, L54.
+
+`runtime.baseline` is an optional list of plain sentences the developer writes: what must still hold on the base (`"login with the
+test user works"`, `"the list page shows the seeded rows"`). Empty or missing: the agent checks that the service under test
+answers and is healthy. A blank sentence or a non-list is a config problem and stops the run before any agent, like every runtime
+problem.
+
+**Flow** (every step name starts with `pm-`; the lock steps are `rt-lock-pm-<i>`)
+- `pm-base`: reads the PR (its merge commit), fetches the base, takes the tip of `origin/<base>` at that moment and requires the merge
+  commit to be an ancestor of it. Then a detached worktree of that very SHA under `CF_LIVE_ROOT`, a direct child
+  `cf-post-<run>` (the removal guard of T-0168 applies with `CF_LIVE_ROOT` as the root). The step records the tip, the merge
+  commit and the directory. No `CF_LIVE_ROOT`, a merge commit that is not on the base (not merged there yet, or the base was
+  rewritten), GitHub reporting none, a fetch or a worktree that fails: the check cannot judge.
+- `pm-command` (only when `postMerge.command` is set; the 'human' path runs it too, with the runtime on): the command in that
+  worktree under `postMerge.timeoutMinutes`.
+- `pm-plan`, `rt-lock-pm-<i>` (only for a setup that cannot run beside another, the same repo lock as before the merge), `pm-start`:
+  the stack of that worktree under the `post` project name `cf-<instance>-post-<run>`, joined by cf.
+- agent `live-check` (the reviewer's model, `prompts/live-check.md`, one attempt, in its own T3 worktree of the SHA): gets the SHA, the PR,
+  the task's acceptance criteria, the baseline sentences, the services' DNS names and ports, a redacted log tail and the rules of the
+  acceptance agent. It must report with evidence: `isLive` (the change works on this commit), one entry per acceptance criterion
+  (`isUserVisible` false for one nobody can see in the running product), one per baseline check.
+- `pm-stop` after the agent, always (whatever the outcome), then `pm-drop` (the worktree). `onEnd` stops the `post` project and removes the
+  worktree again, so an error, a stop, a timeout or a cancel leaves nothing running.
+- Everything cf writes (step results, the hold, log lines, the stop reason) passes the port's `redact` first. One log line per branch
+  names the run, the PR, the SHA and the project.
+
+**The three outcomes** (`policy.postMergeVerdict`, a pure function with table tests)
+
+| Outcome | When | What the workflow does | What the operator does |
+|---|---|---|---|
+| `pass` | the command passed (or none), the stack started, the report confirms everything with evidence | run ends `merged, live check passed` | nothing |
+| `broken` | the command failed; the setup cannot be read at the merged base, or the stack failed or timed out; the agent reports the change not live, a user-visible criterion or a baseline check not met | opens the revert PR (GitHub's own `revert`, else `git revert` of the merge commit), sets the repo hold (`reason`, PR, revert PR, run id), stops the run naming them. **Never merges the revert PR.** | after the live test of the revert PR on `spike`, merge it, then `cf unhold <repo>` |
+| `cannot-judge` | no `CF_LIVE_ROOT`; the runtime is unavailable or refused (no Docker, no `CF_INSTANCE`); the merge commit is not on the base; the worktree or the join of the network failed; the agent errored or timed out; the report leaves an item out or gives no evidence for one | sets the repo hold with that reason, stops the run. **No revert PR** (nothing shows the base is broken) and no pass | fix the cause, look at the base by hand, then `cf unhold <repo>` |
+
+Both held outcomes stop every new run of the repo at its start slot until `cf unhold`. The hold reason in `cf hold` / the cf-watch alert
+says which outcome it was. The check runs on the tip, not on the merge commit, so a later change that broke the base can be
+blamed on a PR that is not the culprit: read the evidence before merging the revert PR.
+
+**Not proven by `make verify`.** The decisions and the step order are, on the fake engine, fake git, GitHub and runtime
+(`t3/tests/pipeline-post-merge.test.ts`, the table tests of `post-merge-policy.test.ts`). The real Docker lifecycle and a real revert
+after a human merge are the operator's live test on `spike`. ASSUMPTIONS, not checked against the real systems: GitHub's `mergeCommit`
+is set when the merge returns (a merge queue or an eventual one would be `cannot-judge`); for a `rebase` merge it is the last rebased
+commit, which is on the base; T3 accepts a commit SHA as the `baseRef` of an agent's worktree; `git fetch` right after GitHub reports
+the merge sees it; `onEnd` runs on a cancel and waits for the step in flight (as for the runtime check). The live-check agent is not
+held by the spend limit (a merged PR must not stay unchecked), only by the global pause. Rollback: `enabled: false`, or no `runtime`
+block; cf@7 then runs as cf@6.
 
 ## YOLO mode (cf@3, L54)
 

@@ -8,7 +8,7 @@ import type { GitHubPort } from "./ports/github.ts";
 import type { GitPort, GitStep } from "./ports/git.ts";
 import type { HostPort, HostStep } from "./ports/host.ts";
 import type * as PolicyModule from "./policy.ts";
-import type { Check, GitOps, Live, Pushed, RedCheck, Rebase } from "./pipeline.ts";
+import type { Check, GitOps, Live, PostBase, Pushed, RedCheck, Rebase } from "./pipeline.ts";
 import type { ShellPort } from "./ports/shell.ts";
 
 export type RepoOpsConfig = {
@@ -18,6 +18,8 @@ export type RepoOpsConfig = {
   readonly github: GitHubPort;
   readonly host: HostPort;
   readonly tempDir?: string;
+  // Where the host daemon sees the same files at the same path (CF_LIVE_ROOT); null: not set. Read at each use.
+  readonly liveRoot?: () => string | null;
   readonly log?: (line: string) => void;
   readonly now?: () => number;
 };
@@ -41,11 +43,17 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   };
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
   const redDir = (runId: string) => `${tempDir}/${P.redDirName(runId)}`;
+  const liveRoot = cfg.liveRoot ?? ((): string | null => {
+    const root = host.env("CF_LIVE_ROOT");
+    return root === null || root === "" ? null : root;
+  });
+  const postDir = (root: string, runId: string) => `${root.replace(/\/+$/, "")}/${P.postDirName(runId)}`;
 
   // The one place a run's directory is removed recursively: the policy decides first, so a refused path is
-  // untouched by git and by the host, and there is no other path to fall back to.
-  const dropWorktree = async (project: string, dir: string): Promise<void> => {
-    const removal = P.runDirRemoval(tempDir, dir);
+  // untouched by git and by the host, and there is no other path to fall back to. `root` is the directory the run's
+  // directory must be a direct child of: the temp dir, or CF_LIVE_ROOT for the merged base.
+  const dropWorktree = async (project: string, dir: string, root: string = tempDir): Promise<void> => {
+    const removal = P.runDirRemoval(root, dir);
     if (!removal.ok) {
       log(`repo-ops: refused to remove ${dir}: ${removal.reason}`);
       throw new Error(`refused to remove ${dir}: ${removal.reason}`);
@@ -107,6 +115,54 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     const v = await cfg.shell.runConfigured(a.command, { cwd: dir, timeoutMinutes: a.timeoutMinutes });
     await dropWorktree(a.project, dir);
     return { ok: "ok" in v, head, tail: v.tail };
+  };
+
+  // L61 task 4: the merged base, as it is now. Fetches the base, takes the tip of origin/<base>, requires the PR's merge commit to
+  // be on it, and makes a detached worktree of that very commit under CF_LIVE_ROOT (a ref that moves on is not followed). Every
+  // way it cannot is a value, never a pass: no root, a merge commit that is not on the base, a worktree that cannot be made.
+  // Safe to run twice: the directory comes from the run id and is removed first.
+  const prepareBase = async (a: { project: string; baseRef: string; runId: string; mergeCommit: string | null }): Promise<PostBase> => {
+    const root = liveRoot();
+    const merge = a.mergeCommit ?? "";
+    const refused = (outcome: PostBase["outcome"], detail: string, tip = ""): PostBase => ({ outcome, tip, mergeCommit: merge, dir: "", detail });
+    if (root === null) return refused("no-live-root", "CF_LIVE_ROOT is not set");
+    if (!P.isSha(a.mergeCommit)) return refused("not-on-base", "GitHub reports no merge commit for the PR");
+    const dir = postDir(root, a.runId);
+    try {
+      const fetched = await git.fetchBase(a.project, a.baseRef);
+      if (!fetched.ok) return refused("not-on-base", `fetching origin/${a.baseRef} failed: ${P.tail(fetched.reason, 400)}`);
+      const tip = await git.resolveRef(a.project, `origin/${a.baseRef}`);
+      if (!P.isSha(tip)) return refused("not-on-base", `origin/${a.baseRef} does not resolve after the fetch`);
+      const isOnBase = await git.isAncestor(a.project, a.mergeCommit, tip);
+      if (isOnBase !== true) {
+        return refused("not-on-base", `merge commit ${a.mergeCommit} is ${isOnBase === false ? "not an ancestor of" : "unknown next to"} the tip ${tip} of origin/${a.baseRef}`, tip);
+      }
+      await dropWorktree(a.project, dir, root);
+      mustStep("worktree add", await git.addWorktreeAt({ project: a.project, dir, commit: tip }));
+      return { outcome: "ready", tip, mergeCommit: a.mergeCommit, dir, detail: "" };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      log(`repo-ops: merged base worktree ${dir} failed: ${detail}`);
+      return refused("worktree-failed", P.tail(detail, 800));
+    }
+  };
+
+  const commandIn = async (a: { dir: string; command: string; timeoutMinutes: number }): Promise<Live> => {
+    const head = await headOf(a.dir);
+    const v = await cfg.shell.runConfigured(a.command, { cwd: a.dir, timeoutMinutes: a.timeoutMinutes });
+    return { ok: "ok" in v, head, tail: v.tail };
+  };
+
+  // After the check, always: the merged base's worktree goes. "" when it is gone, else why not (the end hook tries again).
+  const dropBase = async (a: { project: string; runId: string }): Promise<string> => {
+    const root = liveRoot();
+    if (root === null) return "";
+    try {
+      await dropWorktree(a.project, postDir(root, a.runId), root);
+      return "";
+    } catch (error) {
+      return P.tail(error instanceof Error ? error.message : String(error), 800);
+    }
   };
 
   // cf@6 red check. The branch's added and changed test files (committed content, verify proved the tree clean)
@@ -192,6 +248,8 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     for (const dir of [liveDir(a.runId), `${liveDir(a.runId)}-revert`, redDir(a.runId)]) {
       await dropWorktree(a.project, dir);
     }
+    const root = liveRoot();
+    if (root !== null) await dropWorktree(a.project, postDir(root, a.runId), root);
     const prefix = a.branchPrefix;
     if (prefix === null) return;
     for (const w of await git.listWorktrees(a.project)) {
@@ -203,5 +261,5 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
 
   const head = (worktree: string): Promise<string | null> => git.resolveRef(worktree, "HEAD");
 
-  return { git: { rebase, head, verify, e2e, redCheck, push, live, revertByGit, cleanup } };
+  return { git: { rebase, head, verify, e2e, redCheck, push, live, prepareBase, commandIn, dropBase, revertByGit, cleanup } };
 };

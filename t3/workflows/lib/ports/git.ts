@@ -64,6 +64,10 @@ export interface GitPort {
   // `git push --force-with-lease -u origin HEAD:<branch>`.
   pushWithLease(dir: string, branch: string): Promise<PushResult>;
   addWorktree(args: NewWorktree): Promise<GitStep>;
+  // A detached worktree of the commit `commit` itself (not of a ref that may move): a second call for the same dir fails.
+  addWorktreeAt(args: { readonly project: string; readonly dir: string; readonly commit: string }): Promise<GitStep>;
+  // Whether `ancestor` is `descendant` or reachable from it; null when git cannot tell (an unknown commit).
+  isAncestor(dir: string, ancestor: string, descendant: string): Promise<boolean | null>;
   removeWorktree(project: string, dir: string): Promise<GitStep>;
   // Forgets worktrees whose directory is gone.
   pruneWorktrees(project: string): Promise<GitStep>;
@@ -158,6 +162,11 @@ export const createGitPort = ({ log }: GitAdapterConfig): GitPort => {
       step(branch === null
         ? ["worktree", "add", "--detach", dir, `origin/${baseRef}`]
         : ["worktree", "add", "-B", branch, dir, `origin/${baseRef}`], project),
+    addWorktreeAt: ({ project, dir, commit }) => step(["worktree", "add", "--detach", dir, commit], project),
+    isAncestor: async (dir, ancestor, descendant) => {
+      const r = await run(["merge-base", "--is-ancestor", ancestor, descendant], dir);
+      return r.code === 0 ? true : r.code === 1 ? false : null;
+    },
     removeWorktree: (project, dir) => step(["worktree", "remove", "--force", dir], project),
     pruneWorktrees: (project) => step(["worktree", "prune"], project),
     listWorktrees: async (project) => {

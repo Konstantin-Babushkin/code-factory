@@ -120,8 +120,20 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
   readonly reverts = (): FakePr[] => this.prs.filter((p) => p.isRevert);
   private byUrl = (url: string): FakePr | undefined => this.prs.find((p) => p.url === url);
 
-  standing(): PullRequestStanding | null | typeof BLOCK {
-    return nth(this.standings, this.calls.standing++, PASSING);
+  // A checks wait that finds the PR merged: GitHub has merged it, with its merge commit.
+  standing(_name?: string, ref?: PullRequestRef): PullRequestStanding | null | typeof BLOCK {
+    const found = nth(this.standings, this.calls.standing++, PASSING);
+    const pr = found !== null && found !== BLOCK && found.state === "MERGED" && ref !== undefined ? this.byUrl(ref.url) : undefined;
+    if (pr !== undefined) this.markMerged(pr);
+    return found;
+  }
+
+  // GitHub shows no merge commit for the merged PRs (a scenario's seam).
+  noMergeCommit = false;
+
+  private markMerged(pr: FakePr): void {
+    pr.state = "merged";
+    pr.mergeCommit = this.noMergeCommit ? null : MERGE_SHA;
   }
 
   private viewOf(pr: FakePr, since: string | undefined): PrView {
@@ -134,7 +146,8 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
   }
 
   private applyPoll(pr: FakePr, seed: PollSeed): void {
-    if (seed.state === "merged" || seed.state === "closed") pr.state = seed.state;
+    if (seed.state === "merged") this.markMerged(pr);
+    if (seed.state === "closed") pr.state = seed.state;
     if (seed.changesRequested === null) return;
     const at = seed.changesRequested.indexOf(": ");
     pr.reviews = [...pr.reviews, {
