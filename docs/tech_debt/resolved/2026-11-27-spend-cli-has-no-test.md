@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: b61a767b894475e86da81a523d86755404c89b80 (the port commit the test builds on; the test itself is this commit, "test(t3): spend-cli.ts through its entry")
 Date: 2026-11-27
 Source: T-0139 (cf-ports task 0, L59)
 Related files:
