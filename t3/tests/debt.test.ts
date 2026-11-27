@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { debtTitle, debtToStart, parseDebtItem } from "../workflows/lib/debt.ts";
+
+const keyOf = (f: string) => `cf/r/debt/${f}/`;
+const D = "d/";
+const item = (severity?: string, effort?: string, date?: string): string =>
+  ["# T", severity ? `Severity: ${severity}` : "", effort ? `Effort: ${effort}` : "", date ? `Date: ${date}` : ""].join("\n");
+const order = (
+  items: Record<string, string>, prefer?: "severity" | "effort", maxQueued = 99,
+): ReadonlyArray<string> =>
+  debtToStart(Object.keys(items), new Map(Object.entries(items)), new Set(), keyOf, 0, maxQueued, prefer);
+
+test("parseDebtItem severity: first word, case-insensitive, unknown is null", () => {
+  const cases: ReadonlyArray<[string, string | null]> = [
+    ["Severity: must", "must"],
+    [" severity:   BLOCKER ", "blocker"],
+    ["Severity: nice (for now)", "nice"],
+    ["Severity: <blocker | must | nice>", null],
+    ["Severity: urgent", null],
+    ["Severity:", null],
+    ["no label here", null],
+  ];
+  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).severity, want, line);
+});
+
+test("parseDebtItem effort", () => {
+  const cases: ReadonlyArray<[string, string | null]> = [
+    ["Effort: low", "low"],
+    ["Effort: high", "high"],
+    ["Severity: must", null],
+    ["Effort: <low | high>", null],
+  ];
+  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).effort, want, line);
+});
+
+test("parseDebtItem filed date: ISO prefix of the value, else null", () => {
+  const cases: ReadonlyArray<[string, string | null]> = [
+    ["Date: 2026-11-09", "2026-11-09"],
+    ["Date: 2026-11-09 (filed late)", "2026-11-09"],
+    ["Date: soon", null],
+    ["Date: YYYY-MM-DD", null],
+    ["Date: 2026-13-45", null],
+    ["Date: 2026-02-30", null],
+  ];
+  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).filed, want, line);
+});
+
+test("parseDebtItem: first matching line wins; label only mid-text is ignored", () => {
+  assert.equal(parseDebtItem("# T\nSeverity: nice\nSeverity: blocker\n").severity, "nice");
+  assert.equal(parseDebtItem("see Severity: must here\n").severity, null);
+});
+
+test("debtToStart: unstarted markdown items, up to the cap", () => {
+  const files = ["d/b.md", "d/a.md", "d/TEMPLATE.txt", "d/c.md"];
+  const texts = new Map(files.map((f) => [f, item("must", "low")] as [string, string]));
+  const started = new Set([keyOf("d/a.md")]);
+  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 1), ["d/b.md"]);
+  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 5), ["d/b.md", "d/c.md"]);
+  assert.deepEqual(debtToStart(files, texts, started, keyOf, 1, 1), []);
+  assert.deepEqual(debtToStart(files, texts, started, keyOf, 3, 1), []);
+});
+
+test("debtToStart skips files with no text", () => {
+  assert.deepEqual(debtToStart(["d/a.md", "d/b.md"], new Map([["d/b.md", item()]]), new Set(), keyOf, 0, 5), ["d/b.md"]);
+});
+
+test("debtToStart ranks by severity, then effort, then oldest date, then path", () => {
+  const items = {
+    [`${D}blocker-high.md`]: item("blocker", "high"),
+    [`${D}must-low.md`]: item("must", "low"),
+    [`${D}blocker-low.md`]: item("blocker", "low"),
+    [`${D}nice-none.md`]: item("nice"),
+    [`${D}none-low.md`]: item(undefined, "low"),
+  };
+  const want = ["blocker-low", "blocker-high", "must-low", "nice-none", "none-low"].map((n) => `${D}${n}.md`);
+  assert.deepEqual(order(items), want);
+  assert.deepEqual(order(items, "severity"), want);
+  assert.deepEqual(order(items, "severity", 1), [want[0]]);
+});
+
+test("debtToStart: equal ranks pick the older date; a missing date sorts after any date", () => {
+  const items = {
+    [`${D}0-undated.md`]: item("must", "low"),
+    [`${D}a-newer.md`]: item("must", "low", "2026-02-01"),
+    [`${D}b-older.md`]: item("must", "low", "2026-01-01"),
+  };
+  assert.deepEqual(order(items), [`${D}b-older.md`, `${D}a-newer.md`, `${D}0-undated.md`]);
+});
+
+test("debtToStart: a full tie falls back to path order", () => {
+  assert.deepEqual(order({ [`${D}b.md`]: item(), [`${D}a.md`]: item() }), [`${D}a.md`, `${D}b.md`]);
+});
+
+test("debtToStart prefer=effort: low, high, missing, then severity", () => {
+  const items = {
+    [`${D}must-high.md`]: item("must", "high"),
+    [`${D}nice-low.md`]: item("nice", "low"),
+    [`${D}blocker-none.md`]: item("blocker"),
+    [`${D}blocker-low.md`]: item("blocker", "low"),
+  };
+  assert.deepEqual(
+    order(items, "effort"),
+    ["blocker-low", "nice-low", "must-high", "blocker-none"].map((n) => `${D}${n}.md`),
+  );
+});
+
+test("debtToStart with no items picks nothing", () => {
+  assert.deepEqual(order({}), []);
+});
+
+test("debtTitle", () => {
+  assert.equal(debtTitle("d/2026-x.md", "Severity: must\n# Flaky rebase\nbody"), "Flaky rebase");
+  assert.equal(debtTitle("d/2026-x.md", "no heading"), "2026-x");
+});

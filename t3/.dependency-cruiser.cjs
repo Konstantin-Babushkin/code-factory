@@ -11,8 +11,8 @@ module.exports = {
     {
       name: "pure-lib-imports-no-node",
       severity: "error",
-      comment: "lib/policy.ts and lib/watch.ts are pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
-      from: { path: "^workflows/lib/(policy|watch)\\.ts$" },
+      comment: "policy, watch, budget, debt and livecheck are pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
+      from: { path: "^workflows/lib/(policy|watch|budget|debt|livecheck)\\.ts$" },
       to: { dependencyTypes: ["core"] },
     },
     {

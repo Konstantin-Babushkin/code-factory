@@ -3,11 +3,10 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 import {
-  branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, fill, gateDecision,
-  parseDebtItem,
+  branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
-  checksVerdict, duplicateWorkflows, effectiveGateMode, holdRecord, holdTransition, isHeld, latestRegistered, registerSince, liveDirName, liveTail, LIVE_TAIL_LIMIT,
-  mergeOutcome, missingWorkflows, parseRegistered, pickRevertPr, shellArgs, revertArgs, workflowVersions, yoloSettings,
+  checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
+  mergeOutcome, pickRevertPr, shellArgs, revertArgs, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   type GateMode, type Hold,
 } from "../workflows/lib/policy.ts";
@@ -110,118 +109,6 @@ test("changesRequestedSince picks the newest one after the last push", () => {
   assert.equal(changesRequestedSince(reviews, "2026-11-26T11:00:00Z"), "kb: (no summary; see inline comments)");
   assert.equal(changesRequestedSince(reviews, "2026-11-26T14:00:00Z"), null);
   assert.equal(changesRequestedSince(reviews.slice(0, 1), "2026-11-26T09:00:00Z"), "reviewer: old");
-});
-
-const keyOf = (f: string) => `cf/r/debt/${f}/`;
-const D = "d/";
-const item = (severity?: string, effort?: string, date?: string): string =>
-  ["# T", severity ? `Severity: ${severity}` : "", effort ? `Effort: ${effort}` : "", date ? `Date: ${date}` : ""].join("\n");
-const order = (
-  items: Record<string, string>, prefer?: "severity" | "effort", maxQueued = 99,
-): ReadonlyArray<string> =>
-  debtToStart(Object.keys(items), new Map(Object.entries(items)), new Set(), keyOf, 0, maxQueued, prefer);
-
-test("parseDebtItem severity: first word, case-insensitive, unknown is null", () => {
-  const cases: ReadonlyArray<[string, string | null]> = [
-    ["Severity: must", "must"],
-    [" severity:   BLOCKER ", "blocker"],
-    ["Severity: nice (for now)", "nice"],
-    ["Severity: <blocker | must | nice>", null],
-    ["Severity: urgent", null],
-    ["Severity:", null],
-    ["no label here", null],
-  ];
-  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).severity, want, line);
-});
-
-test("parseDebtItem effort", () => {
-  const cases: ReadonlyArray<[string, string | null]> = [
-    ["Effort: low", "low"],
-    ["Effort: high", "high"],
-    ["Severity: must", null],
-    ["Effort: <low | high>", null],
-  ];
-  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).effort, want, line);
-});
-
-test("parseDebtItem filed date: ISO prefix of the value, else null", () => {
-  const cases: ReadonlyArray<[string, string | null]> = [
-    ["Date: 2026-11-09", "2026-11-09"],
-    ["Date: 2026-11-09 (filed late)", "2026-11-09"],
-    ["Date: soon", null],
-    ["Date: YYYY-MM-DD", null],
-    ["Date: 2026-13-45", null],
-    ["Date: 2026-02-30", null],
-  ];
-  for (const [line, want] of cases) assert.equal(parseDebtItem(`# T\n${line}\n`).filed, want, line);
-});
-
-test("parseDebtItem: first matching line wins; label only mid-text is ignored", () => {
-  assert.equal(parseDebtItem("# T\nSeverity: nice\nSeverity: blocker\n").severity, "nice");
-  assert.equal(parseDebtItem("see Severity: must here\n").severity, null);
-});
-
-test("debtToStart: unstarted markdown items, up to the cap", () => {
-  const files = ["d/b.md", "d/a.md", "d/TEMPLATE.txt", "d/c.md"];
-  const texts = new Map(files.map((f) => [f, item("must", "low")] as [string, string]));
-  const started = new Set([keyOf("d/a.md")]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 1), ["d/b.md"]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 5), ["d/b.md", "d/c.md"]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 1, 1), []);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 3, 1), []);
-});
-
-test("debtToStart skips files with no text", () => {
-  assert.deepEqual(debtToStart(["d/a.md", "d/b.md"], new Map([["d/b.md", item()]]), new Set(), keyOf, 0, 5), ["d/b.md"]);
-});
-
-test("debtToStart ranks by severity, then effort, then oldest date, then path", () => {
-  const items = {
-    [`${D}blocker-high.md`]: item("blocker", "high"),
-    [`${D}must-low.md`]: item("must", "low"),
-    [`${D}blocker-low.md`]: item("blocker", "low"),
-    [`${D}nice-none.md`]: item("nice"),
-    [`${D}none-low.md`]: item(undefined, "low"),
-  };
-  const want = ["blocker-low", "blocker-high", "must-low", "nice-none", "none-low"].map((n) => `${D}${n}.md`);
-  assert.deepEqual(order(items), want);
-  assert.deepEqual(order(items, "severity"), want);
-  assert.deepEqual(order(items, "severity", 1), [want[0]]);
-});
-
-test("debtToStart: equal ranks pick the older date; a missing date sorts after any date", () => {
-  const items = {
-    [`${D}0-undated.md`]: item("must", "low"),
-    [`${D}a-newer.md`]: item("must", "low", "2026-02-01"),
-    [`${D}b-older.md`]: item("must", "low", "2026-01-01"),
-  };
-  assert.deepEqual(order(items), [`${D}b-older.md`, `${D}a-newer.md`, `${D}0-undated.md`]);
-});
-
-test("debtToStart: a full tie falls back to path order", () => {
-  assert.deepEqual(order({ [`${D}b.md`]: item(), [`${D}a.md`]: item() }), [`${D}a.md`, `${D}b.md`]);
-});
-
-test("debtToStart prefer=effort: low, high, missing, then severity", () => {
-  const items = {
-    [`${D}must-high.md`]: item("must", "high"),
-    [`${D}nice-low.md`]: item("nice", "low"),
-    [`${D}blocker-none.md`]: item("blocker"),
-    [`${D}blocker-low.md`]: item("blocker", "low"),
-  };
-  assert.deepEqual(
-    order(items, "effort"),
-    ["blocker-low", "nice-low", "must-high", "blocker-none"].map((n) => `${D}${n}.md`),
-  );
-});
-
-test("debtToStart with no items picks nothing", () => {
-  assert.deepEqual(order({}), []);
-});
-
-test("debtTitle", () => {
-  assert.equal(debtTitle("d/2026-x.md", "Severity: must\n# Flaky rebase\nbody"), "Flaky rebase");
-  assert.equal(debtTitle("d/2026-x.md", "no heading"), "2026-x");
 });
 
 test("isLiveStatus, isSha", () => {
@@ -332,54 +219,6 @@ test("revertArgs: -m 1 only for a merge commit", () => {
   assert.deepEqual(revertArgs("abc", 1), ["revert", "--no-edit", "abc"]);
 });
 
-test("workflowVersions reads name@version from the definitions", () => {
-  const src = [
-    'const a = workflow("cf", {', "  version: 2,", "  payload: Task,", "}, body);",
-    'const b = workflow("cf", { version: 3, payload: T }, body);',
-    'workflow("cf-watch", { version: 1, payload: Tick });',
-    '// workflow("not-this") is not a definition',
-    'workflow("cf-watch", { version: 1, payload: Tick });',
-  ].join("\n");
-  assert.deepEqual(workflowVersions(src), ["cf-watch@1", "cf@2", "cf@3"]);
-  assert.deepEqual(workflowVersions(""), []);
-});
-
-test("parseRegistered / latestRegistered / missingWorkflows", () => {
-  const ev = (iso: string, list: string[]) => ({
-    name: JSON.stringify(["Workflows registered", { directory: "/w", workflows: list }], null, 2),
-    timeUnixNano: `${BigInt(Date.parse(iso)) * 1000000n}`,
-  });
-  const span = (events: unknown[]) => JSON.stringify({ type: "effect-span", events });
-  const text = [
-    span([ev("2026-11-26T10:00:00Z", ["cf@2"]), ev("2026-11-26T11:00:00Z", ["cf@2", "cf@3", "cf-watch@1"])]),
-    span([{ name: JSON.stringify(["Workflows registered later"]), timeUnixNano: "1" }]),
-    "not json Workflows registered",
-  ].join("\n");
-  const all = parseRegistered(text);
-  assert.equal(all.length, 2);
-  assert.deepEqual(latestRegistered(all, Date.parse("2026-11-26T09:00:00Z"))?.workflows, ["cf@2", "cf@3", "cf-watch@1"]);
-  assert.equal(latestRegistered(all, Date.parse("2026-11-26T10:30:00Z"))?.workflows.length, 3);
-  assert.equal(latestRegistered(all, Date.parse("2026-11-26T12:00:00Z")), null);
-  assert.deepEqual(parseRegistered(""), []);
-  assert.deepEqual(missingWorkflows(["cf@2", "cf@3", "cf-debt@1"], ["cf@2", "cf@3"]), ["cf-debt@1"]);
-  assert.deepEqual(missingWorkflows(["cf@3"], ["cf@3", "x@1"]), []);
-});
-
-test("duplicateWorkflows lists each name@version registered more than once, sorted, once", () => {
-  assert.deepEqual(duplicateWorkflows([]), []);
-  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1"]), []);
-  assert.deepEqual(duplicateWorkflows(["cf@4", "cf-watch@1", "cf-debt@1", "cf-watch@1"]), ["cf-watch@1"]);
-  assert.deepEqual(duplicateWorkflows(["b@1", "a@1", "b@1", "a@1", "b@1"]), ["a@1", "b@1"]);
-  assert.deepEqual(duplicateWorkflows(["cf-watch@1", "cf-watch@2"]), []);
-});
-
-test("registerSince: only a changed cf.ts makes the loader reload, so only then an event must be newer", () => {
-  assert.equal(registerSince("aaa", "aaa", 1000), 0);
-  assert.equal(registerSince("aaa", "bbb", 1000), 1000);
-  assert.equal(registerSince("", "bbb", 1000), 1000);
-  assert.equal(registerSince("", "", 1000), 1000);
-});
-
 test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {
   const pr = (state: string, mergeable: string, mergeStateStatus: string) => JSON.stringify({ state, mergeable, mergeStateStatus });
   const conflictText = "Pull Request has merge conflicts";
@@ -443,7 +282,6 @@ test("pauseWaitMinutes: the whole pause when shorter than the re-check, else the
   const cases: ReadonlyArray<[number, number]> = [[1, 1], [3, 3], [10, 10], [11, 10], [45, 10]];
   for (const [left, want] of cases) assert.equal(pauseWaitMinutes(left), want, `${left} min left`);
 });
-
 
 test("cut", () => {
   assert.equal(cut("abcdef", 4), "abc…");

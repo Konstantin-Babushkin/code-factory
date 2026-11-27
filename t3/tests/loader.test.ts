@@ -10,7 +10,7 @@ test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () =>
 });
 
 test("the top-level workflow files register exactly cf@4, cf-watch@1 and cf-debt@1", async () => {
-  const { workflowVersions } = await import("../workflows/lib/policy.ts");
+  const { workflowVersions } = await import("../workflows/lib/livecheck.ts");
   // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const dir = new URL("../workflows/", import.meta.url);
   const sources = readdirSync(dir).filter((f) => f.endsWith(".ts")).sort().map((f) => readFileSync(new URL(f, dir), "utf8"));

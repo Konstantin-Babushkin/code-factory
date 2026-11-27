@@ -46,7 +46,7 @@ Mapping from the Python runner:
 | watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
 | dashboard | T3 app → Workflows |
 | `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`, `hold`, `unhold`) |
-| USD budgets (L24, L25) | cf@3 `budgetUsd: { perTask, perDay }` (L55), both null by default: `<n>/budget?` step before each agent step, `stop-task` stops the run, `pause-day` sets `cf/pause` until local midnight; pure `budgetVerdict`, `spendOf`; `lib/spend.ts` reads the transcripts; `cf spend` |
+| USD budgets (L24, L25) | cf@3 `budgetUsd: { perTask, perDay }` (L55), both null by default: `<n>/budget?` step before each agent step, `stop-task` stops the run, `pause-day` sets `cf/pause` until local midnight; pure `budgetVerdict`, `spendOf` (`lib/budget.ts`); `lib/spend.ts` reads the transcripts; `cf spend` |
 | YOLO mode (L47): no human gates, runner merges on green checks | cf@3 `yolo: true` (L54): gates `auto`, ready → checks wait → merge / fix round / human fallback, `postMerge` live test, revert PR + `cf/hold/<repo>` on failure; pure `checksVerdict` |
 
 ## Checked live (2026-11-26, enji-guard-radar)
