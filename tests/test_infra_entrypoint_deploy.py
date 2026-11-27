@@ -14,7 +14,9 @@ IMAGE_TIME = 1000
 DEPLOYED_SHA = "b" * 40
 
 
-def run_entrypoint(tmp_path: Path, marker: str | None) -> tuple[ProcessResult, Path]:
+def run_entrypoint(
+    tmp_path: Path, marker: str | None, extra_env: dict[str, str] | None = None
+) -> tuple[ProcessResult, Path]:
     image = tmp_path / "image"
     (image / "t3").mkdir(parents=True)
     (image / "t3" / "REVISION").write_text(f"{IMAGE_SHA}\n", encoding="utf-8")
@@ -24,7 +26,7 @@ def run_entrypoint(tmp_path: Path, marker: str | None) -> tuple[ProcessResult, P
     if marker is not None:
         (workflows / "DEPLOYED").write_text(marker, encoding="utf-8")
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     record = tmp_path / "make.record"
     write_script(bin_dir / "make", f'echo "$*" >> {record}')
     write_script(bin_dir / "gh", "exit 0")
@@ -34,7 +36,8 @@ def run_entrypoint(tmp_path: Path, marker: str | None) -> tuple[ProcessResult, P
         "CODEX_HOME": str(tmp_path / "codex"),
         "CF_IMAGE_DIR": str(image),
         "T3_WORKFLOWS": str(workflows),
-    }
+        "DOCKER_SOCKET_PATH": str(tmp_path / "no-such.sock"),
+    } | (extra_env or {})
     result = run(("sh", str(ENTRYPOINT), "true"), cwd=tmp_path, env=env, timeout=60)
     return result, record
 
