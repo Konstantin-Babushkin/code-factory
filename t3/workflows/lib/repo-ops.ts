@@ -1,63 +1,43 @@
-// The I/O the cf@5 pipeline still does itself: gh through execFile; git goes through the git port (ports/git.ts) and the
-// configured shell commands through the shell port (ports/shell.ts). The
-// prompt files. Moved out of cf.ts unchanged in behaviour (cf-ports task 3); cf-ports tasks 4 to 10 replace each
-// group with a port, a fake and a contract. Plain promises, no T3 globals; pipeline.ts sees only the types
-// GitOps / GitHubOps it declares. policy.ts comes in as an argument (a static import would be served from the
+// The I/O the cf@5 pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
+// the revert by git, cleanup) over the git port (ports/git.ts), the shell port (ports/shell.ts) and the GitHub port
+// (ports/github.ts), and the prompt and repo-config files. Moved out of cf.ts unchanged in behaviour (cf-ports task 3);
+// the files go behind the host port (task 10). Plain promises, no T3 globals; pipeline.ts sees only the type
+// GitOps it declares. policy.ts comes in as an argument (a static import would be served from the
 // T3 module cache after a change there); cf.ts imports this file dynamically with its mtime in the URL.
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import type { GitHubPort } from "./ports/github.ts";
 import type { GitPort, GitStep } from "./ports/git.ts";
 import type * as PolicyModule from "./policy.ts";
-import type { Check, GitHubOps, GitOps, Live, PrPoll, Pushed, RedCheck, Rebase } from "./pipeline.ts";
+import type { Check, GitOps, Live, Pushed, RedCheck, Rebase } from "./pipeline.ts";
 import type { ShellPort } from "./ports/shell.ts";
-
-export type Out = { readonly code: number; readonly out: string };
-export type Exec = (cmd: string, args: ReadonlyArray<string>, cwd: string, timeoutMin?: number) => Promise<Out>;
-
-export const execFileOut: Exec = (cmd, args, cwd, timeoutMin = 45) =>
-  new Promise<Out>((resolve) => {
-    execFile(cmd, [...args], { cwd, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMin * 60 * 1000 },
-      (error, stdout, stderr) => {
-        const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-        resolve({ code, out: `${stdout}${stderr}` });
-      });
-  });
 
 export type RepoOpsConfig = {
   readonly policy: typeof PolicyModule;
   readonly shell: ShellPort;
   readonly git: GitPort;
-  readonly exec?: Exec;
+  readonly github: GitHubPort;
   readonly tempDir?: string;
   readonly now?: () => number;
 };
-export type RepoOps = { readonly git: GitOps; readonly github: GitHubOps };
+export type RepoOps = { readonly git: GitOps };
 
 const VERIFY_TIMEOUT_MINUTES = 45;
 const E2E_TIMEOUT_MINUTES = 60;
 const RED_TEST_TIMEOUT_MINUTES = 10;
 // Directories whose npm dependencies the red check's tests may import.
 const NODE_PROJECT_DIRS: ReadonlyArray<string> = [".", "t3"];
-const MERGE_STATE_READS = 6;
-const MERGE_STATE_PAUSE_SECONDS = "10";
 
 export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
   const P = cfg.policy;
   const git = cfg.git;
-  const exec = cfg.exec ?? execFileOut;
   const tempDir = cfg.tempDir ?? tmpdir();
   const now = cfg.now ?? Date.now;
-  const must = (what: string, o: Out): string => {
-    if (o.code !== 0) throw new Error(`${what} failed: ${P.tail(o.out, 800)}`);
-    return o.out;
-  };
   const mustStep = (what: string, s: GitStep): void => {
     if (!s.ok) throw new Error(`${what} failed: ${P.tail(s.reason, 800)}`);
   };
-  const lastUrl = (text: string): string => text.trim().split("\n").filter((l) => l.startsWith("http")).pop() ?? text.trim();
   const liveDir = (runId: string) => `${tempDir}/${P.liveDirName(runId)}`;
   const redDir = (runId: string) => `${tempDir}/${P.redDirName(runId)}`;
 
@@ -166,21 +146,16 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     }
   };
 
-  const prNumber = (url: string): string => url.split("/").pop() ?? "";
-  const field = async (project: string, prUrl: string, name: string, jq: string = name): Promise<string> =>
-    (await exec("gh", ["pr", "view", prUrl, "--json", name, "-q", `.${jq}`], project)).out.trim();
-  const existingPr = async (cwd: string, branch: string): Promise<string | null> => {
-    const o = await exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], cwd);
-    return o.code === 0 && o.out.trim().startsWith("http") ? o.out.trim() : null;
-  };
-
   // A revert PR when `pullRequests.act(pr, "revert")` is not available: `git revert` of the merge commit on
   // cf/<id>-revert, then a ready (not draft) PR. A re-run finds the PR it made.
   const revertByGit = async (a: { project: string; baseRef: string; runId: string; prUrl: string; id: string; title: string }): Promise<string> => {
     const branch = `cf/${a.id}-revert`;
-    const existing = await existingPr(a.project, branch);
-    if (existing !== null) return existing;
-    const sha = await field(a.project, a.prUrl, "mergeCommit", "mergeCommit.oid");
+    const existing = await cfg.github.findPrForBranch(a.project, branch);
+    if (existing.kind === "found") return existing.url;
+    if (existing.kind === "failed") throw new Error(existing.reason);
+    const read = await cfg.github.readPr({ project: a.project, url: a.prUrl });
+    if (read.kind !== "read") throw new Error(`revert: ${P.prFailureText(read)}`);
+    const sha = read.pr.mergeCommit ?? "";
     if (!P.isSha(sha)) throw new Error("revert: the PR has no merge commit");
     const dir = `${liveDir(a.runId)}-revert`;
     await dropWorktree(a.project, dir);
@@ -189,11 +164,12 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     mustStep("git revert", await git.revertCommit(dir, sha));
     const pushed = await git.pushWithLease(dir, branch);
     if (pushed.status !== "pushed") throw new Error(`push failed: ${P.tail(pushed.reason, 800)}`);
-    const made = must("gh pr create", await exec("gh", ["pr", "create", "--base", a.baseRef, "--head", branch,
-      "--title", `Revert ${a.id}: ${a.title}`, "--body", `Reverts ${a.prUrl} (code-factory live test failed after the merge).`], dir));
+    const made = await cfg.github.createPr({ cwd: dir, base: a.baseRef, head: branch, isDraft: false,
+      title: `Revert ${a.id}: ${a.title}`, body: `Reverts ${a.prUrl} (code-factory live test failed after the merge).` });
+    if (made.kind !== "created") throw new Error(made.reason);
     await dropWorktree(a.project, dir);
     await git.deleteBranch(a.project, branch);
-    return lastUrl(made);
+    return made.url;
   };
 
   // Slots are released by the pipeline; here the run's worktrees and branches go: the live-test directories
@@ -211,58 +187,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     for (const b of await git.listBranches(a.project, prefix)) await git.deleteBranch(a.project, b);
   };
 
-  const feedback = async (project: string, prUrl: string): Promise<string> => {
-    const conv = await exec("gh", ["pr", "view", prUrl, "--comments"], project);
-    const inline = await exec("gh", ["api", `repos/{owner}/{repo}/pulls/${prNumber(prUrl)}/comments`,
-      "--jq", '.[] | "\\(.path):\\(.line // .original_line) \\(.user.login): \\(.body)"'], project);
-    return P.tail(`${conv.out}\n--- inline ---\n${inline.out}`, 6000);
-  };
-
-  // PR state plus the newest "changes requested" review submitted after `since`, if any.
-  const poll = async (project: string, prUrl: string, since: string): Promise<PrPoll> => {
-    const o = await exec("gh", ["pr", "view", prUrl, "--json", "state,reviews"], project);
-    if (o.code !== 0) return { state: "unknown", changesRequested: null };
-    const d = JSON.parse(o.out) as { state: string; reviews: ReadonlyArray<PolicyModule.PrReview> };
-    return { state: d.state.toLowerCase(), changesRequested: P.changesRequestedSince(d.reviews, since) };
-  };
-
-  // Names and links of the PR's checks that are not green, for the implementer's fix brief.
-  const failingChecks = async (project: string, prUrl: string): Promise<string> => {
-    const o = await exec("gh", ["pr", "checks", prUrl, "--json", "name,state,link"], project);
-    return o.out.trim() === "" ? "(gh pr checks gave no output)" : P.tail(o.out, 4000);
-  };
-
-  // GitHub computes mergeability lazily: read until `mergeable` is known and return the last read.
-  const mergeState = async (project: string, prUrl: string): Promise<string> => {
-    let last = "";
-    for (let i = 0; i < MERGE_STATE_READS; i++) {
-      if (i > 0) await exec("sleep", [MERGE_STATE_PAUSE_SECONDS], project);
-      last = (await exec("gh", ["pr", "view", prUrl, "--json", "mergeable,mergeStateStatus,state"], project)).out.trim();
-      if (!/"mergeable"\s*:\s*"UNKNOWN"/i.test(last)) return last;
-    }
-    return last;
-  };
-
-  // GitHub creates the revert PR asynchronously: look a few times for the open one that reverts `prUrl`.
-  const findRevertPr = async (project: string, prUrl: string, prTitle: string): Promise<string | null> => {
-    for (let i = 0; i < MERGE_STATE_READS; i++) {
-      if (i > 0) await exec("sleep", [MERGE_STATE_PAUSE_SECONDS], project);
-      const o = await exec("gh", ["pr", "list", "--state", "open", "--search", "Revert in:title", "--limit", "30",
-        "--json", "url,title,body"], project);
-      const url = o.code === 0 ? P.pickRevertPr(o.out, prNumber(prUrl), prTitle) : null;
-      if (url !== null) return url;
-    }
-    return null;
-  };
-
-  const createDraftPr = async (a: { cwd: string; base: string; head: string; title: string; body: string }): Promise<string> =>
-    lastUrl(must("gh pr create", await exec("gh", ["pr", "create", "--draft", "--base", a.base, "--head", a.head,
-      "--title", a.title, "--body", a.body], a.cwd)));
-
-  return {
-    git: { rebase, verify, e2e, redCheck, push, live, revertByGit, cleanup },
-    github: { feedback, poll, failingChecks, field, mergeState, findRevertPr, existingPr, createDraftPr },
-  };
+  return { git: { rebase, verify, e2e, redCheck, push, live, revertByGit, cleanup } };
 };
 
 // ---------- files next to the workflow (prompts, example config) ----------

@@ -46,9 +46,9 @@ module.exports = {
     {
       name: "pipeline-imports-types-only",
       severity: "error",
-      comment: "pipeline.ts and the engine port import types only (erased at runtime), so a lib change is never served from the T3 module cache, and only the port, policy and budget types.",
+      comment: "pipeline.ts and the engine port import types only (erased at runtime), so a lib change is never served from the T3 module cache, and only the engine and GitHub port, policy and budget types.",
       from: { path: "^workflows/lib/pipeline\\.ts$" },
-      to: { pathNot: "^workflows/lib/(ports/engine|policy|budget)\\.ts$" },
+      to: { pathNot: "^workflows/lib/(ports/engine|ports/github|policy|budget)\\.ts$" },
     },
     {
       name: "pipeline-runtime-imports-nothing",
@@ -60,8 +60,8 @@ module.exports = {
     {
       name: "child-process-only-in-adapters",
       severity: "error",
-      comment: "Only the I/O modules (lib/ports/*, and repo-ops until the shell and gh ports replace its execFile) spawn processes; pure lib code and the pipeline never do. git is spawned by ports/git.ts alone (ESLint noGitSpawn).",
-      from: { path: "^workflows/lib/", pathNot: "^workflows/lib/(repo-ops|ports/[^/]+)\\.ts$" },
+      comment: "Only the port adapters (lib/ports/*) spawn processes; pure lib code, repo-ops and the pipeline never do. git is spawned by ports/git.ts alone and gh by ports/github.ts alone (ESLint noGitSpawn, noGhSpawn).",
+      from: { path: "^workflows/lib/", pathNot: "^workflows/lib/ports/[^/]+\\.ts$" },
       to: { path: "^(node:)?child_process$" },
     },
     {

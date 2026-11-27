@@ -70,10 +70,21 @@ export const checksVerdict = (standing: Standing | null): ChecksVerdict => {
 };
 
 export type MergeOutcome = "merged" | "conflict" | "other";
-// What a refused YOLO merge means, from `gh pr view --json mergeable,mergeStateStatus,state` read after
-// the refusal. conflict (the PR conflicts with the base, or the base moved): rebase in a fix round.
-// GitHub computes mergeability lazily: a read still UNKNOWN after polling counts as a conflict when the
+export type MergeView = { readonly state: string; readonly mergeability: string; readonly mergeStatus: string };
+// What a refused YOLO merge means, from the PR as GitHub shows it after the refusal (lowercase words, as the GitHub
+// port reports them). conflict (the PR conflicts with the base, or the base moved): rebase in a fix round.
+// GitHub computes mergeability lazily: a read still unknown after re-reading counts as a conflict when the
 // refusal text says "merge conflicts". other (blocked, unknown, closed, unreadable): a person decides.
+export const mergeOutcomeOf = (view: MergeView, refusal: string): MergeOutcome => {
+  if (view.state === "merged") return "merged";
+  if (view.state !== "open") return "other";
+  if (view.mergeability === "conflicting") return "conflict";
+  if (view.mergeability === "unknown" && /merge conflicts/i.test(refusal)) return "conflict";
+  return ["dirty", "behind"].includes(view.mergeStatus) ? "conflict" : "other";
+};
+
+// The same decision from the JSON `gh pr view --json mergeable,mergeStateStatus,state` that cf@5 and cf@6 runs journaled
+// in `yolo-merge-state-<k>` before the GitHub port: a run replayed from such a journal still reads it.
 export const mergeOutcome = (prJson: string, refusal: string): MergeOutcome => {
   let d: { state?: unknown; mergeable?: unknown; mergeStateStatus?: unknown };
   try {
@@ -82,12 +93,35 @@ export const mergeOutcome = (prJson: string, refusal: string): MergeOutcome => {
     return "other";
   }
   if (d === null || typeof d !== "object") return "other";
-  if (String(d.state ?? "").toUpperCase() === "MERGED") return "merged";
-  if (String(d.state ?? "").toUpperCase() !== "OPEN") return "other";
-  const mergeable = String(d.mergeable ?? "").toUpperCase();
-  if (mergeable === "CONFLICTING") return "conflict";
-  if (mergeable === "UNKNOWN" && /merge conflicts/i.test(refusal)) return "conflict";
-  return ["DIRTY", "BEHIND"].includes(String(d.mergeStateStatus ?? "").toUpperCase()) ? "conflict" : "other";
+  const lower = (v: unknown): string => String(v ?? "").toLowerCase();
+  return mergeOutcomeOf({ state: lower(d.state), mergeability: lower(d.mergeable), mergeStatus: lower(d.mergeStateStatus) }, refusal);
+};
+
+// What `yolo-merge-state-<k>` journals now: the GitHub port's verdict on the refused merge, as one word.
+export const mergeVerdictText = (refusal: { readonly kind: string }): MergeOutcome =>
+  refusal.kind === "merged" ? "merged" : refusal.kind === "conflict" ? "conflict" : "other";
+
+// The step's journaled string: a verdict word (new runs) or the old state JSON (runs journaled before the port).
+export const journaledMergeOutcome = (journaled: string, refusal: string): MergeOutcome =>
+  journaled === "merged" || journaled === "conflict" || journaled === "other" ? journaled : mergeOutcome(journaled, refusal);
+
+export type PrFailure = { readonly kind: "not-found" } | { readonly kind: "failed"; readonly reason: string };
+export const prFailureText = (failure: PrFailure): string => (failure.kind === "failed" ? failure.reason : "pull request not found");
+
+export type PrCheck = { readonly name: string; readonly state: string; readonly link: string };
+// Names and links of the checks that are not green, for the implementer's fix brief.
+export const failingChecksText = (checks: ReadonlyArray<PrCheck>): string => {
+  const notGreen = checks.filter((c) => c.state === "failing" || c.state === "pending");
+  return notGreen.length === 0 ? "(no check is failing or pending now)" : bullets(notGreen.map((c) => `${c.name} (${c.state}) ${c.link}`));
+};
+
+export type PrComment = { readonly author: string; readonly body: string; readonly path: string | null; readonly line: number | null };
+const FEEDBACK_LIMIT = 6000;
+// The PR conversation and the inline review comments, for the implementer's fix brief.
+export const feedbackText = (comments: ReadonlyArray<PrComment>): string => {
+  const talk = comments.filter((c) => c.path === null).map((c) => `${c.author}: ${c.body}`);
+  const inline = comments.filter((c) => c.path !== null).map((c) => `${c.path}:${c.line ?? "?"} ${c.author}: ${c.body}`);
+  return tail(`${talk.join("\n")}\n--- inline ---\n${inline.join("\n")}`, FEEDBACK_LIMIT);
 };
 
 // `sh` arguments for a configured command. A login shell sources /etc/profile, which resets PATH and
@@ -139,18 +173,10 @@ export const holdTransition = (prevRecorded: string | null, hold: Hold | null): 
 // The fresh worktree of origin/<base> that the post-merge command runs in: one per run.
 export const liveDirName = (runId: string): string => `cf-live-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
 
-type PrListItem = { readonly url: string; readonly title: string; readonly body: string };
+export type PrListItem = { readonly url: string; readonly title: string; readonly body: string };
 // The open revert PR of PR `number` (GitHub titles it `Revert "<title>"` and says `Reverts <repo>#<n>`).
-export const pickRevertPr = (listJson: string, number: string, prTitle: string): string | null => {
+export const pickRevertPr = (items: ReadonlyArray<PrListItem>, number: string, prTitle: string): string | null => {
   if (!/^\d+$/.test(number)) return null;
-  let list: unknown;
-  try {
-    list = JSON.parse(listJson);
-  } catch {
-    return null;
-  }
-  const items = (Array.isArray(list) ? list : []).map(asRecord)
-    .map((x): PrListItem => ({ url: str(x.url) ?? "", title: str(x.title) ?? "", body: str(x.body) ?? "" }));
   const byBody = new RegExp(`\\bReverts\\s+\\S*#${number}\\b`);
   const hit = items.find((x) => x.url !== "" && byBody.test(x.body))
     ?? items.find((x) => x.url !== "" && x.title.startsWith("Revert") && x.title.includes(prTitle));
@@ -192,12 +218,12 @@ export type PrReview = {
   readonly state: string;
   readonly submittedAt: string;
   readonly body: string;
-  readonly author?: { readonly login?: string };
+  readonly author: string;
 };
 // The newest "changes requested" review submitted after `since` (ISO time), as fix feedback.
 export const changesRequestedSince = (reviews: ReadonlyArray<PrReview>, since: string): string | null => {
-  const hit = reviews.filter((r) => r.state === "CHANGES_REQUESTED" && r.submittedAt > since).pop();
-  return hit ? `${hit.author?.login ?? "reviewer"}: ${hit.body || "(no summary; see inline comments)"}` : null;
+  const hit = reviews.filter((r) => r.state === "changes-requested" && r.submittedAt > since).pop();
+  return hit ? `${hit.author || "reviewer"}: ${hit.body || "(no summary; see inline comments)"}` : null;
 };
 
 // ---------- shared by the cf body and cf-watch (the alert decisions are in watch.ts) ----------

@@ -17,6 +17,7 @@
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 import type { AgentOptions, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
+import type { GitHubPort } from "./ports/github.ts";
 import type * as BudgetModule from "./budget.ts";
 import type * as PolicyModule from "./policy.ts";
 
@@ -135,17 +136,6 @@ export type GitOps = {
   // Removes the run's live-test worktrees and every worktree and branch whose ref starts with `branchPrefix`.
   cleanup(args: { project: string; runId: string; branchPrefix: string | null }): Promise<void>;
 };
-export type GitHubOps = {
-  feedback(project: string, prUrl: string): Promise<string>;
-  poll(project: string, prUrl: string, since: string): Promise<PrPoll>;
-  failingChecks(project: string, prUrl: string): Promise<string>;
-  field(project: string, prUrl: string, field: string, jq?: string): Promise<string>;
-  // The PR as GitHub sees it after a refused merge (JSON), read until mergeability is known.
-  mergeState(project: string, prUrl: string): Promise<string>;
-  findRevertPr(project: string, prUrl: string, prTitle: string): Promise<string | null>;
-  existingPr(cwd: string, branch: string): Promise<string | null>;
-  createDraftPr(args: { cwd: string; base: string; head: string; title: string; body: string }): Promise<string>;
-};
 export type SpendReader = {
   read(taskId: string, limits: BudgetModule.Budget, now: number): Promise<{
     readonly taskUsd: number;
@@ -164,7 +154,7 @@ export type PipelineDeps = {
   readonly clock: { now(): number };
   readonly prompts: { load(): Promise<Prompts> };
   readonly git: GitOps;
-  readonly github: GitHubOps;
+  readonly github: GitHubPort;
   readonly spend: SpendReader;
 };
 
@@ -249,13 +239,17 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
 
   // ---------- PR helpers (`ready` and `merge` re-run after a replay; GitHub refuses both a second time) ----------
 
-  function* readyIfDraft(cfg: Cfg, pr: PullRequestRef): Flow<void> {
-    if ((yield* e.promise(() => d.github.field(cfg.project, pr.url, "isDraft"))) === "false") return;
-    yield* e.pullRequests.act(pr, "ready");
+  function* readyIfDraft(pr: PullRequestRef): Flow<void> {
+    const r = yield* d.github.markReady(pr);
+    if (r.kind !== "ready") throw new Error(`mark ready failed: ${P.prFailureText(r)}`);
   }
   function* mergeIfOpen(cfg: Cfg, pr: PullRequestRef): Flow<void> {
-    if ((yield* e.promise(() => d.github.field(cfg.project, pr.url, "state"))) === "MERGED") return;
-    yield* e.pullRequests.act(pr, "merge", { mergeMethod: cfg.mergeMethod });
+    const r = yield* d.github.merge(pr, cfg.mergeMethod);
+    if (r.kind !== "merged") throw new Error(`merge failed: ${P.prFailureText(r)}`);
+  }
+  function* closePr(pr: PullRequestRef): Flow<void> {
+    const r = yield* d.github.close(pr);
+    if (r.kind !== "closed") throw new Error(`close failed: ${P.prFailureText(r)}`);
   }
 
   // ---------- body building blocks ----------
@@ -505,8 +499,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const pr = yield* e.step("publish-pr", S.pr, function* () {
       const h = done.handoff;
       yield* e.promise(() => d.git.push(h.worktreePath, branch));
-      const existing = yield* e.promise(() => d.github.existingPr(h.worktreePath, branch));
-      if (existing !== null) return { url: existing, created: false };
+      const existing = yield* e.promise(() => d.github.findPrForBranch(h.worktreePath, branch));
+      if (existing.kind === "found") return { url: existing.url, created: false };
+      if (existing.kind === "failed") throw new Error(`looking for the PR of ${branch} failed: ${existing.reason}`);
       const acc = done.accept
         ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${P.bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}`
         : "";
@@ -514,10 +509,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
         `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
         "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
-      const url = yield* e.promise(() => d.github.createDraftPr({
-        cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`, body: text,
+      const created = yield* e.promise(() => d.github.createPr({
+        cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`, body: text, isDraft: true,
       }));
-      return { url, created: true };
+      if (created.kind !== "created") throw new Error(`creating the PR failed: ${created.reason}`);
+      return { url: created.url, created: true };
     });
     const prRef: PullRequestRef = { project: cfg.project, url: pr.url };
     let since = yield* e.step("pushed-at-0", S.string, io(async () => new Date(d.clock.now()).toISOString()));
@@ -530,11 +526,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     // rounds, or a failed live test (revert PR + hold).
     let mergeRefusal: string | null = null;
     function* yoloMerge(): Flow<RunResult | null> {
-      yield* e.step("yolo-ready", S.void, () => readyIfDraft(cfg, prRef));
+      yield* e.step("yolo-ready", S.void, () => readyIfDraft(prRef));
       yield* e.sleep("yolo-settle-0", "2 minutes"); // let CI register its checks: "none" must not mean "not started"
       let fixes = 0;
       for (let k = 1; ; k++) {
-        const at = yield* e.pullRequests.waitForChecks(`yolo-checks-${k}`, prRef, "30 minutes");
+        const at = yield* d.github.waitForChecks(`yolo-checks-${k}`, prRef, "30 minutes");
         const verdict = P.checksVerdict(at);
         if (verdict.kind === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes: 0 };
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
@@ -543,8 +539,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           // `yolo-merge-<k>` is a try: a refused merge is data.
           const tried = yield* e.stepTry(`yolo-merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
           if (tried.outcome === "done") break;
-          const state = yield* e.step(`yolo-merge-state-${k}`, S.string, io(() => d.github.mergeState(cfg.project, pr.url)));
-          const outcome = P.mergeOutcome(state, tried.reason);
+          // Journaled as one verdict word; cf@5 and cf@6 runs from before the GitHub port journaled the PR's state JSON here.
+          const verdict = yield* e.step(`yolo-merge-state-${k}`, S.string,
+            io(async () => P.mergeVerdictText(await d.github.explainMergeRefusal(prRef, tried.reason))));
+          const outcome = P.journaledMergeOutcome(verdict, tried.reason);
           if (outcome === "merged") break;
           if (outcome === "other") {
             mergeRefusal = tried.reason;
@@ -560,7 +558,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         }
         fixes++;
         if (fixes > cfg.maxReviewRounds) return yield* e.stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
-        const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(() => d.github.failingChecks(cfg.project, pr.url)));
+        const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(async () => {
+          const read = await d.github.readPr(prRef);
+          return read.kind === "read" ? P.failingChecksText(read.pr.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
+        }));
         const fixed = yield* runAgent(who, `fix-checks-${k}`, {
           thread, returns: S.handoff, timeout: "2 hours",
           brief: ["The PR's CI checks failed (name, state, link):", "```", failing, "```",
@@ -580,11 +581,16 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       })));
       if (live.ok) return { ...result, outcome: "merged, live test passed" };
 
-      const viaAct = yield* e.stepTry("yolo-revert", S.void, () => flow(e.pullRequests.act(prRef, "revert")));
+      const viaAct = yield* e.stepTry("yolo-revert", S.void, function* () {
+        yield* d.github.revert(prRef);
+      });
       let revertPr: string | null = null;
       const isRequested = viaAct.outcome === "done";
       if (isRequested) {
-        revertPr = yield* e.step("yolo-revert-find", S.stringOrNull, io(() => d.github.findRevertPr(cfg.project, pr.url, `${id}: ${task.title}`)));
+        revertPr = yield* e.step("yolo-revert-find", S.stringOrNull, io(async () => {
+          const found = await d.github.findRevertPr(prRef, `${id}: ${task.title}`);
+          return found.kind === "found" ? found.url : null;
+        }));
       } else {
         const viaGit = yield* e.stepTry("yolo-revert-git", S.string, io(() => d.git.revertByGit({
           project: cfg.project, baseRef: cfg.baseRef, runId, prUrl: pr.url, id, title: task.title,
@@ -629,17 +635,21 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       });
       let feedback: string;
       if (answer === null) {
-        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, io(() => d.github.poll(cfg.project, pr.url, since)));
+        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, io(async (): Promise<PrPoll> => {
+          const read = await d.github.readPr(prRef, { since });
+          if (read.kind !== "read") return { state: "unknown", changesRequested: null };
+          return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
+        }));
         if (p.state === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes };
         if (p.state === "closed") return yield* e.stop("PR closed on GitHub");
         if (!p.changesRequested) continue;
         feedback = `GitHub review requested changes — ${p.changesRequested}`;
       } else if (answer.choice === "merge") {
-        yield* e.step(`ready-${k}`, S.void, () => readyIfDraft(cfg, prRef));
+        yield* e.step(`ready-${k}`, S.void, () => readyIfDraft(prRef));
         yield* e.step(`merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
         return { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
       } else if (answer.choice === "close") {
-        yield* e.step(`close-${k}`, S.void, () => flow(e.pullRequests.act(prRef, "close")));
+        yield* e.step(`close-${k}`, S.void, () => closePr(prRef));
         return yield* e.stop(`closed by reviewer: ${answer.reason ?? ""}`);
       } else {
         feedback = answer.reason ?? "";
@@ -647,7 +657,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       changes++;
       if (changes > cfg.maxHumanRounds) return yield* e.stop(`more than ${cfg.maxHumanRounds} change rounds`);
       yield* acquire(task, runId, `h${k}`, false);
-      const comments = yield* e.step(`feedback-${k}`, S.string, io(() => d.github.feedback(cfg.project, pr.url)));
+      const comments = yield* e.step(`feedback-${k}`, S.string, io(async () => {
+        const read = await d.github.readPr(prRef);
+        return read.kind === "read" ? P.feedbackText(read.pr.comments) : `(could not read the PR comments: ${P.prFailureText(read)})`;
+      }));
       const fixed = yield* runAgent(who, `fix-human-${k}`, {
         thread, returns: S.handoff, timeout: "2 hours",
         brief: ["A human reviewed the draft PR and requested changes:", "", feedback, "",

@@ -67,6 +67,15 @@ export type PullRequestRef = { readonly project: string; readonly url: string };
 export type PullRequestStanding = { readonly state: string; readonly checks: string };
 export type PullRequestAction = "ready" | "merge" | "close" | "revert";
 
+// What T3.pullRequests offers inside a workflow (T3 0.1.12 types only `act` and `wait`). Only ports/github.ts calls
+// these; the pipeline goes through the GitHub port. A refused `act` is an engine failure: a step body that must
+// treat it as data runs under `stepTry`.
+export interface PullRequestEffects {
+  act(pr: PullRequestRef, action: PullRequestAction, options?: { readonly mergeMethod?: string }): Eff<void>;
+  // null = the wait timed out.
+  waitForChecks(name: string, pr: PullRequestRef, timeout: string): Eff<PullRequestStanding | null>;
+}
+
 export interface Engine {
   // Journaled code step: `body` runs once, its result is what a replay returns.
   step<A>(name: string, returns: Sch<A>, body: () => Flow<A>): Eff<A>;
@@ -87,9 +96,4 @@ export interface Engine {
   store: { entry<A>(key: string, schema: Sch<A>): StoreEntry<A> };
   signalAll(channel: string): Eff<number>;
   runs(workflow: string): Eff<ReadonlyArray<RunInfo>>;
-  pullRequests: {
-    act(pr: PullRequestRef, action: PullRequestAction, options?: { readonly mergeMethod?: string }): Eff<void>;
-    // null = the wait timed out.
-    waitForChecks(name: string, pr: PullRequestRef, timeout: string): Eff<PullRequestStanding | null>;
-  };
 }

@@ -62,7 +62,7 @@ test("fix agents continue the implementer's thread with their own time limit", a
   const r = await runScenario({
     config: yoloConfig,
     agents: [[/^review-1-1$/, () => done(changes("x"))]],
-    setup: (w) => { w.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
+    setup: (w) => { w.github.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
   });
   const implementThread = callOf(r, "implement").thread;
   assert.ok(implementThread);
@@ -89,14 +89,14 @@ test("a person is asked at the human gate with the PR, the review and the three 
   assert.deepEqual(data.review, { verdict: "approve", goalMet: true, issues: [] });
   assert.equal((data.acceptance as { passed: boolean }).passed, true);
   assert.equal("mergeRefused" in data, false);
-  const yolo = await runScenario({ config: yoloConfig, setup: (w) => { w.standings = [null]; } });
+  const yolo = await runScenario({ config: yoloConfig, setup: (w) => { w.github.standings = [null]; } });
   assert.equal(yolo.engine.asked[0].title, "T-0900 The task: review the PR");
 });
 
 test("a merge GitHub refused for another reason is shown to the person at the gate", async () => {
   const r = await runScenario({
     config: yoloConfig,
-    setup: (w) => { w.refusals = ["Required status check is expected"]; w.mergeStates = ['{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","state":"OPEN"}']; },
+    setup: (w) => { w.github.refusals = ["Required status check is expected"]; w.github.mergeStates = [{ mergeability: "mergeable", mergeStatus: "blocked" }]; },
   });
   assert.equal((askOf(r, "human-1").data as { mergeRefused: string }).mergeRefused, "Required status check is expected");
 });
@@ -277,8 +277,8 @@ test("the time the YOLO merge waits for checks and settles is fixed", async () =
     config: yoloConfig,
     agents: [],
     setup: (w) => {
-      w.refusals = ["merge conflicts"];
-      w.mergeStates = ['{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}'];
+      w.github.refusals = ["merge conflicts"];
+      w.github.mergeStates = [{ mergeability: "conflicting", mergeStatus: "dirty" }];
     },
   });
   assert.deepEqual(r.engine.sleeps, [
@@ -289,7 +289,7 @@ test("the time the YOLO merge waits for checks and settles is fixed", async () =
     "yolo-merge-1:step", "yolo-merge-state-1:step", "yolo-merge-push-1:step", "yolo-merge-settle-1:sleep", "yolo-merge-2:step",
   ]);
   const checks = await runScenario({
-    config: yoloConfig, setup: (w) => { w.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
+    config: yoloConfig, setup: (w) => { w.github.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
   });
   assert.deepEqual(checks.engine.sleeps.map((s) => s.name), ["yolo-settle-0", "yolo-settle-1"]);
 });
@@ -308,17 +308,17 @@ test("merge conflict rounds stop exactly at the configured number", async () => 
   const r = await runScenario({
     config: { ...yoloConfig, maxReviewRounds: 2 },
     setup: (w) => {
-      w.refusals = ["merge conflicts", "merge conflicts", "merge conflicts", "merge conflicts"];
-      w.mergeStates = [() => '{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}'];
+      w.github.refusals = ["merge conflicts", "merge conflicts", "merge conflicts", "merge conflicts"];
+      w.github.mergeStates = [() => ({ mergeability: "conflicting", mergeStatus: "dirty" })];
     },
   });
   assert.equal(r.outcome.reason, "merge still conflicts after 2 fix rounds: merge conflicts");
-  assert.equal(r.world.mergeAttempts.length, 3);
+  assert.equal(r.world.github.mergeAttempts.length, 3);
 });
 
 test("failing checks rounds stop exactly at the configured number", async () => {
   const r = await runScenario({
-    config: { ...yoloConfig, maxReviewRounds: 2 }, setup: (w) => { w.standings = [() => ({ state: "OPEN", checks: "failing" })]; },
+    config: { ...yoloConfig, maxReviewRounds: 2 }, setup: (w) => { w.github.standings = [() => ({ state: "OPEN", checks: "failing" })]; },
   });
   assert.equal(r.outcome.reason, "checks still failing after 2 fix rounds");
   assert.deepEqual(r.engine.agentCalls.map((c) => c.name).filter((n) => n.startsWith("fix-checks")), ["fix-checks-1", "fix-checks-2"]);
@@ -366,7 +366,7 @@ test("a human change round fixes are counted: the last allowed round still runs"
 
 test("the poll of a GitHub review is made against the time of the last push", async () => {
   const r = await runScenario({ config: baseConfig, asks: [[/^human-/, (call) => (call === 0 ? null : answer("merge"))]] });
-  assert.deepEqual(r.world.pollsSince, ["2026-11-27T10:00:00.000Z"]);
+  assert.deepEqual(r.world.github.pollsSince, ["2026-11-27T10:00:00.000Z"]);
 });
 
 test("acceptance feedback lists only the criteria that were not met", async () => {
@@ -407,13 +407,13 @@ test("a revert PR that cannot be made or found is reported for what it is", asyn
   const withLive = { ...yoloConfig, postMerge: { command: "scripts/live-check", timeoutMinutes: 30 } };
   const broken = await runScenario({
     config: withLive,
-    setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "a\nb\nc\nd\ne\n" }]; w.isRevertAvailable = false; w.isRevertByGitBroken = true; },
+    setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "a\nb\nc\nd\ne\n" }]; w.github.isRevertAvailable = false; w.github.isRevertByGitBroken = true; },
   });
   assert.match(broken.outcome.reason ?? "", /merged, revert PR not opened \(open one by hand\), app on hold \(cf unhold app\)$/);
   assert.equal((broken.engine.store.get("cf/hold/app") as { revertPr: string | null }).revertPr, null);
   assert.match((broken.engine.store.get("cf/hold/app") as { reason: string }).reason, /\(scripts\/live-check\): c \| d \| e$/);
   const missing = await runScenario({
-    config: withLive, setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "boom" }]; w.isRevertPrListed = false; },
+    config: withLive, setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "boom" }]; w.github.isRevertPrListed = false; },
   });
   assert.match(missing.outcome.reason ?? "", /revert requested via GitHub; PR not found yet, check open PRs, app on hold/);
 });
@@ -431,6 +431,17 @@ test("a PR that already exists for the branch is reused after a restart, not cre
   const r = await runScenario({ config: baseConfig, crash: { at: "publish-pr", when: "after-effect" } });
   assert.equal(r.world.prs.length, 1);
   assert.deepEqual(r.engine.journal.find((j) => j.name === "publish-pr")?.value, { url: r.world.prs[0].url, created: false });
+});
+
+test("publishing the PR: a GitHub that cannot say whether the branch has a PR, or refuses to create one, fails the run without a second PR", async () => {
+  const unsure = await runScenario({ config: baseConfig, setup: (w) => { w.github.lookupFailure = "network down"; } });
+  assert.equal(unsure.outcome.status, "failed");
+  assert.match(unsure.outcome.reason ?? "", /looking for the PR of cf\/T-0900-the-task failed: .*network down/);
+  assert.equal(unsure.world.prs.length, 0);
+  const refused = await runScenario({ config: baseConfig, setup: (w) => { w.github.createFailure = "HTTP 422"; } });
+  assert.equal(refused.outcome.status, "failed");
+  assert.match(refused.outcome.reason ?? "", /creating the PR failed: .*HTTP 422/);
+  assert.equal(refused.world.prs.length, 0);
 });
 
 test("signals: a released slot wakes the runs waiting for one", async () => {

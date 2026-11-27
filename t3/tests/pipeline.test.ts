@@ -69,11 +69,18 @@ test("human gate: a changes round sends the feedback to the implementer, re-veri
   const r = await runScenario({
     config: baseConfig,
     asks: [[/^human-/, (call) => (call === 0 ? answer("changes", "rename the helper") : answer("merge"))]],
+    setup: (w) => {
+      w.github.commentsOnNewPrs = [
+        { author: "alice", body: "please split the function", createdAt: "2026-11-27T11:00:00Z", path: null, line: null },
+        { author: "bob", body: "rename this", createdAt: "2026-11-27T11:05:00Z", path: "src/a.ts", line: 3 },
+      ];
+    },
   });
   assert.equal(r.outcome.status, "completed");
   assert.equal((r.outcome.result as { changes: number }).changes, 1);
   assert.match(briefOf(r, "fix-human-1"), /rename the helper/);
-  assert.match(briefOf(r, "fix-human-1"), /\(no comments\)/);
+  assert.match(briefOf(r, "fix-human-1"), /alice: please split the function/);
+  assert.match(briefOf(r, "fix-human-1"), /src\/a\.ts:3 bob: rename this/);
   assert.ok(names(r).includes("rebase-2-1-1"), "the fix is verified again in its own cycle");
   assert.equal(r.world.pushes.length, 2);
   assert.equal(r.world.merged().length, 1);
@@ -81,7 +88,7 @@ test("human gate: a changes round sends the feedback to the implementer, re-veri
 
 test("human gate: no answer polls GitHub, a PR merged elsewhere ends the run", async () => {
   const r = await runScenario({
-    config: baseConfig, asks: [[/^human-/, () => null]], setup: (w) => { w.polls = [{ state: "merged", changesRequested: null }]; },
+    config: baseConfig, asks: [[/^human-/, () => null]], setup: (w) => { w.github.polls = [{ state: "merged", changesRequested: null }]; },
   });
   assert.equal(r.outcome.status, "completed");
   assert.equal((r.outcome.result as { outcome: string }).outcome, "merged on GitHub");
@@ -89,7 +96,7 @@ test("human gate: no answer polls GitHub, a PR merged elsewhere ends the run", a
 
 test("human gate: no answer, a PR closed on GitHub stops the run", async () => {
   const r = await runScenario({
-    config: baseConfig, asks: [[/^human-/, () => null]], setup: (w) => { w.polls = [{ state: "closed", changesRequested: null }]; },
+    config: baseConfig, asks: [[/^human-/, () => null]], setup: (w) => { w.github.polls = [{ state: "closed", changesRequested: null }]; },
   });
   assert.equal(r.outcome.status, "stopped");
   assert.equal(r.outcome.reason, "PR closed on GitHub");
@@ -99,7 +106,7 @@ test("human gate: no answer, a GitHub review asking for changes becomes the feed
   const r = await runScenario({
     config: baseConfig,
     asks: [[/^human-/, (call) => (call === 0 ? null : answer("merge"))]],
-    setup: (w) => { w.polls = [{ state: "open", changesRequested: "alice: split the function" }]; },
+    setup: (w) => { w.github.polls = [{ state: "open", changesRequested: "alice: split the function" }]; },
   });
   assert.equal(r.outcome.status, "completed");
   assert.match(briefOf(r, "fix-human-1"), /GitHub review requested changes — alice: split the function/);
@@ -200,17 +207,17 @@ test("rebase conflicts that never resolve stop the run", async () => {
 
 test("YOLO checks failing: the implementer gets the failing checks, then the PR merges", async () => {
   const r = await runScenario({
-    config: yoloConfig, setup: (w) => { w.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
+    config: yoloConfig, setup: (w) => { w.github.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }]; },
   });
   assert.equal(r.outcome.status, "completed");
-  assert.match(briefOf(r, "fix-checks-1"), /ci \/ build: failing/);
+  assert.match(briefOf(r, "fix-checks-1"), /ci \/ build \(failing\) https:\/\/ci\.example\/build/);
   assert.equal(r.world.pushes.length, 2);
   assert.equal(r.world.merged().length, 1);
 });
 
 test("YOLO checks that keep failing stop the run after the allowed rounds", async () => {
   const r = await runScenario({
-    config: { ...yoloConfig, maxReviewRounds: 1 }, setup: (w) => { w.standings = [() => ({ state: "OPEN", checks: "failing" })]; },
+    config: { ...yoloConfig, maxReviewRounds: 1 }, setup: (w) => { w.github.standings = [() => ({ state: "OPEN", checks: "failing" })]; },
   });
   assert.equal(r.outcome.status, "stopped");
   assert.equal(r.outcome.reason, "checks still failing after 1 fix rounds");
@@ -218,24 +225,24 @@ test("YOLO checks that keep failing stop the run after the allowed rounds", asyn
 });
 
 test("YOLO checks still pending after the wait fall back to the human gate", async () => {
-  const r = await runScenario({ config: yoloConfig, setup: (w) => { w.standings = [null]; } });
+  const r = await runScenario({ config: yoloConfig, setup: (w) => { w.github.standings = [null]; } });
   assert.equal(r.outcome.status, "waiting");
   assert.equal(r.outcome.waitingOn, "human-1");
   assert.equal(r.world.merged().length, 0);
 });
 
 test("YOLO: a PR closed on GitHub stops the run, a PR merged on GitHub ends it", async () => {
-  const closed = await runScenario({ config: yoloConfig, setup: (w) => { w.standings = [{ state: "CLOSED", checks: "none" }]; } });
+  const closed = await runScenario({ config: yoloConfig, setup: (w) => { w.github.standings = [{ state: "CLOSED", checks: "none" }]; } });
   assert.equal(closed.outcome.status, "stopped");
   assert.equal(closed.outcome.reason, "PR closed on GitHub");
-  const merged = await runScenario({ config: yoloConfig, setup: (w) => { w.standings = [{ state: "MERGED", checks: "none" }]; } });
+  const merged = await runScenario({ config: yoloConfig, setup: (w) => { w.github.standings = [{ state: "MERGED", checks: "none" }]; } });
   assert.equal((merged.outcome.result as { outcome: string }).outcome, "merged on GitHub");
-  assert.equal(merged.world.mergeAttempts.length, 0);
+  assert.equal(merged.world.github.mergeAttempts.length, 0);
 });
 
 test("YOLO: a merge GitHub refuses for another reason goes to a person with the refusal shown", async () => {
   const r = await runScenario({
-    config: yoloConfig, setup: (w) => { w.refusals = ["Required status check is expected"]; w.mergeStates = ['{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","state":"OPEN"}']; },
+    config: yoloConfig, setup: (w) => { w.github.refusals = ["Required status check is expected"]; w.github.mergeStates = [{ mergeability: "mergeable", mergeStatus: "blocked" }]; },
   });
   assert.equal(r.outcome.status, "waiting");
   assert.equal(r.outcome.waitingOn, "human-1");
@@ -245,7 +252,7 @@ test("YOLO: a merge GitHub refuses for another reason goes to a person with the 
 
 test("YOLO: a merge refused because the PR was merged meanwhile ends the run merged", async () => {
   const r = await runScenario({
-    config: yoloConfig, setup: (w) => { w.refusals = ["Pull request is already merged"]; w.mergeStates = ['{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","state":"MERGED"}']; },
+    config: yoloConfig, setup: (w) => { w.github.refusals = ["Pull request is already merged"]; w.github.mergeStates = [{ state: "merged", mergeability: "unknown", mergeStatus: "unknown" }]; },
   });
   assert.equal(r.outcome.status, "completed");
   assert.equal((r.outcome.result as { outcome: string }).outcome, "merged");
@@ -255,8 +262,8 @@ test("YOLO: a merge that conflicts every time stops after the allowed fix rounds
   const r = await runScenario({
     config: { ...yoloConfig, maxReviewRounds: 1 },
     setup: (w) => {
-      w.refusals = ["merge conflicts", "merge conflicts", "merge conflicts"];
-      w.mergeStates = [() => '{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}'];
+      w.github.refusals = ["merge conflicts", "merge conflicts", "merge conflicts"];
+      w.github.mergeStates = [() => ({ mergeability: "conflicting", mergeStatus: "dirty" })];
     },
   });
   assert.equal(r.outcome.status, "stopped");
@@ -281,7 +288,7 @@ test("revert after a failed live test: a revert PR is opened, the repo is put on
 test("revert after a failed live test: when GitHub cannot revert, the revert PR is made with git", async () => {
   const r = await runScenario({
     config: withLive,
-    setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "boom" }]; w.isRevertAvailable = false; },
+    setup: (w) => { w.lives = [{ ok: false, head: "h", tail: "boom" }]; w.github.isRevertAvailable = false; },
   });
   assert.equal(r.outcome.status, "stopped");
   assert.equal(r.world.reverts().length, 1);
@@ -334,7 +341,7 @@ test("pause: no agent starts until the pause has ended", async () => {
     setup: (w, e) => {
       pausedUntil = w.clock.now() + 25 * 60000;
       e.store.set("cf/pause", { until: new Date(pausedUntil).toISOString(), reason: "t3 upgrade" });
-      w.standings = [{ state: "MERGED", checks: "none" }];
+      w.github.standings = [{ state: "MERGED", checks: "none" }];
     },
   });
   assert.equal(r.outcome.status, "completed");
@@ -561,7 +568,7 @@ test("replay after a restart mid-merge: the merge that already happened is not r
   const r = await runScenario({ config: yoloConfig, crash: { at: "yolo-merge-1", when: "after-effect" } });
   assert.equal(r.outcome.restarts, 1);
   assert.equal(r.outcome.status, "completed");
-  assert.equal(r.world.mergeAttempts.length, 1);
+  assert.equal(r.world.github.mergeAttempts.length, 1);
   assert.equal(r.world.merged().length, 1);
 });
 
@@ -607,7 +614,7 @@ test("replay of a human-gate run: the merge answered before the restart is appli
     config: baseConfig, asks: [[/^human-1$/, () => answer("merge")]], crash: { at: "merge-1", when: "after-effect" },
   });
   assert.equal(r.outcome.restarts, 1);
-  assert.equal(r.world.mergeAttempts.length, 1);
+  assert.equal(r.world.github.mergeAttempts.length, 1);
   assert.equal(r.world.merged().length, 1);
 });
 
@@ -617,9 +624,9 @@ test("every step name is unique within a run, also across fix rounds of every ki
     agents: [[/^review-1-1$/, () => done(changes("x"))], [/^accept-1-2$/, () => done(failed)]],
     setup: (w) => {
       w.verifies = [{ ok: false, reason: "verify exit 1", head: "h", tail: "" }];
-      w.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }];
-      w.refusals = ["merge conflicts"];
-      w.mergeStates = ['{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}'];
+      w.github.standings = [{ state: "OPEN", checks: "failing" }, { state: "OPEN", checks: "passing" }];
+      w.github.refusals = ["merge conflicts"];
+      w.github.mergeStates = [{ mergeability: "conflicting", mergeStatus: "dirty" }];
     },
   });
   assert.equal(r.outcome.status, "completed");
