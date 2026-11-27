@@ -1,0 +1,33 @@
+# Opt-in host Docker access (L61). Layered after instance.override.yml, and only when the instance
+# .env holds `INSTANCE_HOST_DOCKER=1` (the Makefile decides, in FACTORY_COMPOSE). Root on the host:
+# read instances/example/README.md first.
+
+services:
+  factory:
+    group_add:
+      - "${INSTANCE_DOCKER_GID:?set INSTANCE_DOCKER_GID in the instance .env (stat -c %g /var/run/docker.sock)}"
+    environment:
+      # Where a later pipeline version puts a host-visible post-merge worktree.
+      CF_LIVE_ROOT: /home/factory/cf-live
+      # A stable owner name for the product stacks this instance starts; the container id changes
+      # on a recreate.
+      CF_INSTANCE: ${INSTANCE_NAME}
+    volumes:
+      # A missing host path must fail `up`, not be created root-owned.
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      # Same absolute path on the host and in the container: a product Compose stack started
+      # through the host daemon resolves its bind sources on the host.
+      - type: bind
+        source: /home/factory/.t3/worktrees
+        target: /home/factory/.t3/worktrees
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /home/factory/cf-live
+        target: /home/factory/cf-live
+        bind:
+          create_host_path: false
