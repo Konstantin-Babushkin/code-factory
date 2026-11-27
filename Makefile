@@ -146,8 +146,8 @@ t3.lint: t3.install ## ESLint and dependency-cruiser over t3/
 t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed (what verify runs); fails below thresholds.break
 	cd t3 && ./node_modules/.bin/stryker run
 
-t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant and refreshes the incremental file
-	cd t3 && ./node_modules/.bin/stryker run --force --clearTextReporter.reportMutants true
+t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file, survivors in t3/reports/mutation.json
+	cd t3 && ./node_modules/.bin/stryker run --force
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
 	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos

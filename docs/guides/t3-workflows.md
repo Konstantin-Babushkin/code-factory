@@ -21,7 +21,7 @@ change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mt
 For `t3/`, `make verify` runs:
 
 - `make t3.test`: `node --test` over `t3/tests`, failing when the branch coverage of `t3/workflows/lib`
-  drops below `T3_BRANCH_FLOOR` (Makefile; raise it, never lower it);
+  drops below the literal in the `t3.test` recipe of the Makefile (`--test-coverage-branches`, 93; raise it, never lower it);
 - `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
@@ -34,7 +34,7 @@ For `t3/`, `make verify` runs:
 
 `make t3.install` (`npm ci`, exact pins in `t3/package.json`) runs first when `t3/node_modules` is missing
 or older than the lockfile. The tooling is never deployed. `make t3.mutation` is the full Stryker run: it
-re-tests every mutant and prints the survivors; run it after a tooling change or to find tests to
+re-tests every mutant and writes the survivors to `t3/reports/mutation.json`; run it after a tooling change or to find tests to
 strengthen. A test that only greps source or asserts a mock was called kills no mutant and lowers the score.
 
 ## Daily use
