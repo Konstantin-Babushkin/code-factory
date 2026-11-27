@@ -6,6 +6,8 @@ set -eu
 
 cd "$(dirname "$0")/../.."
 
+state_script=infra/factory/update_state.py
+
 IMAGE=code-factory/factory
 instance=${1:-}
 case $instance in
@@ -22,46 +24,17 @@ PAUSE_REASON=factory-update
 # Backstop only: the script unpauses itself. A run that sleeps on the pause wakes at its end.
 PAUSE_MINUTES=$(((QUIET_TIMEOUT + HEALTH_TIMEOUT) / 60 + 5))
 
-# A cf run is busy while a code step runs or while it waits on an agent turn: a restart would cut
-# either short. Runs waiting on a person, a PR or a sleep replay after the restart (L51).
-# ASSUMPTION: T3 reports an agent wait as status "waiting" with detail "agent <step>".
-BUSY_RUNS='
-import json, subprocess
-out = subprocess.run(["t3", "workflow", "list", "--json"], check=True, capture_output=True, text=True)
-busy = [
-    run["runId"]
-    for run in json.loads(out.stdout)
-    if run["workflow"] == "cf"
-    and (run["status"] == "running"
-         or (run["status"] == "waiting" and (run.get("detail") or "").startswith("agent ")))
-]
-print("busy: " + " ".join(busy) if busy else "quiet")
-'
-
-# The global pause makes every agent call sleep before its turn, so with it set the
-# busy set only shrinks. none = no live pause; "ours <until>" = the reason is ours, with its expiry;
-# other = anyone else's.
-PAUSE_STATE='
-import json, subprocess, sys
-from datetime import datetime, timezone
-out = subprocess.run(["t3", "workflow", "store", "list", "cf/pause", "--json"], check=True, capture_output=True, text=True)
-state = "none"
-for row in json.loads(out.stdout):
-    if row["key"] != "cf/pause":
-        continue
-    until = datetime.fromisoformat(row["value"]["until"].replace("Z", "+00:00"))
-    if until > datetime.now(timezone.utc):
-        is_ours = row["value"].get("reason") == sys.argv[1]
-        state = "ours " + row["value"]["until"] if is_ours else "other"
-print(state)
-'
-
 log() {
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) factory-update $1: $2"
 }
 
 in_container() {
   docker exec "$container" "$@"
+}
+
+# The image holds only Makefile and t3/, so the module is piped to the container's python3.
+update_state() {
+  docker exec -i "$container" python3 - "$@" < "$state_script"
 }
 
 factory_up() {
@@ -79,12 +52,12 @@ running_revision() {
 }
 
 is_quiet() {
-  runs=$(in_container python3 -c "$BUSY_RUNS") || return 1
+  runs=$(update_state busy-runs) || return 1
   [ "$runs" = quiet ]
 }
 
 pause_state() {
-  in_container python3 -c "$PAUSE_STATE" "$PAUSE_REASON"
+  update_state pause-state "$PAUSE_REASON"
 }
 
 # Idempotent; run before every quiet check. Never overwrites a live pause that is not ours:

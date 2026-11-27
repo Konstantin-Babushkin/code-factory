@@ -80,8 +80,9 @@ case "$1" in
     esac ;;
   tag) ;;
   exec)
-    [ "$2" = "$RUNNING_CONTAINER" ] || { echo "no such container: $2" >&2; exit 1; }
-    shift 2; exec "$@" ;;
+    shift; [ "$1" != -i ] || shift
+    [ "$1" = "$RUNNING_CONTAINER" ] || { echo "no such container: $1" >&2; exit 1; }
+    shift; exec "$@" ;;
   *) echo "fake docker: unexpected $*" >&2; exit 2 ;;
 esac
 """
