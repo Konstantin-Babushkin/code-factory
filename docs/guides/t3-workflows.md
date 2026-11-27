@@ -374,7 +374,7 @@ per port against the live system the port wraps (`t3/tests/live/`), after the de
 | `git` | the git contract (`tests/git-real.test.ts`) on temp repos | `git` |
 | `notify` | **one** Telegram message `[TEST] code-factory contract.live <time>` to the configured chat | token file and chat id in `alerts.json` |
 | `docker` | the product runtime port against the host daemon (L61): a throwaway one-service stack under `CF_LIVE_ROOT`, described, started, joined (an HTTP request to its service name returns the bind-mounted file), redacted logs, listed, a non-cf stack refused by `stop` and left alone, stopped; everything it made is removed in a `finally` | `docker`, a daemon that answers, `CF_INSTANCE`, `CF_LIVE_ROOT` |
-| `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`), `gh` marks it ready, comments and merges it, the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config |
+| `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`); `T3.pullRequests.act` marks it ready and merges it (squash) and `T3.pullRequests.wait` (`until: "checks"`) answers for the merged PR, each in a run of a probe workflow (`t3/tests/live/pr-probe.ts`) on a throwaway second T3 server that has the smoke checkout as a project; `gh` comments; the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config, `t3` on `PATH` and a second server that comes up (skipped without) |
 | `engine` | the engine adapter (`createT3Engine`) in a probe workflow (`t3/tests/live/engine-probe.ts`) on a throwaway second T3 server with its own temp `--base-dir` and port, never the live one: a step, a store entry, a failing `stepTry`, a wait that times out, `signalAll`, `runs`, `title` and `tags` through `effectOf`; the run must complete with the expected result (about 20 s; the server and its directory are removed afterwards) | `t3` on `PATH` and a second server that comes up (skipped without) |
 
 A scene is tried up to 3 times with growing pauses; the output has `attempt k/3 failed: <error>` per failure and
@@ -389,9 +389,9 @@ whenever their secrets are present, so name the scenes when trying it out of a w
 **What it cannot reach, and why.** `T3.pullRequests` (the actions ready/merge/close/revert, the checks wait, and `read`) and the
 engine (`step`, `store`, `wait`) exist only inside a workflow run. A probe workflow written to `~/.t3/workflows` would reload the loader
 and re-run other runs' in-flight steps, so none is deployed there: the `engine` scene runs its probe on a throwaway second T3 server
-instead and reaches the engine adapter, but not `T3.pullRequests.act` and `wait` (tech debt `2026-11-27-engine-t3-pull-requests-act-wait-unprobed`);
-the `t3cli` scene reads the live engine read-only. The `github` scene
-therefore drives ready, comment and merge with `gh` and asks the port what GitHub shows, instead of exercising `T3.pullRequests.act`.
+instead and reaches the engine adapter; the `github` scene runs `T3.pullRequests.act` (ready, merge) and `wait` (checks) the same way, in
+a probe workflow on its own throwaway server, and then asks the port what GitHub shows. Replay of a run after a restart of the T3 server is
+reached by neither (tech debt `2026-11-27-engine-replay-after-restart-unprobed`); the `t3cli` scene reads the live engine read-only.
 What `T3.pullRequests.read` covers was settled with a probe on a throwaway second T3 server (docs/design/cf-ports.md finding 7): state, draft, mergeability and checks yes; reviews, comments and merge status no.
 
 `make contract.record` re-records `t3/tests/fixtures/` read-only from this host: `gh` (the commands of `fixtures/gh/recordings.tsv`

@@ -1,7 +1,7 @@
 // A fake of the t3 CLI port (cf-ports task 7, 10): the test says what `t3 workflow questions`, `list` and `show` answer.
 // It models what the contracts (tests/contract/t3cli.contract.ts) pin and nothing else; the same contracts run on the
 // real adapter, so a behaviour this fake has wrong fails there.
-import type { QuestionsResult, RunResult, RunsResult, T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
+import type { ProjectResult, QuestionsResult, RunResult, RunsResult, T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
 import type { QuestionsScene, RunsScene } from "../contract/t3cli.contract.ts";
 
 type Held = { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> };
@@ -13,6 +13,7 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
   private answer: QuestionsResult = { ok: true, questions: [] };
   private held: ReadonlyArray<Held> = [];
   readonly started: Array<{ readonly workflow: string; readonly key: string; readonly input: object }> = [];
+  readonly projects: string[] = [];
   // Every call fails like this (the CLI exited, printed junk, hung or is missing).
   private failure: ((noun: string) => Failure) | null = null;
 
@@ -67,5 +68,12 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
     this.started.push({ workflow, key, input });
     const run: T3Run = { runId: `started-${key}`, workflow, version: 1, title: `${workflow} ${key}`, status: "running", detail: null, startedAt: "2026-11-27T00:00:00.000Z", endedAt: null };
     return { ok: true, run, steps: [], result: null };
+  }
+
+  async addProject(path: string): Promise<ProjectResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a project");
+    this.projects.push(path);
+    return { ok: true };
   }
 }

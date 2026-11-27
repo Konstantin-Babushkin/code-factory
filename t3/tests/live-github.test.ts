@@ -7,6 +7,7 @@ import { test } from "node:test";
 import * as policy from "../workflows/lib/policy.ts";
 import { createGitHub, type GhRun, type GhRunner } from "../workflows/lib/ports/github.ts";
 import { roundTrip } from "./live/github-round-trip.ts";
+import type { PrActs } from "./live/pr-effects-probe.ts";
 import { bareEngine, Fx, NO_SCHEMAS } from "./fakes/engine.ts";
 
 type Pr = { url: string; head: string; title: string; state: "OPEN" | "MERGED" | "CLOSED"; isDraft: boolean; comments: string[]; mergeCommit: string | null };
@@ -68,8 +69,22 @@ const hub = (): Hub => {
   return h;
 };
 
-const scene = (h: Hub, opts: { failRevertCalls?: number } = {}) => {
+// T3.pullRequests.act and wait stand-in: what GitHub would show after them, through the hub's own gh commands, and a record of the calls.
+const prActs = (h: Hub, calls: string[], standing: { state: string; checks: string } = { state: "merged", checks: "none" }): PrActs => {
+  const through = async (what: string, args: ReadonlyArray<string>): Promise<void> => {
+    const run = await h.gh(args, "/factory/repos/smoke");
+    if (run.code !== 0) throw new Error(`T3.pullRequests.${what} on the real T3 runtime: ${run.stderr}`);
+  };
+  return {
+    ready: async (url) => { calls.push(`ready ${url}`); await through("act (ready)", ["pr", "ready", url, "-R", SLUG]); },
+    merge: async (url, method) => { calls.push(`merge ${url} ${method}`); await through("act (merge)", ["pr", "merge", url, "-R", SLUG, `--${method}`]); },
+    checks: async (url) => { calls.push(`checks ${url}`); return standing; },
+  };
+};
+
+const scene = (h: Hub, opts: { failRevertCalls?: number; standing?: { state: string; checks: string } } = {}) => {
   let revertCalls = 0;
+  const probeCalls: string[] = [];
   const logs: string[] = [];
   const unreachable = (): never => { throw new Error("T3.pullRequests is reachable only inside a workflow run"); };
   const github = createGitHub({
@@ -77,7 +92,7 @@ const scene = (h: Hub, opts: { failRevertCalls?: number } = {}) => {
     effects: { act: () => new Fx(async () => unreachable()), waitForChecks: () => new Fx(async () => unreachable()) },
   });
   const trip = roundTrip({
-    gh: h.gh, github, project: "/factory/repos/smoke", baseRef: "main", stamp: () => "20261127T080000", log: (l) => logs.push(l),
+    gh: h.gh, github, pr: prActs(h, probeCalls, opts.standing), project: "/factory/repos/smoke", baseRef: "main", stamp: () => "20261127T080000", log: (l) => logs.push(l),
     revert: async (a) => {
       if (++revertCalls <= (opts.failRevertCalls ?? 0)) throw new Error("revert PR could not be opened");
       const made = await github.createPr({ cwd: a.project, base: a.baseRef, head: `cf/${a.id}-revert`, title: `Revert ${a.id}: ${a.title}`, body: `Reverts ${a.prUrl}`, isDraft: false });
@@ -85,7 +100,7 @@ const scene = (h: Hub, opts: { failRevertCalls?: number } = {}) => {
       return made.url;
     },
   });
-  return { trip, logs };
+  return { trip, logs, probeCalls };
 };
 
 test("a whole round trip leaves the base branch as it was: both PRs merged, the file gone, nothing open", async () => {
@@ -96,6 +111,34 @@ test("a whole round trip leaves the base branch as it was: both PRs merged, the 
   assert.equal(h.prs[0]!.isDraft, false, "the PR was marked ready before it merged");
   assert.deepEqual([...h.files], [], "the revert removed the file");
   assert.ok(logs.some((l) => /revert PR/.test(l)));
+});
+
+test("ready, merge and the checks wait of the first PR go through T3.pullRequests in that order, and gh does not do them", async () => {
+  const h = hub();
+  const { trip, probeCalls } = scene(h);
+  await trip.run();
+  const url = "https://github.com/acme/smoke/pull/1";
+  assert.deepEqual(probeCalls, [`ready ${url}`, `merge ${url} squash`, `checks ${url}`]);
+  assert.deepEqual(h.calls.filter((c) => c.startsWith("pr ready") || c.startsWith("pr merge")).map((c) => c.split(" ").slice(0, 3).join(" ")), [
+    "pr ready https://github.com/acme/smoke/pull/1", "pr merge https://github.com/acme/smoke/pull/1", "pr merge https://github.com/acme/smoke/pull/2",
+  ], "the hub saw the probe's ready and merge, and gh merged only the revert PR itself");
+});
+
+test("a merged PR that T3 does not stand merged with no checks fails the scene with what T3 said, and cleanup then reverts what merged", async () => {
+  const h = hub();
+  const { trip, probeCalls } = scene(h, { standing: { state: "open", checks: "pending" } });
+  await assert.rejects(trip.run(), /T3 stands a merged PR without CI merged with no checks: \{"state":"open","checks":"pending"\}/);
+  assert.deepEqual(probeCalls.map((c) => c.split(" ")[0]), ["ready", "merge", "checks"]);
+  await trip.cleanup();
+  assert.deepEqual(h.prs.map((p) => p.state), ["MERGED", "MERGED"]);
+  assert.deepEqual([...h.files], []);
+});
+
+test("the first PR's branch is deleted after T3 merged it, since T3's merge does not delete it", async () => {
+  const h = hub();
+  const { trip } = scene(h);
+  await trip.run();
+  assert.ok(h.calls.some((c) => c.startsWith("api -X DELETE repos/acme/smoke/git/refs/heads/contract-live/")), h.calls.join("\n"));
 });
 
 test("the PR is a draft when created, and is read back as one by the port", async () => {
@@ -117,7 +160,7 @@ test("a failing step names the command that failed, and cleanup closes the open 
   const h = hub();
   h.failOn = "pr merge";
   const { trip } = scene(h);
-  await assert.rejects(trip.run(), /merge: gh pr merge .* exit 1: injected failure/);
+  await assert.rejects(trip.run(), /T3\.pullRequests\.act \(merge\) on the real T3 runtime: injected failure/);
   h.failOn = undefined;
   await trip.cleanup();
   assert.deepEqual(h.prs.map((p) => p.state), ["CLOSED"]);
@@ -180,7 +223,7 @@ test("cleanup of an attempt whose merge never landed does not revert anything", 
   const h = hub();
   h.failOn = "pr merge";
   const { trip } = scene(h);
-  await assert.rejects(trip.run(), /merge: gh pr merge/);
+  await assert.rejects(trip.run(), /T3\.pullRequests\.act \(merge\) on the real T3 runtime/);
   h.failOn = undefined;
   await trip.cleanup();
   assert.equal(h.prs.length, 1);

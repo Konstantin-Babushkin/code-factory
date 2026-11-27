@@ -21,4 +21,4 @@ A T3 bump that changes the runtime but not what `types/t3.d.ts` says shows up in
 ## Next step
 A live scene that starts a throwaway workflow through `t3 workflow` using `createT3Engine` (one step, one store entry, one wait with a timeout), run by `make contract.live`; needs a T3 server on the host and a decision on where the throwaway workflow file lives.
 
-Update (T-0173): the `engine` scene of `make contract.live` runs the adapter in a probe workflow on a throwaway second T3 server (`t3/tests/live/engine-scene.ts`). The throwaway workflow file lives in `t3/tests/live/engine-probe.ts`, copied into that server's own `workflows/`, never into the live one. `T3.pullRequests.act` and `wait` are not reached by it: see 2026-11-27-engine-t3-pull-requests-act-wait-unprobed.md.
+Update (T-0173): the `engine` scene of `make contract.live` runs the adapter in a probe workflow on a throwaway second T3 server (`t3/tests/live/engine-scene.ts`). The throwaway workflow file lives in `t3/tests/live/engine-probe.ts`, copied into that server's own `workflows/`, never into the live one. `T3.pullRequests.act` and `wait` are run by the `github` scene since T-0177.

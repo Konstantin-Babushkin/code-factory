@@ -23,6 +23,7 @@ import { bareEngine, Fx, NO_SCHEMAS } from "../fakes/engine.ts";
 import { dockerSkipReason, runDockerRoundTrip, type DockerSceneDeps } from "./docker-scene.ts";
 import { engineScene } from "./engine-scene.ts";
 import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
+import { createPrEffectsProbe, type PrEffectsProbe } from "./pr-effects-probe.ts";
 import type { Scene } from "./runner.ts";
 import { pickFreePort, spawnT3Server, startThrowawayServer } from "./throwaway-t3.ts";
 
@@ -154,16 +155,41 @@ export const notifyScene = (env: LiveEnv): Scene => {
 
 const stampOf = (now: number): string => new Date(now).toISOString().replace(/[-:.]/g, "").replace("Z", "");
 
-export const githubScene = (env: LiveEnv, gh: GhRunner = execGh): Scene => {
+const READY_TIMEOUT_MS = 90_000;
+const PROBE_LOAD_TIMEOUT_MS = 60_000;
+const PROBE_RUN_TIMEOUT_MS = 120_000;
+// A wait of the PR probe may take the whole of its own timeout (45 s) before it settles.
+const PR_PROBE_RUN_TIMEOUT_MS = 180_000;
+const POLL_MS = 500;
+const SERVER_GRACE_MS = 2_000;
+
+const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The deps of a probe on a throwaway second T3 server (the same server arrangement for the `engine` and `github` scenes).
+const probeServerDeps = (env: LiveEnv) => {
+  const cliFor = (baseDir: string): T3CliPort => createT3Cli({ cwd: env.t3Dir, baseDir, log: () => {} });
+  return {
+    cliFor, t3cli: createT3Cli({ cwd: env.t3Dir, log: () => {} }), libDir: `${env.t3Dir}/workflows/lib`, now: env.now, sleep: sleepMs, pollMs: POLL_MS, log: env.log,
+    startServer: () => startThrowawayServer({
+      tmpRoot: tmpdir(), spawnServer: spawnT3Server, pickPort: pickFreePort, sleep: sleepMs, pollMs: POLL_MS, graceMs: SERVER_GRACE_MS, readyTimeoutMs: READY_TIMEOUT_MS, log: env.log,
+      isReady: async (baseDir) => (await cliFor(baseDir).listRuns()).ok,
+    }),
+  };
+};
+
+const livePrEffectsProbe = (env: LiveEnv, project: string): PrEffectsProbe =>
+  createPrEffectsProbe({ ...probeServerDeps(env), project, loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PR_PROBE_RUN_TIMEOUT_MS });
+
+export const githubScene = (env: LiveEnv, gh: GhRunner = execGh, probeFor: (project: string) => PrEffectsProbe = (project) => livePrEffectsProbe(env, project)): Scene => {
   const smoke = () => {
     const repos = env.host.repoConfigs(`${env.configDir}/repos`);
     return repos.ok ? repos.value.find((r) => r.repo === SMOKE_REPO) : undefined;
   };
   let trip: ReturnType<typeof roundTrip> | null = null;
-  const build = (): ReturnType<typeof roundTrip> => {
+  let probe: PrEffectsProbe | null = null;
+  const build = (pr: PrEffectsProbe, project: string): ReturnType<typeof roundTrip> => {
     const config = smoke();
     assert.ok(config !== undefined, `no ${SMOKE_REPO} repo config`);
-    const project = String(config.raw.project);
     const baseRef = String(config.raw.baseRef ?? "main");
     // The T3 engine and `T3.pullRequests` exist only inside a workflow run: the flows that need them throw here.
     const unreachable = (): never => {
@@ -177,20 +203,37 @@ export const githubScene = (env: LiveEnv, gh: GhRunner = execGh): Scene => {
     const git = createGitPort({ log: env.log });
     const ops = createRepoOps({ policy, shell, git, github, host: env.host });
     const revert: RevertByGit = (a) => ops.git.revertByGit(a);
-    return roundTrip({ gh, github, revert, project, baseRef, stamp: () => stampOf(env.now()), log: env.log });
+    return roundTrip({ gh, github, revert, pr, project, baseRef, stamp: () => stampOf(env.now()), log: env.log });
   };
   return {
     name: "github",
     skipReason: async () => {
       if (smoke() === undefined) return `no ${SMOKE_REPO} repo config in ${env.configDir}/repos`;
       const auth = await gh(["auth", "status"], env.t3Dir);
-      return auth.code === 0 ? null : "gh is not authenticated (no GitHub token)";
+      if (auth.code !== 0) return "gh is not authenticated (no GitHub token)";
+      probe = probeFor(String(smoke()!.raw.project));
+      return probe.skipReason();
     },
+    // The probe's server is stopped here after every attempt, also a lost one: only a failed attempt gets `cleanup`.
     run: async () => {
-      trip = build();
-      await trip.run();
+      const config = smoke();
+      assert.ok(config !== undefined, `no ${SMOKE_REPO} repo config`);
+      const project = String(config.raw.project);
+      probe ??= probeFor(project);
+      try {
+        trip = build(probe, project);
+        await trip.run();
+      } finally {
+        await probe.stop();
+      }
     },
-    cleanup: async () => trip?.cleanup(),
+    cleanup: async () => {
+      try {
+        await trip?.cleanup();
+      } finally {
+        await probe?.stop();
+      }
+    },
   };
 };
 
@@ -204,25 +247,9 @@ export const dockerScene = (env: LiveEnv, runner: DockerRunner = execDocker, fet
   return { name: "docker", skipReason: () => dockerSkipReason(deps), run: () => runDockerRoundTrip(deps) };
 };
 
-const READY_TIMEOUT_MS = 90_000;
-const PROBE_LOAD_TIMEOUT_MS = 60_000;
-const PROBE_RUN_TIMEOUT_MS = 120_000;
-const POLL_MS = 500;
-
 // The engine adapter inside a run of a throwaway second T3 server, never the live one (engine-scene.ts).
-export const liveEngineScene = (env: LiveEnv): Scene => {
-  const cliFor = (baseDir: string): T3CliPort => createT3Cli({ cwd: env.t3Dir, baseDir, log: () => {} });
-  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-  return engineScene({
-    t3cli: createT3Cli({ cwd: env.t3Dir, log: () => {} }),
-    startServer: () => startThrowawayServer({
-      tmpRoot: tmpdir(), spawnServer: spawnT3Server, pickPort: pickFreePort, sleep, pollMs: POLL_MS, readyTimeoutMs: READY_TIMEOUT_MS, log: env.log,
-      isReady: async (baseDir) => (await cliFor(baseDir).listRuns()).ok,
-    }),
-    cliFor, libDir: `${env.t3Dir}/workflows/lib`, now: env.now, sleep, pollMs: POLL_MS,
-    loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PROBE_RUN_TIMEOUT_MS, log: env.log,
-  });
-};
+export const liveEngineScene = (env: LiveEnv): Scene =>
+  engineScene({ ...probeServerDeps(env), loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PROBE_RUN_TIMEOUT_MS });
 
 export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   hostScene(env),

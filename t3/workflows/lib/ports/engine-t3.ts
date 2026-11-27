@@ -4,7 +4,9 @@
 // (tests/fakes/t3-globals.ts) and Stryker mutates the file; what the real runtime does with these effects is checked by
 // the `engine` scene of `make contract.live` (tests/live/engine-scene.ts), which runs this adapter in a probe workflow on
 // a throwaway T3 server: the real Effect.gen driving `effectOf`, and T3 accepting `{ returns }`, `{ channel }, null` and
-// a wait with a timeout. Journaling across a restart and `T3.pullRequests` are not reached by it.
+// a wait with a timeout. `T3.pullRequests` is run there too, by the `github` scene (tests/live/pr-effects-probe.ts, probe
+// workflow tests/live/pr-probe.ts): `act` ready and merge on a PR of code-factory-smoke, and `wait` until checks on it once
+// merged. Journaling across a restart is not reached by either.
 import type {
   AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
   RunInfo, Sch, StepTry, StoreEntry,

@@ -20,6 +20,9 @@ export type ThrowawayServerDeps = {
   readonly sleep: (ms: number) => Promise<void>;
   readonly readyTimeoutMs: number;
   readonly pollMs: number;
+  // Nothing asks the server before this has passed: a `t3` CLI that reaches the data directory before the server has taken
+  // its ownership lock takes the lock itself, and the server then exits on it (seen in about 1 start of 6 with an immediate poll).
+  readonly graceMs: number;
   readonly log: (line: string) => void;
 };
 
@@ -56,6 +59,7 @@ export const startThrowawayServer = async (deps: ThrowawayServerDeps): Promise<T
     const port = await deps.pickPort();
     server = deps.spawnServer(baseDir, port);
     deps.log(`throwaway T3 server: ${baseDir} on port ${port}`);
+    if (deps.graceMs > 0) await deps.sleep(deps.graceMs);
     for (let waited = 0; !(await deps.isReady(baseDir)); waited += deps.pollMs) {
       if (waited >= deps.readyTimeoutMs) throw new Error(`the throwaway T3 server did not answer within ${deps.readyTimeoutMs} ms; its output ends: ${logTail(baseDir)}`);
       await deps.sleep(deps.pollMs);
