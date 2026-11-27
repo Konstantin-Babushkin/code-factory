@@ -1,8 +1,7 @@
 # cf ports and adapters (design plan, for operator review)
 
-Status: **proposal**. Nothing here is built, and no decision is logged: the operator reads this plan
-first, and L58 (section 7) is logged by the first task after approval. Docs only; this file is the
-whole change.
+Status: **approved 2026-11-27, logged as L59**. The plan is built task by task (section 6); section 7 is the
+text of L59 as logged.
 
 Numbers below were read on `origin/main` (0eb81bc, 2026-11-26): `t3/workflows/cf.ts` 1060 lines,
 `lib/policy.ts` 801, `lib/spend.ts` 97, `lib/spend-cli.ts` 14, `t3/bin/cf.py` 322,
@@ -302,7 +301,7 @@ at a time except docs tasks. Risk: low / mid / high.
 
 | # | Task | Risk |
 |---|---|---|
-| 0 | Log L58 (section 7); add `t3/package.json` (exact pins: `typescript`, `dependency-cruiser`, `eslint`, `@stryker-mutator/core` + its node-test runner, `fast-check`), `tsconfig.json`, `t3/types/t3.d.ts`; mutmut as a Python dev dependency; put `tsc`, `dependency-cruiser`, ESLint (incl. the no-source-reading rule for tests), incremental Stryker with the starting threshold and the branch-coverage floor in `make verify`; fix the stale import-linter lines in `docs/architecture/overview.md` (not in `CLAUDE.md`) | low (tooling; fix the code that type errors reveal only when trivial, file debt otherwise) |
+| 0 | Log L59 (section 7); add `t3/package.json` (exact pins: `typescript`, `dependency-cruiser`, `eslint`, `@stryker-mutator/core` + its node-test runner, `fast-check`), `tsconfig.json`, `t3/types/t3.d.ts`; put `tsc`, `dependency-cruiser`, ESLint (incl. the no-source-reading rule for tests), incremental Stryker with the starting threshold and the branch-coverage floor in `make verify`; fix the stale import-linter lines in `docs/architecture/overview.md` (not in `CLAUDE.md`) | low (tooling; fix the code that type errors reveal only when trivial, file debt otherwise) |
 | 1 | `cf-watch.ts` + `lib/watch.ts` split out of `cf.ts`; remove cf@2 now (no runs) and cf@3 once its runs end; `make t3.deploy` copies and stamps every top-level workflow file; never two definitions of `cf-watch@1` at once (deploy writes the new `cf.ts` first, then `cf-watch.ts`: a short gap with no cf-watch is harmless, a double definition is not) | mid (deploy and loader behaviour) |
 | 2 | Split `policy.ts` into `policy.ts` / `budget.ts` / `debt.ts` / `livecheck.ts`, move tests with the code; move the inlined node script of `live-check.sh` into `lib/livecheck.ts` | low (pure moves, tests prove it) |
 | 3 | `lib/ports/engine.ts` + `lib/pipeline.ts` + fake engine + `pipeline.test.ts` scenarios + step-name snapshot; scenarios for the four YOLO bugs of 2026-11-26, each shown to fail with its fix reverted (section 4a, item 4); delete the grep tests of `loader.test.ts`. **First**, on a throwaway file, verify whether `lib/` modules see the injected globals (`T3`, `Effect`, `Schema`): ASSUMPTION; if they do not, the engine is passed as an argument instead | high (the whole body moves; live runs replay it) |
@@ -314,7 +313,7 @@ at a time except docs tasks. Risk: low / mid / high.
 | 8 | `ports/notify.ts`: Telegram; the token never leaves the adapter | low |
 | 9 | `ports/transcripts.ts` (from `spend.ts`) | low |
 | 10 | `ports/host.ts` (disk, config, prompts); then `make contract.live` (section 4) wired into `live-check.sh`, alert + hold on failure | mid |
-| 11 | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts; `make t3.deploy` installs the package | mid |
+| 11 | Python: `t3/bin/cf/` package with `ports/`, `mypy --strict`, import-linter contracts, mutmut as a Python dev dependency with its threshold in `make verify`; `make t3.deploy` installs the package | mid |
 | 12 | `update.sh` Python blocks (`BUSY_RUNS`, `PAUSE_STATE`) into `infra/factory/update_state.py`. Runs on the host: needs a manual rebuild/update by the operator | mid |
 | 13 | (parallel, docs only) archive the superseded v1 decisions into `docs/architecture/decision_log_v1.md` | low |
 
@@ -322,10 +321,10 @@ Each adapter task ships its fake, fixtures and contract in the same change, and 
 important branches. Any task that touches a live `cf` version bumps `version` and keeps the old body
 until its runs end (AGENTS.md), so tasks 3 and 6 are the ones that may register a new version.
 
-## 7. Draft L58 (paste into the decision log after approval; not added by this task)
+## 7. L59 as logged (task 0, `docs/architecture/decision_log.md`)
 
 ```markdown
-## L58 — Every external system sits behind a port with a contract; tsc, dependency-cruiser and ESLint enforce it (amends L51, L52)
+## L59 — Every external system sits behind a port with a contract; tsc, dependency-cruiser and ESLint enforce it (amends L51, L52)
 
 T3 0.1.12 and the other systems (GitHub, git, Telegram, Claude transcripts) change on their own
 schedule. cf calls them from `cf.ts` (1060 lines) and `lib/policy.ts` directly, there is no type check
@@ -339,12 +338,18 @@ live runs.
   adapters. One contract suite per port runs against the fake and the real adapter. Enforced in
   `make verify` by exactly pinned `tsc --noEmit --strict` (`t3/types/t3.d.ts`), `dependency-cruiser` and
   ESLint (`no-restricted-globals`, `no-restricted-syntax`), plus `mypy --strict` and import-linter for
-  the Python `cf` package; tests are kept real by mutation testing (Stryker, mutmut) with a kill
-  threshold in `make verify`, outcome-only scenarios, fakes that pass the real contracts, a replay of
+  the Python `cf` package (task 11); tests are kept real by mutation testing (Stryker now, mutmut
+  with the Python package in task 11) with a kill threshold in `make verify`, outcome-only scenarios, fakes that pass the real contracts, a replay of
   real bugs, and a red-first pipeline step for fixes; `make contract.live` runs after each merge (a failure is an alert and a YOLO
   hold). GitHub goes through `T3.pullRequests` where it covers, `gh` for the gaps. One live `cf`
   version: an old one is removed as soon as it has no unfinished run. `cf-debt` stays next to `cf`.
   Design and task plan: `docs/design/cf-ports.md`.
+- **Tooling (task 0).** `t3/package.json` holds only exact-pinned devDependencies (npm, `npm ci`, committed
+  lockfile): `typescript`, `dependency-cruiser`, `eslint` + `typescript-eslint`, `@stryker-mutator/core` +
+  `@stryker-mutator/tap-runner` (runs `node --test` files), `fast-check`, `@types/node`. Nothing in
+  `t3/package.json` is deployed: `make t3.deploy` copies the same files as before. `make verify` runs `tsc`,
+  ESLint, dependency-cruiser, incremental Stryker (`thresholds.break`) and the `lib/` branch-coverage floor
+  (`node --test --test-coverage-branches`); `make t3.mutation` is the full Stryker run.
 - **Why.** An upgrade of T3 or another system then means fixing adapters and re-running contracts,
   never touching pipeline logic; the checks are standard tools, not home-made ones.
 - **Not chosen.** B: keep the code as is and write an upgrade runbook (nothing catches a changed
@@ -354,4 +359,6 @@ live runs.
   are removed from `make verify`. A cf version with live runs keeps its steps (AGENTS.md), so a revert
   never needs a journal migration. Return to the layout of L51/L52 by reverting the tasks in reverse
   order.
+
+Reason: `docs/design/cf-ports.md`, approved by the operator 2026-11-27; T-0139.
 ```
