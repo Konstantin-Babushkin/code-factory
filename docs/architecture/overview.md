@@ -2,7 +2,7 @@
 
 > **Superseded (L52, 2026-11-26).** This map describes the removed v1 Python runner
 > (tick, task store, clients, daemon, dashboard). Today the container runs only `t3 serve`
-> and the pipeline is the T3 workflow cf@2: `t3/workflows/cf.ts` (pipeline, `cf-watch`,
+> and the pipeline is the T3 workflow cf@2: `t3/workflows/cf.ts` (pipeline,
 > `cf-debt`), `t3/workflows/cf-watch.ts` (`cf-watch`), the `cf` CLI in `t3/bin/cf.py`. Pure decisions in
 > `t3/workflows/lib/`: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts` (alerts), `budget.ts` (spend limits),
 > `debt.ts` (debt ranking), `livecheck.ts` (live-check decisions; none of them import `node:*`). I/O: `spend.ts`, `spend-cli.ts`,
