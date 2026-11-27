@@ -44,6 +44,8 @@ declare namespace Schema {
   function NullOr<A>(item: Schema<A>): Schema<A | null>;
   function Record<V>(key: Schema<string>, value: Schema<V>): Schema<{ [key: string]: V }>;
   function optional<A>(item: Schema<A>): Optional<A>;
+  // Throws a SchemaError (an Error) when the input does not match.
+  function decodeUnknownSync<A>(schema: Schema<A>): (input: unknown) => A;
 }
 
 declare namespace Effect {

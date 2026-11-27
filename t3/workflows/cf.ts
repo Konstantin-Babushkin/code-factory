@@ -23,7 +23,7 @@ const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
 
 const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
-const { debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
+const { debtRunState, debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 // The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
@@ -310,34 +310,55 @@ const cf = workflow("cf", { version: 8, payload: TaskV7, asks: cfAsks, onEnd: en
 // fewer than debt.maxQueued fed runs are live, best-ranked first (Severity, Effort, filed date, path;
 // debt.prefer: "effort" swaps the first two). The run key makes each item start at most once.
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the schema exists only to define the type below
 const DebtCfg = Schema.Struct({
   enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number,
   prefer: Schema.optional(Schema.Literals(["severity", "effort"])),
 });
+type DebtCfgT = typeof DebtCfg.Type;
+const decodeDebtCfg = Schema.decodeUnknownSync(DebtCfg);
+const readDebtCfg = (raw: unknown): { readonly ok: true; readonly debt: DebtCfgT } | { readonly ok: false; readonly reason: string } => {
+  try {
+    return { ok: true, debt: decodeDebtCfg(raw) };
+  } catch (error) {
+    return { ok: false, reason: tail(error instanceof Error ? error.message : String(error), 200) };
+  }
+};
 
 const debtOnce = Effect.gen(function* () {
   const started: string[] = [];
   const live = yield* liveCfRuns;
   const all = yield* runs({ workflow: "cf" });
   for (const { repo, raw } of yield* loadRepos) {
-    const debt = raw.debt as typeof DebtCfg.Type | undefined;
-    if (!debt?.enabled) continue;
+    if (raw.debt === undefined) continue;
+    const decoded = readDebtCfg(raw.debt);
+    if (!decoded.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: bad debt config: ${decoded.reason}`);
+      continue;
+    }
+    const debt = decoded.debt;
+    if (!debt.enabled) continue;
     const { debt: _d, ...config } = raw;
     const cfgv = config as unknown as Cfg;
-    yield* Effect.promise(() => git.fetchBase(cfgv.project, cfgv.baseRef));
+    const fetched = yield* Effect.promise(() => git.fetchBase(cfgv.project, cfgv.baseRef));
+    if (!fetched.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: fetch of ${cfgv.baseRef} failed: ${tail(fetched.reason, 200)}`);
+      continue;
+    }
     const listed = yield* Effect.promise(() => git.listFiles(cfgv.project, `origin/${cfgv.baseRef}`, debt.dir));
-    const files = (listed.ok ? listed.files : []).filter((f) => f.endsWith(".md")).sort();
+    if (!listed.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: listing ${debt.dir} failed: ${tail(listed.reason, 200)}`);
+      continue;
+    }
+    const files = listed.files.filter((f) => f.endsWith(".md")).sort();
     const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
-    const queued = all.filter((r) => live.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length;
-    const startedKeys = new Set(all.map((r) => r.key ?? ""));
+    const { queued, startedKeys } = debtRunState(all, live, repo);
     const texts = new Map<string, string>();
     for (const f of files.filter((f) => !startedKeys.has(keyOf(f)))) {
       const shown = yield* Effect.promise(() => git.showFile(cfgv.project, `origin/${cfgv.baseRef}`, f));
       if (shown.ok) texts.set(f, shown.text);
       else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.reason, 200)}`);
     }
-    for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
+    for (const f of debtToStart({ files, texts, startedKeys, keyOf, queued, maxQueued: debt.maxQueued, prefer: debt.prefer })) {
       const key = keyOf(f);
       const body = texts.get(f) ?? "";
       yield* start(cf, {

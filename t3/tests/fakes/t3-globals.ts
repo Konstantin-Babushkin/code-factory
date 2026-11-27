@@ -119,6 +119,7 @@ export const createFakeT3 = (): FakeT3 => {
     String: { Type: "" }, Number: { Type: 0 }, Boolean: { Type: false }, Void: { Type: undefined }, Null: NULL_SCHEMA,
     Struct: unused("Schema.Struct"), Array: unused("Schema.Array"), Literals: unused("Schema.Literals"),
     NullOr: unused("Schema.NullOr"), Record: unused("Schema.Record"), optional: unused("Schema.optional"),
+    decodeUnknownSync: unused("Schema.decodeUnknownSync"),
   };
 
   const tryEffect = <A>(run: () => Promise<A>): Effect.Effect<T3Types.StepTry<A>> =>

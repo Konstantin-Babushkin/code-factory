@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0184 commit "fix(cf-debt): log and skip a repo whose debt config, fetch or listing fails"
 Date: 2026-11-27
 Source: night debt audit 2026-11-27
 Related files:

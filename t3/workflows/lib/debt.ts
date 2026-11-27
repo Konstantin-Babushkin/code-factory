@@ -54,11 +54,32 @@ const compareKeys = (a: ReadonlyArray<number | string>, b: ReadonlyArray<number 
   return 0;
 };
 
+export type DebtRun = { readonly id: string; readonly key?: string | null };
+
+export type DebtRunState = { readonly queued: number; readonly startedKeys: ReadonlySet<string> };
+
+// What the cf runs say about a repo's debt: how many fed runs are live, and every run key (started items never restart).
+export const debtRunState = (
+  runs: ReadonlyArray<DebtRun>, liveIds: ReadonlySet<string>, repo: string,
+): DebtRunState => ({
+  queued: runs.filter((r) => liveIds.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length,
+  startedKeys: new Set(runs.map((r) => r.key ?? "")),
+});
+
+export type DebtStartInput = {
+  readonly files: ReadonlyArray<string>;
+  readonly texts: ReadonlyMap<string, string>;
+  readonly startedKeys: ReadonlySet<string>;
+  readonly keyOf: (f: string) => string;
+  readonly queued: number;
+  readonly maxQueued: number;
+  readonly prefer?: DebtPrefer;
+};
+
 // Debt items to start: *.md under the dir with a known text, not started before (by run key),
-// best-ranked first (like the Python feeder), while under the cap.
+// best-ranked first, while under the cap.
 export const debtToStart = (
-  files: ReadonlyArray<string>, texts: ReadonlyMap<string, string>, startedKeys: ReadonlySet<string>,
-  keyOf: (f: string) => string, queued: number, maxQueued: number, prefer: DebtPrefer = "severity",
+  { files, texts, startedKeys, keyOf, queued, maxQueued, prefer = "severity" }: DebtStartInput,
 ): ReadonlyArray<string> => {
   const fresh = files
     .filter((f) => f.endsWith(".md") && texts.has(f) && !startedKeys.has(keyOf(f)))
