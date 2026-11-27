@@ -148,7 +148,7 @@ T3_TOP_FILES = cf.ts $(filter-out cf.ts,$(notdir $(sort $(wildcard t3/workflows/
 
 .PHONY: t3.install t3.typecheck t3.lint t3.mutation t3.mutation-incremental
 
-t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 94% (measured 94.72% on 2026-11-27, T-0147): raise it as tests land, never lower it
+t3.test: t3.install ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 94% (measured 94.72% on 2026-11-27, T-0147): raise it as tests land, never lower it
 	node --test --experimental-test-coverage --test-coverage-include='t3/workflows/lib/**' --test-coverage-branches=94 t3/tests/*.test.ts
 
 t3.install: ## npm ci for the t3/ dev tooling (L59); skipped while node_modules is newer than package.json and the lockfile
