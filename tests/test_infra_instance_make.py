@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import uuid
 from collections.abc import Iterator
@@ -18,6 +19,8 @@ FACTORY_GOALS = (
     "factory.pair",
     "factory.codex-login",
 )
+COMPOSE_FILE = re.compile(r"-f (\S+\.yml|\S+\.yaml)")
+BASE_FILES = ["compose.yaml", "instance.override.yml"]
 UNSET_VARIABLES = (
     "FACTORY_GH_TOKEN",
     "FACTORY_CLAUDE_TOKEN",
@@ -120,3 +123,97 @@ def test_update_drives_the_radar_instance_by_default() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == "infra/factory/update.sh radar"
+
+
+def write_env(name: str, *lines: str) -> None:
+    (INSTANCES / name / ".env").write_text(
+        "\n".join((f"INSTANCE_NAME={name}", *lines, "")), "utf-8"
+    )
+
+
+def compose_files(goal: str, name: str) -> list[str]:
+    result = make("-n", goal, f"INSTANCE={name}")
+    assert result.returncode == 0, result.stderr
+    return [Path(path).name for path in COMPOSE_FILE.findall(result.stdout)]
+
+
+@pytest.mark.parametrize("goal", FACTORY_GOALS)
+def test_the_switch_adds_the_host_docker_file_after_the_instance_override(
+    instance: str, goal: str
+) -> None:
+    write_env(instance, "INSTANCE_HOST_DOCKER=1", "INSTANCE_DOCKER_GID=998")
+
+    assert compose_files(goal, instance) == [*BASE_FILES, "host-docker.override.yml"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        ["# INSTANCE_HOST_DOCKER=1"],
+        ["INSTANCE_HOST_DOCKER="],
+        ["INSTANCE_HOST_DOCKER=1 # on"],
+        ["X_INSTANCE_HOST_DOCKER=1"],
+    ],
+)
+def test_without_the_exact_switch_line_the_files_are_the_base_ones(
+    instance: str, lines: list[str]
+) -> None:
+    write_env(instance, *lines)
+
+    assert compose_files("factory.down", instance) == BASE_FILES
+    down = make("-n", "factory.down", f"INSTANCE={instance}").stdout
+    assert down.rstrip().endswith("infra/factory/instance.override.yml down")
+    assert "host-docker" not in down
+
+
+def test_an_instance_with_no_env_file_gets_the_base_files() -> None:
+    assert compose_files("factory.down", "t-no-such-instance") == BASE_FILES
+
+
+def test_one_instance_switch_does_not_leak_into_another(instance: str) -> None:
+    write_env(instance, "INSTANCE_HOST_DOCKER=1", "INSTANCE_DOCKER_GID=998")
+
+    assert compose_files("factory.down", "demo") == BASE_FILES
+
+
+def guard(name: str) -> ProcessResult:
+    return make("factory.down", f"INSTANCE={name}", "FACTORY_COMPOSE=true")
+
+
+@pytest.mark.parametrize("gid", [None, "INSTANCE_DOCKER_GID=", "INSTANCE_DOCKER_GID=docker"])
+def test_the_switch_without_a_numeric_group_id_is_refused(instance: str, gid: str | None) -> None:
+    write_env(instance, "INSTANCE_HOST_DOCKER=1", *([gid] if gid else []))
+
+    result = guard(instance)
+
+    assert result.returncode != 0
+    assert "INSTANCE_HOST_DOCKER=1" in result.stdout + result.stderr
+    assert "INSTANCE_DOCKER_GID" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("value", ["0", "true", '"1"', "1 ", "yes", "11"])
+def test_any_switch_value_but_one_or_empty_is_refused(instance: str, value: str) -> None:
+    write_env(instance, f"INSTANCE_HOST_DOCKER={value}", "INSTANCE_DOCKER_GID=998")
+
+    result = guard(instance)
+
+    assert result.returncode != 0
+    assert "INSTANCE_HOST_DOCKER" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        ["INSTANCE_HOST_DOCKER="],
+        ["INSTANCE_HOST_DOCKER=", "INSTANCE_DOCKER_GID=oops"],
+        ["INSTANCE_HOST_DOCKER=1", "INSTANCE_DOCKER_GID=998"],
+    ],
+)
+def test_the_guard_passes_for_no_switch_an_empty_switch_and_a_complete_one(
+    instance: str, lines: list[str]
+) -> None:
+    write_env(instance, *lines)
+
+    assert guard(instance).returncode == 0

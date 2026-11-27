@@ -68,13 +68,18 @@ ideas.list: ## list ideas; the directory is the index (L35)
 DEFAULT_INSTANCE := radar
 CF_INSTANCE := $(if $(filter command line,$(origin INSTANCE)),$(INSTANCE),$(DEFAULT_INSTANCE))
 ENV_FILE := instances/$(CF_INSTANCE)/.env
-FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml
+# Host Docker access (L61) is on only for the exact line INSTANCE_HOST_DOCKER=1 in the instance .env;
+# this is the one place that decides it, so every factory.* target sees the same file set.
+IS_HOST_DOCKER := $(shell grep -qx 'INSTANCE_HOST_DOCKER=1' '$(ENV_FILE)' 2>/dev/null && echo 1)
+FACTORY_COMPOSE := env -u FACTORY_GH_TOKEN -u FACTORY_CLAUDE_TOKEN -u TELEGRAM_BOT_TOKEN docker compose -p $(CF_INSTANCE) --env-file $(CURDIR)/$(ENV_FILE) -f $(CURDIR)/infra/factory/compose.yaml -f $(CURDIR)/infra/factory/instance.override.yml$(if $(IS_HOST_DOCKER), -f $(CURDIR)/infra/factory/host-docker.override.yml)
 
 instance.guard:
 	@test "$(origin INSTANCE)" != "command line" || test -n "$(INSTANCE)" || { echo "INSTANCE= is empty"; exit 1; }
 	@echo "$(CF_INSTANCE)" | grep -qE '^[a-z0-9][a-z0-9_-]*$$' || { echo "Bad INSTANCE (lowercase alnum/_/- only)"; exit 1; }
 	@test -f "$(ENV_FILE)" || { echo "$(ENV_FILE) is missing: copy instances/example (see its README)"; exit 1; }
 	@grep -qx "INSTANCE_NAME=$(CF_INSTANCE)" "$(ENV_FILE)" || { echo "INSTANCE_NAME in $(ENV_FILE) must be $(CF_INSTANCE)"; exit 1; }
+	@! grep '^INSTANCE_HOST_DOCKER=' "$(ENV_FILE)" | grep -qvxE 'INSTANCE_HOST_DOCKER=1?' || { echo "INSTANCE_HOST_DOCKER in $(ENV_FILE) must be 1 or empty"; exit 1; }
+	@test -z "$(IS_HOST_DOCKER)" || grep -qE '^INSTANCE_DOCKER_GID=[0-9]+$$' "$(ENV_FILE)" || { echo "INSTANCE_HOST_DOCKER=1 in $(ENV_FILE) needs a numeric INSTANCE_DOCKER_GID (stat -c %g /var/run/docker.sock)"; exit 1; }
 
 CF_ARCHIVE := infra/factory/cf/cf.tar
 

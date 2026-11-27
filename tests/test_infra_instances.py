@@ -12,8 +12,10 @@ REPO_ROOT = Path(__file__).parents[1]
 INFRA = REPO_ROOT / "infra" / "factory"
 COMPOSE = INFRA / "compose.yaml"
 OVERRIDE = INFRA / "instance.override.yml"
+HOST_DOCKER = INFRA / "host-docker.override.yml"
 EXAMPLE = REPO_ROOT / "instances" / "example"
 DEFAULT_HOST_PORTS = {"7331"}
+HOST_DOCKER_PATHS = ("/home/factory/.t3/worktrees", "/home/factory/cf-live")
 SECRET_VARIABLES = ("FACTORY_GH_TOKEN", "FACTORY_CLAUDE_TOKEN", "TELEGRAM_BOT_TOKEN")
 VARIABLE = re.compile(r"\$\{(?P<name>[A-Z0-9_]+)")
 
@@ -23,17 +25,24 @@ class Port(BaseModel):
     target: int
 
 
+class Bind(BaseModel):
+    create_host_path: bool = True
+
+
 class Mount(BaseModel):
     type: str
     source: str
     target: str
     read_only: bool = False
+    bind: Bind = Bind()
 
 
 class Service(BaseModel):
     container_name: str
     ports: list[Port]
     volumes: list[Mount]
+    group_add: list[str] = []
+    environment: dict[str, str | None] = {}
 
 
 class Named(BaseModel):
@@ -79,7 +88,9 @@ class Compose:
         assert result.returncode == 0, result.stderr
         return result.stdout
 
-    def instance(self, name: str, port: int, secrets: dict[str, str]) -> str:
+    def instance(
+        self, name: str, port: int, secrets: dict[str, str], docker_gid: str | None = None
+    ) -> str:
         template = (EXAMPLE / ".env.example").read_text(encoding="utf-8")
         values = {
             "INSTANCE_NAME": name,
@@ -91,8 +102,11 @@ class Compose:
             key = line.split("=", 1)[0]
             lines.append(f"{key}={values[key]}" if key in values else line)
         variables = self.scratch / f"{name}-variables"
+        if docker_gid is not None:
+            lines += ["INSTANCE_HOST_DOCKER=1", f"INSTANCE_DOCKER_GID={docker_gid}"]
         variables.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return self.render(COMPOSE, OVERRIDE, variables=variables, project=name)
+        files = (COMPOSE, OVERRIDE) if docker_gid is None else (COMPOSE, OVERRIDE, HOST_DOCKER)
+        return self.render(*files, variables=variables, project=name)
 
 
 def find_compose() -> tuple[str, ...] | None:
@@ -158,6 +172,41 @@ def test_default_setup_is_still_one_container_without_a_project_file(compose: Co
     assert rendered.name == "code-factory"
     assert rendered.published_ports == DEFAULT_HOST_PORTS
     assert all("project.env" not in item.source for item in rendered.factory.volumes)
+
+
+def test_an_instance_without_the_switch_renders_no_socket_group_extra_bind_or_variable(
+    compose: Compose,
+) -> None:
+    secrets = dict.fromkeys(SECRET_VARIABLES, "unused")
+
+    service = Rendered.model_validate_json(compose.instance("alpha", 7341, secrets)).factory
+
+    assert {mount.target for mount in service.volumes} >= {"/run/project.env"}
+    assert all(
+        mount.target not in {"/var/run/docker.sock", *HOST_DOCKER_PATHS}
+        for mount in service.volumes
+    )
+    assert service.group_add == []
+    assert "CF_LIVE_ROOT" not in service.environment
+    assert "CF_INSTANCE" not in service.environment
+
+
+def test_an_instance_with_the_switch_renders_the_socket_group_binds_and_variables(
+    compose: Compose,
+) -> None:
+    secrets = dict.fromkeys(SECRET_VARIABLES, "unused")
+
+    service = Rendered.model_validate_json(compose.instance("alpha", 7341, secrets, "998")).factory
+
+    by_target = {mount.target: mount for mount in service.volumes}
+    for path in ("/var/run/docker.sock", *HOST_DOCKER_PATHS):
+        assert by_target[path].type == "bind"
+        assert by_target[path].source == path
+        assert not by_target[path].bind.create_host_path
+    assert service.group_add == ["998"]
+    assert service.environment["CF_LIVE_ROOT"] == "/home/factory/cf-live"
+    assert service.environment["CF_INSTANCE"] == "alpha"
+    assert "/run/project.env" in by_target
 
 
 def test_override_variables_are_all_in_the_example_env() -> None:

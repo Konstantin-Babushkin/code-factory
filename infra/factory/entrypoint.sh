@@ -86,4 +86,23 @@ case $verdict in
   deploy-*) make -C "$CF_DIR" t3.deploy ;;
 esac
 
+# Reports whether the host Docker socket (L61) is mounted and answers; it never fails the start.
+DOCKER_SOCKET=${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+DOCKER_TIMEOUT=${HOST_DOCKER_TIMEOUT:-5}
+
+host_docker_verdict() {
+  if [ ! -S "$DOCKER_SOCKET" ]; then
+    echo off
+    return 0
+  fi
+  if docker_error=$(timeout "$DOCKER_TIMEOUT" docker version --format '{{.Server.Version}}' 2>&1 > /dev/null); then
+    echo on
+    return 0
+  fi
+  docker_error=$(printf '%s\n' "$docker_error" | head -n 1)
+  echo "unreachable: ${docker_error:-no answer within ${DOCKER_TIMEOUT}s}"
+}
+
+echo "factory-entrypoint host-docker: $(host_docker_verdict)"
+
 exec "$@"

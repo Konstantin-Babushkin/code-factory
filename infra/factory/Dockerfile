@@ -7,6 +7,8 @@ ARG CODEX_VERSION=0.167.2
 ARG GSD_VERSION=1.20.1
 ARG GH_VERSION=2.106.0
 ARG PNPM_VERSION=12.18.0
+ARG DOCKER_CLI_VERSION=5:29.10.1-1~debian.12~bookworm
+ARG DOCKER_COMPOSE_VERSION=5.8.1-1~debian.12~bookworm
 ARG UV_VERSION=0.12.21
 ARG PYTHON_VERSION=3.14
 
@@ -60,6 +62,15 @@ ENV CHROME_BIN=/usr/bin/chromium \
 # style off (L58). The style file itself comes from the ~/.t3 volume; a missing file is ignored.
 RUN mkdir -p /etc/claude-code \
  && echo '{"outputStyle":"strict-realistic-agent"}' > /etc/claude-code/managed-settings.json
+
+# Docker CLI and Compose plugin only: no daemon, no containerd. Without a mounted socket they do
+# nothing; an instance gets the host's daemon only through host-docker.override.yml (L61).
+RUN install -d -m 0755 /etc/apt/keyrings \
+ && curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends docker-ce-cli=${DOCKER_CLI_VERSION} docker-compose-plugin=${DOCKER_COMPOSE_VERSION} \
+ && rm -rf /var/lib/apt/lists/*
 
 USER factory
 
