@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { debtTitle, debtToStart, parseDebtItem } from "../workflows/lib/debt.ts";
+import { debtRunState, debtTitle, debtToStart, parseDebtItem } from "../workflows/lib/debt.ts";
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
@@ -10,7 +10,7 @@ const item = (severity?: string, effort?: string, date?: string): string =>
 const order = (
   items: Record<string, string>, prefer?: "severity" | "effort", maxQueued = 99,
 ): ReadonlyArray<string> =>
-  debtToStart(Object.keys(items), new Map(Object.entries(items)), new Set(), keyOf, 0, maxQueued, prefer);
+  debtToStart({ files: Object.keys(items), texts: new Map(Object.entries(items)), startedKeys: new Set(), keyOf, queued: 0, maxQueued, prefer });
 
 test("parseDebtItem severity: first word, case-insensitive, unknown is null", () => {
   const cases: ReadonlyArray<[string, string | null]> = [
@@ -56,14 +56,16 @@ test("debtToStart: unstarted markdown items, up to the cap", () => {
   const files = ["d/b.md", "d/a.md", "d/TEMPLATE.txt", "d/c.md"];
   const texts = new Map(files.map((f) => [f, item("must", "low")] as [string, string]));
   const started = new Set([keyOf("d/a.md")]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 1), ["d/b.md"]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 0, 5), ["d/b.md", "d/c.md"]);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 1, 1), []);
-  assert.deepEqual(debtToStart(files, texts, started, keyOf, 3, 1), []);
+  const input = { files, texts, startedKeys: started, keyOf };
+  assert.deepEqual(debtToStart({ ...input, queued: 0, maxQueued: 1 }), ["d/b.md"]);
+  assert.deepEqual(debtToStart({ ...input, queued: 0, maxQueued: 5 }), ["d/b.md", "d/c.md"]);
+  assert.deepEqual(debtToStart({ ...input, queued: 1, maxQueued: 1 }), []);
+  assert.deepEqual(debtToStart({ ...input, queued: 3, maxQueued: 1 }), []);
 });
 
 test("debtToStart skips files with no text", () => {
-  assert.deepEqual(debtToStart(["d/a.md", "d/b.md"], new Map([["d/b.md", item()]]), new Set(), keyOf, 0, 5), ["d/b.md"]);
+  const texts = new Map([["d/b.md", item()]]);
+  assert.deepEqual(debtToStart({ files: ["d/a.md", "d/b.md"], texts, startedKeys: new Set(), keyOf, queued: 0, maxQueued: 5 }), ["d/b.md"]);
 });
 
 test("debtToStart ranks by severity, then effort, then oldest date, then path", () => {
@@ -113,4 +115,31 @@ test("debtToStart with no items picks nothing", () => {
 test("debtTitle", () => {
   assert.equal(debtTitle("d/2026-x.md", "Severity: must\n# Flaky rebase\nbody"), "Flaky rebase");
   assert.equal(debtTitle("d/2026-x.md", "no heading"), "2026-x");
+});
+
+test("debtRunState counts only live runs of this repo's debt keys", () => {
+  const runs = [
+    { id: "1", key: "cf/r/debt/d/a.md/" },
+    { id: "2", key: "cf/r/debt/d/b.md/" },
+    { id: "3", key: "cf/other/debt/d/a.md/" },
+    { id: "4", key: "cf/ab/debt/d/a.md/" },
+    { id: "5", key: "cf/r/T-1/" },
+    { id: "6", key: null },
+    { id: "7" },
+  ];
+  const cases: ReadonlyArray<[string, ReadonlyArray<string>, string, number]> = [
+    ["live debt runs of the repo", ["1", "2", "3"], "r", 2],
+    ["an ended run is not queued", ["2"], "r", 1],
+    ["a repo whose name is a prefix of another", ["1", "4"], "a", 0],
+    ["the other repo with a longer name", ["1", "4"], "ab", 1],
+    ["a live non-debt run and keyless runs", ["5", "6", "7"], "r", 0],
+    ["no live runs", [], "r", 0],
+  ];
+  for (const [name, live, repo, want] of cases) assert.equal(debtRunState(runs, new Set(live), repo).queued, want, name);
+});
+
+test("debtRunState startedKeys has every run key, a keyless run as the empty string", () => {
+  const state = debtRunState([{ id: "1", key: "cf/r/debt/d/a.md/" }, { id: "2" }, { id: "3", key: null }], new Set(), "r");
+  assert.deepEqual([...state.startedKeys].sort(), ["", "cf/r/debt/d/a.md/"]);
+  assert.deepEqual([...debtRunState([], new Set(), "r").startedKeys], []);
 });
