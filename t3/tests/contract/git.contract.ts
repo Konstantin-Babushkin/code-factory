@@ -222,6 +222,36 @@ export const defineGitContract = (open: OpenScene): void => {
     assert.equal((await s.port.removeWorktree(project, dir)).ok, false);
   });
 
+  scenario("addWorktreeAt makes a detached worktree of that commit, not of the base that moved on, and fails as a value for an unknown commit or a taken dir", async (s) => {
+    const remote = await s.createRemote({ "a.txt": "1" });
+    const project = await s.clone(remote);
+    const first = sha(await s.port.resolveRef(project, "HEAD"));
+    const second = await s.commit(project, { "b.txt": "2" }, "work");
+    const dir = await s.newDir();
+    assert.deepEqual(await s.port.addWorktreeAt({ project, dir, commit: first }), { ok: true });
+    assert.equal(await s.port.resolveRef(dir, "HEAD"), first);
+    assert.deepEqual((await s.port.listWorktrees(project)).find((w) => w.path === dir), { path: dir, ref: null });
+    assert.equal((await s.port.addWorktreeAt({ project, dir, commit: second })).ok, false, "the dir is taken");
+    assert.deepEqual(await s.port.removeWorktree(project, dir), { ok: true });
+    assert.equal((await s.port.addWorktreeAt({ project, dir: await s.newDir(), commit: "0".repeat(40) })).ok, false);
+  });
+
+  scenario("isAncestor is true for a commit and its descendants, false for a side branch, and null for a commit git does not know", async (s) => {
+    const remote = await s.createRemote({ "a.txt": "1" });
+    const mine = await s.clone(remote);
+    const base = sha(await s.port.resolveRef(mine, "HEAD"));
+    await s.checkout(mine, "side", true);
+    const onSide = await s.commit(mine, { "c.txt": "3" }, "on side");
+    await s.checkout(mine, "main", false);
+    const onMain = await s.commit(mine, { "b.txt": "2" }, "on main");
+    assert.equal(await s.port.isAncestor(mine, base, onMain), true);
+    assert.equal(await s.port.isAncestor(mine, onMain, onMain), true);
+    assert.equal(await s.port.isAncestor(mine, onMain, base), false);
+    assert.equal(await s.port.isAncestor(mine, onMain, onSide), false);
+    assert.equal(await s.port.isAncestor(mine, "0".repeat(40), onMain), null);
+    assert.equal(await s.port.isAncestor(await s.plainDir(), base, onMain), null);
+  });
+
   scenario("listBranches matches a ref prefix only", async (s) => {
     const remote = await s.createRemote({ "a.txt": "1" });
     const mine = await s.clone(remote);

@@ -37,6 +37,8 @@ export class FakeGit implements GitPort, GitScene {
   private seq = 0;
   private clock = 1_700_000_000_000;
   private dirs = 0;
+  // A scenario's seam: the next `addWorktreeAt` fails with this text (the disk is full, the directory cannot be made).
+  addWorktreeAtFailure: string | null = null;
 
   // ---------- the commit graph ----------
 
@@ -220,6 +222,20 @@ export class FakeGit implements GitPort, GitScene {
     return ok;
   }
 
+  async addWorktreeAt({ project, dir, commit }: { project: string; dir: string; commit: string }): Promise<GitStep> {
+    const co = this.at(project);
+    if (this.addWorktreeAtFailure !== null) return fail(this.addWorktreeAtFailure);
+    if (co === null || !this.commits.has(commit)) return fail(`fatal: invalid reference: ${commit}`);
+    if (this.checkouts.has(dir)) return fail(`fatal: '${dir}' already exists`);
+    this.checkouts.set(dir, { repo: co.repo, head: { detached: commit }, untracked: new Map(), isMain: false });
+    return ok;
+  }
+
+  async isAncestor(dir: string, ancestor: string, descendant: string): Promise<boolean | null> {
+    if (this.at(dir) === null || !this.commits.has(ancestor) || !this.commits.has(descendant)) return null;
+    return this.ancestors(descendant).has(ancestor);
+  }
+
   async removeWorktree(project: string, dir: string): Promise<GitStep> {
     const co = this.checkouts.get(dir);
     if (co === undefined || co.isMain || co.repo !== this.at(project)?.repo) return fail(`fatal: '${dir}' is not a working tree`);
@@ -394,6 +410,29 @@ export class FakeGit implements GitPort, GitScene {
   }
 
   // ---------- scenario seam (pipeline scenarios, not the contract) ----------
+
+  // Another change lands on origin/<baseRef> after the merge: the tip moves on and the merge commit stays its ancestor.
+  landOnBase(baseRef: string): string {
+    const heads = this.scenarioOrigin();
+    const tip = this.commitAt(heads.get(baseRef) as string);
+    const later = this.makeCommit([tip.sha], this.withFiles(tip.tree, { "later.txt": "landed after the merge" }), "later work", undefined);
+    heads.set(baseRef, later.sha);
+    return later.sha;
+  }
+
+  // The base was rewritten: origin/<baseRef> is now a commit that does not hold the merge commit.
+  rewriteBase(baseRef: string): string {
+    const heads = this.scenarioOrigin();
+    const rewritten = this.makeCommit([], this.withFiles(EMPTY_TREE, { "README.md": "rewritten history" }), "rewritten", undefined);
+    heads.set(baseRef, rewritten.sha);
+    return rewritten.sha;
+  }
+
+  private scenarioOrigin(): Map<string, string> {
+    const heads = this.adoptFrom === null ? undefined : this.remotes.get(this.adoptFrom);
+    if (heads === undefined) throw new Error("fake git: not a scenario git");
+    return heads;
+  }
 
   // A git whose origin has `main` and `baseRef` plus a merge commit `mergeSha` on it (what GitHub's merge of a PR leaves behind),
   // where any directory the pipeline names is a clone of that origin.
