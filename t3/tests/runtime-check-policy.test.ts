@@ -28,12 +28,22 @@ describe("the runtime block of a repo config", () => {
   test("an enabled block with its fields is on, and the optional ones take their defaults", () => {
     assert.deepEqual(runtimeConfig(on(block)), {
       kind: "on",
-      settings: { composeFiles: ["compose.yaml"], profile: null, envFile: null, service: "web", readiness: "healthcheck", startTimeoutMinutes: 15, stopTimeoutMinutes: 5 },
+      settings: { composeFiles: ["compose.yaml"], profile: null, envFile: null, service: "web", readiness: "healthcheck", startTimeoutMinutes: 15, stopTimeoutMinutes: 5, baseline: [] },
     });
     assert.deepEqual(runtimeConfig(on({ ...block, composeFiles: ["a.yaml", "/abs/b.yaml"], profile: "dev", envFile: "/run/project.env", readiness: "running", startTimeoutMinutes: 30, stopTimeoutMinutes: 2 })), {
       kind: "on",
-      settings: { composeFiles: ["a.yaml", "/abs/b.yaml"], profile: "dev", envFile: "/run/project.env", service: "web", readiness: "running", startTimeoutMinutes: 30, stopTimeoutMinutes: 2 },
+      settings: { composeFiles: ["a.yaml", "/abs/b.yaml"], profile: "dev", envFile: "/run/project.env", service: "web", readiness: "running", startTimeoutMinutes: 30, stopTimeoutMinutes: 2, baseline: [] },
     });
+  });
+
+  test("a baseline is the developer's sentences as written, and an empty or missing one is no sentences", () => {
+    const baselineOf = (value: unknown): ReadonlyArray<string> | null => {
+      const result = runtimeConfig(on({ ...block, baseline: value }));
+      return result.kind === "on" ? result.settings.baseline : null;
+    };
+    assert.deepEqual(baselineOf(["login works", "the list page shows 3 items"]), ["login works", "the list page shows 3 items"]);
+    assert.deepEqual(baselineOf([]), []);
+    assert.deepEqual(baselineOf(undefined), []);
   });
 
   test("a timeout may be as long as the bound and no longer", () => {
@@ -70,6 +80,10 @@ describe("the runtime block of a repo config", () => {
     ["a start timeout that is not a number", on({ ...block, startTimeoutMinutes: "15" }), /startTimeoutMinutes/],
     ["a stop timeout that is NaN", on({ ...block, stopTimeoutMinutes: Number.NaN }), /stopTimeoutMinutes/],
     ["a negative stop timeout", on({ ...block, stopTimeoutMinutes: -1 }), /stopTimeoutMinutes/],
+    ["a baseline that is not a list", on({ ...block, baseline: "login works" }), /runtime\.baseline must be a list of non-empty sentences/],
+    ["a baseline with a sentence that is not text", on({ ...block, baseline: ["login works", 3] }), /runtime\.baseline must be a list of non-empty sentences/],
+    ["a baseline with a blank sentence", on({ ...block, baseline: ["login works", "  "] }), /runtime\.baseline must be a list of non-empty sentences/],
+    ["a baseline that is null", on({ ...block, baseline: null }), /runtime\.baseline/],
     ["acceptance off", on(block, { acceptance: false }), /acceptance is off/],
     ["acceptance missing", { runtime: block }, /acceptance is off/],
     ["a block that is not an object", on("yes"), /runtime must be an object/],
@@ -85,6 +99,7 @@ describe("the runtime block of a repo config", () => {
   test("every problem of a block is named at once", () => {
     const problems = problemsOf(on({ enabled: true, composeFiles: [], readiness: "http", startTimeoutMinutes: 0 }, { acceptance: false }));
     assert.equal(problems.length, 5, problems.join(" | "));
+    assert.equal(problemsOf(on({ ...block, baseline: 5, startTimeoutMinutes: 0 })).length, 2);
     const reason = runtimeProblemsReason(problems);
     for (const part of ["acceptance is off", "composeFiles", "service names no service", "readiness", "startTimeoutMinutes"]) assert.ok(reason.includes(part), reason);
     assert.ok(reason.startsWith(`runtime check is switched on but cannot be used: ${problems[0]}; ${problems[1]}`), reason);
@@ -92,7 +107,7 @@ describe("the runtime block of a repo config", () => {
 });
 
 describe("the Compose model against the block", () => {
-  const settings = (readiness: "healthcheck" | "running"): RuntimeSettings => ({ composeFiles: ["compose.yaml"], profile: null, envFile: null, service: "web", readiness, startTimeoutMinutes: 15, stopTimeoutMinutes: 5 });
+  const settings = (readiness: "healthcheck" | "running"): RuntimeSettings => ({ composeFiles: ["compose.yaml"], profile: null, envFile: null, service: "web", readiness, startTimeoutMinutes: 15, stopTimeoutMinutes: 5, baseline: [] });
   const service = (name: string, hasHealthcheck: boolean): ComposeModel["services"][number] =>
     ({ name, containerName: null, publishedPorts: [], containerPorts: [], bindSources: [], networks: [], volumes: [], hasHealthcheck });
   const model = (...services: ComposeModel["services"][number][]): ComposeModel => ({ services, networks: [], volumes: [] });
@@ -117,7 +132,7 @@ describe("the Compose model against the block", () => {
 
 describe("where the stack starts from", () => {
   test("the worktree is the project directory; files, profile and env file come from the block", () => {
-    const s: RuntimeSettings = { composeFiles: ["a.yaml"], profile: "dev", envFile: "/run/project.env", service: "web", readiness: "running", startTimeoutMinutes: 1, stopTimeoutMinutes: 1 };
+    const s: RuntimeSettings = { composeFiles: ["a.yaml"], profile: "dev", envFile: "/run/project.env", service: "web", readiness: "running", startTimeoutMinutes: 1, stopTimeoutMinutes: 1, baseline: [] };
     assert.deepEqual(runtimeSetup(s, "/wt/x"), { projectDir: "/wt/x", composeFiles: ["a.yaml"], profile: "dev", envFile: "/run/project.env" });
   });
 });

@@ -188,6 +188,10 @@ export const runDirRemoval = (tempDir: string, dir: string): RunDirRemoval => {
   return { ok: true };
 };
 
+// The fresh worktree of the merged base tip that the post-merge live check runs the product from: one per run, under CF_LIVE_ROOT
+// (the directory the host Docker daemon sees at the same path). Not `liveDirName`: that one lives in the temp dir.
+export const postDirName = (runId: string): string => `cf-post-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
+
 export type PrListItem = { readonly url: string; readonly title: string; readonly body: string };
 // The open revert PR of PR `number` (GitHub titles it `Revert "<title>"` and says `Reverts <repo>#<n>`).
 export const pickRevertPr = (items: ReadonlyArray<PrListItem>, number: string, prTitle: string): string | null => {
@@ -516,6 +520,8 @@ export type RuntimeSettings = {
   readonly readiness: RuntimeReadiness;
   readonly startTimeoutMinutes: number;
   readonly stopTimeoutMinutes: number;
+  // Plain sentences the developer wrote: what must still hold on the merged base. Empty: the default check of `baselineChecks`.
+  readonly baseline: ReadonlyArray<string>;
 };
 // off: the repo did not switch it on. invalid: it did, and the block cannot be used; the run stops and never falls back to off.
 export type RuntimeConfig =
@@ -564,6 +570,13 @@ const readinessField = (v: unknown): Field<RuntimeReadiness> => {
   return v === "running" ? { value: "running" } : { problem: `runtime.readiness "${String(v)}" is neither "healthcheck" nor "running"` };
 };
 
+const baselineField = (v: unknown): Field<ReadonlyArray<string>> => {
+  if (v === undefined) return { value: [] };
+  return Array.isArray(v) && v.every((sentence) => typeof sentence === "string" && sentence.trim() !== "")
+    ? { value: v as ReadonlyArray<string> }
+    : { problem: "runtime.baseline must be a list of non-empty sentences" };
+};
+
 const problemOf = (field: Field<unknown>): ReadonlyArray<string> => ("problem" in field ? [field.problem] : []);
 
 export const runtimeConfig = (raw: unknown): RuntimeConfig => {
@@ -581,9 +594,10 @@ export const runtimeConfig = (raw: unknown): RuntimeConfig => {
   const readiness = readinessField(o.readiness);
   const start = minutesField("startTimeoutMinutes", o.startTimeoutMinutes, DEFAULT_START_MINUTES);
   const stop = minutesField("stopTimeoutMinutes", o.stopTimeoutMinutes, DEFAULT_STOP_MINUTES);
+  const baseline = baselineField(o.baseline);
   const problems = [
     ...(cfg.acceptance === true ? [] : ["acceptance is off, and the acceptance agent is what judges the running product"]),
-    ...[composeFiles, profile, envFile, service, readiness, start, stop].flatMap(problemOf),
+    ...[composeFiles, profile, envFile, service, readiness, start, stop, baseline].flatMap(problemOf),
   ];
   if (problems.length > 0) return { kind: "invalid", problems };
   return {
@@ -596,6 +610,7 @@ export const runtimeConfig = (raw: unknown): RuntimeConfig => {
       readiness: (readiness as { value: RuntimeReadiness }).value,
       startTimeoutMinutes: (start as { value: number }).value,
       stopTimeoutMinutes: (stop as { value: number }).value,
+      baseline: (baseline as { value: ReadonlyArray<string> }).value,
     },
   };
 };
@@ -665,3 +680,90 @@ export const runtimeLockReleased = (current: string | null, runId: string): stri
 // A port result that is not the wanted outcome, as one line (the port's own text, or what is missing on this host).
 export const runtimeProblemText = (result: { readonly kind: "unavailable"; readonly missing: string } | { readonly kind: "failed" | "refused"; readonly reason: string }): string =>
   result.kind === "unavailable" ? `${result.missing} is missing` : result.reason;
+
+// --- cf@7 post-merge live check (L61 task 4): the product runs on the commit that is really on the base after the merge ---
+// One check after every merge path. Its end is one of three verdicts; only `broken` shows the base is wrong, so only it opens a revert PR.
+
+// How far the merged base could be put in front of the check: `ready` is the one good end.
+export type PostBaseOutcome = "ready" | "no-live-root" | "not-on-base" | "worktree-failed";
+
+export type LiveCriterionResult = { readonly criterion: string; readonly isUserVisible: boolean; readonly met: boolean; readonly evidence: string };
+export type LiveBaselineResult = { readonly check: string; readonly met: boolean; readonly evidence: string };
+// What the live-check agent observed on the running merged base.
+export type LiveReport = {
+  readonly isLive: { readonly met: boolean; readonly evidence: string };
+  readonly criteria: ReadonlyArray<LiveCriterionResult>;
+  readonly baseline: ReadonlyArray<LiveBaselineResult>;
+};
+
+// The checks of the baseline the agent must report on: the developer's sentences, or the one default.
+export const baselineChecks = (settings: Pick<RuntimeSettings, "service" | "baseline">): ReadonlyArray<string> =>
+  settings.baseline.length > 0 ? settings.baseline : [`The service under test (${settings.service}) answers requests and is healthy`];
+
+// The stage where the check ended, with what it saw there. Stages are in the order they run; only a failure or the report ends it.
+export type PostMergeEnd =
+  | { readonly stage: "base"; readonly outcome: Exclude<PostBaseOutcome, "ready">; readonly detail: string }
+  | { readonly stage: "command"; readonly command: string; readonly tail: string }
+  | { readonly stage: "plan"; readonly outcome: "failed" | "invalid" | "unavailable" | "refused"; readonly detail: string }
+  | { readonly stage: "start"; readonly outcome: "failed" | "timedOut" | "unavailable" | "refused" | "joinFailed"; readonly detail: string }
+  | { readonly stage: "agent"; readonly reason: string }
+  | { readonly stage: "report"; readonly report: LiveReport; readonly criteria: number; readonly baseline: number };
+
+export type PostMergeProblem = { readonly kind: "broken" | "cannot-judge"; readonly reason: string };
+export type PostMergeVerdict = { readonly kind: "pass" } | PostMergeProblem;
+
+const POST_MERGE_REASON_CHARS = 500;
+const broken = (reason: string): PostMergeProblem => ({ kind: "broken", reason });
+const cannotJudge = (reason: string): PostMergeProblem => ({ kind: "cannot-judge", reason });
+
+const reportVerdict = (end: Extract<PostMergeEnd, { stage: "report" }>): PostMergeVerdict => {
+  const { report } = end;
+  const unmet = [
+    ...(report.isLive.met ? [] : [`the change is not live on the merged base: ${report.isLive.evidence}`]),
+    ...report.criteria.filter((c) => c.isUserVisible && !c.met).map((c) => `criterion not met: ${c.criterion}: ${c.evidence}`),
+    ...report.baseline.filter((b) => !b.met).map((b) => `baseline check not met: ${b.check}: ${b.evidence}`),
+  ];
+  if (unmet.length > 0) return broken(cut(unmet.join("; "), POST_MERGE_REASON_CHARS));
+  const gaps = [
+    ...(report.criteria.length < end.criteria ? [`${report.criteria.length} of ${end.criteria} acceptance criteria reported`] : []),
+    ...(report.baseline.length < end.baseline ? [`${report.baseline.length} of ${end.baseline} baseline checks reported`] : []),
+    ...[report.isLive.evidence, ...report.criteria.map((c) => c.evidence), ...report.baseline.map((b) => b.evidence)]
+      .filter((evidence) => evidence.trim() === "").map(() => "an item has no evidence"),
+  ];
+  return gaps.length > 0 ? cannotJudge(cut(`the report does not confirm everything: ${[...new Set(gaps)].join("; ")}`, POST_MERGE_REASON_CHARS)) : { kind: "pass" };
+};
+
+// Never a pass unless the command passed (or there is none), the stack started and the agent confirmed everything with evidence.
+export const postMergeVerdict = (end: PostMergeEnd): PostMergeVerdict => {
+  if (end.stage === "base") return cannotJudge(`the merged base cannot be put in front of the check (${end.outcome}): ${end.detail}`);
+  if (end.stage === "command") return broken(`the post-merge command failed (${end.command}): ${cut(end.tail.trim().split("\n").slice(-3).join(" | "), 240)}`);
+  if (end.stage === "plan") {
+    return end.outcome === "failed" || end.outcome === "invalid"
+      ? broken(`the product's setup cannot be read on the merged base: ${end.detail}`)
+      : cannotJudge(`the runtime cannot be used (${end.outcome}): ${end.detail}`);
+  }
+  if (end.stage === "start") {
+    return end.outcome === "failed" || end.outcome === "timedOut"
+      ? broken(`the product does not ${end.outcome === "timedOut" ? "start in time" : "start"} on the merged base: ${end.detail}`)
+      : cannotJudge(`the runtime cannot be used (${end.outcome}): ${end.detail}`);
+  }
+  if (end.stage === "agent") return cannotJudge(`the live-check agent did not report: ${end.reason}`);
+  return reportVerdict(end);
+};
+
+// What the repo hold says (the operator reads it in `cf hold` and cf-watch alerts).
+export const postMergeHoldReason = (problem: PostMergeProblem, prUrl: string): string =>
+  problem.kind === "broken"
+    ? `live check failed after merging ${prUrl}: ${problem.reason}`
+    : `live check could not judge the base after merging ${prUrl}: ${problem.reason}`;
+
+export const revertNoteText = (revertPr: string | null, isRequested: boolean): string =>
+  revertPr !== null ? `revert PR ${revertPr}`
+    : isRequested ? "revert requested via GitHub; PR not found yet, check open PRs"
+    : "revert PR not opened (open one by hand)";
+
+// The message the run stops with. A broken base names the revert PR; a base nobody could judge says that no revert was opened.
+export const postMergeStopMessage = (problem: PostMergeProblem, prUrl: string, repo: string, revertNote: string | null): string =>
+  problem.kind === "broken"
+    ? `live check failed: ${prUrl} merged, ${revertNote ?? "revert PR not opened"}, ${repo} on hold (cf unhold ${repo})`
+    : `live check could not judge: ${prUrl} merged, no revert PR opened, ${repo} on hold (cf unhold ${repo}): ${cut(problem.reason, 300)}`;
