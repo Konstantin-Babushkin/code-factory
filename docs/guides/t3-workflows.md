@@ -23,7 +23,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
 | `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@5 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git, gh, shell, prompt files), `spend.ts`, `spend-cli.ts`, `livecheck-cli.ts` |
-| `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals |
+| `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass) |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
 | `prompts/*.md` | stage prompts, `{{var}}` placeholders; pinned per run at start (`prompts` step) |

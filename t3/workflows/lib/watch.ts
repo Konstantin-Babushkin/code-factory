@@ -3,6 +3,7 @@
 // It imports only types from policy.ts: a static runtime import would be served from the module cache
 // after a policy-only change, so the few helpers it needs from there are private copies below.
 import type { Hold, Pause } from "./policy.ts";
+import type { NotifyResult } from "./ports/notify.ts";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const asRecord = (v: unknown): Record<string, unknown> =>
@@ -10,7 +11,6 @@ const asRecord = (v: unknown): Record<string, unknown> =>
 const strings = (v: unknown): ReadonlyArray<string> => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export const TELEGRAM_LIMIT = 4096;
 export const EXCERPT_LIMIT = 600;
 const DEFAULT_REMINDER_MS = 30 * 60000;
 const DEFAULT_WORK_HOURS = "09:00-21:00";
@@ -227,19 +227,14 @@ export const parseLoadFailures = (ndjson: string, sinceMs: number): ReadonlyArra
   return out;
 };
 
-export type Attempt =
-  | { readonly kind: "logged" }
-  | { readonly kind: "response"; readonly status: number; readonly ok: boolean }
-  | { readonly kind: "error" };
+// "recorded": the send was accepted or only logged; "retry": the next pass sends it again.
+export const deliveryOutcome = (a: NotifyResult): "recorded" | "retry" =>
+  a.kind === "sent" || a.kind === "logged" ? "recorded" : "retry";
 
-// "recorded": the send was accepted (2xx and ok: true) or only logged; "retry": the next pass sends it again.
-export const deliveryOutcome = (a: Attempt): "recorded" | "retry" => {
-  if (a.kind === "logged") return "recorded";
-  return a.kind === "response" && a.status >= 200 && a.status < 300 && a.ok ? "recorded" : "retry";
+export const attemptNote = (a: NotifyResult): string => {
+  if (a.kind === "rejected") return a.status >= 200 && a.status < 300 ? `telegram ${a.status} not ok` : `telegram ${a.status}`;
+  return a.kind === "failed" ? "send failed" : a.kind;
 };
-
-export const attemptNote = (a: Attempt): string =>
-  a.kind === "response" ? `telegram ${a.status}${a.ok ? "" : " not ok"}` : a.kind === "error" ? "send failed" : "logged";
 
 // Every message is `[TAG] <T-NNNN> <title>`, an optional fact line and an optional command-or-link line.
 const TITLE_LIMIT = 50;

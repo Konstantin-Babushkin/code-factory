@@ -18,10 +18,10 @@ const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isImageStale,
   isRecentlyEnded, ledgerKey, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseTransition,
-  remindersFor, TELEGRAM_LIMIT,
+  remindersFor,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
-type Attempt = import("./lib/watch.ts").Attempt;
-type AlertSettings = import("./lib/watch.ts").AlertSettings;
+const NOTIFY = fileURLToPath(new URL("./lib/ports/notify.ts", import.meta.url));
+const { createNotify } = (await import(`./lib/ports/notify.ts?v=${statSync(NOTIFY).mtimeMs}`)) as typeof import("./lib/ports/notify.ts");
 type OpenQuestion = import("./lib/watch.ts").OpenQuestion;
 
 const { workflow, step, skip, store, runs, every, Tick } = T3;
@@ -76,22 +76,6 @@ const LOG_DIR = `${homedir()}/.t3/userdata/logs/`;
 const STOPPED_WINDOW_MS = 24 * 3600000;
 const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
 
-const sendTelegram = (cfg: AlertSettings, text: string) =>
-  Effect.promise(async (): Promise<Attempt> => {
-    if (!cfg.telegramTokenFile || !cfg.chatId) return { kind: "logged" };
-    try {
-      const token = readFileSync(cfg.telegramTokenFile, "utf8").trim();
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20000),
-        body: JSON.stringify({ chat_id: cfg.chatId, text: cut(text, TELEGRAM_LIMIT), disable_web_page_preview: true }),
-      });
-      const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
-      return { kind: "response", status: res.status, ok: body?.ok === true };
-    } catch {
-      return { kind: "error" };
-    }
-  });
-
 const readOr = (path: string): string => {
   try { return readFileSync(path, "utf8"); } catch { return ""; }
 };
@@ -101,11 +85,12 @@ const watchOnce = Effect.gen(function* () {
   const now = Date.now();
   const iso = new Date(now).toISOString();
   const lines: string[] = [];
+  const notify = createNotify({ tokenFile: cfg.telegramTokenFile, chatId: cfg.chatId });
 
   // Sends `text`; true when accepted (recorded), false when the next pass should retry.
   const deliver = (text: string) =>
     Effect.gen(function* () {
-      const attempt = yield* sendTelegram(cfg, text);
+      const attempt = yield* Effect.promise(() => notify.send(text));
       const accepted = deliveryOutcome(attempt) === "recorded";
       const how = accepted ? (attempt.kind === "logged" ? "logged" : "sent") : `retry (${attemptNote(attempt)})`;
       lines.push(`${how}: ${cut(text.split("\n")[0] ?? "", 160)}`);

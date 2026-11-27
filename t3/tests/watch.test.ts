@@ -131,18 +131,20 @@ test("diskTransition", () => {
   for (const [prev, free, want] of cases) assert.equal(diskTransition(prev, free, 1), want, `${prev} ${free}`);
 });
 
-test("deliveryOutcome", () => {
-  const cases: ReadonlyArray<[Parameters<typeof deliveryOutcome>[0], string]> = [
-    [{ kind: "response", status: 200, ok: true }, "recorded"],
-    [{ kind: "response", status: 200, ok: false }, "retry"],
-    [{ kind: "response", status: 400, ok: false }, "retry"],
-    [{ kind: "response", status: 429, ok: true }, "retry"],
-    [{ kind: "response", status: 500, ok: false }, "retry"],
-    [{ kind: "error" }, "retry"],
-    [{ kind: "logged" }, "recorded"],
+test("deliveryOutcome and attemptNote", () => {
+  const cases: ReadonlyArray<[Parameters<typeof deliveryOutcome>[0], string, string]> = [
+    [{ kind: "sent" }, "recorded", "sent"],
+    [{ kind: "logged" }, "recorded", "logged"],
+    [{ kind: "rejected", status: 200 }, "retry", "telegram 200 not ok"],
+    [{ kind: "rejected", status: 403 }, "retry", "telegram 403"],
+    [{ kind: "rejected", status: 429 }, "retry", "telegram 429"],
+    [{ kind: "rejected", status: 500 }, "retry", "telegram 500"],
+    [{ kind: "failed" }, "retry", "send failed"],
   ];
-  for (const [attempt, want] of cases) assert.equal(deliveryOutcome(attempt), want, JSON.stringify(attempt));
-  assert.equal(attemptNote({ kind: "response", status: 403, ok: false }), "telegram 403 not ok");
+  for (const [result, outcome, note] of cases) {
+    assert.equal(deliveryOutcome(result), outcome, JSON.stringify(result));
+    assert.equal(attemptNote(result), note, JSON.stringify(result));
+  }
 });
 
 test("isRecentlyEnded, isImageStale", () => {
