@@ -347,7 +347,7 @@ when the installed `t3` or `claude` is not the Dockerfile pin: record on the can
   t3/tests/step-names.test.ts` rewrites it and the diff is the review.
 - A bug found live gets a scenario that fails without its fix (`yolo-bugs.test.ts` has the four of
   2026-11-26); revert the fix on a scratch branch and see it red before you trust it.
-- Stryker covers `lib/**` except `repo-ops.ts` and `ports/engine-t3.ts` (no tests yet, see
-  `docs/tech_debt/active/2026-11-27-repo-ops-untested-and-unmutated.md`). The enforcement:
+- Stryker covers all of `lib/**` except the `*-cli.ts` entries, `repo-ops.ts` (`repo-ops-git.test.ts`,
+  `repo-ops-composites.test.ts`) and `ports/engine-t3.ts` (`engine-t3.test.ts` over the fake T3 globals) included. The enforcement:
   `tsc`, ESLint (`no-restricted-globals`/`-imports` for `pipeline.ts` and the engine port) and
   dependency-cruiser (`pipeline-*`, `child-process-only-in-adapters`) in `make verify`.

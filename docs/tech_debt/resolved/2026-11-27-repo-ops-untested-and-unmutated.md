@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: high
-Status: active
+Status: resolved
+Resolved in: cba5bb25f66dab790f6fc6cdc8b4bd3d70244abf (the refactor commit; the tests, the dropped Stryker exclusions and this move are the next commit, "test(t3): kill the mutants of repo-ops.ts and engine-t3.ts")
 Date: 2026-11-27
 Source: T-0147 (cf-ports task 3, L59)
 Related files:
@@ -19,6 +20,8 @@ A wrong branch in a rebase, push, revert or cleanup helper, or a wrong mapping i
 Update (T-0149, cf-ports 5): the configured shell commands moved behind `lib/ports/shell.ts` with a fake and a contract suite on real `sh`; the file is mutated by Stryker. What remains here is the `gh` helpers (git moved behind `lib/ports/git.ts` in T-0148) and the engine adapter.
 
 Update (T-0154, cf-ports 6): the `gh` helpers moved behind `lib/ports/github.ts` (fake, recorded fixtures, contract; mutated by Stryker). `repo-ops.ts` no longer spawns anything. It is not empty: it holds the git composites (rebase, verify, e2e, red check, push, live test, revert by git, cleanup), covered by `repo-ops-git.test.ts` and the scenarios over the fakes, and the prompt and repo-config file loaders (host port, task 10). It stays excluded from Stryker until the composites have tests that kill their mutants. What remains here is that file and the engine adapter.
+
+Update (T-0161): both files are mutated by Stryker (exclusions dropped from `t3/stryker.config.json`; threshold and coverage floor unchanged). `repo-ops-composites.test.ts` and `repo-ops-git.test.ts` cover the git composites with outcome tests over the fake git, shell, GitHub and host; `repo-ops.ts` stays (it still holds the composites), with the fetch plus worktree-add and push-or-throw steps shared and `isSha` taking `null`. `engine-t3.test.ts` covers the adapter's mapping over `tests/fakes/t3-globals.ts`. What a fake cannot show (the real runtime driving the adapter) is filed as `2026-11-27-engine-t3-runtime-behaviour-unchecked.md`.
 
 ## Next step
 Revisit with cf-ports task 10 (host: the file loaders) and a mutation pass over the git composites that remain in `repo-ops.ts` (git, shell and github are done: each has a fake and a contract suite); then drop the Stryker exclusion, or delete the file if nothing is left. The engine adapter gets its contract with `make contract.live` (task 10).
