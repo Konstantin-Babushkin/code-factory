@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  duplicateWorkflows, latestRegistered, missingWorkflows, registerSince, workflowVersions,
+  chooseRegistration, duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistrationRecord, registerSince,
+  registrationRecordText, workflowVersions,
 } from "../workflows/lib/livecheck.ts";
 import { loadFailure, registered } from "./server-log-lines.ts";
 
@@ -57,4 +58,61 @@ test("registerSince: only a changed cf.ts makes the loader reload, so only then 
   assert.equal(registerSince("aaa", "bbb", 1000), 1000);
   assert.equal(registerSince("", "bbb", 1000), 1000);
   assert.equal(registerSince("", "", 1000), 1000);
+});
+
+const EVENT = registered("2026-11-27T06:00:00Z", ["cf@6", "cf-watch@1"]);
+const RECORD = { workflowsHash: "aaa", atMs: Date.parse("2026-11-27T04:00:00Z"), workflows: ["cf@6", "cf-debt@1"] };
+const saved = (record = RECORD) => ({ state: "saved", record }) as const;
+
+const CHOOSE_CASES: ReadonlyArray<[string, Parameters<typeof chooseRegistration>, ReturnType<typeof chooseRegistration>]> = [
+  ["an event in the log is used", [EVENT, { state: "absent" }, "aaa", 0],
+    { source: "event", atMs: EVENT.atMs, workflows: EVENT.workflows }],
+  ["no event and a record with the deployed hash: the record stands in, with its time and list", [null, saved(), "aaa", 0],
+    { source: "record", atMs: RECORD.atMs, workflows: RECORD.workflows }],
+  ["no event and a record with another hash is rejected", [null, saved(), "bbb", 0], { source: "none", reason: "other-hash" }],
+  ["no event and no record fails as no record", [null, { state: "absent" }, "aaa", 0], { source: "none", reason: "no-record" }],
+  ["no event and an unreadable record fails as unreadable", [null, { state: "unreadable" }, "aaa", 0],
+    { source: "none", reason: "unreadable-record" }],
+  ["a reload is expected and only a record exists: the record never satisfies the wait", [null, saved(), "aaa", 1000],
+    { source: "none", reason: "reload-expected" }],
+  ["a reload is expected and nothing is saved: still waits for an event", [null, { state: "absent" }, "aaa", 1000],
+    { source: "none", reason: "reload-expected" }],
+  ["a reload is expected and an event arrived: the event is used", [EVENT, saved(), "aaa", 1000],
+    { source: "event", atMs: EVENT.atMs, workflows: EVENT.workflows }],
+  ["an event and a record with the deployed hash: the event wins", [EVENT, saved(), "aaa", 0],
+    { source: "event", atMs: EVENT.atMs, workflows: EVENT.workflows }],
+  ["an event and a record with another hash: the event wins", [EVENT, saved(), "bbb", 0],
+    { source: "event", atMs: EVENT.atMs, workflows: EVENT.workflows }],
+];
+for (const [name, args, want] of CHOOSE_CASES) {
+  test(`chooseRegistration: ${name}`, () => assert.deepEqual(chooseRegistration(...args), want));
+}
+
+test("a record written by registrationRecordText reads back as the same record", () => {
+  assert.deepEqual(parseRegistrationRecord(registrationRecordText(RECORD)), saved());
+  assert.equal(registrationRecordText(RECORD), `{"workflows_hash":"aaa","at_ms":${RECORD.atMs},"workflows":["cf@6","cf-debt@1"]}\n`);
+});
+
+const UNREADABLE: ReadonlyArray<[string, string]> = [
+  ["empty text", ""],
+  ["text that is not JSON", "{"],
+  ["a JSON null", "null"],
+  ["a JSON string", '"x"'],
+  ["no hash", '{"at_ms":1,"workflows":[]}'],
+  ["an empty hash", '{"workflows_hash":"","at_ms":1,"workflows":[]}'],
+  ["a hash that is not text", '{"workflows_hash":5,"at_ms":1,"workflows":[]}'],
+  ["a time that is not a number", '{"workflows_hash":"a","at_ms":"1","workflows":[]}'],
+  ["no time", '{"workflows_hash":"a","workflows":[]}'],
+  ["no list", '{"workflows_hash":"a","at_ms":1}'],
+  ["a list that is not an array", '{"workflows_hash":"a","at_ms":1,"workflows":"cf@6"}'],
+  ["a list with a non-text entry", '{"workflows_hash":"a","at_ms":1,"workflows":["cf@6",2]}'],
+];
+for (const [name, text] of UNREADABLE) {
+  test(`parseRegistrationRecord: ${name} is unreadable`, () => assert.deepEqual(parseRegistrationRecord(text), { state: "unreadable" }));
+}
+
+test("parseRegistrationRecord: no file is absent, an empty list is a valid record", () => {
+  assert.deepEqual(parseRegistrationRecord(null), { state: "absent" });
+  assert.deepEqual(parseRegistrationRecord('{"workflows_hash":"a","at_ms":1,"workflows":[]}'),
+    saved({ workflowsHash: "a", atMs: 1, workflows: [] }));
 });

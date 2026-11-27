@@ -1,7 +1,10 @@
 // live-check.sh's decisions, one subcommand per call: node livecheck-cli.ts <cmd> <args...>. The server log is
 // read by ports/t3log.ts; the only other file reads of live-check are here; every decision is in livecheck.ts (and watch.ts for load failures).
 // Standalone process, so static imports are fine (no T3 module cache).
-import { missingWorkflows, duplicateWorkflows, latestRegistered, registerSince, workflowVersions } from "./livecheck.ts";
+import {
+  chooseRegistration, duplicateWorkflows, latestRegistered, missingWorkflows, parseRegistrationRecord, registerSince,
+  registrationRecordText, workflowVersions,
+} from "./livecheck.ts";
 import { createHost } from "./ports/host.ts";
 import { createT3Log } from "./ports/t3log.ts";
 import { loadFailuresSince } from "./watch.ts";
@@ -13,6 +16,12 @@ const host = createHost();
 const serverLog = (dir: string) => createT3Log({ dir });
 
 const lines = (text: string | undefined): string[] => (text ?? "").split("\n").filter(Boolean);
+
+const savedRegistration = (file: string) => {
+  if (!host.pathExists(file)) return parseRegistrationRecord(null);
+  const text = host.readText(file);
+  return parseRegistrationRecord(text.ok ? text.value : "");
+};
 
 const field = (json: string, path: string): string => {
   const value = path.split(".").reduce<unknown>((o, k) => (o == null ? o : (o as Record<string, unknown>)[k]), JSON.parse(json));
@@ -29,10 +38,20 @@ if (cmd === "expected") {
   }
   const source = names.value.map((f) => { const text = host.readText(`${dir}/${f}`); return text.ok ? text.value : ""; }).join("\n");
   console.log(workflowVersions(source).join("\n"));
-} else if (cmd === "registered") {
-  const since = Number(a[1]);
-  const at = latestRegistered(serverLog(a[0]!).events({ modifiedSinceMs: since }), since);
-  if (at !== null) console.log(`${at.atMs}\n${at.workflows.join("\n")}`);
+} else if (cmd === "evidence") {
+  // evidence <logDir> <sinceMs> <workflowsHash> <recordFile>: `event`|`record`, its time, its workflows (one per line), or `none` and why.
+  const [logDir, sinceText, currentHash, recordFile] = [a[0]!, a[1]!, a[2]!, a[3]!];
+  const since = Number(sinceText);
+  const event = latestRegistered(serverLog(logDir).events({ modifiedSinceMs: since }), since);
+  const evidence = chooseRegistration(event, savedRegistration(recordFile), currentHash, since);
+  console.log(evidence.source === "none" ? `none\n${evidence.reason}` : `${evidence.source}\n${evidence.atMs}\n${evidence.workflows.join("\n")}`);
+} else if (cmd === "save-record") {
+  // save-record <recordFile> <workflowsHash> <atMs> <workflows, one per line>
+  const written = host.writeFile(a[0]!, registrationRecordText({ workflowsHash: a[1]!, atMs: Number(a[2]), workflows: lines(a[3]) }));
+  if (!written.ok) {
+    console.error(written.reason);
+    process.exit(1);
+  }
 } else if (cmd === "missing") {
   console.log(missingWorkflows(lines(a[0]), lines(a[1])).join("\n"));
 } else if (cmd === "duplicates") {
@@ -45,6 +64,6 @@ if (cmd === "expected") {
 } else if (cmd === "field") {
   console.log(field(a[0]!, a[1]!));
 } else {
-  console.error("usage: livecheck-cli.ts expected|registered|missing|duplicates|load-failures|since|field <args>");
+  console.error("usage: livecheck-cli.ts expected|evidence|save-record|missing|duplicates|load-failures|since|field <args>");
   process.exit(2);
 }

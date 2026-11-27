@@ -167,7 +167,7 @@ questions. New runs start on cf@6; cf@2 to cf@5 were removed when no run of them
   `live-check/<sha>/<name>/`) and waits up to 5 min for both to end `completed` or `skipped`. A manual
   `cf-debt` run feeds debt as usual. The T3 loader reloads only when a workflow file changes: a deploy that
   leaves every deployed top-level file byte-identical (only `bin/cf` or prompts changed) gets no new event, so
-  live-check uses the latest one instead of waiting. "Deployed equals the tree" means every top-level file
+  live-check uses the latest one instead of waiting. The server log rotates (10 MB, 10 files, about two hours under load), so steps 2 and 3 leave `~/.t3/workflows/REGISTERED` next to `DEPLOYED`: the hash of the deployed top-level files, the event time and the registered list. With no reload expected and no event left in the log, a record of the same hash stands in for it; after a reload only a newer event counts, and an event in the log always wins. The record proves the server registered these bytes, not that it still has them after a later restart: step 3's load failures and step 4's real runs cover that. "Deployed equals the tree" means every top-level file
   byte-equal minus its stamp and no extra deployed `*.ts`. No T3 restart. **After the PR that introduces cf@3 merges, run
   `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
   deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the

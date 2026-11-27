@@ -13,6 +13,10 @@
 # runs it again; the second run finds the deploy done and the runs under the same key.
 # The T3 loader reloads only when the bytes of a top-level workflow file change: a deploy that leaves them
 # all equal (only bin/cf or prompts differ) gets no new event, so the latest one is used instead of waiting.
+# A skipped deploy gets no new event, and the server log rotates (10 MB, 10 files, about two hours under load), so
+# the event may be gone. Steps 2 and 3 therefore leave $T3_WORKFLOWS/REGISTERED next to DEPLOYED: the hash of the
+# deployed top-level workflow files, the event time and the registered list. With no reload expected and no event
+# in the log, a record of the same hash stands in for the event; after a reload only a newer event counts.
 # No T3 restart: lib/ hot-reloads (T-0105). Overrides for tests: T3_WORKFLOWS, LIVE_CHECK_LOGS,
 # LIVE_CHECK_REGISTER_WAIT (s, 90), LIVE_CHECK_RUN_WAIT (s, 300).
 set -u
@@ -24,6 +28,7 @@ LOGS=${LIVE_CHECK_LOGS:-$HOME/.t3/userdata/logs}
 REGISTER_WAIT=${LIVE_CHECK_REGISTER_WAIT:-90}
 RUN_WAIT=${LIVE_CHECK_RUN_WAIT:-300}
 export T3_WORKFLOWS=$W
+RECORD=$W/REGISTERED
 
 fail() { echo "FAIL: $*"; exit 1; }
 now_ms() { date +%s%3N; }
@@ -77,10 +82,17 @@ fi
 echo "2. waiting up to ${REGISTER_WAIT}s for a 'Workflows registered' event$([ "$SINCE" -gt 0 ] && echo " after the deploy") listing: $(echo "$EXPECTED" | tr '\n' ' ')"
 registered=""
 MISSING=""
+source=none
+reason=""
 deadline=$(( $(date +%s) + REGISTER_WAIT ))
 while :; do
-  registered=$(livecheck registered "$LOGS" "$SINCE") || fail "livecheck registered: $registered"
-  if [ -n "$registered" ]; then
+  evidence=$(livecheck evidence "$LOGS" "$SINCE" "$(workflows_hash)" "$RECORD") || fail "livecheck evidence: $evidence"
+  source=$(echo "$evidence" | head -1)
+  if [ "$source" = none ]; then
+    registered=""
+    reason=$(echo "$evidence" | tail -n +2)
+  else
+    registered=$(echo "$evidence" | tail -n +2)
     MISSING=$(livecheck missing "$EXPECTED" "$(echo "$registered" | tail -n +2)") || fail "livecheck missing: $MISSING"
     # Without a deploy-triggered reload no later event is coming, so the latest one is the answer.
     { [ -z "$MISSING" ] || [ "$SINCE" -eq 0 ]; } && break
@@ -88,9 +100,21 @@ while :; do
   [ "$(date +%s)" -ge "$deadline" ] && break
   sleep 3
 done
-[ -n "$registered" ] || fail "no 'Workflows registered' event in $LOGS"
+if [ -z "$registered" ]; then
+  case "$reason" in
+    no-record) fail "no 'Workflows registered' event in $LOGS and no saved registration record $RECORD" ;;
+    unreadable-record) fail "no 'Workflows registered' event in $LOGS and the saved registration record $RECORD is unreadable" ;;
+    other-hash) fail "no 'Workflows registered' event in $LOGS and the saved registration record $RECORD is for other workflow files than the deployed ones" ;;
+    *) fail "no 'Workflows registered' event in $LOGS" ;;
+  esac
+fi
 EVENT_MS=$(echo "$registered" | head -1)
 LIST=$(echo "$registered" | tail -n +2)
+if [ "$source" = record ]; then
+  echo "   evidence: saved registration record from $EVENT_MS ($RECORD); the log holds no event and the deployed workflow files are the ones it was saved for"
+else
+  echo "   evidence: log event from $EVENT_MS"
+fi
 echo "   registered: $(echo "$LIST" | tr '\n' ' ')"
 
 # 3. everything this tree defines is registered once, nothing failed to load
@@ -100,6 +124,8 @@ DUPLICATES=$(livecheck duplicates "$LIST") || fail "livecheck duplicates: $DUPLI
 FAILED=$(livecheck load-failures "$LOGS" "$([ "$SINCE" -gt 0 ] && echo "$SINCE" || echo "$EVENT_MS")") || fail "livecheck load-failures: $FAILED"
 [ -z "$FAILED" ] || fail "a workflow file was not loaded: $FAILED"
 echo "3. all of t3/workflows/*.ts registered once, no load failure"
+livecheck save-record "$RECORD" "$(workflows_hash)" "$EVENT_MS" "$LIST" || fail "livecheck save-record $RECORD"
+echo "   saved the registration record $RECORD"
 
 # 4. manual cf-watch and cf-debt runs; the key makes a re-run of this script reuse them
 SHA=$(git -C "$ROOT" rev-parse HEAD)
