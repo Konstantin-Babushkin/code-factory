@@ -12,6 +12,8 @@ export type Scene = {
   readonly port: NotifyPort;
   // Everything the adapter logged during the scene.
   readonly logs: ReadonlyArray<string>;
+  // How many requests reached the (stand-in) Telegram API.
+  readonly requests: () => number;
   readonly close: () => Promise<void>;
 };
 
@@ -46,18 +48,26 @@ export const notifyContract = (subject: NotifySubject): void => {
       });
     }
 
-    test("with no token or chat configured the message is only logged", async () => {
-      await inScene(subject, { kind: "ok" }, false, async ({ port }) => {
+    test("with no token or chat configured the message is only logged, and nothing is sent", async () => {
+      await inScene(subject, { kind: "ok" }, false, async ({ port, requests }) => {
         assert.deepEqual(await port.send("hello"), { kind: "logged" });
+        assert.equal(requests(), 0);
       });
     });
 
-    for (const [name, answer] of [
-      ["accepted", { kind: "ok" }], ["not ok", { kind: "not-ok" }], ["429", { kind: "status", status: 429 }],
-      ["500", { kind: "status", status: 500 }], ["unreachable", { kind: "unreachable" }],
+    test("a configured send makes exactly one request", async () => {
+      await inScene(subject, { kind: "ok" }, true, async ({ port, requests }) => {
+        await port.send("hello");
+        assert.equal(requests(), 1);
+      });
+    });
+
+    for (const [name, answer, isConfigured] of [
+      ["accepted", { kind: "ok" }, true], ["not ok", { kind: "not-ok" }, true], ["429", { kind: "status", status: 429 }, true],
+      ["500", { kind: "status", status: 500 }, true], ["unreachable", { kind: "unreachable" }, true], ["logged", { kind: "ok" }, false],
     ] as const) {
       test(`the token appears nowhere in the result or the logs: ${name}`, async () => {
-        await inScene(subject, answer, true, async ({ port, logs }) => {
+        await inScene(subject, answer, isConfigured, async ({ port, logs }) => {
           const result = JSON.stringify(await port.send("hello"));
           assert.ok(!result.includes(TOKEN), result);
           assert.ok(!result.includes("api.telegram.org") && !result.includes("/bot"), result);

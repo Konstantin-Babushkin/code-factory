@@ -14,7 +14,10 @@ const CHAT = "4242";
 
 notifyContract({
   name: "fake",
-  open: async (answer, isConfigured): Promise<Scene> => ({ port: new FakeNotify(answer, isConfigured), logs: [], close: async () => {} }),
+  open: async (answer, isConfigured): Promise<Scene> => {
+    const fake = new FakeNotify(answer, isConfigured);
+    return { port: fake, logs: [], requests: () => fake.requests, close: async () => {} };
+  },
 });
 
 type Seen = { readonly method: string | undefined; readonly url: string | undefined; readonly body: { chat_id?: string; text?: string } };
@@ -66,7 +69,7 @@ notifyContract({
     const port = createNotify({
       tokenFile: isConfigured ? tokenFile(TOKEN) : null, chatId: isConfigured ? CHAT : null, apiBaseUrl, log: (line) => logs.push(line),
     });
-    return { port, logs, close: async () => { await api?.stop(); } };
+    return { port, logs, requests: () => api?.seen.length ?? 0, close: async () => { await api?.stop(); } };
   },
 });
 

@@ -9,6 +9,7 @@ export type TelegramAnswer =
 
 export class FakeNotify implements NotifyPort {
   readonly delivered: string[] = [];
+  requests = 0;
   private readonly answer: TelegramAnswer;
   private readonly isConfigured: boolean;
 
@@ -19,6 +20,7 @@ export class FakeNotify implements NotifyPort {
 
   async send(text: string): Promise<NotifyResult> {
     if (!this.isConfigured) return { kind: "logged" };
+    this.requests += 1;
     switch (this.answer.kind) {
       case "ok":
         this.delivered.push(text);
