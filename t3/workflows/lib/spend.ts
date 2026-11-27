@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 type Policy = typeof import("./policy.ts");
+type Watch = typeof import("./watch.ts");
 
 export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
 
@@ -91,7 +92,7 @@ const jsonOrNull = (path: string): unknown => {
 
 // Time zone from config/alerts.json and prices from the optional config/prices.json; a missing or
 // unreadable file means the defaults.
-export const spendSettings = (p: Policy, configDir: string) => ({
-  timeZone: p.alertSettings(jsonOrNull(join(configDir, "alerts.json"))).timezone,
+export const spendSettings = (p: Policy, w: Watch, configDir: string) => ({
+  timeZone: w.alertSettings(jsonOrNull(join(configDir, "alerts.json"))).timezone,
   prices: p.priceTable(jsonOrNull(join(configDir, "prices.json"))),
 });

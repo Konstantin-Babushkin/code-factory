@@ -9,10 +9,10 @@ module.exports = {
       to: { circular: true },
     },
     {
-      name: "policy-imports-no-node",
+      name: "pure-lib-imports-no-node",
       severity: "error",
-      comment: "lib/policy.ts is pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
-      from: { path: "^workflows/lib/policy\\.ts$" },
+      comment: "lib/policy.ts and lib/watch.ts are pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
+      from: { path: "^workflows/lib/(policy|watch)\\.ts$" },
       to: { dependencyTypes: ["core"] },
     },
     {

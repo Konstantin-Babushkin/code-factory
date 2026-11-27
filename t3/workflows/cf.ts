@@ -1,4 +1,4 @@
-// code-factory on T3 workflows — cf@2, cf@3 and cf@4. Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows — cf@4 (cf@2 and cf@3 are removed). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
@@ -15,12 +15,13 @@
 //     Both null (default): no such step.
 // cf@4 is cf@3 with one change (L57): the pause is a `cf-pause` wait that `cf unpause` signals, not a
 // sized sleep (steps `<n>/pause-check-K`, `<n>/pause-wait-K` instead of `<n>/pause?`, `<n>/paused`).
-// cf@2 and cf@3 stay registered until their runs end, with exactly their old steps; see `cfBodyFor`.
+// cf@2 and cf@3 were removed once no run of them was unfinished (cf-ports task 1, L59); the body still
+// carries their branches until cf-ports task 3 moves it into lib/pipeline.ts, see `cfBodyFor`.
 //
-// Also here: cf-watch (alerts and reminders) and cf-debt (debt feeder).
+// Also here: cf-debt (debt feeder). cf-watch (alerts and reminders) is cf-watch.ts.
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statfsSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 // Policy is loaded with the file's mtime in the URL: a static import is cached by the T3 loader and
@@ -28,22 +29,19 @@ import { fileURLToPath } from "node:url";
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 const {
-  alertSettings, attemptNote, branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart, deliveryOutcome,
-  diskRecord, diskTransition, effectiveGateMode, fill, FIRST_ID_COUNTER, formatDisk, formatHold, formatImageStale,
-  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, gateDecision, holdRecord,
-  holdTransition, isHeld, isImageStale, isLiveStatus, isRecentlyEnded, isReviewCapReached, isSameModel, isSha, isUsageLimit,
-  ledgerKey, liveDirName, liveTail, nextRunning, parseEvery, parseLoadFailures, parseQuestions, pauseRecord, pauseRemainingMinutes, pauseTransition, pauseWaitMinutes,
-  mergeOutcome, pickRevertPr, remindersFor, shellArgs, revertArgs, slugify, tail, taskId, TELEGRAM_LIMIT, withId, withoutId, yoloSettings, checksVerdict,
+  branchFor, bullets, changesRequestedSince, cut, debtTitle, debtToStart,
+  effectiveGateMode, fill, FIRST_ID_COUNTER, gateDecision, isHeld, isLiveStatus,
+  isReviewCapReached, isSameModel, isSha, isUsageLimit, liveDirName, liveTail, nextRunning, pauseRemainingMinutes,
+  pauseWaitMinutes, mergeOutcome, pickRevertPr, shellArgs, revertArgs, tail, taskId, withId, withoutId, yoloSettings, checksVerdict,
   budgetNote, budgetPauseReason, budgetSettings, budgetStopReason, budgetVerdict, isBudgetOn, laterPause, nextLocalMidnight,
 } = policyModule;
-// The transcript reader gets the policy module as an argument, so one reload covers both files.
+const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
+const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
+// The transcript reader gets the policy and watch modules as arguments, so one reload covers all three files.
 const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
 const { CLAUDE_PROJECTS, readSpend, spendSettings } =
   (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
-type Attempt = import("./lib/policy.ts").Attempt;
-type AlertSettings = import("./lib/policy.ts").AlertSettings;
-type OpenQuestion = import("./lib/policy.ts").OpenQuestion;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
 type BudgetSettings = import("./lib/policy.ts").Budget;
 
@@ -74,8 +72,7 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// cf@2's payload, unchanged. cf@3 adds three optional fields (a config without them is cf@2's).
-const RepoConfig = Schema.Struct(repoFields);
+// The repo config of cf@3 and cf@4: cf@2's fields plus three optional ones (yolo, postMerge, budgetUsd).
 const RepoConfigV3 = Schema.Struct({
   ...repoFields,
   yolo: Schema.optional(Schema.Boolean),
@@ -97,7 +94,6 @@ const taskFields = {
   brief: Schema.String,
   source: Schema.optional(Schema.String), // "debt:<path>" for fed tasks
 };
-const Task = Schema.Struct({ ...taskFields, config: RepoConfig });
 const TaskV3 = Schema.Struct({ ...taskFields, config: RepoConfigV3 });
 type TaskT = typeof TaskV3.Type;
 type Cfg = typeof RepoConfigV3.Type;
@@ -241,7 +237,7 @@ const setPause = (minutes: number, reason: string) =>
 const checkBudget = (id: string, limits: BudgetSettings) =>
   Effect.gen(function* () {
     const now = Date.now();
-    const { timeZone, prices } = spendSettings(policyModule, `${DIR}config`);
+    const { timeZone, prices } = spendSettings(policyModule, watchModule, `${DIR}config`);
     const isDayNeeded = limits.perDay !== null;
     const spend = readSpend(policyModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
     const taskUsd = spend.tasks[id] ?? 0;
@@ -590,7 +586,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
   return { handoff: h, review: review as ReviewT, accept, rounds };
 });
 
-// ---------- cf@2, cf@3 and cf@4 ----------
+// ---------- cf@4 ----------
 
 // One body for all versions; `version` is the only switch: `isV3` (cf@3 and later) and, for the pause
 // wait, `isPauseWakeable` (cf@4 only, L57); cf@4 is cf@3 except for those pause steps. With isV3 false (cf@2) the body is cf@2's,
@@ -601,6 +597,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
 // The T3 run context gives the body only the run id, not its version, hence the flag.
 // Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
 const cfBodyFor = (version: 2 | 3 | 4) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
+  // cf@2 is gone, so isV3 is always true and the cf@2 branches below never run; cf-ports task 3 removes them.
   const isV3 = version >= 3;
   const cfg = task.config;
   const runId = runCtx.id;
@@ -829,183 +826,8 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// Keep versions 2 and 3 registered until `cf ls` shows no unfinished run of them (L54, L57).
-workflow("cf", { version: 2, payload: Task, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(2));
-workflow("cf", { version: 3, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(3));
+// cf@2 and cf@3 had no unfinished run when they were removed (cf-ports task 1, L59).
 const cf = workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(4));
-
-// ---------- cf-watch: alerts ----------
-// Every 5 min: a new cf question alerts at once; open ones are reminded every `reminderEvery` inside
-// `workHours` (first pass of the day = one digest); stopped and paused runs, the usage pause, a
-// workflow file that failed to load, low disk and a lagging image alert once. Telegram when a token
-// file is configured (read at send time, never journaled or returned); otherwise alerts only land in
-// the ledger under cf/alerts/ (`t3 workflow store list cf/alerts/`). Only an accepted send is
-// recorded, so a refused or failed one is retried on the next pass. Decisions: lib/policy.ts.
-
-const QState = Schema.Struct({ runId: Schema.String, firstSentAt: Schema.String, lastSentAt: Schema.String, title: Schema.String });
-const Q_PREFIX = "cf/alerts/q/";
-const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState);
-const ledger = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
-const HOLD_LEDGER_KEY = "hold/";
-const HOLD_LEDGER = `cf/alerts/${HOLD_LEDGER_KEY}`;
-const LOG_DIR = `${homedir()}/.t3/userdata/logs/`;
-const STOPPED_WINDOW_MS = 24 * 3600000;
-const LOAD_SCAN_OVERLAP_MS = 30 * 60000; // re-scan so a refused send is retried; the ledger dedupes
-
-const sendTelegram = (cfg: AlertSettings, text: string) =>
-  Effect.promise(async (): Promise<Attempt> => {
-    if (!cfg.telegramTokenFile || !cfg.chatId) return { kind: "logged" };
-    try {
-      const token = readFileSync(cfg.telegramTokenFile, "utf8").trim();
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20000),
-        body: JSON.stringify({ chat_id: cfg.chatId, text: cut(text, TELEGRAM_LIMIT), disable_web_page_preview: true }),
-      });
-      const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
-      return { kind: "response", status: res.status, ok: body?.ok === true };
-    } catch {
-      return { kind: "error" };
-    }
-  });
-
-const readOr = (path: string): string => {
-  try { return readFileSync(path, "utf8"); } catch { return ""; }
-};
-
-const watchOnce = Effect.gen(function* () {
-  const cfg = alertSettings(JSON.parse(readFileSync(`${DIR}config/alerts.json`, "utf8")));
-  const now = Date.now();
-  const iso = new Date(now).toISOString();
-  const lines: string[] = [];
-
-  // Sends `text`; true when accepted (recorded), false when the next pass should retry.
-  const deliver = (text: string) =>
-    Effect.gen(function* () {
-      const attempt = yield* sendTelegram(cfg, text);
-      const accepted = deliveryOutcome(attempt) === "recorded";
-      const how = accepted ? (attempt.kind === "logged" ? "logged" : "sent") : `retry (${attemptNote(attempt)})`;
-      lines.push(`${how}: ${cut(text.split("\n")[0] ?? "", 160)}`);
-      return accepted;
-    });
-  const once = (key: string, text: string) =>
-    Effect.gen(function* () {
-      if (Option.isSome(yield* ledger(key).get)) return;
-      if (yield* deliver(text)) yield* ledger(key).set(`${iso} ${cut(text.split("\n")[0] ?? "", 200)}`);
-    });
-
-  const all = yield* runs({ workflow: "cf" });
-  const byId = new Map(all.map((r) => [String(r.id), r]));
-  const titleOf = (id: string) => String(byId.get(id)?.title ?? id);
-  const prevPass = Option.getOrNull(yield* ledger("last-pass").get);
-
-  // Questions
-  const asked = yield* run("t3", ["workflow", "questions", "--json"], DIR, 2);
-  const parsed = asked.code === 0 ? parseQuestions(asked.out) : null;
-  if (parsed === null) {
-    lines.push(`questions: \`t3 workflow questions\` failed (${tail(asked.out.trim(), 120)}); no question alerts this pass`);
-  } else {
-    const open = new Map(parsed.filter((q) => byId.has(q.runId)).map((q) => [q.id, q]));
-    const reminding: Array<{ q: OpenQuestion; state: typeof QState.Type }> = [];
-    for (const q of open.values()) {
-      const state = yield* qEntry(q.id).get;
-      if (Option.isNone(state)) {
-        if (yield* deliver(formatNewQuestion(titleOf(q.runId), q))) {
-          yield* qEntry(q.id).set({ runId: q.runId, firstSentAt: iso, lastSentAt: iso, title: q.title });
-        }
-      } else reminding.push({ q, state: state.value });
-    }
-    const plan = remindersFor(reminding.map((r) => ({ id: r.q.id, lastSentAt: r.state.lastSentAt })), {
-      now: new Date(now), prevPass, everyMs: parseEvery(cfg.reminderEvery), workHours: cfg.workHours, timeZone: cfg.timezone,
-    });
-    const due = reminding.filter((r) => plan.ids.includes(r.q.id));
-    if (plan.mode !== "none" && (yield* deliver(formatReminders(due.map((r) => ({ runTitle: titleOf(r.q.runId), q: r.q })), plan.mode === "digest")))) {
-      for (const r of due) yield* qEntry(r.q.id).set({ ...r.state, lastSentAt: iso });
-    }
-    // An answered question keeps its state until its run ends: a PR-gate timeout closes human-K briefly.
-    for (const e of yield* store.entries(Q_PREFIX, QState)) {
-      if (!isLiveStatus(byId.get(e.value.runId)?.status)) {
-        yield* store.entry(e.key, QState).delete;
-      }
-    }
-  }
-
-  // Stopped (last 24 h) and paused runs
-  for (const r of all) {
-    const id = String(r.id);
-    const status = String(r.status);
-    const detail = String(r.detail ?? "");
-    if (status === "stopped" && isRecentlyEnded(r.endedAt, now, STOPPED_WINDOW_MS)) {
-      yield* once(`run/${id}/stopped`, formatStopped(String(r.title), id, detail));
-    } else if (status === "paused") {
-      yield* once(`run/${id}/paused-${slugify(detail)}`, formatPaused(String(r.title), id, detail));
-    }
-  }
-
-  // Usage pause
-  const pause = Option.getOrNull(yield* pauseEntry.get);
-  const prevPause = Option.getOrNull(yield* ledger("pause").get);
-  const change = pauseTransition(prevPause, pause, now);
-  const pauseNow = pauseRecord(pause, now);
-  if (change === "none") { if (prevPause !== pauseNow) yield* ledger("pause").set(pauseNow); }
-  else if (yield* deliver(formatPause(change, pause, prevPause))) yield* ledger("pause").set(pauseNow);
-
-  // Repo holds (cf@3 live test failed, or `cf hold`): one alert when a hold turns on, one when it turns off
-  const holds = yield* store.entries(HOLD_PREFIX, Hold);
-  const recorded = yield* store.entries(HOLD_LEDGER, Schema.String);
-  const heldRepos = new Set([...holds.map((e) => e.key.slice(HOLD_PREFIX.length)), ...recorded.map((e) => e.key.slice(HOLD_LEDGER.length))]);
-  for (const repo of heldRepos) {
-    const hold = holds.find((e) => e.key === `${HOLD_PREFIX}${repo}`)?.value ?? null;
-    const prevHold = Option.getOrNull(yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).get);
-    const move = holdTransition(prevHold, hold);
-    const holdNow = holdRecord(hold);
-    if (move === "none") { if (prevHold !== holdNow) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow); }
-    else if (yield* deliver(formatHold(move, repo, hold, prevHold))) yield* ledger(`${HOLD_LEDGER_KEY}${repo}`).set(holdNow);
-  }
-
-  // A workflow file that failed to load
-  const since = (prevPass === null ? now : Date.parse(prevPass)) - LOAD_SCAN_OVERLAP_MS;
-  const failures = parseLoadFailures(`${readOr(`${LOG_DIR}server.trace.ndjson`)}\n${readOr(`${LOG_DIR}server.trace.ndjson.1`)}`, since);
-  for (const f of failures) yield* once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
-
-  // Disk
-  try {
-    const fs = statfsSync(cfg.diskPath);
-    const freeGb = (fs.bavail * fs.bsize) / 1024 ** 3;
-    const prevDisk = Option.getOrNull(yield* ledger("disk").get);
-    const move = diskTransition(prevDisk, freeGb, cfg.diskMinFreeGb);
-    const diskNow = diskRecord(freeGb, cfg.diskMinFreeGb);
-    if (move === "none") { if (prevDisk !== diskNow) yield* ledger("disk").set(diskNow); }
-    else if (yield* deliver(formatDisk(move, cfg.diskPath, freeGb, cfg.diskMinFreeGb))) yield* ledger("disk").set(diskNow);
-  } catch {
-    lines.push(`disk: cannot read free space of ${cfg.diskPath}; skipped`);
-  }
-
-  // Image behind origin/main
-  const revision = readOr(`${homedir()}/code-factory/t3/REVISION`).trim();
-  const home = (yield* loadRepos).find((r) => r.repo === "code-factory")?.raw;
-  if (!isSha(revision) || home === undefined) {
-    lines.push("image: no REVISION or no code-factory repo config; lag check skipped");
-  } else {
-    const project = String(home.project);
-    const base = `origin/${String(home.baseRef ?? "main")}`;
-    const head = (yield* run("git", ["rev-parse", base], project)).out.trim();
-    const missed = yield* run("git", ["log", "--format=%ct", `${revision}..${base}`, "--", "t3", "infra", "Makefile"], project);
-    if (missed.code !== 0 || !isSha(head)) lines.push(`image: cannot compare ${revision.slice(0, 7)} with ${base}; skipped`);
-    else if (isImageStale(missed.out, now, 2 * 3600000)) {
-      yield* once(`image/${head}`, formatImageStale(missed.out.split("\n").filter(Boolean).length, head));
-    }
-  }
-
-  yield* ledger("last-pass").set(iso);
-  return lines;
-});
-
-workflow("cf-watch", { version: 1, payload: Tick, triggers: [every("5 minutes")] },
-  Effect.fn(function* () {
-    const sent = yield* step("watch", { returns: Schema.Array(Schema.String) }, watchOnce);
-    if (sent.length === 0) return yield* skip("nothing to alert");
-    return sent;
-  }));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
