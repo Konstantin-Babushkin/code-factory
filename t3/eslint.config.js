@@ -26,7 +26,7 @@ const noStaticLibImport = [
   },
 ];
 
-// The pipeline (cf@5) and the engine port are written against ports and typed dependencies only (docs/design/cf-ports.md
+// The pipeline and the engine port are written against ports and typed dependencies only (docs/design/cf-ports.md
 // rule 1): no T3 global, no node:*, no I/O global. Only cf.ts builds the real engine from the globals; lib/ports/engine-t3.ts
 // is the one lib file that names them (as arguments' types).
 // git is spawned only by lib/ports/git.ts (docs/design/cf-ports.md rule 1): a "git" command name passed to a call

@@ -1,19 +1,16 @@
-// The cf@5 pipeline (cf-ports task 3, L59): blocks, body and end hook of the task conveyor, written against the
+// The cf pipeline (cf-ports task 3, L59): blocks, body and end hook of the task conveyor, written against the
 // engine port (ports/engine.ts) and plain typed dependencies. It reads no T3 global and imports nothing at
 // runtime (no node:*, no other lib module): cf.ts builds the real engine and the I/O helpers, the tests build a
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// cf@5 is cf@4 minus its dead cf@2/cf@3 branches (L54, L55, L57): the same steps in the same order with the
-// same names, kinds and result types for a cf@4-equivalent config, YOLO on or off. Do not rename, reorder or
-// re-type a step of a version that still has runs (`cf ls`); change the body only under a new version.
-//
-// cf@6 (cf-ports task 3b) is cf@5 plus one step, `red-check-<c>-<r>-<i>`, after verify: the test files the branch
-// added or changed run on the base's code, and a spec of `kind: fix` needs one that fails there, else the cycle
-// sends it back like a failed verify. `d.version >= 6` is the only switch; the cf@5 path is unchanged.
+// This is the body of cf@6 (the only registered version, L59, L60). Do not rename, reorder or re-type a step of a
+// version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
+// follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
+// needs one that fails there, else the cycle sends it back like a failed verify.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
-//     → cycle [rebase → verify(+e2e) → red check (cf@6) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+//     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 import type { AgentOptions, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
@@ -174,7 +171,6 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
 
   const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
   const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
-  const isRedFirst = d.version >= 6;
   const specText = (s: Spec) => [`Goal: ${s.goal}`, "Acceptance:", P.bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
 
   // ---------- store layout (all under cf/): ids counter, pause switch, per-repo slot sets, hold ----------
@@ -365,7 +361,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { ok: false, reason: P.NO_RED_TEST_REASON, head, tail };
   }
 
-  // One cycle: rebase → verify (+e2e) → red check (cf@6) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
+  // One cycle: rebase → verify (+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
   function* cycle(ctx: Ctx, thread: Thread, start: Handoff, c: number): Flow<{
     handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number;
   }> {
@@ -393,7 +389,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
             const x = yield* e.step(`e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
             failed = x.ok ? null : x;
           }
-          if (!failed && isRedFirst) failed = yield* redCheck(ctx, at, k, v.head);
+          if (!failed) failed = yield* redCheck(ctx, at, k, v.head);
           if (!failed) { verifiedSha = v.head; break; }
         }
         if (i > cfg.maxVerifyFixes) {

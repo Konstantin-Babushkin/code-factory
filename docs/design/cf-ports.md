@@ -258,7 +258,7 @@ contract.live: config /home/factory/.t3/workflows/config, scenes host t3cli t3lo
 scene host: passed (attempt 1/3)
 t3cli: 123 runs listed, newest cf@6 (waiting)
 scene t3cli: passed (attempt 1/3)
-t3log: 3 registrations, newest lists cf-watch@1 cf@5 cf@6 cf-debt@1
+t3log: 3 registrations, newest lists cf-watch@1 cf@6 cf-debt@1
 scene t3log: passed (attempt 1/3)
 transcripts: 34757 lines read, 6625 are usage lines
 scene transcripts: passed (attempt 1/3)

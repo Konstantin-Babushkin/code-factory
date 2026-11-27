@@ -1,4 +1,4 @@
-// What the cf@5 pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
+// What the cf pipeline sees of git through repo-ops, on the fake git (its behaviour is pinned by the git contract):
 // a conflict, a refused push, a dirty tree and the cleanup of a run's worktrees and branches.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";

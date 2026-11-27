@@ -1792,7 +1792,7 @@ guarantee that a bug fix has a test that reproduces the bug.
   whole gate, not one file.
 - **Version.** cf@5 and cf@6 are one body in `lib/pipeline.ts` switched by `version` (cf@5 path unchanged,
   `cf@5.steps.json` unchanged, new `cf@6.steps.json`); `cf add` and `cf-debt` start cf@6. cf@4 was
-  removed: `t3 workflow list --json` showed no unfinished cf@4 run.
+  removed: `t3 workflow list --json` showed no unfinished cf@4 run. cf@5 was removed the same way (T-0160): the switch is gone and the red check always runs.
 - **Not chosen.** Asking the agent for a red test in the brief only (no guarantee); running the whole
   `verifyCommand` on the base (a fix always fails it for other reasons too and says nothing per file).
 - **Rollback.** Revert the commit; live cf@6 runs would then be unregistered, so first let them end (`cf ls`),
