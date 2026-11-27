@@ -21,8 +21,8 @@ Global requirements: `docs/requirements/`. How the human drives this: `docs/HOW_
 
 A T3 Code workflow (TypeScript, Node type stripping) plus a stdlib Python CLI (`cf`), Python
 3.14 + uv for the CLI and the checks. Dev-only, no database of our own: run state lives in
-T3's workflow journal. The `factory` Docker container runs only `t3 serve` with cf@2 deployed
-(L52); each task is one workflow run. Review via GitHub draft PRs, alerts from `cf-watch`.
+T3's workflow journal. The `factory` Docker container runs only `t3 serve` with the cf workflow
+deployed (live versions in `t3/workflows/cf.ts`, L52); each task is one workflow run. Review via GitHub draft PRs, alerts from `cf-watch`.
 
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
@@ -101,7 +101,7 @@ Ask format: the trigger, 2-3 options, your recommendation, then wait.
 
 ## Project invariants
 
-- The T3 workflow journal is the only task state; only cf@2 steps and `cf` (through
+- The T3 workflow journal is the only task state; only cf workflow steps and `cf` (through
   `t3 workflow`) change it. Agents write only their stage artifacts in the worktree.
 - Every step is replay-safe: the body replays from the top after a wait or restart, so side
   effects, I/O, clock reads and store reads live inside `step` or `agent`, and code between
