@@ -246,11 +246,17 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
   step, one store entry (get, set, update), a `stepTry` that fails, a wait that times out, `signalAll`, `runs`, `title`, `tags`,
   all through `effectOf`. **Nothing is written to the live `~/.t3/workflows`:** a write there reloads the loader and re-runs
   other runs' in-flight steps. The scene is skipped (`skipped: <what>`) when no `t3` can be run or the second server does not come up on this host.
-  Not reached: `T3.pullRequests.act` and `wait` (they need a PR), and replay after a restart;
+  Not reached: replay after a restart (tech debt `2026-11-27-engine-replay-after-restart-unprobed`); `T3.pullRequests` is the `github` scene's;
 - `github`: a PR round trip on `code-factory-smoke` that leaves the base branch as it was: create a draft PR, find it by
-  branch, read it, ready, comment, merge, revert PR through `revertByGit`, merge it. Ready, comment and merge are driven with `gh`
-  because the port does them through `T3.pullRequests`, which exists only inside a workflow run; the port is asked what GitHub shows.
-  `T3.pullRequests.act` and `wait` are therefore proven only by real runs (the pipeline's first merge after an upgrade);
+  branch, read it, ready, comment, merge, wait for its checks, revert PR through `revertByGit`, merge it. `T3.pullRequests` exists only inside a
+  workflow run, so ready, merge and the checks wait are run through the engine adapter's `pullRequests` by a probe workflow
+  (`t3/tests/live/pr-probe.ts`, one run per call) on a throwaway second T3 server, like the `engine` scene, with the smoke checkout added
+  to it as a project (`t3 project add`: for a project the server does not know, a wait just times out). The scene judges each run (it
+  completed, did its one step, and the wait returned a standing) and then asks the port what GitHub shows. The comment and the revert PR's
+  merge stay on `gh`. Observed on T3 0.1.12 (2026-11-27): `act` ready and merge accept `{ mergeMethod: "squash" }` and do not delete the
+  branch (the scene does); `wait` with `until: "checks"` on a merged PR without CI answers at once with state `merged`, checks `none`,
+  while on an open PR without CI it never settles and times out, so the scene waits after the merge. The scene is skipped
+  (`skipped: <why>`) without the smoke config, `gh` auth, `t3` or a second server that comes up;
 - `notify`: one Telegram message `[TEST] ...` to the configured chat;
 - `docker` (L61): the runtime port against the host daemon, with a throwaway one-service stack under `CF_LIVE_ROOT`: describe, start, connect and an
   HTTP request to the service name, redacted logs, listOwned, a refused stop of a non-cf stack, stop. Skips without `docker`, a daemon, `CF_INSTANCE` or `CF_LIVE_ROOT`;
