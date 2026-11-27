@@ -317,9 +317,10 @@ without tokens passes. `make contract.live SCENES="host t3cli"` runs only those;
 whenever their secrets are present, so name the scenes when trying it out of a worktree.
 
 **What it cannot reach, and why.** `T3.pullRequests` (the actions ready/merge/close/revert, the checks wait, and `read`) and the
-engine (`step`, `store`, `wait`) exist only inside a workflow run. A probe workflow would need a file written to `~/.t3/workflows`, and
-every write there reloads the loader and re-runs other runs' in-flight steps, so no probe is deployed; `live-check.sh`'s own cf-watch and
-cf-debt runs already start, step and end on the live engine, and the `t3cli` scene reads the engine read-only. The `github` scene
+engine (`step`, `store`, `wait`) exist only inside a workflow run. A probe workflow written to `~/.t3/workflows` would reload the loader
+and re-run other runs' in-flight steps, so none is deployed there: the `engine` scene runs its probe on a throwaway second T3 server
+instead and reaches the engine adapter, but not `T3.pullRequests.act` and `wait` (tech debt `2026-11-27-engine-t3-pull-requests-act-wait-unprobed`);
+the `t3cli` scene reads the live engine read-only. The `github` scene
 therefore drives ready, comment and merge with `gh` and asks the port what GitHub shows, instead of exercising `T3.pullRequests.act`.
 What `T3.pullRequests.read` covers was settled with a probe on a throwaway second T3 server (docs/design/cf-ports.md finding 7): state, draft, mergeability and checks yes; reviews, comments and merge status no.
 
