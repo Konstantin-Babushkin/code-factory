@@ -25,13 +25,14 @@ const EXPECTED_RESULT: Readonly<Record<string, unknown>> = {
 };
 
 export const RESTART_PROBE_WORKFLOW = "cf-engine-restart-probe";
-const RESTART_EXPECTED_STEPS: ReadonlyArray<string> = ["first", "tried", "hold", "after"];
-// Every step before the wait ran once, in the process that stopped, and the journal still says so after the restart.
+const RESTART_EXPECTED_STEPS: ReadonlyArray<string> = ["first", "tried", "written", "hold", "after"];
+// Every step before the wait ran once, in the process that stopped, the journal still says so after the restart, and the store write of `written` (set 10, update +1) is still there once.
 const RESTART_EXPECTED_RESULT: Readonly<Record<string, unknown>> = {
   first: 1,
   tried: { outcome: "done", value: 1 },
+  written: 11,
   woken: true,
-  executed: { first: 1, tried: 1 },
+  executed: { first: 1, tried: 1, written: 1, value: 11 },
 };
 
 export { isSettled };

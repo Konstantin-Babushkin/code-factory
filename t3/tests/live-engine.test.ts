@@ -29,14 +29,14 @@ const GOOD_RESULT = {
 const shown = (over: Partial<Shown> = {}): Shown => ({ ok: true, run: RUN, steps: steps(), result: GOOD_RESULT, ...over });
 
 const RESTART_RUN: T3Run = { ...RUN, runId: "r2", workflow: RESTART_PROBE_WORKFLOW, title: "cf-engine-restart-probe k" };
-const RESTART_STEP_NAMES = ["first", "tried", "hold", "after"];
+const RESTART_STEP_NAMES = ["first", "tried", "written", "hold", "after"];
 const restartSteps = (names: ReadonlyArray<string> = RESTART_STEP_NAMES): ReadonlyArray<T3Step> =>
   names.map((name) => ({ name, kind: name === "hold" ? "wait" : "step", status: "completed", attempts: 1 }));
-const GOOD_RESTART_RESULT = { first: 1, tried: { outcome: "done", value: 1 }, woken: true, executed: { first: 1, tried: 1 } };
+const GOOD_RESTART_RESULT = { first: 1, tried: { outcome: "done", value: 1 }, written: 11, woken: true, executed: { first: 1, tried: 1, written: 1, value: 11 } };
 const restartShown = (over: Partial<Shown> = {}): Shown => ({ ok: true, run: RESTART_RUN, steps: restartSteps(), result: GOOD_RESTART_RESULT, ...over });
 // The two runs of a good scene, as the CLI answers them in order: the probe run is polled twice, the restart run once until it waits and once after the signal.
 const GOOD_STARTS: Sequence = [shown({ run: { ...RUN, status: "running" }, steps: [], result: null }), restartShown({ run: { ...RESTART_RUN, status: "running" }, steps: [], result: null })];
-const GOOD_SHOWS: Sequence = [shown({ run: { ...RUN, status: "waiting" } }), shown(), restartShown({ run: { ...RESTART_RUN, status: "waiting" }, steps: restartSteps(["first", "tried"]), result: null }), restartShown()];
+const GOOD_SHOWS: Sequence = [shown({ run: { ...RUN, status: "waiting" } }), shown(), restartShown({ run: { ...RESTART_RUN, status: "waiting" }, steps: restartSteps(["first", "tried", "written"]), result: null }), restartShown()];
 
 describe("judgeProbe: what the real runtime must have done with the adapter", () => {
   const cases: ReadonlyArray<{ readonly name: string; readonly run: Shown; readonly problem: RegExp | null }> = [
@@ -67,14 +67,17 @@ describe("judgeProbe: what the real runtime must have done with the adapter", ()
 describe("judgeRestartProbe: what a restart of the server must not change", () => {
   const cases: ReadonlyArray<{ readonly name: string; readonly run: Shown; readonly problem: RegExp | null }> = [
     { name: "a completed run whose steps each ran once and whose wait woke is good", run: restartShown(), problem: null },
-    { name: "a step the replay ran again is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { first: 2, tried: 1 } } }), problem: /result\.executed is \{"first":2,"tried":1\}/ },
-    { name: "a store count lost by the restart is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { first: null, tried: 1 } } }), problem: /result\.executed/ },
+    { name: "a step the replay ran again is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { ...GOOD_RESTART_RESULT.executed, first: 2 } } }), problem: /result\.executed is \{"first":2,"tried":1,"written":1,"value":11\}/ },
+    { name: "a store write the replay ran again is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { ...GOOD_RESTART_RESULT.executed, written: 2, value: 12 } } }), problem: /result\.executed is .*"written":2/ },
+    { name: "a store write the restart lost is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { ...GOOD_RESTART_RESULT.executed, value: null } } }), problem: /result\.executed is .*"value":null/ },
+    { name: "a step journaled with another value than the store write made is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, written: 10 } }), problem: /result\.written is 10, expected 11/ },
+    { name: "a store count lost by the restart is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { ...GOOD_RESTART_RESULT.executed, first: null } } }), problem: /result\.executed/ },
     { name: "a journaled step result that changed after the restart is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, first: 2 } }), problem: /result\.first is 2, expected 1/ },
     { name: "a stepTry that did not return its value is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, tried: { outcome: "failed", reason: "x" } } }), problem: /result\.tried/ },
     { name: "a wait that timed out instead of waking on the signal is a problem", run: restartShown({ result: { ...GOOD_RESTART_RESULT, woken: false } }), problem: /result\.woken is false, expected true/ },
     { name: "a step that took a second attempt is a problem", run: restartShown({ steps: restartSteps().map((s) => (s.name === "first" ? { ...s, attempts: 2 } : s)) }), problem: /step first is completed after 2 attempts/ },
     { name: "a step that did not complete is a problem", run: restartShown({ steps: restartSteps().map((s) => (s.name === "after" ? { ...s, status: "failed" } : s)) }), problem: /step after is failed after 1 attempts/ },
-    { name: "a run without the step after the wait is a problem", run: restartShown({ steps: restartSteps(["first", "tried", "hold"]) }), problem: /steps first,tried,hold, expected first,tried,hold,after/ },
+    { name: "a run without the step after the wait is a problem", run: restartShown({ steps: restartSteps(["first", "tried", "written", "hold"]) }), problem: /steps first,tried,written,hold, expected first,tried,written,hold,after/ },
     { name: "a run that did not complete names its status, what T3 said and its steps", run: restartShown({ run: { ...RESTART_RUN, status: "paused", detail: "boom" }, steps: restartSteps(["first"]), result: null }), problem: /ended paused \(boom\)/ },
     { name: "no result at all is a problem for every field", run: restartShown({ result: null }), problem: /result\.first is undefined/ },
   ];
@@ -276,9 +279,9 @@ describe("the engine scene", () => {
   });
 
   test("a run that replayed a step after the restart fails the scene with the step counts and still stops the server", async () => {
-    const replayed = restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { first: 2, tried: 1 } } });
+    const replayed = restartShown({ result: { ...GOOD_RESTART_RESULT, executed: { ...GOOD_RESTART_RESULT.executed, first: 2 } } });
     const { scene, stops } = sceneFor(fakeCli(GOOD_STARTS, [...GOOD_SHOWS.slice(0, 3), replayed]));
-    await assert.rejects(scene.run(), /the engine adapter across a restart of the T3 server: result\.executed is \{"first":2,"tried":1\}/);
+    await assert.rejects(scene.run(), /the engine adapter across a restart of the T3 server: result\.executed is \{"first":2,"tried":1,"written":1,"value":11\}/);
     assert.equal(stops.length, 1);
   });
 
@@ -306,7 +309,7 @@ describe("the engine scene", () => {
   });
 
   test("a restart run that is still waiting after the signal fails after the run timeout", async () => {
-    const stuck = restartShown({ run: { ...RESTART_RUN, status: "waiting", detail: "hold" }, steps: restartSteps(["first", "tried"]), result: null });
+    const stuck = restartShown({ run: { ...RESTART_RUN, status: "waiting", detail: "hold" }, steps: restartSteps(["first", "tried", "written"]), result: null });
     const { scene, stops } = sceneFor(fakeCli(GOOD_STARTS, [...GOOD_SHOWS.slice(0, 2), stuck]), { runTimeoutMs: 500 });
     await assert.rejects(scene.run(), /run r2 is still waiting \(hold\) after 500 ms/);
     assert.equal(stops.length, 1);
