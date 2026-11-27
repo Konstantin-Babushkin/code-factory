@@ -245,10 +245,10 @@ test("[Q×N] reminder and [AM] digest: one line per open question, 10 at most, t
     { runTitle: "T-0106 first", q: question },
     { runTitle: "T-0107 second", q: { ...question, name: "spec-gate-1", choices: ["approve", "revise"] } },
   ];
-  assert.equal(formatReminders(two, false), "[Q×2]\nT-0106 human-1: merge | changes | close\nT-0107 spec-gate-1: approve | revise");
+  assert.equal(formatReminders(two, false), "[Q×2] 2 open\nT-0106 human-1: merge | changes | close\nT-0107 spec-gate-1: approve | revise");
   assert.equal(formatReminders(two, true), "[AM] 2 open\nT-0106 human-1: merge | changes | close\nT-0107 spec-gate-1: approve | revise");
-  assert.equal(formatReminders([{ runTitle: "T-0106 first", q: { ...question, choices: [] } }], false), "[Q×1]\nT-0106 human-1");
-  assert.equal(formatReminders([{ runTitle: "plain title", q: question }], false), "[Q×1]\nplain title human-1: merge | changes | close");
+  assert.equal(formatReminders([{ runTitle: "T-0106 first", q: { ...question, choices: [] } }], false), "[Q×1] 1 open\nT-0106 human-1");
+  assert.equal(formatReminders([{ runTitle: "plain title", q: question }], false), "[Q×1] 1 open\nplain title human-1: merge | changes | close");
   const many = Array.from({ length: 13 }, (_, i) => ({ runTitle: `T-${String(i).padStart(4, "0")} t`, q: { ...question, choices: ["a"] } }));
   const lines = formatReminders(many, true).split("\n");
   assert.equal(lines.length, 12);

@@ -276,7 +276,7 @@ export const formatNewQuestion = (runTitle: string, q: OpenQuestion): string =>
 export const formatReminders = (
   items: ReadonlyArray<{ readonly runTitle: string; readonly q: OpenQuestion }>, isDigest: boolean,
 ): string => {
-  const head = isDigest ? `[AM] ${items.length} open` : `[Q×${items.length}]`;
+  const head = isDigest ? `[AM] ${items.length} open` : `[Q×${items.length}] ${items.length} open`;
   const rows = items.slice(0, MAX_REMINDER_LINES).map(({ runTitle, q }) =>
     fact(`${taskRef(runTitle)} ${q.name}${q.choices.length ? `: ${q.choices.join(" | ")}` : ""}`));
   const more = items.length > MAX_REMINDER_LINES ? `+${items.length - MAX_REMINDER_LINES} more` : null;
