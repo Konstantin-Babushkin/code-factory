@@ -10,7 +10,7 @@ import {
 } from "../workflows/lib/policy.ts";
 
 const service = (name: string, extra: Partial<ComposeService> = {}): ComposeService => ({
-  name, containerName: null, publishedPorts: [], containerPorts: [], bindSources: [], networks: ["default"], volumes: [], ...extra,
+  name, containerName: null, publishedPorts: [], containerPorts: [], bindSources: [], networks: ["default"], volumes: [], hasHealthcheck: false, ...extra,
 });
 const model = (services: ReadonlyArray<ComposeService>, extra: Partial<ComposeModel> = {}): ComposeModel => ({
   services, networks: [{ key: "default", name: "p_default", isExternal: false }], volumes: [], ...extra,

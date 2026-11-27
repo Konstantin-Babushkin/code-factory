@@ -338,6 +338,8 @@ export const redDirName = (runId: string): string => `cf-red-${runId.replace(/[^
 export type RuntimePhase = "pre" | "post";
 
 export const PROJECT_NAME_MAX = 63;
+// The longest a start or a stop of the product's stack may be given (config bound and the port's own).
+export const RUNTIME_MAX_MINUTES = 120;
 const MIN_RUN_TAIL = 8;
 const PROJECT_PREFIX = "cf-";
 const LONGEST_PHASE_SEGMENT = "-post-";
@@ -388,6 +390,8 @@ export type ComposeService = {
   // Keys into ComposeModel.networks / .volumes (named volumes only).
   readonly networks: ReadonlyArray<string>;
   readonly volumes: ReadonlyArray<string>;
+  // The service defines a healthcheck that is not disabled: `up --wait` then waits for it to pass.
+  readonly hasHealthcheck: boolean;
 };
 // `name` is the name on the daemon; `isExternal`: Compose did not create it and will not remove it.
 export type ComposeResource = { readonly key: string; readonly name: string; readonly isExternal: boolean };

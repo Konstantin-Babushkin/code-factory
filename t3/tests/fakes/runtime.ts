@@ -4,7 +4,7 @@
 import * as policy from "../../workflows/lib/policy.ts";
 import {
   DESCRIBE_PROJECT, HOSTNAME_FILE, PROJECT_ENV_FILE, SECRETS_DIR,
-  type ComposeSetup, type ConnectResult, type DescribeResult, type DisconnectResult, type ListOwnedResult, type LogsRequest, type LogsResult,
+  type ComposeSetup, type ConnectResult, type DescribeResult, type DisconnectResult, type InstanceResult, type ListOwnedResult, type LogsRequest, type LogsResult,
   type ProductRuntimePort, type StackRun, type StartResult, type StopResult, type Unavailable, type Refused,
 } from "../../workflows/lib/ports/runtime.ts";
 import type { HostPort } from "../../workflows/lib/ports/host.ts";
@@ -37,6 +37,16 @@ export class FakeRuntime implements ProductRuntimePort {
 
   projects(): ReadonlyArray<string> {
     return [...this.stacks.keys(), ...this.foreign];
+  }
+
+  instance(): InstanceResult {
+    const instance = this.cfg.host.env("CF_INSTANCE");
+    if (instance === null || !policy.isValidInstance(instance)) return { kind: "unavailable", missing: "a usable CF_INSTANCE" };
+    return { kind: "instance", instance };
+  }
+
+  redact(text: string, extraEnvFile: string | null = null): string {
+    return this.redacted(text, extraEnvFile) ?? "output withheld, the secret sources cannot be read";
   }
 
   async describe(setup: ComposeSetup): Promise<DescribeResult> {
