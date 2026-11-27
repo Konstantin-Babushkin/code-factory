@@ -34,6 +34,7 @@ const noGlobals = (names) => names.map((name) => ({
   name,
   message: `${name} is read only in cf.ts, cf-watch.ts and lib/ports/engine-t3.ts; take it from the engine or a typed dependency.`,
 }));
+const noFetch = { name: "fetch", message: "fetch is called only in lib/ports/* (L59); add or extend a port." };
 const noDynamicImport = [
   { selector: "ImportExpression", message: "pipeline.ts imports nothing at runtime; cf.ts loads it dynamically." },
 ];
@@ -48,10 +49,18 @@ export default defineConfig(
   { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport] } },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
   {
-    files: ["workflows/lib/**/*.ts"],
+    files: ["workflows/lib/ports/**/*.ts"],
     ignores: ["workflows/lib/ports/engine-t3.ts"],
     rules: { "no-restricted-globals": ["error", ...noGlobals(injectedGlobals)] },
   },
+  // fetch is network I/O: only the port adapters (lib/ports/*) call it. These blocks list it next to the injected
+  // globals because a later block for the same rule replaces an earlier one instead of merging with it.
+  {
+    files: ["workflows/lib/**/*.ts"],
+    ignores: ["workflows/lib/ports/**"],
+    rules: { "no-restricted-globals": ["error", ...noGlobals(injectedGlobals), noFetch] },
+  },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-globals": ["error", noFetch] } },
   {
     files: ["workflows/lib/pipeline.ts", "workflows/lib/ports/engine.ts"],
     rules: {

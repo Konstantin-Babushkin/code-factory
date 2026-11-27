@@ -51,6 +51,13 @@ module.exports = {
       to: { path: "^(node:)?child_process$" },
     },
     {
+      name: "notify-adapter-reads-files-only",
+      severity: "error",
+      comment: "The notify adapter holds the Telegram token: it reads the token file (node:fs) and does no other I/O import.",
+      from: { path: "^workflows/lib/ports/notify\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?fs$" },
+    },
+    {
       name: "engine-adapter-imports-port-types-only",
       severity: "error",
       comment: "The real engine adapter sees the port's types and the injected globals, nothing else.",
