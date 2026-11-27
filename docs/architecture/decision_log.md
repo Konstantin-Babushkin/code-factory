@@ -1874,6 +1874,31 @@ Compose stack at the task commit, and again on the merged base.
   from the instance `.env` and recreate the container (copy worktrees back first, with no live
   run). The Docker CLI in the image is inert without the socket. Removing cf@7 from `cf.ts` is safe
   only with no unfinished v7 run.
+- **As built (2026-11-27, T-0169, T-0174, T-0176, T-0178, T-0183; smoke PR #57).** What differs
+  from the text above, and what the tasks added:
+  - Host paths are fixed: `/home/factory/.t3/worktrees` and `/home/factory/cf-live` (`CF_LIVE_ROOT`),
+    owned by uid 1000. The switch is `INSTANCE_HOST_DOCKER=1` plus `INSTANCE_DOCKER_GID` in the
+    instance `.env`. The post-merge worktree of a runtime-on repo lives under `CF_LIVE_ROOT`, not `/tmp`.
+  - The setup is the hand-written `runtime` block of `config/repos/<repo>.json`. **Not built:** an
+    agent that proposes an ambiguous setup for the developer to confirm
+    (`docs/ideas/2026-11-27-runtime-setup-proposed-by-agent.md`). Until then an incomplete block
+    stops the run; nothing guesses.
+  - Readiness is the Compose healthcheck (`up --wait`) or the explicit `"running"`. An HTTP probe
+    is not built (`docs/ideas/2026-11-27-runtime-http-readiness-probe.md`).
+  - The post-merge check has three outcomes: `pass`; `broken` (revert PR and hold); `cannot-judge`
+    (no Docker, no host-visible root, the merge commit not on the base, an agent error): hold
+    without a revert PR, because nothing shows the base is broken. It runs on the tip of the base,
+    so a later commit that broke the base can be blamed on this PR: read the evidence before
+    merging a revert PR.
+  - The runtime path is also in cf@8 (L62): every version from 7 on has it.
+  - Residual, redaction: T3 journals what an agent returns before cf sees it, so the journal copy
+    of an agent's own report is not redacted. cf redacts only what it writes itself.
+  - Residual, fixtures: the daemon's outputs in `t3/tests/fixtures/docker/` are hand-written
+    (`docs/tech_debt/active/2026-11-27-docker-fixtures-are-hand-written.md`). Unknown until the
+    live test: what `up --wait` does with a service that exits 0, and whether `onEnd` runs on a
+    cancel.
+  - Live test on `spike` (`docs/guides/t3-workflows.md`, "Live test of the runtime on a Docker host"):
+    **not run yet**. Results go here.
 
 Reason: operator decision (2026-11-27); `docs/ideas/2026-11-27-run-products-from-cf-tasks.md`.
 

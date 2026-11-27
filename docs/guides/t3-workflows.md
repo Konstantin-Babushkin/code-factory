@@ -246,6 +246,29 @@ the merge sees it; `onEnd` runs on a cancel and waits for the step in flight (as
 held by the spend limit (a merged PR must not stay unchecked), only by the global pause. Rollback: `enabled: false`, or no `runtime`
 block; cf@7 then runs as cf@6.
 
+## Live test of the runtime on a Docker host (L61)
+
+`make verify` cannot prove the Docker lifecycle: the factory container that runs the tasks has no daemon. The proof is this
+test on a separate instance with host Docker access (`instances/example/README.md`, "Host Docker access"), called `spike`
+here. Keep `runtime.enabled` off for every real repo until steps 1 to 5 pass; record the results in L61.
+
+1. **Socket and binds.** `docker logs factory-spike | grep host-docker` says `on`; `docker exec factory-spike docker ps` works; a file
+   written under `/home/factory/cf-live` inside the container is readable through `docker run -v <that path>:/p busybox cat /p/<file>`.
+2. **Port contracts.** Inside the container, after `cf init` of `code-factory-smoke`:
+   `make -C ~/code-factory contract.live SCENES="docker smoke-product"` passes with no scene skipped, and `docker compose ls -a`
+   shows no `cf-spike-*` project afterwards.
+3. **A real task.** `code-factory-smoke` with `yolo: true` and the `runtime` block on (`composeFiles: ["compose.yaml"]`,
+   `service: "web"`, `readiness: "healthcheck"`, one `baseline` sentence: the page contains `code-factory-smoke: live`). A task that
+   adds a line to `site/index.html` shows `rt-plan`, `rt-start`, `accept`, `rt-stop`, then `pm-base`, `pm-start`, `live-check`,
+   `pm-stop`, and ends `merged, live check passed`.
+4. **A broken task.** A task that replaces the page (so the baseline sentence fails after the merge) ends `stopped`, with a revert
+   PR open and not merged and `cf/hold/code-factory-smoke` set. The operator merges the revert PR and runs `cf unhold`.
+5. **Orphans and a restart.** With a stack named `cf-spike-pre-deadbeefdeadbeef` and one named `unowned-probe` started by hand, and
+   `docker restart factory-spike` while an `accept-*` step runs: the first stack is removed by `rt-orphans` of the next run, the
+   second is untouched, the interrupted run replays without a second stack and leaves no `cf-spike-*` project.
+6. **Numbers.** Cold and warm `make factory.build` time, RAM (`docker stats`) and disk (`docker system df`) during step 3, and
+   what `docker inspect` shows for the factory container and a product container.
+
 ## YOLO mode (cf@3, L54)
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
