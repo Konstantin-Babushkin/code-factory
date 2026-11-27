@@ -13,12 +13,14 @@ import type { ThrowawayServer } from "./throwaway-t3.ts";
 export const PR_PROBE_WORKFLOW = "cf-pr-probe";
 const PR_PROBE_FILE = fileURLToPath(new URL("./pr-probe.ts", import.meta.url));
 
-export type PrProbeAction = "ready" | "merge" | "checks";
+export type PrProbeAction = "ready" | "merge" | "checks" | "refused-merge";
 export type PrStandingSeen = { readonly state: string; readonly checks: string };
 
 export type PrActs = {
   readonly ready: (url: string) => Promise<void>;
   readonly merge: (url: string, mergeMethod: string) => Promise<void>;
+  // A merge GitHub refuses (the PR is merged already), caught inside the step: GitHub's refusal text.
+  readonly refusedMerge: (url: string, mergeMethod: string) => Promise<string>;
   // What `T3.pullRequests.wait(until: "checks")` returned; a timeout is a failure, not a value.
   readonly checks: (url: string) => Promise<PrStandingSeen>;
 };
@@ -55,6 +57,18 @@ const stepProblems = (action: PrProbeAction, steps: ReadonlyArray<T3Step>): Read
   return [...order, ...steps.filter((s) => s.status !== "completed").map((s) => `step ${s.name} is ${s.status}`)];
 };
 
+const refusalOf = (shown: ShownRun): { readonly outcome: unknown; readonly reason: unknown } => {
+  const refusal = asRecord(asRecord(shown.result).refusal);
+  return { outcome: refusal.outcome, reason: refusal.reason };
+};
+
+const refusalProblems = (shown: ShownRun): ReadonlyArray<string> => {
+  const { outcome, reason } = refusalOf(shown);
+  const wrongOutcome = outcome === "failed" ? [] : [`result.refusal.outcome is ${JSON.stringify(outcome)}, expected "failed" (the refused act was not caught inside the step)`];
+  const noReason = typeof reason === "string" && reason !== "" ? [] : [`result.refusal.reason is ${JSON.stringify(reason)}, expected GitHub's refusal text`];
+  return [...wrongOutcome, ...noReason];
+};
+
 // What is wrong with a settled probe run; empty when the real runtime did with `act` or `wait` what the port promises.
 export const judgePrRun = (action: PrProbeAction, shown: ShownRun): ReadonlyArray<string> => {
   const { run } = shown;
@@ -64,7 +78,8 @@ export const judgePrRun = (action: PrProbeAction, shown: ShownRun): ReadonlyArra
   const standing = action === "checks"
     ? standingOf(shown) === null ? [`result.standing is ${JSON.stringify(result.standing)}, expected a state and checks (null is a timeout: the server does not know the project, or the PR is open and its checks never settled)`] : []
     : result.standing === null ? [] : [`result.standing is ${JSON.stringify(result.standing)}, expected null`];
-  return [...stepProblems(action, shown.steps), ...wrongAction, ...standing];
+  const refusal = action === "refused-merge" ? refusalProblems(shown) : [];
+  return [...stepProblems(action, shown.steps), ...wrongAction, ...standing, ...refusal];
 };
 
 export const createPrEffectsProbe = (deps: PrEffectsProbeDeps): PrEffectsProbe => {
@@ -99,6 +114,7 @@ export const createPrEffectsProbe = (deps: PrEffectsProbeDeps): PrEffectsProbe =
     stop: host.stop,
     ready: async (url) => void (await run("ready", url, "")),
     merge: async (url, mergeMethod) => void (await run("merge", url, mergeMethod)),
+    refusedMerge: async (url, mergeMethod) => String(refusalOf(await run("refused-merge", url, mergeMethod)).reason),
     checks: async (url) => {
       const standing = standingOf(await run("checks", url, ""));
       if (standing === null) throw new Error(`T3.pullRequests.wait (checks) of ${url} gave no standing`);

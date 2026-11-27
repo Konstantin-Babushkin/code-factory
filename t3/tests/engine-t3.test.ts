@@ -38,6 +38,19 @@ test("stepTry: a body that returns is done with its value, one that throws is fa
   assert.deepEqual(tries[0]?.args[1], { returns });
 });
 
+test("attempt: the body's value is done, a failing effect inside it is failed with its message; the step goes on", async () => {
+  const { fake, engine, run } = setup();
+  assert.deepEqual(await run(engine.attempt(function* () { yield* engine.logInfo("inside"); return 7; })), { outcome: "done", value: 7 });
+  assert.deepEqual(await run(engine.attempt(function* () { yield* engine.logInfo("inside"); throw new Error("refused"); })), { outcome: "failed", reason: "refused" });
+  assert.deepEqual(await run(engine.attempt(function* () { yield* engine.logInfo("inside"); throw "plain text"; })), { outcome: "failed", reason: "plain text" });
+  const inStep = engine.step("merge", schema<string>(), function* () {
+    const tried = yield* engine.attempt(function* () { yield* engine.logInfo("inside"); throw new Error("not mergeable"); });
+    return tried.outcome === "failed" ? `read ${tried.reason}` : "merged";
+  });
+  assert.equal(await run(inStep), "read not mergeable");
+  assert.deepEqual(fake.calls.map((c) => c.op).filter((op) => op.startsWith("T3.step")), ["T3.step"], "attempt journals nothing of its own");
+});
+
 test("agentTry: the options reach T3 as given and T3's outcome comes back untouched", async () => {
   const { fake, engine, run } = setup();
   const options = { brief: "do it", returns: schema<string>(), title: "implement", timeout: "30m", runtimeMode: "full-access" as const };

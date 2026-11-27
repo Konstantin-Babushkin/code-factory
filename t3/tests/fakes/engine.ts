@@ -2,6 +2,7 @@
 // step journaled by name and kind, the body replayed from the top after a restart, a completed step never run
 // twice. A scenario scripts what the outside world answers (agents, asks, waits, pull-request checks) and reads
 // the observable result: the run's outcome, the journal, the store, what was asked.
+import type { JournaledMerge } from "../../workflows/lib/ports/github.ts";
 import type {
   AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
   RunInfo, Sch, StepTry, StoreEntry, Thread,
@@ -161,6 +162,7 @@ export class FakeEngine {
       new Fx(() => this.journaled(name, "step", () => this.drive(body())) as Promise<A>),
     stepTry: <A>(name: string, _returns: Sch<A>, body: () => Flow<A>) =>
       new Fx(() => this.journaled(name, "step", () => this.tried(body)) as Promise<StepTry<A>>),
+    attempt: <A>(body: () => Flow<A>) => new Fx(() => this.tried(body)),
     agentTry: <A>(name: string, options: AgentOptions<A>) =>
       new Fx(() => this.journaled(name, "agent", async () => {
         this.agentCalls.push({ name, brief: options.brief, options });
@@ -282,4 +284,4 @@ export class FakeEngine {
 export const bareEngine = (): FakeEngine =>
   new FakeEngine({ agent: () => BLOCK, ask: () => BLOCK, wait: () => BLOCK }, { standing: () => BLOCK }, new FakeClock());
 // The fake engine ignores result schemas.
-export const NO_SCHEMAS = { void: {} as Sch<void>, string: {} as Sch<string> };
+export const NO_SCHEMAS = { void: {} as Sch<void>, string: {} as Sch<string>, mergeVerdict: {} as Sch<JournaledMerge> };

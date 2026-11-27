@@ -27,10 +27,10 @@ T3's workflow journal. The `factory` Docker container runs only `t3 serve` with 
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
 
-## The T3 workflow pipeline (cf@7, L51)
+## The T3 workflow pipeline (cf@8, L51)
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
-`workflows/cf.ts` (wires and registers cf@6, cf@7 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@6 and cf@7 body on the
+`workflows/cf.ts` (wires and registers cf@6, cf@7, cf@8 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@6, cf@7 and cf@8 body on the
 engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table tests and fake-engine scenarios in `t3/tests/` (`make t3.test`), prompts,
 the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
@@ -44,6 +44,7 @@ is in `.ai_skills/t3-workflows/SKILL.md`.
   dynamically (mtime in the URL) and deploy stamps the deployed `cf.ts` with a lib hash, since the
   loader reloads a file only when its bytes change. A reload re-runs in-flight steps: deploy when no
   long step runs. An image update restarts T3 and redeploys `t3/` from that commit (L52).
+- cf@8 (L62) merges in one step `yolo-merge-<k>`; cf@6 and cf@7 keep `yolo-merge-state-<k>` for their unfinished runs.
 - cf@7 (L61) adds steps only on the runtime path (the repo config's `runtime.enabled`); with it off a cf@7 run has
   the steps of cf@6 (`t3/tests/step-names.test.ts`). Docker is touched only inside those steps and `onEnd`.
 - New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.

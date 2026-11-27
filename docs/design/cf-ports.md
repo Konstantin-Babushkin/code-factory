@@ -124,6 +124,11 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
    conversation or inline comments, or the merge status (`CLEAN/BLOCKED/BEHIND/...`) that `explainMergeRefusal` uses. So reviews and comments stay on `gh`
    whatever else moves; moving state, checks and mergeability reads off `gh` is possible and stays a follow-up. Check statuses use
    other words than `gh`'s buckets (`failure` for `fail`, `success` for `pass`), so that move needs its own mapping and contract.
+   **Refused `act`, probed 2026-11-27 (T-0182, T3 0.1.12, throwaway server, a merge of a PR number that does not exist, then the `github` scene's second merge of a merged PR):**
+   a refused `act` fails the step it runs in, and a try/catch around its `yield*` does **not** catch it (the Effect failure is not thrown into the generator).
+   `Effect.match`, `Effect.exit`, `Effect.result` and `Effect.catch` do catch it inside the step body; the failure is a `WorkflowForgeError` whose message holds GitHub's
+   text (`Could not merge the pull request: ... GitHub said: ...`). `Effect.either` and `Effect.catchAll` are not there (Effect v4). The engine port's `attempt` (on `Effect.match`)
+   is what `GitHubPort.mergeInOneStep` uses (L62); `t3/tests/live/pr-probe.ts` action `refused-merge` keeps checking it.
 
 ## 2. Target layout
 

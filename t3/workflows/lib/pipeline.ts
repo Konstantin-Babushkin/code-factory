@@ -4,13 +4,14 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@6 and cf@7 (L59, L60, L61); `version` is the only switch. Do not rename, reorder or re-type a
+// This is the body of cf@6, cf@7 and cf@8 (L59, L60, L61, L62); `version` is the only switch. Do not rename, reorder or re-type a
 // step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
 // follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
 // needs one that fails there, else the cycle sends it back like a failed verify.
 // cf@7 (L61 task 3) adds steps only on the runtime path (a repo whose config switches `runtime` on): orphans after the
 // start slot, then around each acceptance round plan → lock (only for a setup that cannot run beside another) → start →
 // agent → stop. With the switch off a cf@7 run has exactly the steps of cf@6.
+// cf@8 (L62) merges in one step `yolo-merge-<k>` (the refusal is read inside it); cf@6 and cf@7 journal `yolo-merge-state-<k>` after a refusal.
 // cf@7 (L61 task 4), runtime on: after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
 // post-merge check (`pm-*` steps) runs the product on the tip of the base and ends pass, broken (revert PR + hold) or
 // cannot-judge (hold only); it replaces `yolo-live` on that path.
@@ -997,8 +998,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
         if (verdict.kind === "ask") return null;
         if (verdict.kind === "merge") {
-          // The port runs `yolo-merge-<k>` as a try and, after a refusal, `yolo-merge-state-<k>`: a refused merge is data.
-          const merged = yield* d.github.merge(prRef, cfg.mergeMethod, { attempt: `yolo-merge-${k}`, verdict: `yolo-merge-state-${k}` });
+          // A refused merge is data. cf@8: one step `yolo-merge-<k>`; cf@6 and cf@7: the attempt as a try and, after a
+          // refusal, `yolo-merge-state-<k>` (their journals hold both).
+          const merged = P.hasOneStepMerge(d.version)
+            ? yield* d.github.mergeInOneStep(prRef, cfg.mergeMethod, `yolo-merge-${k}`)
+            : yield* d.github.merge(prRef, cfg.mergeMethod, { attempt: `yolo-merge-${k}`, verdict: `yolo-merge-state-${k}` });
           if (merged.kind === "merged") break;
           if (merged.kind === "failed") {
             mergeRefusal = merged.reason;

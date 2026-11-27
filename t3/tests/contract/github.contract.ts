@@ -214,37 +214,44 @@ export const githubContract = (subject: GitHubSubject): void => {
     });
 
     let names = 0;
-    const steps = () => ({ attempt: `merge-${++names}`, verdict: `merge-state-${names}` });
+    // Both ways to merge: cf@6 and cf@7 (an attempt step and a verdict step) and cf@8 (one step) answer the same.
+    const mergers: ReadonlyArray<readonly [string, (port: GitHubPort, pr: PullRequestRef) => ReturnType<GitHubPort["merge"]>]> = [
+      ["merge", (port, pr) => port.merge(pr, "squash", { attempt: `merge-${++names}`, verdict: `merge-state-${names}` })],
+      ["mergeInOneStep", (port, pr) => port.mergeInOneStep(pr, "squash", `merge-${++names}`)],
+    ];
+    for (const [way, merge] of mergers) {
+      describe(way, () => {
+        test("merging an open PR merges it with the given method; a PR merged already is not merged twice", async () => {
+          const open = use();
+          assert.deepEqual(await driveFlow(merge(open.port, ref(SCENES.unknownMergeability.seed.url))), { kind: "merged" });
+          assert.deepEqual(open.acts(), [`merge ${SCENES.unknownMergeability.seed.url} squash`]);
+          const merged = use();
+          assert.deepEqual(await driveFlow(merge(merged.port, ref(SCENES.merged.seed.url))), { kind: "merged" });
+          assert.deepEqual(merged.acts(), []);
+        });
 
-    test("merging an open PR merges it with the given method; a PR merged already is not merged twice", async () => {
-      const open = use();
-      assert.deepEqual(await driveFlow(open.port.merge(ref(SCENES.unknownMergeability.seed.url), "squash", steps())), { kind: "merged" });
-      assert.deepEqual(open.acts(), [`merge ${SCENES.unknownMergeability.seed.url} squash`]);
-      const merged = use();
-      assert.deepEqual(await driveFlow(merged.port.merge(ref(SCENES.merged.seed.url), "squash", steps())), { kind: "merged" });
-      assert.deepEqual(merged.acts(), []);
-    });
+        test("merging a PR that does not exist is a failure that says so, not an error", async () => {
+          const gone = await driveFlow(merge(use().port, GONE));
+          assert.equal(gone.kind, "failed");
+          assert.match(gone.kind === "failed" ? gone.reason : "", /not found/);
+        });
 
-    test("merging a PR that does not exist is a failure that says so, not an error", async () => {
-      const gone = await driveFlow(use().port.merge(GONE, "squash", steps()));
-      assert.equal(gone.kind, "failed");
-      assert.match(gone.kind === "failed" ? gone.reason : "", /not found/);
-    });
+        test("a merge GitHub refuses over a conflict is a conflict, with GitHub's message, after it was tried", async () => {
+          for (const scene of [SCENES.conflicting, SCENES.unknownMergeability]) {
+            const refused = use({ refuseMerge: "Pull request is not mergeable: merge conflicts" });
+            const result = await driveFlow(merge(refused.port, ref(scene.seed.url)));
+            assert.deepEqual(result, { kind: "conflict", reason: "Pull request is not mergeable: merge conflicts" }, scene.name);
+            assert.deepEqual(refused.acts(), [`merge ${scene.seed.url} squash`]);
+          }
+        });
 
-    test("a merge GitHub refuses over a conflict is a conflict, with GitHub's message, after it was tried", async () => {
-      for (const scene of [SCENES.conflicting, SCENES.unknownMergeability]) {
-        const refused = use({ refuseMerge: "Pull request is not mergeable: merge conflicts" });
-        const result = await driveFlow(refused.port.merge(ref(scene.seed.url), "squash", steps()));
-        assert.deepEqual(result, { kind: "conflict", reason: "Pull request is not mergeable: merge conflicts" }, scene.name);
-        assert.deepEqual(refused.acts(), [`merge ${scene.seed.url} squash`]);
-      }
-    });
-
-    test("a merge GitHub refuses for another reason is a failure with GitHub's message", async () => {
-      const refused = use({ refuseMerge: "Required status check is expected" });
-      assert.deepEqual(await driveFlow(refused.port.merge(ref(SCENES.failingCheck.seed.url), "squash", steps())),
-        { kind: "failed", reason: "Required status check is expected" });
-    });
+        test("a merge GitHub refuses for another reason is a failure with GitHub's message", async () => {
+          const refused = use({ refuseMerge: "Required status check is expected" });
+          assert.deepEqual(await driveFlow(merge(refused.port, ref(SCENES.failingCheck.seed.url))),
+            { kind: "failed", reason: "Required status check is expected" });
+        });
+      });
+    }
 
     test("the same merge inside a step the caller owns fails that step with GitHub's message", async () => {
       const refused = use({ refuseMerge: "Pull request is not mergeable" });

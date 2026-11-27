@@ -78,6 +78,7 @@ const prActs = (h: Hub, calls: string[], standing: { state: string; checks: stri
   return {
     ready: async (url) => { calls.push(`ready ${url}`); await through("act (ready)", ["pr", "ready", url, "-R", SLUG]); },
     merge: async (url, method) => { calls.push(`merge ${url} ${method}`); await through("act (merge)", ["pr", "merge", url, "-R", SLUG, `--${method}`]); },
+    refusedMerge: async (url, method) => { calls.push(`refused-merge ${url} ${method}`); return "Pull request is already merged"; },
     checks: async (url) => { calls.push(`checks ${url}`); return standing; },
   };
 };
@@ -113,12 +114,12 @@ test("a whole round trip leaves the base branch as it was: both PRs merged, the 
   assert.ok(logs.some((l) => /revert PR/.test(l)));
 });
 
-test("ready, merge and the checks wait of the first PR go through T3.pullRequests in that order, and gh does not do them", async () => {
+test("ready, merge, the checks wait and a refused second merge of the first PR go through T3.pullRequests in that order, and gh does not do them", async () => {
   const h = hub();
   const { trip, probeCalls } = scene(h);
   await trip.run();
   const url = "https://github.com/acme/smoke/pull/1";
-  assert.deepEqual(probeCalls, [`ready ${url}`, `merge ${url} squash`, `checks ${url}`]);
+  assert.deepEqual(probeCalls, [`ready ${url}`, `merge ${url} squash`, `checks ${url}`, `refused-merge ${url} squash`]);
   assert.deepEqual(h.calls.filter((c) => c.startsWith("pr ready") || c.startsWith("pr merge")).map((c) => c.split(" ").slice(0, 3).join(" ")), [
     "pr ready https://github.com/acme/smoke/pull/1", "pr merge https://github.com/acme/smoke/pull/1", "pr merge https://github.com/acme/smoke/pull/2",
   ], "the hub saw the probe's ready and merge, and gh merged only the revert PR itself");

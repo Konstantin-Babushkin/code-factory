@@ -45,6 +45,11 @@ export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Eng
     step: (name, returns, body) => wrap(T3.step(name, { returns }, effectOf(body))),
     stepTry: <A>(name: string, returns: Sch<A>, body: () => Flow<A>) =>
       wrap(T3.step.try(name, { returns }, effectOf(body))) as Eff<StepTry<A>>,
+    attempt: <A>(body: () => Flow<A>) =>
+      wrap(Effect.match(effectOf(body), {
+        onFailure: (error): StepTry<A> => ({ outcome: "failed", reason: error instanceof Error ? error.message : String(error) }),
+        onSuccess: (value): StepTry<A> => ({ outcome: "done", value }),
+      })) as Eff<StepTry<A>>,
     agentTry: <A>(name: string, options: AgentOptions<A>) =>
       wrap(T3.agent.try(name, options as unknown as T3Types.AgentOptions & { readonly returns: Sch<A> })) as unknown as Eff<AgentTry<A>>,
     ask: (name: string, options: AskOptions) =>

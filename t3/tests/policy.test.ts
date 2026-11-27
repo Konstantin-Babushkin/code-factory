@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
-  mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, hasOneStepMerge, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
@@ -422,6 +422,10 @@ test("the merge verdict is journaled as one word; a state JSON journaled before 
   assert.equal(journaledMergeOutcome("other", "merge conflicts"), "other");
   assert.equal(journaledMergeOutcome('{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', ""), "conflict");
   assert.equal(journaledMergeOutcome('{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","state":"OPEN"}', "merge conflicts"), "conflict");
+});
+
+test("the merge is one step from cf@8; cf@6 and cf@7 journal the verdict step after the attempt", () => {
+  for (const [version, expected] of [[5, false], [6, false], [7, false], [8, true], [9, true]] as const) assert.equal(hasOneStepMerge(version), expected, String(version));
 });
 
 test("prFailureText says why, or that the PR is gone", () => {

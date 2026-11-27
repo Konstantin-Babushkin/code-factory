@@ -1,5 +1,5 @@
-// code-factory on T3 workflows: cf@6 and cf@7, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
-// and registers both. cf@7 (L61 task 3) starts the product's Compose stack before the acceptance agent for a repo that
+// code-factory on T3 workflows: cf@6, cf@7 and cf@8, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
+// and registers all three. cf@8 (L62) merges in one step; cf@7 (L61 task 3) starts the product's Compose stack before the acceptance agent for a repo that
 // switches `runtime` on, and checks the product running on the merged base after every merge path (L61 task 4); with the switch
 // off it runs as cf@6. cf@2 to cf@5 were removed once no run of them was unfinished
 // (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
@@ -246,10 +246,11 @@ const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", r
 
 // ---------- cf@6 and cf@7: lib/pipeline.ts on the real engine ----------
 
+const MergeVerdict = Schema.Struct({ kind: Schema.Literals(["merged", "conflict", "failed"]), reason: Schema.String });
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const github = createGitHub({
-  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
+  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String, mergeVerdict: MergeVerdict },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
 // One body for every live version; `version` is the only switch inside it (cf@7 adds the runtime check).
@@ -297,9 +298,12 @@ const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string
 // cf@6 keeps its payload and its steps while runs of it are unfinished (`cf ls`).
 const cf6 = pipelineFor(6);
 workflow("cf", { version: 6, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf6) }, bodyOf(cf6));
-// `cf` is the version-7 definition: new runs, also the fed ones, start on v7.
+// cf@7 keeps `yolo-merge-state-<k>` and its legacy state-JSON reader while runs of it are unfinished (`cf ls`).
 const cf7 = pipelineFor(7);
-const cf = workflow("cf", { version: 7, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf7) }, bodyOf(cf7));
+workflow("cf", { version: 7, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf7) }, bodyOf(cf7));
+// `cf` is the version-8 definition: new runs, also the fed ones, start on v8. A refused merge is read inside `yolo-merge-<k>` (L62).
+const cf8 = pipelineFor(8);
+const cf = workflow("cf", { version: 8, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf8) }, bodyOf(cf8));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while

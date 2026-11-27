@@ -4,7 +4,7 @@
 // were tried). The contract suite (tests/contract/github.contract.ts) runs on this fake and on the real adapter.
 import * as policy from "../../workflows/lib/policy.ts";
 import type {
-  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, MergeRefusal, MergeResult, Mergeability, MergeStatus, MergeSteps,
+  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, JournaledMerge, MergeRefusal, MergeResult, Mergeability, MergeStatus, MergeSteps,
   MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadPrResult, ReadyResult, RevertResult,
 } from "../../workflows/lib/ports/github.ts";
 import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "../../workflows/lib/ports/engine.ts";
@@ -79,7 +79,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
 
   private calls = { mergeState: 0, standing: 0, poll: 0 };
   private checksWait: Pick<PullRequestEffects, "waitForChecks"> | null = null;
-  private steps: Pick<Engine, "step" | "stepTry" | "promise"> | null = null;
+  private steps: Pick<Engine, "step" | "stepTry" | "attempt" | "promise"> | null = null;
   private readonly clock: FakeClock;
   private readonly repoUrl: string;
 
@@ -89,7 +89,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
   }
 
   // The engine whose journaled steps `merge` and `revert` run in, and whose checks wait `waitForChecks` goes through.
-  attach(engine: Pick<Engine, "step" | "stepTry" | "promise">, checksWait: Pick<PullRequestEffects, "waitForChecks">): void {
+  attach(engine: Pick<Engine, "step" | "stepTry" | "attempt" | "promise">, checksWait: Pick<PullRequestEffects, "waitForChecks">): void {
     this.steps = engine;
     this.checksWait = checksWait;
   }
@@ -243,12 +243,23 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return { kind: verdict === "conflict" ? "conflict" : "failed", reason: tried.reason };
   }
 
+  *mergeInOneStep(ref: PullRequestRef, mergeMethod: string, step: string): Flow<MergeResult> {
+    const engine = this.engine();
+    const verdict = yield* engine.step(step, NO_SCHEMA as Sch<JournaledMerge>, function* (this: FakeGitHub) {
+      const tried = yield* engine.attempt(() => this.attempt(ref, mergeMethod));
+      if (tried.outcome === "done") return { kind: "merged", reason: "" } as const;
+      const explained = policy.mergeVerdictText(yield* engine.promise(() => this.explainMergeRefusal(ref, tried.reason)));
+      return { kind: explained === "other" ? "failed" : explained, reason: tried.reason } as const;
+    }.bind(this));
+    return verdict.kind === "merged" ? { kind: "merged" } : { kind: verdict.kind, reason: verdict.reason };
+  }
+
   private *attempt(ref: PullRequestRef, mergeMethod: string): Flow<void> {
     const merged = yield* this.mergeWithinStep(ref, mergeMethod);
     if (merged.kind !== "merged") throw new Error(policy.prFailureText(merged));
   }
 
-  private engine(): Pick<Engine, "step" | "stepTry" | "promise"> {
+  private engine(): Pick<Engine, "step" | "stepTry" | "attempt" | "promise"> {
     if (this.steps === null) throw new Error("fake github: attach an engine before a merge or a revert");
     return this.steps;
   }

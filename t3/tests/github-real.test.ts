@@ -259,6 +259,47 @@ test("a merge replayed from a journal does not ask GitHub again: the journaled v
   }
 });
 
+test("cf@8: a merge is one journaled step that holds the verdict; a refusal is read inside it, no second step", async () => {
+  const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
+  assert.deepEqual(await driveFlow(merged.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "merged" });
+  assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
+  assert.deepEqual(merged.engine.journal[0].value, { kind: "merged", reason: "" });
+
+  const conflict = setup(byVerb({ "pr view": ok(VIEW({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })) }), "not mergeable");
+  assert.deepEqual(await driveFlow(conflict.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "conflict", reason: "not mergeable" });
+  assert.deepEqual(conflict.engine.stepNames(), ["yolo-merge-1:step"]);
+  assert.deepEqual(conflict.engine.journal[0].value, { kind: "conflict", reason: "not mergeable" });
+
+  const blocked = setup(byVerb({ "pr view": ok(VIEW({ mergeStateStatus: "BLOCKED" })) }), "Base branch policy prohibits the merge");
+  assert.deepEqual(await driveFlow(blocked.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "failed", reason: "Base branch policy prohibits the merge" });
+
+  const meanwhile = setup(byVerb({ "pr view": ok(VIEW({ state: "MERGED" })) }), "already merged");
+  assert.deepEqual(await driveFlow(meanwhile.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "merged" });
+  assert.deepEqual(meanwhile.acts, [], "a PR merged already is not merged again");
+});
+
+test("cf@8: a merge whose PR cannot be read is a failed merge with the read failure as the reason", async () => {
+  const s = setup(() => fail("HTTP 502"));
+  const result = await driveFlow(s.port.mergeInOneStep(PR, "squash", "yolo-merge-1"));
+  assert.equal(result.kind, "failed");
+  assert.match(result.kind === "failed" ? result.reason : "", /gh pr view failed \(exit 1\): HTTP 502/);
+  assert.deepEqual(s.acts, []);
+});
+
+test("cf@8: a merge replayed from its journaled verdict does not ask GitHub or T3 again", async () => {
+  for (const [journaled, want] of [
+    [{ kind: "merged", reason: "" }, { kind: "merged" }],
+    [{ kind: "conflict", reason: "merge conflicts" }, { kind: "conflict", reason: "merge conflicts" }],
+    [{ kind: "failed", reason: "blocked" }, { kind: "failed", reason: "blocked" }],
+  ] as const) {
+    const s = setup(() => fail("must not be called"));
+    s.engine.journal.push({ name: "yolo-merge-1", kind: "step", value: journaled });
+    assert.deepEqual(await driveFlow(s.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), want);
+    assert.equal(s.calls.length, 0);
+    assert.deepEqual(s.acts, []);
+  }
+});
+
 test("a revert is one journaled try step; GitHub refusing it is a failure value", async () => {
   const ok1 = setup(byVerb({}));
   assert.deepEqual(await driveFlow(ok1.port.revert(PR, "yolo-revert")), { kind: "requested" });
