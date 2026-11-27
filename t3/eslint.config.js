@@ -16,6 +16,16 @@ const noSourceReading = [
   },
 ];
 
+// A static value import of lib/ in a top-level workflow file is served from the T3 loader's module cache
+// after a lib change; cf.ts and cf-watch.ts load lib/ with `await import(\`./lib/x.ts?v=<mtime>\`)` instead.
+// `import type` is erased, so it is fine.
+const noStaticLibImport = [
+  {
+    selector: "ImportDeclaration[importKind!='type'][source.value=/^\\.\\/lib\\//]",
+    message: "Import lib/ dynamically with the file's mtime in the URL (T3 module cache); see cf.ts.",
+  },
+];
+
 export default defineConfig(
   { ignores: ["node_modules/**", "reports/**", ".stryker-tmp/**"] },
   js.configs.recommended,
@@ -23,5 +33,6 @@ export default defineConfig(
   { rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] } },
   { files: [".dependency-cruiser.cjs"], languageOptions: { globals: { module: "writable" } } },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
+  { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport] } },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
 );

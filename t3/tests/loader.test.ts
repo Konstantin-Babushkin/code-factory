@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () => {
@@ -9,11 +9,13 @@ test("cf.ts imports lib/ dynamically, never statically (T3 module cache)", () =>
   assert.match(src, /await import\(`\.\/lib\/policy\.ts\?v=/);
 });
 
-test("cf.ts registers cf@2 and cf@3 (live runs) and cf@4, cf-watch and cf-debt stay at 1", async () => {
+test("the top-level workflow files register exactly cf@4, cf-watch@1 and cf-debt@1", async () => {
   const { workflowVersions } = await import("../workflows/lib/policy.ts");
   // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
-  const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
-  assert.deepEqual(workflowVersions(src), ["cf-debt@1", "cf-watch@1", "cf@2", "cf@3", "cf@4"]);
+  const dir = new URL("../workflows/", import.meta.url);
+  const sources = readdirSync(dir).filter((f) => f.endsWith(".ts")).sort().map((f) => readFileSync(new URL(f, dir), "utf8"));
+  assert.deepEqual(workflowVersions(sources.join("\n")), ["cf-debt@1", "cf-watch@1", "cf@4"]);
+  assert.equal(sources.length, 2);
 });
 
 test("the example repo config sets yolo off and no post-merge command", () => {
@@ -48,7 +50,7 @@ test("cf.ts: the YOLO merge is a try step, the old yolo-merge step is not called
   assert.doesNotMatch(src, /\["-lc",/);
 });
 
-test("cf.ts: only cf@4 waits on cf-pause; cf@2 and cf@3 keep the sized sleep and their step names (L57)", () => {
+test("cf.ts: only the cf@4 definition waits on cf-pause; the sized-sleep branch keeps its step names (L57)", () => {
   // eslint-disable-next-line no-restricted-syntax -- task 3 (cf-ports) deletes or rewrites this test
   const src = readFileSync(new URL("../workflows/cf.ts", import.meta.url), "utf8");
   assert.match(src, /isPauseWakeable: version === 4/);
@@ -56,5 +58,5 @@ test("cf.ts: only cf@4 waits on cf-pause; cf@2 and cf@3 keep the sized sleep and
   assert.match(src, /yield\* sleep\(`\$\{n\}\/paused`, `\$\{pausedFor\} minutes`\)/);
   assert.match(src, /step\(`\$\{n\}\/pause-check-\$\{i\}`/);
   assert.match(src, /wait\(`\$\{n\}\/pause-wait-\$\{i\}`, \{\n\s+channel: "cf-pause"/);
-  assert.match(src, /cfBodyFor\(2\)\);\nworkflow\("cf", \{ version: 3, .*cfBodyFor\(3\)\);\nconst cf = workflow\("cf", \{ version: 4, /);
+  assert.match(src, /const cf = workflow\("cf", \{ version: 4, .*cfBodyFor\(4\)\);/);
 });
