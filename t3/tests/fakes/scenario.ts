@@ -3,7 +3,7 @@
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
 import { createPipeline, type Acceptance, type Cfg, type Handoff, type Plan, type Review, type Spec, type StepSchemas, type Task } from "../../workflows/lib/pipeline.ts";
-import type { AgentTry, Answer } from "../../workflows/lib/ports/engine.ts";
+import type { AgentTry, Answer, Thread } from "../../workflows/lib/ports/engine.ts";
 import * as policy from "../../workflows/lib/policy.ts";
 import { loadPrompts } from "../../workflows/lib/repo-ops.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
@@ -44,7 +44,7 @@ export const passed: Acceptance = { passed: true, results: [{ criterion: "the th
 export const failed: Acceptance = { passed: false, results: [{ criterion: "the thing works", met: false, evidence: "it did not" }] };
 
 export const done = <A>(value: A): AgentTry<A> => ({ outcome: "done", value } as AgentTry<A>);
-export const failedAgent = (reason: string): AgentTry<never> => ({ outcome: "failed", reason });
+export const failedAgent = (reason: string, thread?: Thread): AgentTry<never> => ({ outcome: "failed", reason, ...(thread ? { thread } : {}) });
 
 export type AgentRule = readonly [RegExp, (call: number, name: string) => AgentTry<unknown> | typeof BLOCK];
 export type AskRule = readonly [RegExp, (call: number, name: string) => Answer | null | typeof BLOCK];

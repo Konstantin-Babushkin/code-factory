@@ -40,12 +40,16 @@ export class FakeWorld {
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
   readonly mergeAttempts: string[] = [];
   readonly feedbackReads: string[] = [];
+  readonly pollsSince: string[] = [];
   // The next merges GitHub refuses, one message each; empty = merges succeed.
   refusals: string[] = [];
   // What `gh pr view --json mergeable,mergeStateStatus,state` returns after a refusal, per read.
   mergeStates: Scripted<string> = [MERGEABLE];
   // `pullRequests.act(pr, "revert")` works when true; when false it throws and the pipeline reverts by git.
   isRevertAvailable = true;
+  // `git revert` and the PR from it fail, and GitHub's own revert PR never shows up.
+  isRevertByGitBroken = false;
+  isRevertPrListed = true;
   // The standing `pullRequests.wait(..., until checks)` returns for the kth wait of the run.
   standings: Scripted<PullRequestStanding | null | typeof BLOCK> = [PASSING];
   rebases: Scripted<Rebase> = [];
@@ -96,8 +100,10 @@ export class FakeWorld {
       this.liveRuns.push({ command, timeoutMinutes });
       return nth(this.lives, this.calls.live++, { ok: true, head: "livehead", tail: "live ok" });
     },
-    revertByGit: async ({ id, title, prUrl }) =>
-      this.newPr(`cf/${id}-revert`, `Revert ${id}: ${title}`, `Reverts ${prUrl}`, true, "open").url,
+    revertByGit: async ({ id, title, prUrl }) => {
+      if (this.isRevertByGitBroken) throw new Error("git revert failed");
+      return this.newPr(`cf/${id}-revert`, `Revert ${id}: ${title}`, `Reverts ${prUrl}`, true, "open").url;
+    },
     cleanup: async ({ runId, branchPrefix }) => {
       this.cleaned.push({ runId, branchPrefix });
     },
@@ -108,7 +114,10 @@ export class FakeWorld {
       this.feedbackReads.push(prUrl);
       return "(no comments)";
     },
-    poll: async () => nth(this.polls, this.calls.poll++, { state: "open", changesRequested: null }),
+    poll: async (_project, _prUrl, since) => {
+      this.pollsSince.push(since);
+      return nth(this.polls, this.calls.poll++, { state: "open", changesRequested: null });
+    },
     failingChecks: async () => "- ci / build: failing",
     field: async (_project, prUrl, field) => {
       const pr = this.byUrl(prUrl);
@@ -117,7 +126,7 @@ export class FakeWorld {
       return MERGE_SHA;
     },
     mergeState: async () => nth(this.mergeStates, this.calls.mergeState++, MERGEABLE),
-    findRevertPr: async (_project, prUrl) => this.prs.find((p) => p.isRevert && p.body.includes(prUrl))?.url ?? null,
+    findRevertPr: async (_project, prUrl) => !this.isRevertPrListed ? null : this.prs.find((p) => p.isRevert && p.body.includes(prUrl))?.url ?? null,
     existingPr: async (_cwd, branch) => this.prs.find((p) => p.head === branch)?.url ?? null,
     createDraftPr: async ({ head, title, body }) => this.newPr(head, title, body, false, "draft").url,
   };
@@ -130,7 +139,8 @@ export class FakeWorld {
     act: async (ref: PullRequestRef, action: PullRequestAction, options) => {
       const pr = this.byUrl(ref.url);
       if (action === "ready") {
-        if (pr.state === "draft") pr.state = "open";
+        if (pr.state !== "draft") throw new Error("Pull request is not a draft");
+        pr.state = "open";
       } else if (action === "merge") {
         this.mergeAttempts.push(pr.url);
         if (pr.state === "merged") throw new Error("Pull request is already merged");

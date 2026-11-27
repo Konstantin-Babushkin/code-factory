@@ -80,8 +80,10 @@ export class FakeEngine {
   readonly store = new Map<string, unknown>();
   readonly signals: string[] = [];
   readonly logs: string[] = [];
-  readonly asked: { readonly name: string; readonly title: string }[] = [];
-  readonly agentCalls: { readonly name: string; readonly brief: string }[] = [];
+  readonly asked: { readonly name: string; readonly title: string; readonly options: AskOptions }[] = [];
+  readonly agentCalls: { readonly name: string; readonly brief: string; readonly options: AgentOptions<unknown> }[] = [];
+  readonly waitCalls: { readonly name: string; readonly channel: string; readonly timeout: string }[] = [];
+  readonly sleeps: { readonly name: string; readonly duration: string }[] = [];
   readonly otherRuns: RunInfo[] = [];
   runTags: ReadonlyArray<string> = [];
   runTitle = "";
@@ -156,14 +158,14 @@ export class FakeEngine {
       new Fx(() => this.journaled(name, "step", () => this.tried(body)) as Promise<StepTry<A>>),
     agentTry: <A>(name: string, options: AgentOptions<A>) =>
       new Fx(() => this.journaled(name, "agent", async () => {
-        this.agentCalls.push({ name, brief: options.brief });
+        this.agentCalls.push({ name, brief: options.brief, options });
         const res = this.script.agent(name, options);
         if (res === BLOCK) throw new Blocked(name);
         return res.outcome === "done" ? { ...res, thread: res.thread ?? this.thread(name) } : res;
       }) as Promise<AgentTry<A>>),
     ask: (name, options) =>
       new Fx(() => this.journaled(name, "ask", async () => {
-        this.asked.push({ name, title: options.title });
+        this.asked.push({ name, title: options.title, options });
         const res = this.script.ask(name, options);
         if (res === BLOCK) throw new Blocked(name);
         if (res === null) this.clock.advanceMinutes(minutesOf(options.timeout));
@@ -171,6 +173,7 @@ export class FakeEngine {
       }) as Promise<Answer | null>),
     wait: (name, options) =>
       new Fx(() => this.journaled(name, "wait", async () => {
+        this.waitCalls.push({ name, channel: options.channel, timeout: options.timeout });
         const res = this.script.wait(name);
         if (res === BLOCK) throw new Blocked(name);
         if (!res) this.clock.advanceMinutes(minutesOf(options.timeout));
@@ -178,6 +181,7 @@ export class FakeEngine {
       }) as Promise<boolean>),
     sleep: (name, duration) =>
       new Fx(() => this.journaled(name, "sleep", async () => {
+        this.sleeps.push({ name, duration });
         this.clock.advanceMinutes(minutesOf(duration));
       }) as Promise<void>),
     title: (text) => new Fx(async () => {
