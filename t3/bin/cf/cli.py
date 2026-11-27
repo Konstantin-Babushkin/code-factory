@@ -34,16 +34,23 @@ def repo_arg(argv: list[str], count: int) -> str:
     return argv[0]
 
 
+def read_brief_file(path: str) -> str:
+    try:
+        return Path(path).read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        raise CliError(f"cannot read brief {path}: {error}") from error
+
+
 def cmd_add(ctx: Context, argv: list[str]) -> None:
-    need_args(argv, 2)
-    cfg_path = ctx.workflows_root / "config" / "repos" / f"{argv[0]}.json"
+    repo = repo_arg(argv, 2)
+    cfg_path = ctx.workflows_root / "config" / "repos" / f"{repo}.json"
     if not cfg_path.exists():
         raise CliError(f"no repo config {cfg_path}")
     config = as_object(parse_json(cfg_path.read_text()), f"config {cfg_path}")
     args = add.parse_add_args(argv)
     if args.brief_source is None:
         raise CliError("--brief is required")
-    brief = ctx.read_stdin() if args.brief_source == "-" else Path(args.brief_source).read_text()
+    brief = ctx.read_stdin() if args.brief_source == "-" else read_brief_file(args.brief_source)
     if not brief:
         raise CliError("--brief is required")
     started = ctx.t3.start_run(

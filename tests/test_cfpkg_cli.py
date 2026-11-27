@@ -313,6 +313,29 @@ def test_add_for_an_unknown_repo_names_the_missing_config(
     assert world.t3.calls == []
 
 
+def test_add_with_a_path_shaped_repo_name_prints_usage_and_starts_nothing(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("add", "../x", "T", "--brief", "-") == 1
+    assert capsys.readouterr().err.startswith("cf — code-factory")
+    assert world.t3.calls == []
+
+
+def test_add_with_an_unreadable_brief_file_says_so_and_starts_nothing(
+    world: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_config("radar", "{}")
+    not_utf8 = tmp_path / "binary.md"
+    not_utf8.write_bytes(b"\xff\xfe\x00")
+
+    for source in (tmp_path / "missing.md", tmp_path, not_utf8):
+        assert world.cf("add", "radar", "T", "--brief", str(source)) == 1
+        error_lines = capsys.readouterr().err.splitlines()
+        assert len(error_lines) == 1
+        assert error_lines[0].startswith(f"cannot read brief {source}: ")
+    assert world.t3.calls == []
+
+
 def test_add_with_an_empty_brief_fails(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     world.write_config("radar", "{}")
 
