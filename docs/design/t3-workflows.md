@@ -1,4 +1,4 @@
-# code-factory on T3 workflows (cf@2, cf@3, cf@4)
+# code-factory on T3 workflows (cf@5; cf@4 until its runs end)
 
 Status: running side by side with the Python runner (L51). Code: `t3/`. Operator guide:
 `docs/guides/t3-workflows.md`.
@@ -96,3 +96,24 @@ acceptance, prompts as files. 3. ~~Intake and queue~~: `cf` CLI, store ids, slot
 Delete `~/.t3/workflows/cf.ts` (no new runs start; live runs keep the last loaded version until
 the server restarts) and keep using the Python runner. Reverting this change also reverts the T3
 pin — do not rebuild with 0.1.9 against the migrated DB; restore the pre-upgrade backup instead.
+
+## cf@5 and the engine port (cf-ports task 3, L59)
+
+cf@5 is cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/cf@3 branches, moved
+from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports nothing at run time:
+
+- **Engine port** (`lib/ports/engine.ts`, types only): `step`, `stepTry`, `agentTry`, `ask`, `wait`,
+  `sleep`, `title`, `tags`, `stop`, store entries, `signalAll`, `runs`, `pullRequests.act/waitForChecks`,
+  `promise` (a promise-returning dependency inside a step). Results are plain values (no `Option`);
+  an `Eff<A>` is what a flow `yield*`s, so the body is a generator the engine drives.
+- **Real adapter** (`lib/ports/engine-t3.ts`): takes `T3`, `Effect`, `Option`, `Schema` as arguments;
+  `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 5 ...`.
+- **Dependencies** (`PipelineDeps`): policy and budget modules as arguments (a static import would be
+  served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
+  typed groups. Today they are `lib/repo-ops.ts`; later cf-ports tasks replace each with a port.
+- **cf@4** stays registered with its body untouched in `cf.ts` until it has no unfinished run (`cf ls`);
+  `cf add` and `cf-debt` start the highest version, cf@5. Both versions share the store layout (`cf/slots/*`,
+  `cf/hold/*`, `cf/pause`), so slots, hold and pause work across them.
+- **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
+  YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.
+

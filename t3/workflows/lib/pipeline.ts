@@ -1,0 +1,646 @@
+// The cf@5 pipeline (cf-ports task 3, L59): blocks, body and end hook of the task conveyor, written against the
+// engine port (ports/engine.ts) and plain typed dependencies. It reads no T3 global and imports nothing at
+// runtime (no node:*, no other lib module): cf.ts builds the real engine and the I/O helpers, the tests build a
+// fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
+// this file (a static import would be served from the T3 module cache).
+//
+// cf@5 is cf@4 minus its dead cf@2/cf@3 branches (L54, L55, L57): the same steps in the same order with the
+// same names, kinds and result types for a cf@4-equivalent config, YOLO on or off. Do not rename, reorder or
+// re-type a step of a version that still has runs (`cf ls`); change the body only under a new version.
+//
+//   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
+//     → cycle [rebase → verify(+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
+//     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
+//                  or human gate: merge | changes (ask or GitHub "changes requested") | close
+import type { AgentOptions, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
+import type * as BudgetModule from "./budget.ts";
+import type * as PolicyModule from "./policy.ts";
+
+// ---------- data the pipeline reads and produces ----------
+
+export type GateKind = "human" | "auto" | "none";
+export type Cfg = {
+  readonly project: string;
+  readonly baseRef: string;
+  readonly verifyCommand: string;
+  readonly e2eCommand: string | null;
+  readonly implementer: ModelRef;
+  readonly reviewer: ModelRef;
+  readonly specGate: "human" | "auto";
+  readonly planGate: GateKind;
+  readonly autoGateMaxAmbiguity: number;
+  readonly acceptance: boolean;
+  readonly maxVerifyFixes: number;
+  readonly maxReviewRounds: number;
+  readonly maxHumanRounds: number;
+  readonly maxRunning: number;
+  readonly wipReviewCap: number;
+  readonly mergeMethod: "squash" | "merge" | "rebase";
+  readonly yolo?: boolean;
+  readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
+  readonly budgetUsd?: { readonly perTask?: number | null; readonly perDay?: number | null };
+};
+export type Task = {
+  readonly repo: string;
+  readonly id?: string;
+  readonly title: string;
+  readonly brief: string;
+  readonly source?: string;
+  readonly config: Cfg;
+};
+export type Spec = {
+  readonly goal: string;
+  readonly acceptance: ReadonlyArray<string>;
+  readonly ambiguity: number;
+  readonly questions: ReadonlyArray<string>;
+  readonly e2e: string;
+};
+export type Plan = {
+  readonly steps: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<string>;
+  readonly risks: ReadonlyArray<string>;
+  readonly ambiguity: number;
+};
+export type Handoff = { readonly worktreePath: string; readonly branch: string; readonly commit: string; readonly summary: string };
+export type Rebase = { readonly ok: boolean; readonly onto: string; readonly detail: string };
+export type Check = { readonly ok: boolean; readonly reason: string; readonly head: string; readonly tail: string };
+export type Review = { readonly verdict: "approve" | "changes"; readonly goalMet: boolean; readonly issues: ReadonlyArray<string> };
+export type Acceptance = {
+  readonly passed: boolean;
+  readonly results: ReadonlyArray<{ readonly criterion: string; readonly met: boolean; readonly evidence: string }>;
+};
+export type Pr = { readonly url: string; readonly created: boolean };
+export type Pushed = { readonly at: string; readonly log: string };
+export type PrPoll = { readonly state: string; readonly changesRequested: string | null };
+export type Live = { readonly ok: boolean; readonly head: string; readonly tail: string };
+export type BudgetCheck = {
+  readonly taskUsd: number;
+  readonly dayUsd: number;
+  readonly verdict: "ok" | "stop-task" | "pause-day";
+  readonly note: string;
+};
+export type PauseRecord = { readonly until: string; readonly reason: string };
+export type Prompts = { readonly [name: string]: string };
+export type RunResult = { readonly pr: string; readonly outcome: string; readonly changes: number; readonly commit?: string };
+
+// The result schema of every step, built where the T3 globals are (cf.ts) and passed through untouched.
+export type StepSchemas = {
+  readonly string: Sch<string>;
+  readonly stringOrNull: Sch<string | null>;
+  readonly number: Sch<number>;
+  readonly boolean: Sch<boolean>;
+  readonly void: Sch<void>;
+  readonly spec: Sch<Spec>;
+  readonly plan: Sch<Plan>;
+  readonly handoff: Sch<Handoff>;
+  readonly rebase: Sch<Rebase>;
+  readonly check: Sch<Check>;
+  readonly review: Sch<Review>;
+  readonly acceptance: Sch<Acceptance>;
+  readonly pr: Sch<Pr>;
+  readonly pushed: Sch<Pushed>;
+  readonly prPoll: Sch<PrPoll>;
+  readonly prompts: Sch<Prompts>;
+  readonly live: Sch<Live>;
+  readonly budgetCheck: Sch<BudgetCheck>;
+  readonly runIds: Sch<ReadonlyArray<string>>;
+  readonly pause: Sch<PauseRecord>;
+  readonly hold: Sch<PolicyModule.Hold>;
+};
+
+// ---------- dependencies: the I/O the body still needs, grouped by concern ----------
+// Promise-returning and typed; later cf-ports tasks replace each group by a port with a contract.
+
+export type GitOps = {
+  rebase(worktree: string, baseRef: string): Promise<Rebase>;
+  verify(worktree: string, baseRef: string, command: string): Promise<Check>;
+  e2e(worktree: string, command: string | null): Promise<Check>;
+  push(worktree: string, branch: string): Promise<Pushed>;
+  // The post-merge command in a fresh detached worktree of origin/<base>, removed again.
+  live(args: { project: string; baseRef: string; runId: string; command: string; timeoutMinutes: number }): Promise<Live>;
+  revertByGit(args: { project: string; baseRef: string; runId: string; prUrl: string; id: string; title: string }): Promise<string>;
+  // Removes the run's live-test worktrees and every worktree and branch whose ref starts with `branchPrefix`.
+  cleanup(args: { project: string; runId: string; branchPrefix: string | null }): Promise<void>;
+};
+export type GitHubOps = {
+  feedback(project: string, prUrl: string): Promise<string>;
+  poll(project: string, prUrl: string, since: string): Promise<PrPoll>;
+  failingChecks(project: string, prUrl: string): Promise<string>;
+  field(project: string, prUrl: string, field: string, jq?: string): Promise<string>;
+  // The PR as GitHub sees it after a refused merge (JSON), read until mergeability is known.
+  mergeState(project: string, prUrl: string): Promise<string>;
+  findRevertPr(project: string, prUrl: string, prTitle: string): Promise<string | null>;
+  existingPr(cwd: string, branch: string): Promise<string | null>;
+  createDraftPr(args: { cwd: string; base: string; head: string; title: string; body: string }): Promise<string>;
+};
+export type SpendReader = {
+  read(taskId: string, limits: BudgetModule.Budget, now: number): Promise<{
+    readonly taskUsd: number;
+    readonly dayUsd: number;
+    readonly timeZone: string;
+    readonly unknownModels: ReadonlyArray<string>;
+  }>;
+};
+
+export type PipelineDeps = {
+  readonly version: number;
+  readonly engine: Engine;
+  readonly schemas: StepSchemas;
+  readonly policy: typeof PolicyModule;
+  readonly budget: typeof BudgetModule;
+  readonly clock: { now(): number };
+  readonly prompts: { load(): Promise<Prompts> };
+  readonly git: GitOps;
+  readonly github: GitHubOps;
+  readonly spend: SpendReader;
+};
+
+export type Pipeline = {
+  readonly body: (task: Task, run: { readonly id: string }) => Flow<RunResult>;
+  readonly onEnd: (task: Task, end: { readonly id: string; readonly outcome: string }) => Flow<void>;
+};
+
+type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
+type Ctx = { task: Task; cfg: Cfg; id: string; who: Who; branch: string; spec: Spec; prompts: Prompts };
+
+export const createPipeline = (d: PipelineDeps): Pipeline => {
+  const e = d.engine;
+  const S = d.schemas;
+  const P = d.policy;
+  const B = d.budget;
+
+  const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
+  const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  const specText = (s: Spec) => [`Goal: ${s.goal}`, "Acceptance:", P.bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
+
+  // ---------- store layout (all under cf/): ids counter, pause switch, per-repo slot sets, hold ----------
+
+  const idCounter = e.store.entry("cf/next-id", S.number);
+  const pauseEntry = e.store.entry("cf/pause", S.pause);
+  const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
+  const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
+  const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
+  const orEmpty = (cur: ReadonlyArray<string> | null): ReadonlyArray<string> => cur ?? [];
+  const without = (id: string) => (cur: ReadonlyArray<string> | null) => P.withoutId(orEmpty(cur), id);
+
+  function* allocateId(): Flow<string> {
+    const next = yield* idCounter.update((cur) => (cur ?? P.FIRST_ID_COUNTER) + 1);
+    return P.taskId((next ?? P.FIRST_ID_COUNTER + 1) - 1);
+  }
+
+  // Live cf runs (anything not ended, any version), used to drop slots held by runs that are gone.
+  function* liveCfRuns(): Flow<ReadonlySet<string>> {
+    const all = yield* e.runs("cf");
+    return new Set(all.filter((r) => P.isLiveStatus(r.status)).map((r) => r.id));
+  }
+
+  function* tryAcquire(repo: string, runId: string, cfg: Cfg, checkReview: boolean): Flow<boolean> {
+    const live = yield* liveCfRuns();
+    const reviewing = orEmpty(yield* reviewingEntry(repo).get);
+    if (checkReview && P.isReviewCapReached(reviewing, live, runId, cfg.wipReviewCap)) return false;
+    const next = yield* runningEntry(repo).update((cur) => P.nextRunning(orEmpty(cur), live, runId, cfg.maxRunning));
+    return orEmpty(next).includes(runId);
+  }
+
+  function* releaseSlot(repo: string, runId: string): Flow<void> {
+    yield* runningEntry(repo).update(without(runId));
+    yield* e.signalAll("cf-slot");
+  }
+  function* markReviewing(repo: string, runId: string): Flow<void> {
+    yield* reviewingEntry(repo).update((cur) => P.withId(orEmpty(cur), runId));
+  }
+
+  function* pauseMinutes(): Flow<number> {
+    return P.pauseRemainingMinutes(yield* pauseEntry.get, d.clock.now());
+  }
+  function* setPause(minutes: number, reason: string): Flow<void> {
+    yield* pauseEntry.set({ until: new Date(d.clock.now() + minutes * 60000).toISOString(), reason });
+  }
+
+  // Spend limits (L55): the task's and today's spend from the Claude transcripts. A day over its limit sets the
+  // global pause until the next local midnight (an existing later pause stays).
+  function* checkBudget(id: string, limits: BudgetModule.Budget): Flow<BudgetCheck> {
+    const now = d.clock.now();
+    const spend = yield* e.promise(() => d.spend.read(id, limits, now));
+    const verdict = B.budgetVerdict(limits, spend.taskUsd, spend.dayUsd);
+    if (verdict === "pause-day") {
+      const until = B.nextLocalMidnight(now, spend.timeZone);
+      const current = (yield* pauseEntry.get)?.until ?? null;
+      if (B.laterPause(current, until) === until) {
+        yield* pauseEntry.set({ until, reason: `${B.budgetPauseReason(spend.dayUsd, limits.perDay as number)}; until ${until}` });
+      }
+    }
+    return { taskUsd: spend.taskUsd, dayUsd: spend.dayUsd, verdict, note: B.budgetNote(spend.unknownModels) };
+  }
+
+  // ---------- PR helpers (`ready` and `merge` re-run after a replay; GitHub refuses both a second time) ----------
+
+  function* readyIfDraft(cfg: Cfg, pr: PullRequestRef): Flow<void> {
+    if ((yield* e.promise(() => d.github.field(cfg.project, pr.url, "isDraft"))) === "false") return;
+    yield* e.pullRequests.act(pr, "ready");
+  }
+  function* mergeIfOpen(cfg: Cfg, pr: PullRequestRef): Flow<void> {
+    if ((yield* e.promise(() => d.github.field(cfg.project, pr.url, "state"))) === "MERGED") return;
+    yield* e.pullRequests.act(pr, "merge", { mergeMethod: cfg.mergeMethod });
+  }
+
+  // ---------- body building blocks ----------
+
+  // cf@4 (L57): while the pause is on, wait on `cf-pause` (at most PAUSE_RECHECK_MINUTES) and re-read it.
+  // `cf unpause` signals every run waiting here, so a sleeping run goes on at once.
+  function* awaitPauseEnd(n: string): Flow<void> {
+    for (let i = 1; ; i++) {
+      const left = yield* e.step(`${n}/pause-check-${i}`, S.number, pauseMinutes);
+      if (left === 0) return;
+      const isWoken = yield* e.wait(`${n}/pause-wait-${i}`, { channel: "cf-pause", timeout: `${P.pauseWaitMinutes(left)} minutes` });
+      yield* e.logInfo(isWoken ? `${n}: pause wait woken by a signal, re-checking` : `${n}: pause wait timed out, re-checking`);
+    }
+  }
+
+  // Every agent call goes through here: honours the spend limits and the pause switch, turns a usage-limit
+  // failure into a global pause + retry, and asks a person (retry / stop) on any other failure.
+  function* runAgent<A>(who: Who, name: string, opts: AgentOptions<A>): Flow<{ value: A; thread: Thread }> {
+    let current = opts;
+    for (let a = 1; ; a++) {
+      const n = a === 1 ? name : `${name}#${a}`;
+      const limits = who.budget;
+      if (limits !== null) {
+        const b = yield* e.step(`${n}/budget?`, S.budgetCheck, () => checkBudget(who.id, limits));
+        if (b.verdict === "stop-task") return yield* e.stop(B.budgetStopReason(b.taskUsd, limits.perTask as number));
+      }
+      yield* awaitPauseEnd(n);
+      const res = yield* e.agentTry(n, current);
+      if (res.outcome === "done") return { value: res.value, thread: res.thread };
+      // Continue the thread that failed rather than open a second one (a new worktree would clash).
+      if (res.thread) current = { thread: res.thread, brief: opts.brief, returns: opts.returns, timeout: opts.timeout };
+      if (P.isUsageLimit(res.reason)) {
+        yield* e.step(`${n}/limit`, S.void, () => setPause(60, `${who.label}: ${res.reason}`.slice(0, 300)));
+        continue;
+      }
+      const ans = yield* e.ask(`${n}/failed`, {
+        title: `${who.label}: agent step ${name} failed`,
+        kind: "failure",
+        choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
+        data: { reason: res.reason },
+        timeout: "3 days",
+      });
+      if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${res.reason}`);
+    }
+  }
+
+  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean): Flow<void> {
+    for (let i = 1; ; i++) {
+      const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, () => tryAcquire(task.repo, runId, task.config, checkReview));
+      if (got) return;
+      yield* e.wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes" });
+    }
+  }
+
+  // A run does not take its start slot while the repo is held (a failed live test sets it).
+  function* awaitHold(repo: string): Flow<void> {
+    for (let i = 1; ; i++) {
+      const isHeld = yield* e.step(`hold-check-${i}`, S.boolean, function* () {
+        return P.isHeld(yield* holdEntry(repo).get);
+      });
+      if (!isHeld) return;
+      yield* e.wait(`hold-check-${i}/wait`, { channel: "cf-hold", timeout: "10 minutes" });
+    }
+  }
+
+  // A gate on a stage's output: auto passes when ambiguity is low and nothing is asked; otherwise a person
+  // approves, answers (revise), or closes. Returns the final value and the answers given.
+  function* gate<A extends { ambiguity: number; questions?: ReadonlyArray<string> }>(
+    who: Who, stage: string, mode: GateKind, maxAmbiguity: number,
+    first: A, thread: Thread, returns: Sch<A>, show: (a: A) => string,
+  ): Flow<{ value: A; answers: ReadonlyArray<string> }> {
+    let value = first;
+    const answers: string[] = [];
+    for (let n = 1; n <= 5; n++) {
+      if (P.gateDecision(mode, value.ambiguity, value.questions ?? [], maxAmbiguity) === "pass") return { value, answers };
+      const ans = yield* e.ask(`${stage}-gate-${n}`, {
+        title: `${who.label}: approve the ${stage}?`,
+        kind: stage,
+        choices: [
+          { value: "approve", description: `Go on with this ${stage}` },
+          { value: "revise", description: "Answer the questions / ask for changes", requireReason: true },
+          { value: "close", description: "Drop the task" },
+        ],
+        data: { [stage]: value, text: show(value) },
+        timeout: "7 days",
+      });
+      if (ans === null) return yield* e.stop(`${stage} gate: no answer in 7 days`);
+      if (ans.choice === "approve") return { value, answers };
+      if (ans.choice === "close") return yield* e.stop(`closed at the ${stage} gate: ${ans.reason ?? ""}`);
+      answers.push(ans.reason ?? "");
+      value = (yield* runAgent(who, `${stage}-revise-${n}`, {
+        thread, returns, timeout: "1 hour",
+        brief: `A human answered at the ${stage} gate:\n\n${ans.reason ?? ""}\n\nRevise the ${stage} and submit it again.`,
+      })).value;
+      mode = "auto"; // after a human answer, a clear revision passes without asking again
+    }
+    return yield* e.stop(`${stage} gate: no approval after 5 rounds`);
+  }
+
+  // One cycle: rebase → verify (+e2e) ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
+  function* cycle(ctx: Ctx, thread: Thread, start: Handoff, c: number): Flow<{
+    handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number;
+  }> {
+    const { cfg, who, branch, prompts } = ctx;
+    let h = start;
+    let review: Review | undefined;
+    let accept: Acceptance | null = null;
+    let rounds = 0;
+    const fix = function* (name: string, brief: string): Flow<Handoff> {
+      return (yield* runAgent(who, name, { thread, returns: S.handoff, timeout: "1 hour", brief })).value;
+    };
+
+    for (let r = 1; r <= cfg.maxReviewRounds; r++) {
+      rounds = r;
+      for (let i = 1; ; i++) {
+        const k = `${c}-${r}-${i}`;
+        const at = h;
+        const rb = yield* e.step(`rebase-${k}`, S.rebase, io(() => d.git.rebase(at.worktreePath, cfg.baseRef)));
+        let failed: Check | null = null;
+        if (rb.ok) {
+          const v = yield* e.step(`verify-${k}`, S.check, io(() => d.git.verify(at.worktreePath, cfg.baseRef, cfg.verifyCommand)));
+          failed = v.ok ? null : v;
+          if (v.ok && cfg.e2eCommand) {
+            const x = yield* e.step(`e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
+            failed = x.ok ? null : x;
+          }
+          if (!failed) break;
+        }
+        if (i > cfg.maxVerifyFixes) {
+          return yield* e.stop(`still failing after ${cfg.maxVerifyFixes} fixes: ${rb.ok ? failed?.reason : `rebase conflicts ${rb.detail}`}`);
+        }
+        h = rb.ok
+          ? yield* fix(`fix-check-${k}`, [
+            `The pipeline's gate failed (${failed?.reason}) at ${failed?.head}. Output tail:`,
+            "```", failed?.tail ?? "", "```", "Fix it, commit, re-run verify, and submit the output again."].join("\n"))
+          : yield* fix(`fix-rebase-${k}`, [
+            `Rebasing onto origin/${cfg.baseRef} (${rb.onto}) conflicts in:`, "```", rb.detail, "```",
+            `Run \`git fetch origin && git rebase origin/${cfg.baseRef}\`, resolve keeping both sides' intent,`,
+            "finish the rebase, re-run verify, and submit the output again."].join("\n"));
+      }
+
+      review = (yield* runAgent(who, `review-${c}-${r}`, {
+        project: cfg.project, title: `${ctx.id} review ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+        runtimeMode: "full-access", timeout: "1 hour", returns: S.review,
+        workspace: { type: "worktree", baseRef: branch, branch: `${branch}--review-${c}-${r}` },
+        brief: P.fill(prompts.review, {
+          id: ctx.id, title: ctx.task.title, brief: ctx.task.brief, spec: specText(ctx.spec), branch,
+          baseRef: cfg.baseRef, verifyCommand: cfg.verifyCommand, summary: h.summary,
+        }),
+      })).value;
+      if (review.verdict !== "approve") {
+        if (r === cfg.maxReviewRounds) return yield* e.stop(`review still requests changes after ${r} rounds: ${review.issues.join("; ")}`);
+        h = yield* fix(`fix-review-${c}-${r}`, ["An independent reviewer requested changes:", P.bullets(review.issues),
+          "Address them (or explain in the summary why one is wrong), commit, re-run verify, submit again."].join("\n"));
+        continue;
+      }
+      if (!cfg.acceptance) break;
+      accept = (yield* runAgent(who, `accept-${c}-${r}`, {
+        project: cfg.project, title: `${ctx.id} acceptance ${c}.${r} ${ctx.task.title}`, model: cfg.reviewer,
+        runtimeMode: "full-access", timeout: "1 hour", returns: S.acceptance,
+        workspace: { type: "worktree", baseRef: branch, branch: `${branch}--accept-${c}-${r}` },
+        brief: P.fill(prompts.acceptance, {
+          id: ctx.id, title: ctx.task.title, branch, baseRef: cfg.baseRef, acceptance: P.bullets(ctx.spec.acceptance),
+        }),
+      })).value;
+      if (accept.passed) break;
+      if (r === cfg.maxReviewRounds) return yield* e.stop(`acceptance still failing after ${r} rounds`);
+      h = yield* fix(`fix-accept-${c}-${r}`, ["Acceptance checks failed:",
+        P.bullets(accept.results.filter((x) => !x.met).map((x) => `${x.criterion} — ${x.evidence}`)),
+        "Fix them, commit, re-run verify, and submit the output again."].join("\n"));
+    }
+    return { handoff: h, review: review as Review, accept, rounds };
+  }
+
+  // ---------- the body ----------
+
+  function* body(task: Task, runCtx: { readonly id: string }): Flow<RunResult> {
+    const cfg = task.config;
+    const runId = runCtx.id;
+    const { isYolo, postMerge } = P.yoloSettings(cfg);
+    const id = task.id ?? (yield* e.step("id", S.string, allocateId));
+    const label = `${id} ${task.title}`;
+    const budget = B.budgetSettings(cfg);
+    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null };
+    yield* e.title(label);
+    yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
+    if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");
+    const branch = P.branchFor(id, task.title);
+    const prompts = yield* e.step("prompts", S.prompts, io(() => d.prompts.load())); // pinned per run
+    const rules = prompts.rules;
+
+    yield* awaitHold(task.repo);
+    yield* acquire(task, runId, "start", true);
+
+    // discuss → spec gate
+    const disc = yield* runAgent(who, "discuss", {
+      project: cfg.project, title: `${id} ${task.title}`, model: cfg.implementer, runtimeMode: "full-access",
+      workspace: { type: "worktree", baseRef: `origin/${cfg.baseRef}`, branch, startFromOrigin: true },
+      timeout: "1 hour", returns: S.spec,
+      brief: P.fill(prompts.discuss, { id, title: task.title, brief: task.brief, maxAmbiguity: String(cfg.autoGateMaxAmbiguity), rules }),
+    });
+    const thread = disc.thread;
+    const specGate = yield* gate(who, "spec", P.effectiveGateMode(cfg.specGate, isYolo), cfg.autoGateMaxAmbiguity, disc.value, thread, S.spec,
+      (s: Spec) => [specText(s), "Questions:", P.bullets(s.questions), `Ambiguity: ${s.ambiguity}`].join("\n"));
+    const spec = specGate.value;
+    const answers = specGate.answers.length ? `\nHuman answers so far:\n${P.bullets(specGate.answers)}\n` : "";
+
+    // plan → plan gate
+    let planAnswers: ReadonlyArray<string> = [];
+    if (cfg.planGate !== "none") {
+      const plan = yield* runAgent(who, "plan", { thread, returns: S.plan, timeout: "1 hour", brief: P.fill(prompts.plan, { answers, rules }) });
+      const pg = yield* gate(who, "plan", P.effectiveGateMode(cfg.planGate, isYolo), cfg.autoGateMaxAmbiguity, plan.value, thread, S.plan,
+        (p: Plan) => ["Steps:", P.bullets(p.steps), "Files:", P.bullets(p.files), "Risks:", P.bullets(p.risks)].join("\n"));
+      planAnswers = pg.answers;
+    }
+    const allAnswers = [...specGate.answers, ...planAnswers];
+
+    const impl = yield* runAgent(who, "implement", {
+      thread, returns: S.handoff, timeout: "2 hours",
+      brief: P.fill(prompts.implement, {
+        id, title: task.title, verifyCommand: cfg.verifyCommand, rules,
+        answers: allAnswers.length ? `\nHuman answers:\n${P.bullets(allAnswers)}\n` : "",
+      }),
+    });
+    const ctx: Ctx = { task, cfg, id, who, branch, spec, prompts };
+    let done = yield* cycle(ctx, thread, impl.value, 1);
+
+    const pr = yield* e.step("publish-pr", S.pr, function* () {
+      const h = done.handoff;
+      yield* e.promise(() => d.git.push(h.worktreePath, branch));
+      const existing = yield* e.promise(() => d.github.existingPr(h.worktreePath, branch));
+      if (existing !== null) return { url: existing, created: false };
+      const acc = done.accept
+        ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${P.bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}`
+        : "";
+      const text = [`code-factory task ${id} (T3 workflow \`cf@${d.version}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
+        `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
+        `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc, "",
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
+      const url = yield* e.promise(() => d.github.createDraftPr({
+        cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`, body: text,
+      }));
+      return { url, created: true };
+    });
+    const prRef: PullRequestRef = { project: cfg.project, url: pr.url };
+    let since = yield* e.step("pushed-at-0", S.string, io(async () => new Date(d.clock.now()).toISOString()));
+    const pushBranch = (): (() => Flow<Pushed>) => io(() => d.git.push(done.handoff.worktreePath, branch));
+
+    // YOLO (L54), instead of the human gate. Returns the run's result when it ended here (merged, merged
+    // elsewhere), null to fall back to the human gate (checks still pending, or timed out, or GitHub refused the
+    // merge for a reason other than a conflict: `mergeRefusal` holds its message). A merge that conflicts with
+    // the base is a fix round, counted with the failing-checks rounds. Stops the run on closed PR, no more fix
+    // rounds, or a failed live test (revert PR + hold).
+    let mergeRefusal: string | null = null;
+    function* yoloMerge(): Flow<RunResult | null> {
+      yield* e.step("yolo-ready", S.void, () => readyIfDraft(cfg, prRef));
+      yield* e.sleep("yolo-settle-0", "2 minutes"); // let CI register its checks: "none" must not mean "not started"
+      let fixes = 0;
+      for (let k = 1; ; k++) {
+        const at = yield* e.pullRequests.waitForChecks(`yolo-checks-${k}`, prRef, "30 minutes");
+        const verdict = P.checksVerdict(at);
+        if (verdict.kind === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes: 0 };
+        if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
+        if (verdict.kind === "ask") return null;
+        if (verdict.kind === "merge") {
+          // `yolo-merge-<k>` is a try: a refused merge is data.
+          const tried = yield* e.stepTry(`yolo-merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
+          if (tried.outcome === "done") break;
+          const state = yield* e.step(`yolo-merge-state-${k}`, S.string, io(() => d.github.mergeState(cfg.project, pr.url)));
+          const outcome = P.mergeOutcome(state, tried.reason);
+          if (outcome === "merged") break;
+          if (outcome === "other") {
+            mergeRefusal = tried.reason;
+            return null;
+          }
+          fixes++;
+          if (fixes > cfg.maxReviewRounds) return yield* e.stop(`merge still conflicts after ${cfg.maxReviewRounds} fix rounds: ${P.cut(tried.reason, 300)}`);
+          // 20000 + k is clear of the failing-checks rounds (10000 + k) and the human gate (k + 1)
+          done = yield* cycle(ctx, thread, done.handoff, 20000 + k);
+          since = (yield* e.step(`yolo-merge-push-${k}`, S.pushed, pushBranch())).at;
+          yield* e.sleep(`yolo-merge-settle-${k}`, "2 minutes");
+          continue;
+        }
+        fixes++;
+        if (fixes > cfg.maxReviewRounds) return yield* e.stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
+        const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(() => d.github.failingChecks(cfg.project, pr.url)));
+        const fixed = yield* runAgent(who, `fix-checks-${k}`, {
+          thread, returns: S.handoff, timeout: "2 hours",
+          brief: ["The PR's CI checks failed (name, state, link):", "```", failing, "```",
+            "Find the cause (open the links with `gh` if you can), fix it, commit, re-run verify, and submit the output again."].join("\n"),
+        });
+        // 10000 + k stays clear of the human gate's k + 1 (at most ~400 polls), so cycle step names never repeat
+        done = yield* cycle(ctx, thread, fixed.value, 10000 + k);
+        since = (yield* e.step(`yolo-push-${k}`, S.pushed, pushBranch())).at;
+        yield* e.sleep(`yolo-settle-${k}`, "2 minutes");
+      }
+      const result: RunResult = { pr: pr.url, outcome: "merged", changes: 0, commit: done.handoff.commit };
+      const liveCommand = postMerge.command;
+      if (liveCommand === null) return result;
+
+      const live = yield* e.step("yolo-live", S.live, io(() => d.git.live({
+        project: cfg.project, baseRef: cfg.baseRef, runId, command: liveCommand, timeoutMinutes: postMerge.timeoutMinutes,
+      })));
+      if (live.ok) return { ...result, outcome: "merged, live test passed" };
+
+      const viaAct = yield* e.stepTry("yolo-revert", S.void, () => flow(e.pullRequests.act(prRef, "revert")));
+      let revertPr: string | null = null;
+      const isRequested = viaAct.outcome === "done";
+      if (isRequested) {
+        revertPr = yield* e.step("yolo-revert-find", S.stringOrNull, io(() => d.github.findRevertPr(cfg.project, pr.url, `${id}: ${task.title}`)));
+      } else {
+        const viaGit = yield* e.stepTry("yolo-revert-git", S.string, io(() => d.git.revertByGit({
+          project: cfg.project, baseRef: cfg.baseRef, runId, prUrl: pr.url, id, title: task.title,
+        })));
+        revertPr = viaGit.outcome === "done" ? viaGit.value : null;
+      }
+      const reason = `live test failed after merging ${pr.url} (${liveCommand}): ${P.cut(live.tail.trim().split("\n").slice(-3).join(" | "), 240)}`;
+      yield* e.step("yolo-hold", S.void, function* () {
+        yield* holdEntry(task.repo).set({ since: new Date(d.clock.now()).toISOString(), reason, pr: pr.url, revertPr, runId });
+      });
+      const revertNote = revertPr !== null ? `revert PR ${revertPr}`
+        : isRequested ? "revert requested via GitHub; PR not found yet, check open PRs"
+        : "revert PR not opened (open one by hand)";
+      return yield* e.stop(`live test failed: ${pr.url} merged, ${revertNote}, ${task.repo} on hold (cf unhold ${task.repo})`);
+    }
+
+    if (isYolo) {
+      const merged = yield* yoloMerge();
+      if (merged !== null) return merged;
+    }
+
+    // The PR waits on a person, not on compute: give the run slot back, count it as in review.
+    yield* e.step("slot-release-0", S.void, function* () {
+      yield* releaseSlot(task.repo, runId);
+      yield* markReviewing(task.repo, runId);
+    });
+
+    // Human gate: an ask, polled every 2 hours against GitHub (merged / closed / changes requested).
+    let changes = 0;
+    for (let k = 1; k <= 400; k++) {
+      const answer: Answer | null = yield* e.ask(`human-${k}`, {
+        title: `${label}: review the ${isYolo ? "PR" : "draft PR"}`, kind: "review",
+        choices: [
+          { value: "merge", description: "Mark ready and merge" },
+          { value: "changes", description: "Send feedback back to the implementer", requireReason: true },
+          { value: "close", description: "Close the PR and drop the task" },
+        ],
+        links: [{ label: "Pull request", url: pr.url }],
+        data: { summary: done.handoff.summary, commit: done.handoff.commit, review: done.review, acceptance: done.accept,
+          ...(mergeRefusal !== null ? { mergeRefused: mergeRefusal } : {}) },
+        timeout: "2 hours",
+      });
+      let feedback: string;
+      if (answer === null) {
+        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, io(() => d.github.poll(cfg.project, pr.url, since)));
+        if (p.state === "merged") return { pr: pr.url, outcome: "merged on GitHub", changes };
+        if (p.state === "closed") return yield* e.stop("PR closed on GitHub");
+        if (!p.changesRequested) continue;
+        feedback = `GitHub review requested changes — ${p.changesRequested}`;
+      } else if (answer.choice === "merge") {
+        yield* e.step(`ready-${k}`, S.void, () => readyIfDraft(cfg, prRef));
+        yield* e.step(`merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
+        return { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
+      } else if (answer.choice === "close") {
+        yield* e.step(`close-${k}`, S.void, () => flow(e.pullRequests.act(prRef, "close")));
+        return yield* e.stop(`closed by reviewer: ${answer.reason ?? ""}`);
+      } else {
+        feedback = answer.reason ?? "";
+      }
+      changes++;
+      if (changes > cfg.maxHumanRounds) return yield* e.stop(`more than ${cfg.maxHumanRounds} change rounds`);
+      yield* acquire(task, runId, `h${k}`, false);
+      const comments = yield* e.step(`feedback-${k}`, S.string, io(() => d.github.feedback(cfg.project, pr.url)));
+      const fixed = yield* runAgent(who, `fix-human-${k}`, {
+        thread, returns: S.handoff, timeout: "2 hours",
+        brief: ["A human reviewed the draft PR and requested changes:", "", feedback, "",
+          "PR conversation and inline comments (may be empty):", "```", comments, "```",
+          "Address them, commit, re-run verify, and submit the output again."].join("\n"),
+      });
+      done = yield* cycle(ctx, thread, fixed.value, k + 1);
+      since = (yield* e.step(`push-${k}`, S.pushed, pushBranch())).at;
+      yield* e.step(`slot-release-${k}`, S.void, () => releaseSlot(task.repo, runId));
+    }
+    return yield* e.stop("human gate: too many polls");
+  }
+
+  // Slots are always released. Worktrees: reviewer/acceptance ones always go; the implementer's only
+  // when the run completed (merged), so a stopped or cancelled run keeps its tree for inspection.
+  function* onEnd(task: Task, end: { readonly id: string; readonly outcome: string }): Flow<void> {
+    yield* runningEntry(task.repo).update(without(end.id));
+    yield* reviewingEntry(task.repo).update(without(end.id));
+    yield* e.signalAll("cf-slot");
+    // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
+    const me = (yield* e.runs("cf")).find((r) => r.id === end.id);
+    const id = task.id ?? me?.tags.find((t) => /^T-\d+$/.test(t));
+    const base = id ? P.branchFor(id, task.title) : null;
+    const branchPrefix = base === null ? null : `refs/heads/${end.outcome === "completed" ? base : `${base}--`}`;
+    yield* e.promise(() => d.git.cleanup({ project: task.config.project, runId: end.id, branchPrefix }));
+  }
+
+  return { body, onEnd };
+};

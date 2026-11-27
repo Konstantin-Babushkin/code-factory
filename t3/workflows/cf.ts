@@ -1,4 +1,5 @@
-// code-factory on T3 workflows — cf@4 (cf@2 and cf@3 are removed). Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows — cf@5 (lib/pipeline.ts) and cf@4 (cf@2 and cf@3 are removed). Design, plan, status:
+// docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
@@ -15,8 +16,9 @@
 //     Both null (default): no such step.
 // cf@4 is cf@3 with one change (L57): the pause is a `cf-pause` wait that `cf unpause` signals, not a
 // sized sleep (steps `<n>/pause-check-K`, `<n>/pause-wait-K` instead of `<n>/pause?`, `<n>/paused`).
-// cf@2 and cf@3 were removed once no run of them was unfinished (cf-ports task 1, L59); the body still
-// carries their branches until cf-ports task 3 moves it into lib/pipeline.ts, see `cfBodyFor`.
+// cf@2 and cf@3 were removed once no run of them was unfinished (cf-ports task 1, L59); the cf@4 body below still
+// carries their branches, see `cfBodyFor`. cf@5 (cf-ports task 3) is cf@4's steps without them, written against
+// the engine port in lib/pipeline.ts; this file only wires it (real engine, real I/O) and registers it.
 //
 // Also here: cf-debt (debt feeder). cf-watch (alerts and reminders) is cf-watch.ts.
 import { execFile } from "node:child_process";
@@ -46,6 +48,14 @@ const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)
 const SPEND = fileURLToPath(new URL("./lib/spend.ts", import.meta.url));
 const { CLAUDE_PROJECTS, readSpend, spendSettings } =
   (await import(`./lib/spend.ts?v=${statSync(SPEND).mtimeMs}`)) as typeof import("./lib/spend.ts");
+const PIPELINE = fileURLToPath(new URL("./lib/pipeline.ts", import.meta.url));
+const { createPipeline } = (await import(`./lib/pipeline.ts?v=${statSync(PIPELINE).mtimeMs}`)) as typeof import("./lib/pipeline.ts");
+const REPO_OPS = fileURLToPath(new URL("./lib/repo-ops.ts", import.meta.url));
+const { createRepoOps, loadPrompts: readPromptFiles } =
+  (await import(`./lib/repo-ops.ts?v=${statSync(REPO_OPS).mtimeMs}`)) as typeof import("./lib/repo-ops.ts");
+const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
+const { createT3Engine } =
+  (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
 type PrReview = import("./lib/policy.ts").PrReview;
 type PostMergeSettings = import("./lib/policy.ts").PostMerge;
 type BudgetSettings = import("./lib/budget.ts").Budget;
@@ -602,7 +612,7 @@ const cycle = Effect.fn(function* (ctx: Ctx, thread: Thread, start: HandoffT, c:
 // The T3 run context gives the body only the run id, not its version, hence the flag.
 // Do not rename, reorder or re-type a step of a version that still has runs (`cf ls`).
 const cfBodyFor = (version: 2 | 3 | 4) => Effect.fn(function* (task: TaskT, runCtx: { id: string }) {
-  // cf@2 is gone, so isV3 is always true and the cf@2 branches below never run; cf-ports task 3 removes them.
+  // cf@2 is gone, so isV3 is always true and the cf@2 branches below never run; they go with cf@4 itself (cf@5 has none).
   const isV3 = version >= 3;
   const cfg = task.config;
   const runId = runCtx.id;
@@ -832,7 +842,42 @@ const cfEnd = (task: TaskT, end: { id: string; outcome: string }) =>
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
 // cf@2 and cf@3 had no unfinished run when they were removed (cf-ports task 1, L59).
-const cf = workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(4));
+// cf@4 is removed by a later cf-ports task once it has no unfinished run (`cf ls`); keep its body as it is until then.
+workflow("cf", { version: 4, payload: TaskV3, asks: cfAsks, onEnd: cfEnd }, cfBodyFor(4));
+
+// ---------- cf@5: lib/pipeline.ts on the real engine ----------
+
+const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
+const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
+const repoOps = createRepoOps({ policy: policyModule, serverPath: process.env.PATH });
+const pipeline = createPipeline({
+  version: 5,
+  engine: t3Engine.engine,
+  schemas: {
+    string: Schema.String, stringOrNull: Schema.NullOr(Schema.String), number: Schema.Number, boolean: Schema.Boolean,
+    void: Schema.Void, spec: Spec, plan: Plan, handoff: Handoff, rebase: Rebase, check: Check, review: Review,
+    acceptance: Acceptance, pr: Pr, pushed: Pushed, prPoll: PrPoll, prompts: Prompts, live: Live, budgetCheck: BudgetCheck,
+    runIds: RunIds, pause: PauseRecord, hold: Hold,
+  },
+  policy: policyModule,
+  budget: budgetModule,
+  clock: { now: Date.now },
+  prompts: { load: async () => readPromptFiles(`${DIR}prompts/`) },
+  git: repoOps.git,
+  github: repoOps.github,
+  spend: {
+    read: async (id, limits, now) => {
+      const { timeZone, prices } = spendSettings(budgetModule, watchModule, `${DIR}config`);
+      const isDayNeeded = limits.perDay !== null;
+      const spend = readSpend(budgetModule, { root: CLAUDE_PROJECTS, now, timeZone, prices, taskIds: [id], isDayNeeded });
+      return { taskUsd: spend.tasks[id] ?? 0, dayUsd: isDayNeeded ? spend.dayUsd : 0, timeZone, unknownModels: spend.unknownModels };
+    },
+  },
+});
+const cf = workflow("cf", { version: 5, payload: TaskV3, asks: cfAsks, onEnd: (task, end) => t3Engine.effectOf(() => pipeline.onEnd(task, end)) },
+  Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
+    return yield* t3Engine.effectOf(() => pipeline.body(task, run));
+  }));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
@@ -869,7 +914,7 @@ const debtOnce = Effect.gen(function* () {
     for (const f of debtToStart(files, texts, startedKeys, keyOf, queued, debt.maxQueued, debt.prefer)) {
       const key = keyOf(f);
       const body = texts.get(f) ?? "";
-      // `cf` is the version-4 definition: fed runs start on v4.
+      // `cf` is the version-5 definition: fed runs start on v5.
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,

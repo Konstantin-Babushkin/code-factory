@@ -148,8 +148,8 @@ T3_TOP_FILES = cf.ts $(filter-out cf.ts,$(notdir $(sort $(wildcard t3/workflows/
 
 .PHONY: t3.install t3.typecheck t3.lint t3.mutation t3.mutation-incremental
 
-t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 93% (measured 93.08% on 2026-11-27, T-0139): raise it as tests land, never lower it
-	node --test --experimental-test-coverage --test-coverage-include='t3/workflows/lib/**' --test-coverage-branches=93 t3/tests/*.test.ts
+t3.test: ## pure policy of the cf T3 workflow (node --test, type stripping); fails when branch coverage of t3/workflows/lib drops below 94% (measured 94.72% on 2026-11-27, T-0147): raise it as tests land, never lower it
+	node --test --experimental-test-coverage --test-coverage-include='t3/workflows/lib/**' --test-coverage-branches=94 t3/tests/*.test.ts
 
 t3.install: ## npm ci for the t3/ dev tooling (L59); skipped while node_modules is newer than package.json and the lockfile
 	@cd t3 && if [ ! -e node_modules/.package-lock.json ] || [ package.json -nt node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then npm ci --no-audit --no-fund; fi
@@ -168,9 +168,10 @@ t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every 
 	cd t3 && ./node_modules/.bin/stryker run --force
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
-	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos
+	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib/ports $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos
 	cp t3/workflows/config.example/repos/example.json $(T3_WORKFLOWS)/config.example/repos/
 	cp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
+	cp t3/workflows/lib/ports/*.ts $(T3_WORKFLOWS)/lib/ports/
 	cp t3/workflows/prompts/*.md $(T3_WORKFLOWS)/prompts/
 	rm -rf $(T3_WORKFLOWS)/bin/cf_pkg.new
 	mkdir -p $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/ports
@@ -185,7 +186,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	@# when its bytes change (the loader reloads per write). Every file ends with the same lib stamp, so a lib-only
 	@# change still changes the bytes of each.
 	for f in $(T3_WORKFLOWS)/*.ts; do [ ! -e "$$f" ] || [ -e "t3/workflows/$$(basename "$$f")" ] || rm -fv -- "$$f"; done
-	lib=$$(cat t3/workflows/lib/*.ts | sha256sum | cut -c1-16); stamped=$$(mktemp) || exit 1; trap 'rm -f "$$stamped"' EXIT; \
+	lib=$$(cat t3/workflows/lib/*.ts t3/workflows/lib/ports/*.ts | sha256sum | cut -c1-16); stamped=$$(mktemp) || exit 1; trap 'rm -f "$$stamped"' EXIT; \
 	for f in $(T3_TOP_FILES); do \
 	  { cat "t3/workflows/$$f"; echo "// lib $$lib"; } > "$$stamped"; \
 	  cmp -s "$$stamped" "$(T3_WORKFLOWS)/$$f" || cp "$$stamped" "$(T3_WORKFLOWS)/$$f" || exit 1; \

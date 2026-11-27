@@ -26,6 +26,18 @@ const noStaticLibImport = [
   },
 ];
 
+// The pipeline (cf@5) and the engine port are written against ports and typed dependencies only (docs/design/cf-ports.md
+// rule 1): no T3 global, no node:*, no I/O global. Only cf.ts builds the real engine from the globals; lib/ports/engine-t3.ts
+// is the one lib file that names them (as arguments' types).
+const injectedGlobals = ["T3", "Effect", "Schema", "Option"];
+const noGlobals = (names) => names.map((name) => ({
+  name,
+  message: `${name} is read only in cf.ts, cf-watch.ts and lib/ports/engine-t3.ts; take it from the engine or a typed dependency.`,
+}));
+const noDynamicImport = [
+  { selector: "ImportExpression", message: "pipeline.ts imports nothing at runtime; cf.ts loads it dynamically." },
+];
+
 export default defineConfig(
   { ignores: ["node_modules/**", "reports/**", ".stryker-tmp/**"] },
   js.configs.recommended,
@@ -35,4 +47,17 @@ export default defineConfig(
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
   { files: ["workflows/*.ts"], rules: { "no-restricted-syntax": ["error", ...noStaticLibImport] } },
   { files: ["tests/**/*.ts"], rules: { "no-restricted-syntax": ["error", ...noSourceReading] } },
+  {
+    files: ["workflows/lib/**/*.ts"],
+    ignores: ["workflows/lib/ports/engine-t3.ts"],
+    rules: { "no-restricted-globals": ["error", ...noGlobals(injectedGlobals)] },
+  },
+  {
+    files: ["workflows/lib/pipeline.ts", "workflows/lib/ports/engine.ts"],
+    rules: {
+      "no-restricted-globals": ["error", ...noGlobals([...injectedGlobals, "process", "fetch", "require", "Buffer", "setTimeout"])],
+      "no-restricted-imports": ["error", { patterns: [{ group: ["node:*"], message: "pipeline.ts and the engine port do no I/O; use a typed dependency." }] }],
+      "no-restricted-syntax": ["error", ...noDynamicImport],
+    },
+  },
 );

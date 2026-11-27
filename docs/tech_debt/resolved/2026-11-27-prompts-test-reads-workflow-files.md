@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: 2473175, T-0147 (cf-ports 3: loader.test.ts and prompts.test.ts deleted; the prompt placeholders, the acceptance and discuss prompt checks and the example config defaults are scenarios in pipeline.test.ts on the fake engine)
 Date: 2026-11-27
 Source: T-0139 (cf-ports task 0, L59)
 Related files:

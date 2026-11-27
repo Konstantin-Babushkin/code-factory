@@ -1,0 +1,136 @@
+// Runs the cf@5 pipeline on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
+// sees: the run outcome, the pull requests, the journal, the store, what was asked.
+import * as budget from "../../workflows/lib/budget.ts";
+import { createPipeline, type Acceptance, type Cfg, type Handoff, type Plan, type Review, type Spec, type StepSchemas, type Task } from "../../workflows/lib/pipeline.ts";
+import type { AgentTry, Answer, Thread } from "../../workflows/lib/ports/engine.ts";
+import * as policy from "../../workflows/lib/policy.ts";
+import { loadPrompts } from "../../workflows/lib/repo-ops.ts";
+import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
+import { FakeWorld } from "./world.ts";
+
+export const RUN_ID = "run:test0000000000000001";
+
+export const baseConfig: Cfg = {
+  project: "/repos/app",
+  baseRef: "main",
+  verifyCommand: "make verify",
+  e2eCommand: null,
+  implementer: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+  reviewer: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+  specGate: "auto",
+  planGate: "none",
+  autoGateMaxAmbiguity: 0.2,
+  acceptance: true,
+  maxVerifyFixes: 2,
+  maxReviewRounds: 3,
+  maxHumanRounds: 5,
+  maxRunning: 3,
+  wipReviewCap: 5,
+  mergeMethod: "squash",
+  yolo: false,
+  postMerge: { command: null, timeoutMinutes: 30 },
+  budgetUsd: { perTask: null, perDay: null },
+};
+export const yoloConfig: Cfg = { ...baseConfig, yolo: true };
+
+export const spec = (over: Partial<Spec> = {}): Spec => ({
+  goal: "Add the thing", acceptance: ["the thing works"], ambiguity: 0.1, questions: [], e2e: "waived: none", ...over,
+});
+export const plan = (over: Partial<Plan> = {}): Plan => ({ steps: ["do it"], files: ["a.ts"], risks: [], ambiguity: 0.1, ...over });
+export const approve: Review = { verdict: "approve", goalMet: true, issues: [] };
+export const changes = (...issues: string[]): Review => ({ verdict: "changes", goalMet: false, issues });
+export const passed: Acceptance = { passed: true, results: [{ criterion: "the thing works", met: true, evidence: "ran it" }] };
+export const failed: Acceptance = { passed: false, results: [{ criterion: "the thing works", met: false, evidence: "it did not" }] };
+
+export const done = <A>(value: A): AgentTry<A> => ({ outcome: "done", value } as AgentTry<A>);
+export const failedAgent = (reason: string, thread?: Thread): AgentTry<never> => ({ outcome: "failed", reason, ...(thread ? { thread } : {}) });
+
+export type AgentRule = readonly [RegExp, (call: number, name: string) => AgentTry<unknown> | typeof BLOCK];
+export type AskRule = readonly [RegExp, (call: number, name: string) => Answer | null | typeof BLOCK];
+export type WaitRule = readonly [RegExp, (call: number, name: string) => boolean | typeof BLOCK];
+
+export type ScenarioOptions = {
+  readonly config?: Cfg;
+  readonly task?: Partial<Task>;
+  // First matching rule wins; agents without a rule do the obvious thing (see `defaultAgent`).
+  readonly agents?: ReadonlyArray<AgentRule>;
+  // Asks and waits without a rule block the run there (nobody answered yet).
+  readonly asks?: ReadonlyArray<AskRule>;
+  readonly waits?: ReadonlyArray<WaitRule>;
+  readonly crash?: CrashPoint;
+  readonly prompts?: Readonly<Record<string, string>>;
+  readonly setup?: (world: FakeWorld, engine: FakeEngine) => void;
+};
+
+export type ScenarioResult = {
+  readonly outcome: RunOutcome;
+  readonly world: FakeWorld;
+  readonly engine: FakeEngine;
+  readonly steps: ReadonlyArray<string>;
+};
+
+const dummySchemas = new Proxy({}, { get: () => ({}) }) as StepSchemas;
+
+const handoffOf = (world: FakeWorld, summary: string): Handoff => ({
+  worktreePath: "/worktrees/task", branch: "cf/T-0900-the-task", commit: world.nextCommit(), summary,
+});
+
+const defaultAgent = (world: FakeWorld, name: string): AgentTry<unknown> => {
+  if (name.startsWith("discuss")) return done(spec());
+  if (name.startsWith("plan")) return done(plan());
+  if (name.startsWith("review")) return done(approve);
+  if (name.startsWith("accept")) return done(passed);
+  return done(handoffOf(world, `did ${name}`));
+};
+
+// The first rule whose pattern matches the name, and how many times that rule was asked before.
+const ruleBook = () => {
+  const calls = new Map<RegExp, number>();
+  return <R extends readonly [RegExp, (call: number, name: string) => unknown]>(
+    rules: ReadonlyArray<R> | undefined, name: string,
+  ): { rule: R; call: number } | null => {
+    const rule = rules?.find(([re]) => re.test(name));
+    if (!rule) return null;
+    const call = calls.get(rule[0]) ?? 0;
+    calls.set(rule[0], call + 1);
+    return { rule, call };
+  };
+};
+
+export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioResult> => {
+  const ruleFor = ruleBook();
+  const clock = new FakeClock();
+  const world = new FakeWorld(clock);
+  const task: Task = { repo: "app", id: "T-0900", title: "The task", brief: "Do the thing.", config: opts.config ?? baseConfig, ...opts.task };
+  const engine = new FakeEngine({
+    agent: (name) => {
+      const hit = ruleFor(opts.agents, name);
+      return hit ? hit.rule[1](hit.call, name) as ReturnType<AgentRule[1]> : defaultAgent(world, name);
+    },
+    ask: (name) => {
+      const hit = ruleFor(opts.asks, name);
+      return hit ? hit.rule[1](hit.call, name) as ReturnType<AskRule[1]> : BLOCK;
+    },
+    wait: (name) => {
+      const hit = ruleFor(opts.waits, name);
+      return hit ? hit.rule[1](hit.call, name) as ReturnType<WaitRule[1]> : BLOCK;
+    },
+  }, world.pullRequests, clock);
+  if (opts.crash) engine.crash = opts.crash;
+  opts.setup?.(world, engine);
+
+  const prompts = opts.prompts ?? loadPrompts();
+  const pipeline = createPipeline({
+    version: 5, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    prompts: { load: async () => prompts }, git: world.git, github: world.github, spend: world.spend,
+  });
+  const outcome = await engine.runWorkflow(
+    RUN_ID,
+    () => pipeline.body(task, { id: RUN_ID }),
+    (end) => pipeline.onEnd(task, { id: RUN_ID, outcome: end }),
+  );
+  return { outcome, world, engine, steps: engine.stepNames() };
+};
+
+export const answer = (choice: string, reason?: string): Answer => ({ choice, ...(reason === undefined ? {} : { reason }) });

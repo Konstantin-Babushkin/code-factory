@@ -1,0 +1,64 @@
+// The real engine adapter (cf-ports task 3, L59): maps ports/engine.ts onto the T3 workflow globals. The globals
+// are arguments, not read here, so cf.ts stays the one file that touches them; T3's shapes (Option, Schema,
+// Effect) stop in this file. Nothing here is unit-tested: the fake engine covers the pipeline, `tsc` against
+// types/t3.d.ts covers the shapes, and the post-merge live check covers loading (a contract suite is a later task).
+import type {
+  AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestRef, PullRequestStanding, RunInfo, Sch,
+  StepTry, StoreEntry,
+} from "./engine.ts";
+
+export type T3Globals = {
+  readonly T3: typeof T3;
+  readonly Effect: typeof Effect;
+  readonly Option: typeof Option;
+  readonly Schema: typeof Schema;
+};
+export type T3Engine = {
+  readonly engine: Engine;
+  // A flow as the Effect T3 runs: the body and end hook of a workflow.
+  effectOf<A>(flow: () => Flow<A>): Effect.Effect<A>;
+};
+
+export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Engine => {
+  const wrap = <A>(x: Effect.Effect<A>): Eff<A> => x as unknown as Eff<A>;
+  const effectOf = <A>(flow: () => Flow<A>): Effect.Effect<A> =>
+    Effect.gen(flow as unknown as () => Generator<Effect.Effect<unknown>, A, unknown>);
+
+  const entry = <A>(key: string, schema: Sch<A>): StoreEntry<A> => {
+    const s = T3.store.entry(key, schema);
+    return {
+      get: wrap(Effect.map(s.get, (o) => Option.getOrNull(o))),
+      set: (value) => wrap(s.set(value)),
+      update: (f) => wrap(Effect.map(s.update((cur) => f(Option.getOrNull(cur))), (o) => Option.getOrNull(o))),
+    };
+  };
+
+  const engine: Engine = {
+    step: (name, returns, body) => wrap(T3.step(name, { returns }, effectOf(body))),
+    stepTry: <A>(name: string, returns: Sch<A>, body: () => Flow<A>) =>
+      wrap(T3.step.try(name, { returns }, effectOf(body))) as Eff<StepTry<A>>,
+    agentTry: <A>(name: string, options: AgentOptions<A>) =>
+      wrap(T3.agent.try(name, options as unknown as T3Types.AgentOptions & { readonly returns: Sch<A> })) as unknown as Eff<AgentTry<A>>,
+    ask: (name: string, options: AskOptions) =>
+      wrap(Effect.map(T3.ask(name, options), (o) => Option.getOrNull(o))) as Eff<Answer | null>,
+    wait: (name, { channel, timeout }) =>
+      wrap(Effect.map(T3.wait(name, { channel, timeout, returns: Schema.Null }), (o) => Option.isSome(o))),
+    sleep: (name, duration) => wrap(T3.sleep(name, duration)),
+    title: (text) => wrap(T3.title(text)),
+    tags: (values) => wrap(T3.tags(values)),
+    stop: (reason) => wrap(T3.stop(reason)),
+    logInfo: (message) => wrap(Effect.logInfo(message)),
+    promise: (run) => wrap(Effect.promise(run)),
+    store: { entry },
+    signalAll: (channel) => wrap(T3.signalAll({ channel }, null)),
+    runs: (workflow) =>
+      wrap(Effect.map(T3.runs({ workflow }), (rs): ReadonlyArray<RunInfo> => rs.map((r) => ({ id: r.id, status: r.status, tags: r.tags })))),
+    pullRequests: {
+      act: (pr: PullRequestRef, action, options) => wrap(T3.pullRequests.act(pr, action, options)),
+      waitForChecks: (name, pr, timeout) =>
+        wrap(Effect.map(T3.pullRequests.wait(name, pr, { until: "checks", timeout }),
+          (o): PullRequestStanding | null => (Option.isNone(o) ? null : { state: o.value.state, checks: o.value.checks }))),
+    },
+  };
+  return { engine, effectOf };
+};
