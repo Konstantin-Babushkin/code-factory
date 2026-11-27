@@ -28,3 +28,6 @@ infra/factory/cf/
 t3/node_modules/
 t3/reports/
 t3/.stryker-tmp/
+
+# make py.mutation workspace (mutmut needs a src/ layout copy)
+.mutation/

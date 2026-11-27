@@ -1,4 +1,4 @@
-from cf.errors import first_line
+from cf.errors import T3Error, first_line
 from cf.model import SpendReport
 from cf.spending import format_spend_lines
 
@@ -24,3 +24,11 @@ def test_an_error_detail_is_the_first_non_empty_line_only() -> None:
     assert first_line("  boom\nsecret=abc\n") == "boom"
     assert first_line("\n  \n") == ""
     assert first_line("") == ""
+
+
+def test_a_tool_error_keeps_its_command_exit_code_and_detail() -> None:
+    error = T3Error("t3 workflow list", 3, "boom")
+    assert (error.command, error.exit_code, error.detail) == ("t3 workflow list", 3, "boom")
+    assert str(error) == "t3 workflow list failed: boom"
+    assert not error.is_missing_binary
+    assert T3Error("t3", 127, "gone", is_missing_binary=True).is_missing_binary

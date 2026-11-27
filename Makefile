@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test lint-imports
+.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
 
 install:
 	uv sync
@@ -7,8 +7,10 @@ hooks:
 	uv run pre-commit install
 
 # ruff covers t3/bin and tests; pytest runs the infra and debt-label tests; t3.test the cf policy;
+# lint-imports and py.mutation are the checks of the Python cf CLI package (L59), py.mutation fails below
+# 80% killed mutants.
 # t3.typecheck, t3.lint and t3.mutation-incremental are the TypeScript checks of t3/ (L59).
-verify: lint typecheck lint-imports check-markers check-no-index test t3.test t3.typecheck t3.lint t3.mutation-incremental
+verify: lint typecheck lint-imports py.mutation check-markers check-no-index test t3.test t3.typecheck t3.lint t3.mutation-incremental
 
 test:
 	uv run pytest
@@ -22,6 +24,18 @@ typecheck:
 
 lint-imports: ## import-linter contracts of the cf CLI package: only cf.ports runs processes, layering of the rest
 	PYTHONPATH=t3/bin uv run lint-imports
+
+MUTATION_DIR = .mutation
+py.mutation: ## mutmut over the pure modules of the cf CLI (t3/bin/cf): full run (~5 s), fails below 80% killed; survivors: cd .mutation && uv run --project .. mutmut results
+	rm -rf $(MUTATION_DIR)
+	mkdir -p $(MUTATION_DIR)/src
+	cp -r t3/bin/cf $(MUTATION_DIR)/src/cf
+	cp -r tests $(MUTATION_DIR)/tests
+	cp t3/mutation/pyproject.toml $(MUTATION_DIR)/
+	find $(MUTATION_DIR) -name __pycache__ -prune -exec rm -rf {} +
+	cd $(MUTATION_DIR) && uv run --project .. mutmut run > mutmut.log 2>&1 || { tail -20 mutmut.log; exit 1; }
+	cd $(MUTATION_DIR) && uv run --project .. mutmut export-cicd-stats > /dev/null
+	uv run python t3/mutation/check_score.py $(MUTATION_DIR)/mutants/mutmut-cicd-stats.json 80
 
 check-markers: ## fail on fake-done markers in shipped code
 	@! grep -rnE --exclude-dir=node_modules --exclude-dir=reports --exclude-dir=.stryker-tmp --exclude=package-lock.json '\b(TODO|FIXME|XXX)\b|NotImplementedError' t3 infra || { echo "fake-done marker found"; exit 1; }

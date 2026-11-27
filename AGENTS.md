@@ -32,7 +32,7 @@ Why this stack and every other locked choice: `docs/architecture/decision_log.md
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
 `workflows/cf.ts` (pipeline, `cf-debt`), `workflows/cf-watch.ts` (`cf-watch`), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table
-tests in `t3/tests/` (`make t3.test`), prompts, the `cf` CLI in `bin/cf.py`. `make t3.deploy`
+tests in `t3/tests/` (`make t3.test`), prompts, the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
 installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
 Read `docs/design/t3-workflows.md` and `docs/guides/t3-workflows.md` first; the T3 workflow API
 is in `.ai_skills/t3-workflows/SKILL.md`.
@@ -53,7 +53,8 @@ Nothing is "done", "fixed", or "working" until checks pass. The one command:
 make verify
 ```
 
-`verify` = ruff lint + format check (`t3/bin`, `tests`) + mypy strict (`tests`) +
+`verify` = ruff lint + format check (`t3/bin`, `tests`) + mypy strict (`tests`, `infra/factory`, the `cf` package) +
+import-linter (`make lint-imports`) + mutmut over the cf pure modules (`make py.mutation`, 80% killed) +
 fake-done marker scan + pytest (infra and debt-label tests) + `t3.test` (cf policy). State the command you ran and the result line in your
 reply. Predicting that tests pass is not the same as running them.
 

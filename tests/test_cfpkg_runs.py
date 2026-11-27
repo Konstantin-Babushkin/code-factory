@@ -133,6 +133,8 @@ def test_live_tasks_are_unended_cf_runs_with_a_task_id_title_sorted() -> None:
         run("d", "cf-watch trigger", workflow="cf-watch"),
         run("e", "no id here"),
         run("f", "T-0109"),
+        run("g", " T-0111 leading space"),
+        run("h", ""),
     ]
     assert live_task_ids(runs) == ["T-0108", "T-0109", "T-0110"]
 

@@ -61,3 +61,8 @@ def test_the_start_key_is_stable_per_repo_title_and_brief() -> None:
     assert start_key("radar", "Title", "brief") == f"cf/radar/{digest}/"
     assert start_key("radar", "Title", "brief2") != start_key("radar", "Title", "brief")
     assert start_key("radar", "Title2", "brief") != start_key("radar", "Title", "brief")
+
+
+def test_an_override_value_may_contain_an_equals_sign() -> None:
+    args = parse_add_args(["radar", "T", "--set", 'url="a=b"'])
+    assert args.overrides == (("url", "a=b"),)

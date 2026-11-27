@@ -67,8 +67,8 @@ strict = true
 warn_unreachable = true
 disallow_any_explicit = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]
-files = ["tests", "infra/factory", "t3/bin"]
-mypy_path = ["infra/factory", "t3/bin"]
+files = ["tests", "infra/factory", "t3/bin", "t3/mutation"]
+mypy_path = ["infra/factory", "t3/bin", "t3/mutation"]
 exclude = ["^\\.claude/worktrees/"]
 plugins = ["pydantic.mypy"]
 
@@ -79,7 +79,7 @@ init_typed = true
 [tool.pytest.ini_options]
 addopts = "--strict-markers --strict-config"
 testpaths = ["tests"]
-pythonpath = ["infra/factory", "t3/bin"]
+pythonpath = ["infra/factory", "t3/bin", "t3/mutation"]
 xfail_strict = true
 filterwarnings = ["error"]
 

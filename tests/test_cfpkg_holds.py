@@ -89,6 +89,7 @@ def test_a_repo_name_is_letters_digits_dot_underscore_dash(name: str, is_valid: 
         ("git@github.com:bar", "bar"),
         ("/local/path/baz.git/", "baz"),
         ("foo.git.git", "foo.git"),
+        ("https://x/fooX/", "fooX"),
     ],
 )
 def test_the_repo_name_is_the_last_url_segment_without_dot_git(url: str, name: str) -> None:

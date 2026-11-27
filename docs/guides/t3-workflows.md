@@ -26,7 +26,19 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
 | `prompts/*.md` | stage prompts, `{{var}}` placeholders; pinned per run at start (`prompts` step) |
-| `bin/cf` | CLI (below), from `t3/bin/cf.py` |
+| `bin/cf`, `bin/cf_pkg/cf/` | CLI (below): `bin/cf` is a launcher from `t3/bin/launcher.py`, the package is `t3/bin/cf/` |
+
+## The `cf` CLI package (`t3/bin/cf/`)
+
+Stdlib-only Python, mypy `--strict`. `cli.py` parses arguments and sequences one function per command; the
+decisions are pure modules (`runs`, `holds`, `pause`, `add`, `repos`, `spending`) with table tests;
+`ports/t3.py`, `ports/git.py` and `ports/spend.py` are the only modules that import `subprocess`: they
+parse the vendor output into frozen dataclasses (`model.py`) and raise one `T3Error`, `GitError` or
+`SpendError` (command, exit code, first line of stderr), which `cli.py` prints as one line with exit 1.
+`__main__.py` builds the real ports. The port parsers are tested on recorded T3 0.1.12 outputs in
+`tests/fixtures/t3/0.1.12/`; `cli.py` is tested with fake ports (`tests/cf_fakes.py`).
+
+`make t3.deploy` installs the package to `bin/cf_pkg/cf/` and `t3/bin/launcher.py` as `bin/cf`.
 
 ## Checks (`make verify`)
 
@@ -43,6 +55,14 @@ For `t3/`, `make verify` runs:
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
   `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
   file is `t3/reports/stryker-incremental.json`, gitignored because it changes on every lib edit.
+
+For the Python `cf` package, `make verify` also runs:
+
+- `make lint-imports`: import-linter contracts in `pyproject.toml`: only `cf.ports` imports `subprocess`,
+  `cf.cli` never imports a port adapter, layers `__main__` > `cli` > `ports` > pure modules > `interfaces` > `model` > `errors`/`jsonvalue`, exhaustive (a new module must be placed);
+- `make py.mutation`: mutmut over the pure modules (`t3/mutation/pyproject.toml`; it runs in a `.mutation/`
+  copy because mutmut wants a `src/` layout), a full run of about 5 s, failing below 80% killed mutants.
+  Survivors: `cd .mutation && uv run --project .. mutmut results`, then `mutmut show <name>`.
 
 `make t3.install` (`npm ci`, exact pins in `t3/package.json`) runs first when `t3/node_modules` is missing
 or older than the lockfile. The tooling is never deployed. `make t3.mutation` is the full Stryker run: it
