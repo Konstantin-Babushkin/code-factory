@@ -22,8 +22,11 @@ export type GitHubWorld = {
   readonly scenes: ReadonlyArray<Scene>;
   // branch name -> PR url
   readonly branches?: Readonly<Record<string, string>>;
-  // GitHub opens the revert PR of `prUrl` as `revertUrl`.
-  readonly revert?: { readonly prUrl: string; readonly revertUrl: string };
+  // GitHub opens a revert PR as `revertUrl`: its body says `Reverts <prUrl>` (by "body"), or only its title names the
+  // reverted PR (by "title", GitHub's own wording `Revert "<title>"`).
+  readonly revert?: { readonly prUrl: string; readonly revertUrl: string; readonly title: string; readonly by: "body" | "title" };
+  // The next revert request is refused.
+  readonly revertRefused?: boolean;
   // `createPr` answers this; null = creates the PR at `createdUrl`.
   readonly createFailure?: string;
   readonly createdUrl?: string;
@@ -185,14 +188,19 @@ export const githubContract = (subject: GitHubSubject): void => {
       assert.match(refused.kind === "failed" ? refused.reason : "", /already exists/);
     });
 
+    const TITLE = "T-0110: Optional USD spend limits per task and per day (off by default)";
     test("the open revert PR of a PR is found by the Reverts line of its body", async () => {
-      const revert = { prUrl: `${REPO}/pull/79`, revertUrl: `${REPO}/pull/80` };
-      const found = await use({ revert }).port.findRevertPr(ref(revert.prUrl), "T-0110: Optional USD spend limits per task and per day (off by default)");
-      assert.deepEqual(found, { kind: "found", url: revert.revertUrl });
+      const revert = { prUrl: `${REPO}/pull/79`, revertUrl: `${REPO}/pull/80`, title: `Revert "${TITLE}"`, by: "body" } as const;
+      assert.deepEqual(await use({ revert }).port.findRevertPr(ref(revert.prUrl), TITLE), { kind: "found", url: revert.revertUrl });
+    });
+
+    test("a revert PR whose body does not name the PR is found by its title", async () => {
+      const revert = { prUrl: `${REPO}/pull/9999`, revertUrl: `${REPO}/pull/80`, title: `Revert "${TITLE}"`, by: "title" } as const;
+      assert.deepEqual(await use({ revert }).port.findRevertPr(ref(revert.prUrl), TITLE), { kind: "found", url: revert.revertUrl });
     });
 
     test("no revert PR yet is not-found", async () => {
-      assert.deepEqual(await use().port.findRevertPr(ref(`${REPO}/pull/79`), "T-0110: Optional USD spend limits per task and per day (off by default)"), { kind: "not-found" });
+      assert.deepEqual(await use().port.findRevertPr(ref(`${REPO}/pull/79`), TITLE), { kind: "not-found" });
     });
 
     test("marking a draft ready is one action; a PR that is not a draft is ready already and nothing is done", async () => {
@@ -205,20 +213,44 @@ export const githubContract = (subject: GitHubSubject): void => {
       assert.deepEqual(await driveFlow(use().port.markReady(GONE)), { kind: "not-found" });
     });
 
+    let names = 0;
+    const steps = () => ({ attempt: `merge-${++names}`, verdict: `merge-state-${names}` });
+
     test("merging an open PR merges it with the given method; a PR merged already is not merged twice", async () => {
       const open = use();
-      assert.deepEqual(await driveFlow(open.port.merge(ref(SCENES.unknownMergeability.seed.url), "squash")), { kind: "merged" });
+      assert.deepEqual(await driveFlow(open.port.merge(ref(SCENES.unknownMergeability.seed.url), "squash", steps())), { kind: "merged" });
       assert.deepEqual(open.acts(), [`merge ${SCENES.unknownMergeability.seed.url} squash`]);
       const merged = use();
-      assert.deepEqual(await driveFlow(merged.port.merge(ref(SCENES.merged.seed.url), "squash")), { kind: "merged" });
+      assert.deepEqual(await driveFlow(merged.port.merge(ref(SCENES.merged.seed.url), "squash", steps())), { kind: "merged" });
       assert.deepEqual(merged.acts(), []);
-      assert.deepEqual(await driveFlow(use().port.merge(GONE, "squash")), { kind: "not-found" });
     });
 
-    test("a merge GitHub refuses fails the step with GitHub's message, after it was tried", async () => {
-      const refused = use({ refuseMerge: "Pull request is not mergeable: merge conflicts" });
-      await assert.rejects(driveFlow(refused.port.merge(ref(SCENES.unknownMergeability.seed.url), "squash")), /not mergeable/);
-      assert.deepEqual(refused.acts(), [`merge ${SCENES.unknownMergeability.seed.url} squash`]);
+    test("merging a PR that does not exist is a failure that says so, not an error", async () => {
+      const gone = await driveFlow(use().port.merge(GONE, "squash", steps()));
+      assert.equal(gone.kind, "failed");
+      assert.match(gone.kind === "failed" ? gone.reason : "", /not found/);
+    });
+
+    test("a merge GitHub refuses over a conflict is a conflict, with GitHub's message, after it was tried", async () => {
+      for (const scene of [SCENES.conflicting, SCENES.unknownMergeability]) {
+        const refused = use({ refuseMerge: "Pull request is not mergeable: merge conflicts" });
+        const result = await driveFlow(refused.port.merge(ref(scene.seed.url), "squash", steps()));
+        assert.deepEqual(result, { kind: "conflict", reason: "Pull request is not mergeable: merge conflicts" }, scene.name);
+        assert.deepEqual(refused.acts(), [`merge ${scene.seed.url} squash`]);
+      }
+    });
+
+    test("a merge GitHub refuses for another reason is a failure with GitHub's message", async () => {
+      const refused = use({ refuseMerge: "Required status check is expected" });
+      assert.deepEqual(await driveFlow(refused.port.merge(ref(SCENES.failingCheck.seed.url), "squash", steps())),
+        { kind: "failed", reason: "Required status check is expected" });
+    });
+
+    test("the same merge inside a step the caller owns fails that step with GitHub's message", async () => {
+      const refused = use({ refuseMerge: "Pull request is not mergeable" });
+      await assert.rejects(driveFlow(refused.port.mergeWithinStep(ref(SCENES.unknownMergeability.seed.url), "squash")), /not mergeable/);
+      assert.deepEqual(await driveFlow(use().port.mergeWithinStep(ref(SCENES.merged.seed.url), "squash")), { kind: "merged" });
+      assert.deepEqual(await driveFlow(use().port.mergeWithinStep(GONE, "squash")), { kind: "not-found" });
     });
 
     test("closing an open PR is one action; a PR closed already is left alone", async () => {
@@ -231,10 +263,13 @@ export const githubContract = (subject: GitHubSubject): void => {
       assert.deepEqual(await driveFlow(use().port.close(GONE)), { kind: "not-found" });
     });
 
-    test("a revert is asked of GitHub for the PR", async () => {
-      const subjectWorld = use();
-      assert.deepEqual(await driveFlow(subjectWorld.port.revert(ref(SCENES.merged.seed.url))), { kind: "requested" });
-      assert.deepEqual(subjectWorld.acts(), [`revert ${SCENES.merged.seed.url}`]);
+    test("a revert is asked of GitHub for the PR; a refused request is a failure with GitHub's message", async () => {
+      const asked = use();
+      assert.deepEqual(await driveFlow(asked.port.revert(ref(SCENES.merged.seed.url), "revert-1")), { kind: "requested" });
+      assert.deepEqual(asked.acts(), [`revert ${SCENES.merged.seed.url}`]);
+      const refused = await driveFlow(use({ revertRefused: true }).port.revert(ref(SCENES.merged.seed.url), "revert-2"));
+      assert.equal(refused.kind, "failed");
+      assert.match(refused.kind === "failed" ? refused.reason : "", /revert is not available/);
     });
 
     test("the wait for checks gives the standing GitHub reached, or null when the wait timed out", async () => {

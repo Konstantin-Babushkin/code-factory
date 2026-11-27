@@ -113,8 +113,9 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
   typed groups. The git composites are `lib/repo-ops.ts` over the git, shell and GitHub ports; `github` is the
   GitHub port itself (`lib/ports/github.ts`: promise methods for `gh` reads and create, flow methods for the
-  `T3.pullRequests` actions; a refused `act` fails the step and the pipeline's `stepTry` makes it data, then
-  `explainMergeRefusal` says whether it was a conflict). Later cf-ports tasks replace the remaining groups with ports.
+  `T3.pullRequests` actions; `merge` and `revert` run their own journaled try steps, named by the pipeline, because
+  only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
+  caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
 - **cf@5 and cf@6** are one body switched by `version` (cf@6 adds the `red-check-<c>-<r>-<i>` step after
   verify, cf-ports task 3b, L60). cf@5 stays registered until it has no unfinished run (`cf ls`);
   `cf add` and `cf-debt` start the highest version, cf@6. cf@4 was removed once it had none. Both versions share the store layout (`cf/slots/*`,

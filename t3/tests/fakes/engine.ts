@@ -271,3 +271,9 @@ export class FakeEngine {
     return this.journal.map((j) => `${j.name}:${j.kind}`);
   }
 }
+
+// An engine with nothing scripted, for code that only needs journaled steps (a port's contract, a unit test).
+export const bareEngine = (): FakeEngine =>
+  new FakeEngine({ agent: () => BLOCK, ask: () => BLOCK, wait: () => BLOCK }, { standing: () => BLOCK }, new FakeClock());
+// The fake engine ignores result schemas.
+export const NO_SCHEMAS = { void: {} as Sch<void>, string: {} as Sch<string> };

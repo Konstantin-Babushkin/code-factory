@@ -13,7 +13,7 @@ import { createShell } from "../workflows/lib/ports/shell.ts";
 import { createGitHub } from "../workflows/lib/ports/github.ts";
 import type { PullRequestEffects } from "../workflows/lib/ports/engine.ts";
 import { createRepoOps } from "../workflows/lib/repo-ops.ts";
-import { Fx, FakeClock } from "./fakes/engine.ts";
+import { Fx, FakeClock, NO_SCHEMAS, bareEngine } from "./fakes/engine.ts";
 import { FakeGitHub } from "./fakes/github.ts";
 import { fixtureGh } from "./fakes/gh-fixtures.ts";
 import { FakeGit } from "./fakes/git.ts";
@@ -101,7 +101,7 @@ test("#82 UNKNOWN mergeability: the PR state is read again until GitHub knows wh
   const readsOf = (sequence: ReadonlyArray<string>) => {
     const { gh, calls } = fixtureGh({ scenes: [], viewSequence: { [prUrl]: sequence } });
     const pauses: number[] = [];
-    const port = createGitHub({ policy, effects: noEffects, promise: (run) => new Fx(run), gh, pause: async (seconds) => { pauses.push(seconds); } });
+    const port = createGitHub({ policy, effects: noEffects, engine: bareEngine().engine, schemas: NO_SCHEMAS, gh, pause: async (seconds) => { pauses.push(seconds); } });
     return { port, pauses, views: () => calls.filter((c) => c[0] === "pr" && c[1] === "view").length };
   };
   const pr = { project: "/repo", url: prUrl };

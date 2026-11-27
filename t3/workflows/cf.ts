@@ -178,7 +178,9 @@ const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", r
 
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
-const github = createGitHub({ policy: policyModule, effects: t3Engine.pullRequests, promise: t3Engine.engine.promise });
+const github = createGitHub({
+  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String },
+});
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github });
 // One body for every live version; `version` is the only switch inside it (cf@6 adds the red check).
 const pipelineFor = (version: number) => createPipeline({

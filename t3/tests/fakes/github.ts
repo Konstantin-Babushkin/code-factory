@@ -4,10 +4,10 @@
 // were tried). The contract suite (tests/contract/github.contract.ts) runs on this fake and on the real adapter.
 import * as policy from "../../workflows/lib/policy.ts";
 import type {
-  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, MergeRefusal, MergeResult, Mergeability, MergeStatus, PrCheck,
-  PrComment, PrReview, PrState, PrView, ReadPrResult, ReadyResult, RevertResult,
+  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, MergeRefusal, MergeResult, Mergeability, MergeStatus, MergeSteps,
+  MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadPrResult, ReadyResult, RevertResult,
 } from "../../workflows/lib/ports/github.ts";
-import type { Flow, PullRequestEffects, PullRequestRef, PullRequestStanding } from "../../workflows/lib/ports/engine.ts";
+import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "../../workflows/lib/ports/engine.ts";
 import { BLOCK, type ChecksScript, type FakeClock } from "./engine.ts";
 
 export type FakePrState = "draft" | "open" | "merged" | "closed";
@@ -33,6 +33,8 @@ export type MergeStateSeed = { readonly state?: PrState; readonly mergeability: 
 export const MERGEABLE: MergeStateSeed = { mergeability: "mergeable", mergeStatus: "clean" };
 const DEFAULT_CHECKS: ReadonlyArray<PrCheck> = [{ name: "ci / build", state: "failing", link: "https://ci.example/build" }];
 const POLL_REVIEW_DELAY_MS = 60_000;
+// The fake engine ignores result schemas.
+const NO_SCHEMA = {};
 
 // Answers per call, in order. After the list the default stands, unless the last item is a function: that one
 // repeats ("always fails").
@@ -56,8 +58,8 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
   readonly pollsSince: string[] = [];
   // The next merges GitHub refuses, one message each; empty = merges succeed.
   refusals: string[] = [];
-  // The mergeability the PR has after each refusal, per refusal.
-  mergeStates: Scripted<MergeStateSeed> = [MERGEABLE];
+  // The mergeability the PR has after each refusal, per refusal; null = the PR keeps the state it has.
+  mergeStates: Scripted<MergeStateSeed> | null = null;
   // What each poll (a read with `since`) finds: the PR turns out merged or closed, or a review asks for changes.
   polls: Scripted<PollSeed> = [];
   // The standing `pullRequests.wait(..., until checks)` returns for the kth wait of the run.
@@ -77,6 +79,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
 
   private calls = { mergeState: 0, standing: 0, poll: 0 };
   private checksWait: Pick<PullRequestEffects, "waitForChecks"> | null = null;
+  private steps: Pick<Engine, "step" | "stepTry" | "promise"> | null = null;
   private readonly clock: FakeClock;
   private readonly repoUrl: string;
 
@@ -85,8 +88,9 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     this.repoUrl = repoUrl;
   }
 
-  // The engine whose journaled checks wait `waitForChecks` goes through.
-  attach(checksWait: Pick<PullRequestEffects, "waitForChecks">): void {
+  // The engine whose journaled steps `merge` and `revert` run in, and whose checks wait `waitForChecks` goes through.
+  attach(engine: Pick<Engine, "step" | "stepTry" | "promise">, checksWait: Pick<PullRequestEffects, "waitForChecks">): void {
+    this.steps = engine;
     this.checksWait = checksWait;
   }
 
@@ -107,8 +111,9 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return seeded;
   }
   // GitHub's own revert PR of `prUrl`, as listed (the contract's scenes).
-  seedRevertPr(prUrl: string, url: string): void {
-    this.prs.push({ ...this.newPr("revert", `Revert "seeded"`, `Reverts ${prUrl}`, true, "open"), url });
+  // `body` says which PR it reverts; with no body GitHub's revert PR is found by its title only.
+  seedRevertPr(url: string, title: string, body: string): void {
+    this.prs.push({ ...this.newPr("revert", title, body, true, "open"), url });
     this.prs.splice(this.prs.length - 2, 1);
   }
   readonly merged = (): FakePr[] => this.prs.filter((p) => p.state === "merged" && !p.isRevert);
@@ -168,8 +173,9 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return { kind: "read", pr: this.viewOf(pr, options.since) };
   }
 
-  async findRevertPr(ref: PullRequestRef): Promise<FindPrResult> {
-    const url = this.isRevertPrListed ? this.prs.find((p) => p.isRevert && p.body.includes(ref.url))?.url : undefined;
+  async findRevertPr(ref: PullRequestRef, prTitle: string): Promise<FindPrResult> {
+    const reverts = this.isRevertPrListed ? this.prs.filter((p) => p.isRevert) : [];
+    const url = (reverts.find((p) => p.body.includes(ref.url)) ?? reverts.find((p) => p.title.startsWith("Revert") && p.title.includes(prTitle)))?.url;
     return url === undefined ? { kind: "not-found" } : { kind: "found", url };
   }
 
@@ -190,7 +196,8 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return { kind: "ready" };
   }
 
-  *merge(ref: PullRequestRef, mergeMethod: string): Flow<MergeResult> {
+  // The merge itself; GitHub's refusal is thrown, as T3's `act` fails.
+  *mergeWithinStep(ref: PullRequestRef, mergeMethod: string): Flow<MergeWithinStepResult> {
     const pr = this.byUrl(ref.url);
     if (!pr) return { kind: "not-found" };
     if (pr.state === "merged") return { kind: "merged" };
@@ -198,16 +205,39 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     this.acts.push(`merge ${pr.url} ${mergeMethod}`);
     const refusal = this.refusals.shift();
     if (refusal !== undefined) {
-      const after = nth(this.mergeStates, this.calls.mergeState++, MERGEABLE);
-      pr.mergeability = after.mergeability;
-      pr.mergeStatus = after.mergeStatus;
-      if (after.state !== undefined && after.state !== "open") pr.state = after.state;
+      if (this.mergeStates !== null) {
+        const after = nth(this.mergeStates, this.calls.mergeState++, MERGEABLE);
+        pr.mergeability = after.mergeability;
+        pr.mergeStatus = after.mergeStatus;
+        if (after.state !== undefined && after.state !== "open") pr.state = after.state;
+      }
       throw new Error(refusal);
     }
     pr.state = "merged";
     pr.mergeMethod = mergeMethod;
     pr.mergeCommit = MERGE_SHA;
     return { kind: "merged" };
+  }
+
+  *merge(ref: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult> {
+    const engine = this.engine();
+    const tried = yield* engine.stepTry(steps.attempt, NO_SCHEMA as Sch<void>, () => this.attempt(ref, mergeMethod));
+    if (tried.outcome === "done") return { kind: "merged" };
+    const verdict = yield* engine.step(steps.verdict, NO_SCHEMA as Sch<string>, function* (this: FakeGitHub) {
+      return policy.mergeVerdictText(yield* engine.promise(() => this.explainMergeRefusal(ref, tried.reason)));
+    }.bind(this));
+    if (verdict === "merged") return { kind: "merged" };
+    return { kind: verdict === "conflict" ? "conflict" : "failed", reason: tried.reason };
+  }
+
+  private *attempt(ref: PullRequestRef, mergeMethod: string): Flow<void> {
+    const merged = yield* this.mergeWithinStep(ref, mergeMethod);
+    if (merged.kind !== "merged") throw new Error(policy.prFailureText(merged));
+  }
+
+  private engine(): Pick<Engine, "step" | "stepTry" | "promise"> {
+    if (this.steps === null) throw new Error("fake github: attach an engine before a merge or a revert");
+    return this.steps;
   }
 
   *close(ref: PullRequestRef): Flow<CloseResult> {
@@ -219,13 +249,17 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return { kind: "closed" };
   }
 
-  *revert(ref: PullRequestRef): Flow<RevertResult> {
+  *revert(ref: PullRequestRef, step: string): Flow<RevertResult> {
+    const tried = yield* this.engine().stepTry(step, NO_SCHEMA as Sch<void>, () => this.askRevert(ref));
+    return tried.outcome === "done" ? { kind: "requested" } : { kind: "failed", reason: tried.reason };
+  }
+
+  private *askRevert(ref: PullRequestRef): Flow<void> {
     const pr = this.byUrl(ref.url);
     if (!pr) throw new Error(`fake github: no PR ${ref.url}`);
     this.acts.push(`revert ${pr.url}`);
     if (!this.isRevertAvailable) throw new Error("revert is not available");
     this.newPr(`revert-${pr.head}`, `Revert "${pr.title}"`, `Reverts ${pr.url}`, true, "open");
-    return { kind: "requested" };
   }
 
   *waitForChecks(name: string, ref: PullRequestRef, timeout: string): Flow<PullRequestStanding | null> {

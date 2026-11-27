@@ -244,7 +244,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     if (r.kind !== "ready") throw new Error(`mark ready failed: ${P.prFailureText(r)}`);
   }
   function* mergeIfOpen(cfg: Cfg, pr: PullRequestRef): Flow<void> {
-    const r = yield* d.github.merge(pr, cfg.mergeMethod);
+    const r = yield* d.github.mergeWithinStep(pr, cfg.mergeMethod);
     if (r.kind !== "merged") throw new Error(`merge failed: ${P.prFailureText(r)}`);
   }
   function* closePr(pr: PullRequestRef): Flow<void> {
@@ -536,20 +536,15 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
         if (verdict.kind === "ask") return null;
         if (verdict.kind === "merge") {
-          // `yolo-merge-<k>` is a try: a refused merge is data.
-          const tried = yield* e.stepTry(`yolo-merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
-          if (tried.outcome === "done") break;
-          // Journaled as one verdict word; cf@5 and cf@6 runs from before the GitHub port journaled the PR's state JSON here.
-          const verdict = yield* e.step(`yolo-merge-state-${k}`, S.string,
-            io(async () => P.mergeVerdictText(await d.github.explainMergeRefusal(prRef, tried.reason))));
-          const outcome = P.journaledMergeOutcome(verdict, tried.reason);
-          if (outcome === "merged") break;
-          if (outcome === "other") {
-            mergeRefusal = tried.reason;
+          // The port runs `yolo-merge-<k>` as a try and, after a refusal, `yolo-merge-state-<k>`: a refused merge is data.
+          const merged = yield* d.github.merge(prRef, cfg.mergeMethod, { attempt: `yolo-merge-${k}`, verdict: `yolo-merge-state-${k}` });
+          if (merged.kind === "merged") break;
+          if (merged.kind === "failed") {
+            mergeRefusal = merged.reason;
             return null;
           }
           fixes++;
-          if (fixes > cfg.maxReviewRounds) return yield* e.stop(`merge still conflicts after ${cfg.maxReviewRounds} fix rounds: ${P.cut(tried.reason, 300)}`);
+          if (fixes > cfg.maxReviewRounds) return yield* e.stop(`merge still conflicts after ${cfg.maxReviewRounds} fix rounds: ${P.cut(merged.reason, 300)}`);
           // 20000 + k is clear of the failing-checks rounds (10000 + k) and the human gate (k + 1)
           done = yield* cycle(ctx, thread, done.handoff, 20000 + k);
           since = (yield* e.step(`yolo-merge-push-${k}`, S.pushed, pushBranch())).at;
@@ -581,11 +576,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       })));
       if (live.ok) return { ...result, outcome: "merged, live test passed" };
 
-      const viaAct = yield* e.stepTry("yolo-revert", S.void, function* () {
-        yield* d.github.revert(prRef);
-      });
+      const viaAct = yield* d.github.revert(prRef, "yolo-revert");
       let revertPr: string | null = null;
-      const isRequested = viaAct.outcome === "done";
+      const isRequested = viaAct.kind === "requested";
       if (isRequested) {
         revertPr = yield* e.step("yolo-revert-find", S.stringOrNull, io(async () => {
           const found = await d.github.findRevertPr(prRef, `${id}: ${task.title}`);

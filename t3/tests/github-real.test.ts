@@ -7,7 +7,7 @@ import { test } from "node:test";
 import * as policy from "../workflows/lib/policy.ts";
 import { createGitHub, execGh, type GhRun, type GhRunner } from "../workflows/lib/ports/github.ts";
 import type { PullRequestEffects } from "../workflows/lib/ports/engine.ts";
-import { Fx, driveFlow } from "./fakes/engine.ts";
+import { Fx, NO_SCHEMAS, bareEngine, driveFlow } from "./fakes/engine.ts";
 
 const PR = { project: "/repos/app", url: "https://github.com/acme/app/pull/7" };
 const ok = (stdout: string, stderr = ""): GhRun => ({ code: 0, stdout, stderr });
@@ -16,8 +16,12 @@ const VIEW = (over: Record<string, unknown> = {}): string => JSON.stringify({
   state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeCommit: null, reviews: [], comments: [], url: PR.url, ...over,
 });
 
-type Setup = { readonly calls: string[][]; readonly acts: string[]; readonly pauses: number[]; readonly port: ReturnType<typeof createGitHub> };
-const setup = (answer: (args: ReadonlyArray<string>, cwd: string) => GhRun | Promise<GhRun>): Setup => {
+type Setup = {
+  readonly calls: string[][]; readonly acts: string[]; readonly pauses: number[]; readonly port: ReturnType<typeof createGitHub>;
+  readonly engine: ReturnType<typeof bareEngine>;
+};
+const setup = (answer: (args: ReadonlyArray<string>, cwd: string) => GhRun | Promise<GhRun>, refuseMerge?: string): Setup => {
+  const engine = bareEngine();
   const calls: string[][] = [];
   const acts: string[] = [];
   const pauses: number[] = [];
@@ -26,11 +30,14 @@ const setup = (answer: (args: ReadonlyArray<string>, cwd: string) => GhRun | Pro
     return answer(args, cwd);
   };
   const effects: PullRequestEffects = {
-    act: (pr, action, options) => new Fx(async () => { acts.push(`${action} ${pr.url} ${options?.mergeMethod ?? ""}`.trim()); }),
+    act: (pr, action, options) => new Fx(async () => {
+      acts.push(`${action} ${pr.url} ${options?.mergeMethod ?? ""}`.trim());
+      if (action === "merge" && refuseMerge !== undefined) throw new Error(refuseMerge);
+    }),
     waitForChecks: () => new Fx(async () => null),
   };
-  const port = createGitHub({ policy, effects, promise: (run) => new Fx(run), gh, pause: async (s) => { pauses.push(s); } });
-  return { calls, acts, pauses, port };
+  const port = createGitHub({ policy, effects, engine: engine.engine, schemas: NO_SCHEMAS, gh, pause: async (s) => { pauses.push(s); } });
+  return { calls, acts, pauses, port, engine };
 };
 const byVerb = (views: Record<string, GhRun>) => (args: ReadonlyArray<string>): GhRun =>
   views[args[0] === "api" ? "api" : `${args[0]} ${args[1]}`] ?? fail(`unexpected gh ${args.join(" ")}`);
@@ -199,12 +206,12 @@ test("marking ready, merging and closing read the PR first and act only when nee
   await driveFlow(draft.port.markReady(PR));
   assert.deepEqual(draft.acts, ["ready https://github.com/acme/app/pull/7"]);
   const open = setup(byVerb({ "pr view": ok(VIEW()) }));
-  await driveFlow(open.port.merge(PR, "rebase"));
+  await driveFlow(open.port.merge(PR, "rebase", { attempt: "m", verdict: "v" }));
   await driveFlow(open.port.close(PR));
   assert.deepEqual(open.acts, ["merge https://github.com/acme/app/pull/7 rebase", "close https://github.com/acme/app/pull/7"]);
   const gone = setup(() => fail("network down"));
   assert.equal((await driveFlow(gone.port.markReady(PR))).kind, "failed");
-  assert.equal((await driveFlow(gone.port.merge(PR, "squash"))).kind, "failed");
+  assert.equal((await driveFlow(gone.port.merge(PR, "squash", { attempt: "m", verdict: "v" }))).kind, "failed");
   assert.equal((await driveFlow(gone.port.close(PR))).kind, "failed");
   assert.deepEqual(gone.acts, []);
 });
@@ -219,4 +226,42 @@ test("execGh reports a command that fails as a non-zero code with its output, ne
   const run = await execGh(["definitely-not-a-gh-command"], process.cwd());
   assert.notEqual(run.code, 0);
   assert.equal(typeof run.stderr, "string");
+});
+
+const MERGE_STEPS = { attempt: "yolo-merge-1", verdict: "yolo-merge-state-1" };
+
+test("a merge journals its attempt, and its verdict only after a refusal, as the steps the pipeline names", async () => {
+  const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
+  await driveFlow(merged.port.merge(PR, "squash", MERGE_STEPS));
+  assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
+  const refused = setup(byVerb({ "pr view": ok(VIEW({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })) }), "not mergeable");
+  assert.deepEqual(await driveFlow(refused.port.merge(PR, "squash", MERGE_STEPS)), { kind: "conflict", reason: "not mergeable" });
+  assert.deepEqual(refused.engine.stepNames(), ["yolo-merge-1:step", "yolo-merge-state-1:step"]);
+  assert.equal(refused.engine.journal[1].value, "conflict");
+  assert.deepEqual(refused.engine.journal[0].value, { outcome: "failed", reason: "not mergeable" });
+});
+
+test("a merge replayed from a journal does not ask GitHub again: the journaled verdict stands, a state JSON journaled before the port included", async () => {
+  const replay = (verdict: string) => {
+    const s = setup(() => fail("must not be called"));
+    s.engine.journal.push({ name: "yolo-merge-1", kind: "step", value: { outcome: "failed", reason: "Pull request has merge conflicts" } });
+    s.engine.journal.push({ name: "yolo-merge-state-1", kind: "step", value: verdict });
+    return s;
+  };
+  for (const [verdict, want] of [
+    ["conflict", "conflict"], ["other", "failed"], ["merged", "merged"],
+    ['{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', "conflict"],
+    ['{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","state":"OPEN"}', "failed"],
+  ] as const) {
+    const s = replay(verdict);
+    assert.equal((await driveFlow(s.port.merge(PR, "squash", MERGE_STEPS))).kind, want, verdict);
+    assert.equal(s.calls.length, 0);
+  }
+});
+
+test("a revert is one journaled try step; GitHub refusing it is a failure value", async () => {
+  const ok1 = setup(byVerb({}));
+  assert.deepEqual(await driveFlow(ok1.port.revert(PR, "yolo-revert")), { kind: "requested" });
+  assert.deepEqual(ok1.acts, ["revert https://github.com/acme/app/pull/7"]);
+  assert.deepEqual(ok1.engine.stepNames(), ["yolo-revert:step"]);
 });

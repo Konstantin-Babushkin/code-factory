@@ -119,7 +119,7 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
       return hit ? hit.rule[1](hit.call, name) as ReturnType<WaitRule[1]> : BLOCK;
     },
   }, world.github, clock);
-  world.github.attach(engine.pullRequests);
+  world.github.attach(engine.engine, engine.pullRequests);
   if (opts.crash) engine.crash = opts.crash;
   opts.setup?.(world, engine);
 

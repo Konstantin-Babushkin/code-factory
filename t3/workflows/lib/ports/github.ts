@@ -4,13 +4,15 @@
 // mergeability, checks with names and links, reviews, comments, the revert PR lookup): ASSUMPTION that
 // T3.pullRequests.read returns all of that stays unchecked until the live contract (tasks 7 and 10), so reads stay on
 // `gh`, whose output is recorded in t3/tests/fixtures/gh/<version>/ and parsed here.
-// Promise methods are plain I/O; Flow methods are T3 effects and run only inside a step. A refused `act` is an
-// engine failure the pipeline turns into data with `stepTry`; `explainMergeRefusal` then says what the refusal meant.
+// Promise methods are plain I/O; Flow methods are T3 effects and run only inside a step. A refused `act` is an engine
+// failure that only a step can catch (T3's `step.try`), so `merge` and `revert` run their own journaled steps (the
+// names the pipeline gives them) and return what happened as a value: a merge GitHub refuses is `conflict` or `failed`.
+// ready, close and `mergeWithinStep` are for a step the caller owns: a refusal fails that step.
 // The pure decisions (what a refused merge means, the revert PR pick) are policy.ts; the real adapter and the fake
 // (t3/tests/fakes/github.ts) run one contract suite (t3/tests/contract/github.contract.ts).
 import { execFile } from "node:child_process";
 import type * as PolicyModule from "../policy.ts";
-import type { Eff, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding } from "./engine.ts";
+import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "./engine.ts";
 
 export type PrState = "open" | "merged" | "closed";
 export type Mergeability = "mergeable" | "conflicting" | "unknown";
@@ -45,9 +47,16 @@ export type ReadPrResult = { readonly kind: "read"; readonly pr: PrView } | PrFa
 export type CreatePrResult = { readonly kind: "created"; readonly url: string } | { readonly kind: "failed"; readonly reason: string };
 export type FindPrResult = { readonly kind: "found"; readonly url: string } | PrFailure;
 export type ReadyResult = { readonly kind: "ready" } | PrFailure;
-export type MergeResult = { readonly kind: "merged" } | PrFailure;
+// What a merge came to. `reason` is GitHub's own refusal text.
+export type MergeResult =
+  | { readonly kind: "merged" }
+  | { readonly kind: "conflict"; readonly reason: string }
+  | { readonly kind: "failed"; readonly reason: string };
+export type MergeWithinStepResult = { readonly kind: "merged" } | PrFailure;
 export type CloseResult = { readonly kind: "closed" } | PrFailure;
-export type RevertResult = { readonly kind: "requested" };
+export type RevertResult = { readonly kind: "requested" } | { readonly kind: "failed"; readonly reason: string };
+// The names of the two journaled steps `merge` runs: the attempt, and (only after a refusal) the verdict on it.
+export type MergeSteps = { readonly attempt: string; readonly verdict: string };
 export type MergeRefusal = { readonly kind: "merged" } | { readonly kind: "conflict" } | PrFailure;
 
 export type CreatePrArgs = {
@@ -71,11 +80,14 @@ export interface GitHubPort {
   explainMergeRefusal(pr: PullRequestRef, refusal: string): Promise<MergeRefusal>;
   // Only a draft is marked; a PR that is not a draft is ready already.
   markReady(pr: PullRequestRef): Flow<ReadyResult>;
-  // A merged PR is merged already. A refusal by GitHub fails the step (see the header).
-  merge(pr: PullRequestRef, mergeMethod: string): Flow<MergeResult>;
+  // Merges in its own step `steps.attempt`; a PR merged already is merged. A refusal is read in `steps.verdict`
+  // (what it meant: conflict, merged meanwhile, or something a person must decide) and returned as a value.
+  merge(pr: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult>;
+  // The same merge inside a step the caller owns: GitHub's refusal fails that step.
+  mergeWithinStep(pr: PullRequestRef, mergeMethod: string): Flow<MergeWithinStepResult>;
   close(pr: PullRequestRef): Flow<CloseResult>;
-  // Asks GitHub for a revert PR; the PR shows up later (`findRevertPr`).
-  revert(pr: PullRequestRef): Flow<RevertResult>;
+  // Asks GitHub for a revert PR in its own step `step`; the PR shows up later (`findRevertPr`).
+  revert(pr: PullRequestRef, step: string): Flow<RevertResult>;
   // null = the wait timed out.
   waitForChecks(name: string, pr: PullRequestRef, timeout: string): Flow<PullRequestStanding | null>;
 }
@@ -100,7 +112,9 @@ export type GitHubConfig = {
   // policy.ts comes in as an argument (a static import would be served from the T3 module cache after a change there).
   readonly policy: typeof PolicyModule;
   readonly effects: PullRequestEffects;
-  readonly promise: <A>(run: () => Promise<A>) => Eff<A>;
+  // The steps `merge` and `revert` journal, and the promise a step body runs its reads in.
+  readonly engine: Pick<Engine, "step" | "stepTry" | "promise">;
+  readonly schemas: { readonly void: Sch<void>; readonly string: Sch<string> };
   readonly gh?: GhRunner;
   readonly pause?: (seconds: number) => Promise<void>;
 };
@@ -300,37 +314,54 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
   };
 
   function* markReady(pr: PullRequestRef): Flow<ReadyResult> {
-    const read = yield* cfg.promise(() => readBase(pr));
+    const read = yield* cfg.engine.promise(() => readBase(pr));
     if (read.kind !== "read") return read;
     if (!read.base.isDraft) return { kind: "ready" };
     yield* cfg.effects.act(pr, "ready");
     return { kind: "ready" };
   }
 
-  function* merge(pr: PullRequestRef, mergeMethod: string): Flow<MergeResult> {
-    const read = yield* cfg.promise(() => readBase(pr));
+  function* mergeWithinStep(pr: PullRequestRef, mergeMethod: string): Flow<MergeWithinStepResult> {
+    const read = yield* cfg.engine.promise(() => readBase(pr));
     if (read.kind !== "read") return read;
     if (read.base.state === "merged") return { kind: "merged" };
     yield* cfg.effects.act(pr, "merge", { mergeMethod });
     return { kind: "merged" };
   }
 
+  function* merge(pr: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult> {
+    const tried = yield* cfg.engine.stepTry(steps.attempt, cfg.schemas.void, function* () {
+      const merged = yield* mergeWithinStep(pr, mergeMethod);
+      if (merged.kind !== "merged") throw new Error(P.prFailureText(merged));
+    });
+    if (tried.outcome === "done") return { kind: "merged" };
+    // Journaled as one word; runs journaled before the port wrote the PR's state JSON here (policy.journaledMergeOutcome).
+    const verdict = yield* cfg.engine.step(steps.verdict, cfg.schemas.string, function* () {
+      return P.mergeVerdictText(yield* cfg.engine.promise(() => explainMergeRefusal(pr, tried.reason)));
+    });
+    const outcome = P.journaledMergeOutcome(verdict, tried.reason);
+    if (outcome === "merged") return { kind: "merged" };
+    return { kind: outcome === "conflict" ? "conflict" : "failed", reason: tried.reason };
+  }
+
   function* close(pr: PullRequestRef): Flow<CloseResult> {
-    const read = yield* cfg.promise(() => readBase(pr));
+    const read = yield* cfg.engine.promise(() => readBase(pr));
     if (read.kind !== "read") return read;
     if (read.base.state === "closed") return { kind: "closed" };
     yield* cfg.effects.act(pr, "close");
     return { kind: "closed" };
   }
 
-  function* revert(pr: PullRequestRef): Flow<RevertResult> {
-    yield* cfg.effects.act(pr, "revert");
-    return { kind: "requested" };
+  function* revert(pr: PullRequestRef, step: string): Flow<RevertResult> {
+    const tried = yield* cfg.engine.stepTry(step, cfg.schemas.void, function* () {
+      yield* cfg.effects.act(pr, "revert");
+    });
+    return tried.outcome === "done" ? { kind: "requested" } : { kind: "failed", reason: tried.reason };
   }
 
   function* waitForChecks(name: string, pr: PullRequestRef, timeout: string): Flow<PullRequestStanding | null> {
     return yield* cfg.effects.waitForChecks(name, pr, timeout);
   }
 
-  return { createPr, findPrForBranch, readPr, findRevertPr, explainMergeRefusal, markReady, merge, close, revert, waitForChecks };
+  return { createPr, findPrForBranch, readPr, findRevertPr, explainMergeRefusal, markReady, merge, mergeWithinStep, close, revert, waitForChecks };
 };
