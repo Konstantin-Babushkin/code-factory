@@ -134,7 +134,7 @@ const registration = (iso: string, workflows: string[]): string =>
       timeUnixNano: `${BigInt(Date.parse(iso)) * 1000000n}`,
     }],
   });
-const EXPECTED = ["cf-debt@1", "cf-watch@1", "cf@5", "cf@6"];
+const EXPECTED = ["cf-debt@1", "cf-watch@1", "cf@6"];
 const logOfOldDeploy = registration("2026-11-26T10:00:00Z", EXPECTED);
 const deployedAt = Date.parse("2026-11-26T12:00:00Z");
 
@@ -151,7 +151,7 @@ test("#88 live-check: a deploy that leaves the workflow files byte-identical get
 
 test("#88 live-check: a deploy that changes the files waits for the event that follows it, and ignores older ones", () => {
   assert.equal(check(logOfOldDeploy, "hash-before", "hash-after").isWaiting, true);
-  const afterReload = `${logOfOldDeploy}\n${registration("2026-11-26T12:00:05Z", ["cf@5", "cf@6", "cf-debt@1"])}`;
+  const afterReload = `${logOfOldDeploy}\n${registration("2026-11-26T12:00:05Z", ["cf@6", "cf-debt@1"])}`;
   assert.deepEqual(check(afterReload, "hash-before", "hash-after"), { isWaiting: false, missing: ["cf-watch@1"] });
   const complete = `${afterReload}\n${registration("2026-11-26T12:00:09Z", EXPECTED)}`;
   assert.deepEqual(check(complete, "hash-before", "hash-after"), { isWaiting: false, missing: [] });

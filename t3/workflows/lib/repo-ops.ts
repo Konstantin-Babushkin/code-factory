@@ -1,4 +1,4 @@
-// The I/O the cf@5 pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
+// The I/O the cf pipeline still does itself: the git composites (rebase, verify, e2e, red check, push, the live test,
 // the revert by git, cleanup) over the git port (ports/git.ts), the shell port (ports/shell.ts) and the GitHub port
 // (ports/github.ts), with the scratch files of a worktree behind the host port (ports/host.ts, task 10). Moved out of
 // cf.ts unchanged in behaviour (cf-ports task 3). Plain promises, no T3 globals; pipeline.ts sees only the type

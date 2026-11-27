@@ -18,7 +18,7 @@ const fixChecks = (r: ScenarioResult): number => r.engine.agentCalls.filter((c) 
 const NO_RED_TEST = /no test reproduces the bug/;
 
 test("a fix whose new test fails on the base goes straight to the review", async () => {
-  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [red]; } });
+  const r = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [red]; } });
   assert.equal(r.outcome.status, "completed");
   assert.equal(r.engine.agentCalls.filter((c) => c.name.startsWith("fix-")).length, 0);
   const order = names(r);
@@ -28,7 +28,7 @@ test("a fix whose new test fails on the base goes straight to the review", async
 });
 
 test("a fix whose new test passes on the base is sent back once, then passes with a real red test", async () => {
-  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [green, red]; } });
+  const r = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [green, red]; } });
   assert.equal(r.outcome.status, "completed");
   assert.match(briefOf(r, "fix-check-1-1-1"), NO_RED_TEST);
   assert.match(briefOf(r, "fix-check-1-1-1"), /t3\/tests\/new\.test\.ts \(new\): passes on origin\/main/);
@@ -39,13 +39,13 @@ test("a fix whose new test passes on the base is sent back once, then passes wit
 });
 
 test("a fix with no changed test file at all is sent back", async () => {
-  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [noTests, red]; } });
+  const r = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [noTests, red]; } });
   assert.equal(r.outcome.status, "completed");
   assert.match(briefOf(r, "fix-check-1-1-1"), /No test file was added or changed on the branch/);
 });
 
 test("a fix that never gets a red test stops after the allowed fixes, no PR is made", async () => {
-  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [() => green]; } });
+  const r = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [() => green]; } });
   assert.equal(r.outcome.status, "stopped");
   assert.equal(r.outcome.reason, "still failing after 2 fixes: no test reproduces the bug");
   assert.equal(r.world.prs.length, 0);
@@ -53,7 +53,7 @@ test("a fix that never gets a red test stops after the allowed fixes, no PR is m
 
 test("a fix whose only new test imports fast-check and cannot load it on the base is sent back, not counted red", async () => {
   const missing: RedCheck = { files: [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "missing-dependency" }] };
-  const r = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [missing, red]; } });
+  const r = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [missing, red]; } });
   assert.equal(r.outcome.status, "completed");
   assert.match(briefOf(r, "fix-check-1-1-1"), NO_RED_TEST);
   assert.match(briefOf(r, "fix-check-1-1-1"), /t3\/tests\/new\.test\.ts \(new\): an npm package it imports is missing on the base/);
@@ -62,7 +62,7 @@ test("a fix whose only new test imports fast-check and cannot load it on the bas
 
 test("a change is never sent back, whatever the tests did on the base; the results are logged", async () => {
   for (const found of [green, noTests]) {
-    const r = await runScenario({ version: 6, config: yoloConfig, setup: (w) => { w.redChecks = [found]; } });
+    const r = await runScenario({ config: yoloConfig, setup: (w) => { w.redChecks = [found]; } });
     assert.equal(r.outcome.status, "completed");
     assert.equal(r.engine.agentCalls.filter((c) => c.name.startsWith("fix-")).length, 0);
     assert.ok(r.engine.logs.some((l) => /red-check-1-1-1: kind change, pass/.test(l)), "the decision is logged");
@@ -71,39 +71,32 @@ test("a change is never sent back, whatever the tests did on the base; the resul
 
 test("a spec that says kind change is a change", async () => {
   const r = await runScenario({
-    version: 6, config: yoloConfig, agents: [[/^discuss$/, () => done(spec({ kind: "change" }))]], setup: (w) => { w.redChecks = [green]; },
+    config: yoloConfig, agents: [[/^discuss$/, () => done(spec({ kind: "change" }))]], setup: (w) => { w.redChecks = [green]; },
   });
   assert.equal(r.outcome.status, "completed");
 });
 
 test("a new error on the base counts for a fix only when the test file is new", async () => {
   const errors = (isNew: boolean): RedCheck => ({ files: [{ path: "t3/tests/x.test.ts", isNew, outcome: "errors" }] });
-  const newFile = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [errors(true)]; } });
+  const newFile = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [errors(true)]; } });
   assert.equal(newFile.outcome.status, "completed");
   assert.equal(fixChecks(newFile), 0);
-  const changedFile = await runScenario({ version: 6, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [errors(false), red]; } });
+  const changedFile = await runScenario({ config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [errors(false), red]; } });
   assert.match(briefOf(changedFile, "fix-check-1-1-1"), NO_RED_TEST);
 });
 
 test("the repo's test command and the branch's worktree reach the red check", async () => {
   const r = await runScenario({
-    version: 6, config: { ...yoloConfig, testCommand: "npx vitest run {{file}}" }, setup: (w) => { w.redChecks = [red]; },
+    config: { ...yoloConfig, testCommand: "npx vitest run {{file}}" }, setup: (w) => { w.redChecks = [red]; },
   });
   assert.deepEqual(r.world.redCheckRuns, [{ worktree: "/worktrees/task", testCommand: "npx vitest run {{file}}" }]);
-  const without = await runScenario({ version: 6, config: yoloConfig });
+  const without = await runScenario({ config: yoloConfig });
   assert.equal(without.world.redCheckRuns[0].testCommand, null);
-});
-
-test("cf@5 has no red check: a fix without a red test goes through, no step, no run on the base", async () => {
-  const r = await runScenario({ version: 5, config: yoloConfig, agents: asFix, setup: (w) => { w.redChecks = [green]; } });
-  assert.equal(r.outcome.status, "completed");
-  assert.equal(names(r).some((n) => n.startsWith("red-check-")), false);
-  assert.equal(r.world.redCheckRuns.length, 0);
 });
 
 test("the red check runs after every verify: a review round and an acceptance round each run their own", async () => {
   const r = await runScenario({
-    version: 6, config: yoloConfig,
+    config: yoloConfig,
     agents: [[/^discuss$/, () => done(fixSpec())], [/^review-1-1$/, () => done(changes("x"))], [/^accept-1-2$/, () => done(failed)]],
     setup: (w) => { w.redChecks = [red]; },
   });
@@ -114,7 +107,7 @@ test("the red check runs after every verify: a review round and an acceptance ro
 
 test("replay: a restart after the red check was journaled does not run it again", async () => {
   const r = await runScenario({
-    version: 6, config: yoloConfig, agents: asFix, crash: { at: "red-check-1-1-1", when: "after-journal" },
+    config: yoloConfig, agents: asFix, crash: { at: "red-check-1-1-1", when: "after-journal" },
   });
   assert.equal(r.outcome.restarts, 1);
   assert.equal(r.outcome.status, "completed");
@@ -123,7 +116,7 @@ test("replay: a restart after the red check was journaled does not run it again"
 
 test("replay: a restart in the middle of the red check runs it again and the send-back is not doubled", async () => {
   const r = await runScenario({
-    version: 6, config: yoloConfig, agents: asFix, crash: { at: "red-check-1-1-1", when: "after-effect" },
+    config: yoloConfig, agents: asFix, crash: { at: "red-check-1-1-1", when: "after-effect" },
     setup: (w) => { w.redChecks = [green, green, red]; },
   });
   assert.equal(r.outcome.restarts, 1);
@@ -132,7 +125,7 @@ test("replay: a restart in the middle of the red check runs it again and the sen
 });
 
 test("the spec agent is asked for the kind of the task and told that a fix needs a test that fails first", async () => {
-  const r = await runScenario({ version: 6, config: yoloConfig });
+  const r = await runScenario({ config: yoloConfig });
   assert.match(briefOf(r, "discuss"), /kind: `fix` when the task repairs a bug/);
   assert.match(briefOf(r, "discuss"), /test that fails on the code before your change/);
 });
