@@ -45,8 +45,9 @@ parse the vendor output into frozen dataclasses (`model.py`) and raise one `T3Er
 
 For `t3/`, `make verify` runs:
 
-- `make t3.test`: `node --test` over `t3/tests`, failing when the branch coverage of `t3/workflows/lib`
-  drops below the literal in the `t3.test` recipe of the Makefile (`--test-coverage-branches`, 93; raise it, never lower it);
+- `make t3.test`: `node --test` over `t3/tests`, failing when the line, function or branch coverage of
+  `t3/workflows/lib` drops below the literals in the `t3.test` recipe of the Makefile (`--test-coverage-lines`, 99;
+  `--test-coverage-functions`, 98; `--test-coverage-branches`, 94; raise them, never lower them);
 - `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
