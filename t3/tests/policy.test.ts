@@ -8,7 +8,8 @@ import {
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, LIVE_TAIL_LIMIT,
   mergeOutcome, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
-  type GateMode, type Hold,
+  classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
+  type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
 test("slugify and branchFor", () => {
@@ -299,4 +300,71 @@ test("pauseWaitMinutes: the whole pause when shorter than the re-check, else the
 test("cut", () => {
   assert.equal(cut("abcdef", 4), "abc…");
   assert.equal(cut("abc", 4), "abc");
+});
+
+// ---------- red-first check ----------
+
+const file = (outcome: BaseOutcome, isNew = true, path = "t3/tests/a.test.ts"): RedCheckFile => ({ path, isNew, outcome });
+
+test("redCheckVerdict: a fix needs a test file that fails on the base", () => {
+  const cases: ReadonlyArray<[string, SpecKind | undefined, ReadonlyArray<RedCheckFile>, "pass" | "send-back"]> = [
+    ["fix, a new test fails on base", "fix", [file("fails")], "pass"],
+    ["fix, a changed test fails on base", "fix", [file("fails", false)], "pass"],
+    ["fix, one of several fails on base", "fix", [file("passes"), file("fails", true, "b.test.ts")], "pass"],
+    ["fix, every test passes on base", "fix", [file("passes"), file("passes", false, "b.test.ts")], "send-back"],
+    ["fix, no test file changed", "fix", [], "send-back"],
+    ["fix, a new test errors on base (it imports what the base lacks)", "fix", [file("errors")], "pass"],
+    ["fix, a changed test errors on base", "fix", [file("errors", false)], "send-back"],
+    ["fix, only unrunnable tests", "fix", [file("unrunnable"), file("unrunnable", false, "b.spec.tsx")], "send-back"],
+    ["change, nothing changed", "change", [], "pass"],
+    ["change, every test passes on base", "change", [file("passes")], "pass"],
+    ["no kind (an older spec) is a change", undefined, [file("passes")], "pass"],
+  ];
+  for (const [name, kind, results, want] of cases) assert.equal(redCheckVerdict(kind, results), want, name);
+});
+
+test("isTestFile: test files of the repo's kinds, not their helpers", () => {
+  for (const yes of ["t3/tests/policy.test.ts", "a/b.spec.mjs", "x.test.js", "tests/test_cfpkg_add.py", "pkg/mod_test.py", "test_x.py"]) {
+    assert.equal(isTestFile(yes), true, yes);
+  }
+  for (const no of ["t3/tests/fakes/git.ts", "tests/cf_cmd.py", "t3/workflows/lib/policy.ts", "docs/test_notes.md", "t3/tests/transcript-lines.ts"]) {
+    assert.equal(isTestFile(no), false, no);
+  }
+});
+
+test("testRunCommand: the configured command wins, else the runner of the file's kind, else none", () => {
+  assert.equal(testRunCommand("t3/tests/a.test.ts", null), "node --test 't3/tests/a.test.ts'");
+  assert.equal(testRunCommand("tests/test_x.py", null), "uv run pytest 'tests/test_x.py'");
+  assert.equal(testRunCommand("a/b.spec.ts", null), null);
+  assert.equal(testRunCommand("a/b.spec.ts", "npx vitest run {{file}}"), "npx vitest run 'a/b.spec.ts'");
+  assert.equal(testRunCommand("t3/tests/a.test.ts", "  "), "node --test 't3/tests/a.test.ts'");
+  assert.equal(testRunCommand("it's.test.ts", null), `node --test 'it'\\''s.test.ts'`);
+});
+
+test("classifyBaseRun: a failed test is a failure, a file that does not load or a missing runner is an error", () => {
+  assert.equal(classifyBaseRun({ ok: true, tail: "" }), "passes");
+  assert.equal(classifyBaseRun({ timedOut: true, tail: "" }), "errors");
+  assert.equal(classifyBaseRun({ failed: true, exitCode: 1, tail: "AssertionError: 1 !== 2" }), "fails");
+  assert.equal(classifyBaseRun({ failed: true, exitCode: 127, tail: "" }), "errors");
+  assert.equal(classifyBaseRun({ failed: true, exitCode: 126, tail: "" }), "errors");
+  for (const tail of [
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/x/new.ts'",
+    "SyntaxError: The requested module './p.ts' does not provide an export named 'f'",
+    "ModuleNotFoundError: No module named 'cf.new'",
+    "ERROR collecting tests/test_x.py",
+    "sh: 1: uv: command not found",
+  ]) assert.equal(classifyBaseRun({ failed: true, exitCode: 1, tail }), "errors", tail);
+});
+
+test("redCheckNote lists each file with its outcome, or says that none changed", () => {
+  assert.equal(redCheckNote("main", []), "No test file was added or changed on the branch.");
+  assert.equal(
+    redCheckNote("main", [file("passes"), file("errors", false, "b.test.ts")]),
+    "t3/tests/a.test.ts (new): passes on origin/main\nb.test.ts (changed): errors on origin/main",
+  );
+});
+
+test("redDirName: one directory per run, safe characters only", () => {
+  assert.equal(redDirName("run:ab-12"), "cf-red-runab12");
+  assert.equal(redDirName("x".repeat(40)), `cf-red-${"x".repeat(24)}`);
 });

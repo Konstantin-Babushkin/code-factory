@@ -223,3 +223,62 @@ export const pauseRemainingMinutes = (pause: Pause, now: number): number =>
 // was extended or shortened is noticed even when no signal comes (L57).
 export const PAUSE_RECHECK_MINUTES = 10;
 export const pauseWaitMinutes = (remaining: number): number => Math.min(remaining, PAUSE_RECHECK_MINUTES);
+
+// ---------- red-first check (cf@6, cf-ports task 3b): a fix must come with a test that fails on the base ----------
+
+// What the spec says the task is: `fix` repairs a bug. A spec of an older journal has no `kind`: it is a `change`.
+export type SpecKind = "fix" | "change";
+
+// How one test file behaved on the base's code (the branch's test file in a worktree of origin/<base>).
+// unrunnable: no command is known for the file, so nothing was run.
+export type BaseOutcome = "fails" | "passes" | "errors" | "unrunnable";
+export type RedCheckFile = { readonly path: string; readonly isNew: boolean; readonly outcome: BaseOutcome };
+export type RedVerdict = "pass" | "send-back";
+
+const TEST_FILE = /(^|\/)test_[^/]*\.py$|_test\.py$|\.(test|spec)\.[cm]?[jt]sx?$/;
+export const isTestFile = (path: string): boolean => TEST_FILE.test(path);
+
+const NODE_TEST_FILE = /\.test\.[cm]?[jt]s$/;
+const PYTHON_TEST_FILE = /(^|\/)test_[^/]*\.py$|_test\.py$/;
+const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
+
+// The command that runs one test file: the repo's `testCommand` (`{{file}}` is the quoted path) when it has
+// one, else the runner of this repo's own test kinds. null: no command is known for the file.
+export const testRunCommand = (path: string, configured: string | null): string | null => {
+  const file = shellQuote(path);
+  if (configured !== null && configured.trim() !== "") return fill(configured, { file });
+  if (NODE_TEST_FILE.test(path)) return `node --test ${file}`;
+  if (PYTHON_TEST_FILE.test(path)) return `uv run pytest ${file}`;
+  return null;
+};
+
+// A non-zero exit that is not a failed test: the file did not load or the runner is missing. A failing
+// assertion and a missing import both exit 1, so the output tells them apart.
+const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|does not provide an export named|ModuleNotFoundError|ImportError|SyntaxError|ERROR collecting|no tests ran|command not found/i;
+const RUNNER_MISSING_EXIT_CODES: ReadonlyArray<number> = [126, 127];
+
+export const classifyBaseRun = (run: CommandRun): Exclude<BaseOutcome, "unrunnable"> => {
+  if ("ok" in run) return "passes";
+  if ("timedOut" in run) return "errors";
+  return RUNNER_MISSING_EXIT_CODES.includes(run.exitCode) || LOAD_ERROR.test(run.tail) ? "errors" : "fails";
+};
+
+// A fix needs a test file that fails on the base. An error on the base counts as a failure only for a NEW file:
+// a new test of the fix's own module or function cannot load on a base that lacks it, which is red for the
+// right reason. A changed test file that errors on the base broke for another reason (a helper, a moved file),
+// so it proves nothing. A `change` is never sent back; the results are still logged.
+export const redCheckVerdict = (kind: SpecKind | undefined, results: ReadonlyArray<RedCheckFile>): RedVerdict => {
+  if (kind !== "fix") return "pass";
+  const isRed = (r: RedCheckFile): boolean => r.outcome === "fails" || (r.outcome === "errors" && r.isNew);
+  return results.some(isRed) ? "pass" : "send-back";
+};
+
+export const redCheckNote = (baseRef: string, results: ReadonlyArray<RedCheckFile>): string => {
+  const lines = results.map((r) => `${r.path} (${r.isNew ? "new" : "changed"}): ${r.outcome} on origin/${baseRef}`);
+  return lines.length === 0 ? "No test file was added or changed on the branch." : lines.join("\n");
+};
+
+export const NO_RED_TEST_REASON = "no test reproduces the bug";
+
+// The directory of the temporary worktree of origin/<base> the red check runs in: one per run.
+export const redDirName = (runId: string): string => `cf-red-${runId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
