@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
-  isRecentlyEnded, isReminderDue, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
+  homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   questionId, remindersFor, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
@@ -309,4 +309,27 @@ test("loadFailuresSince: the load failures logged at or after the time, with the
   assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T10:05:00Z")).map((f) => f.file), ["cf-b.ts"]);
   assert.deepEqual(loadFailuresSince(events, Date.parse("2026-11-26T10:07:00Z")), []);
   assert.deepEqual(loadFailuresSince([], 0), []);
+});
+
+test("ledgerAction: a move alerts first; no move only refreshes a stale record", () => {
+  const cases: ReadonlyArray<[string, string | null, string, "none" | "record" | "deliver"]> = [
+    ["on", "off", "on:2026-11-27T10:00:00Z", "deliver"],
+    ["low", "ok", "low", "deliver"],
+    ["off", null, "off", "deliver"],
+    ["none", "ok", "ok", "none"],
+    ["none", null, "ok", "record"],
+    ["none", "low", "ok", "record"],
+    ["none", null, "off", "record"],
+  ];
+  for (const [move, recorded, current, want] of cases) assert.equal(ledgerAction(move, recorded, current), want, `${move} ${recorded} ${current}`);
+});
+
+test("homeRepo: project is required, baseRef defaults to main", () => {
+  assert.deepEqual(homeRepo({ project: "/p", baseRef: "dev" }), { project: "/p", baseRef: "dev" });
+  assert.deepEqual(homeRepo({ project: "/p" }), { project: "/p", baseRef: "main" });
+  assert.deepEqual(homeRepo({ project: "/p", baseRef: "" }), { project: "/p", baseRef: "main" });
+  assert.deepEqual(homeRepo({ project: "/p", baseRef: 3 }), { project: "/p", baseRef: "main" });
+  assert.equal(homeRepo({ baseRef: "dev" }), null);
+  assert.equal(homeRepo({ project: "" }), null);
+  assert.equal(homeRepo({ project: 7 }), null);
 });

@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: 481a8a84d6212a6141094217968e742fc52c4a32 (refactor(cf-watch): one named Effect per alert source and one transition rule)
 Date: 2026-11-27
 Source: night debt audit 2026-11-27
 Related files:
