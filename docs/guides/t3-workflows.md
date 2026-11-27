@@ -1,15 +1,24 @@
 # cf on T3 workflows — operator guide
 
 Source: `t3/` in this repo; `make t3.deploy` (inside the factory container) installs it into
-`~/.t3/workflows/` (persistent volume). The T3 server watches that folder and reloads `cf.ts` on
-save; subfolders are ignored by its loader, and it re-evaluates a workflow file only when its bytes
-change. `cf.ts` therefore imports `lib/policy.ts` dynamically with the file's mtime in the URL
-(bypassing the module cache), and `make t3.deploy` appends a `// lib <hash>` line to the deployed
-`cf.ts` so a lib-only change still changes its bytes. A deploy hot-reloads lib too: no restart. Design and status: `docs/design/t3-workflows.md`.
+`~/.t3/workflows/` (persistent volume). The T3 server watches that folder and reloads a workflow file
+on save; subfolders are ignored by its loader, and it re-evaluates a workflow file only when its bytes
+change. `cf.ts` and `cf-watch.ts` therefore import `lib/policy.ts` and `lib/watch.ts` dynamically with the
+file's mtime in the URL (bypassing the module cache; ESLint rejects a static `./lib/` import there), and
+`make t3.deploy` appends the same `// lib <hash>` line to every deployed top-level workflow file so a
+lib-only change still changes its bytes. A deploy hot-reloads lib too: no restart. Design and status: `docs/design/t3-workflows.md`.
+
+**Deploy order (cf-ports task 1).** `make t3.deploy` writes every top-level `t3/workflows/*.ts`, `cf.ts` first,
+then the others, each only when its bytes differ (a deploy that changes only `cf-watch.ts` writes only it; one
+that changes nothing writes none). Before that it removes deployed top-level `*.ts` files the tree no longer
+has. Two files must never define the same `name@version` (`cf-watch@1` moved from `cf.ts` to `cf-watch.ts`),
+so the old `cf.ts` is replaced before `cf-watch.ts` appears. Rolling back past this change: delete
+`~/.t3/workflows/cf-watch.ts` first (an older Makefile does not remove it), then deploy the older tree.
 
 | Path | What |
 |---|---|
-| `cf.ts` | `cf@4`, `cf@3` and `cf@2` pipeline, `cf-watch` (alerts), `cf-debt` (debt feeder) |
+| `cf.ts` | `cf@4` pipeline (cf@2 and cf@3 are removed), `cf-debt` (debt feeder) |
+| `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -25,7 +34,7 @@ For `t3/`, `make verify` runs:
 - `make t3.typecheck`: `tsc --strict`, with the globals T3 injects (`T3`, `Effect`, `Schema`, `Option`)
   declared in `t3/types/t3.d.ts`;
 - `make t3.lint`: ESLint (typescript-eslint recommended, plus a ban on tests reading files under
-  `t3/workflows/`) and dependency-cruiser (no cycles; `policy.ts` imports no `node:*`, `spend.ts` only
+  `t3/workflows/`) and dependency-cruiser (no cycles; `policy.ts` and `watch.ts` import no `node:*`, `spend.ts` only
   `fs`, `os`, `path`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
@@ -54,7 +63,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@2, cf@3, cf@4)
+## Pipeline (cf@4)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -83,7 +92,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@4 (cf@3 plus the wakeable pause, L57); unfinished cf@2 and cf@3 runs finish on their version (`cf ls` shows `v2`/`v3`/`v4`).
+questions. New runs start on cf@4 (cf@3 plus the wakeable pause, L57); cf@2 and cf@3 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -117,13 +126,15 @@ questions. New runs start on cf@4 (cf@3 plus the wakeable pause, L57); unfinishe
   others notice within 10 min). `cf hold <repo> "reason"` sets one by
   hand; `cf status` lists holds (`t3 workflow store list cf/hold/`).
 - **code-factory itself:** `"postMerge": { "command": "t3/bin/live-check.sh" }`. It deploys
-  (`make t3.deploy`) unless the deployed files already equal the tree, waits up to 90 s for the
-  "Workflows registered" log event, fails if a `name@version` of `t3/workflows/*.ts` is missing or a
-  file "was not loaded", then starts a manual `cf-watch` and `cf-debt` run (key
+  (`make t3.deploy`) unless the deployed files already equal the tree, waits up to 90 s for a
+  "Workflows registered" log event that lists every `name@version` of `t3/workflows/*.ts` (a deploy of
+  `cf.ts` then `cf-watch.ts` logs an event in between that lacks `cf-watch@1`; it keeps waiting), fails if
+  one stays missing or a file "was not loaded", then starts a manual `cf-watch` and `cf-debt` run (key
   `live-check/<sha>/<name>/`) and waits up to 5 min for both to end `completed` or `skipped`. A manual
-  `cf-debt` run feeds debt as usual. The T3 loader reloads only when `cf.ts` changes: a deploy that
-  leaves the deployed `cf.ts` byte-identical (only `bin/cf` or prompts changed) gets no new event, so
-  live-check uses the latest one instead of waiting. No T3 restart. **After the PR that introduces cf@3 merges, run
+  `cf-debt` run feeds debt as usual. The T3 loader reloads only when a workflow file changes: a deploy that
+  leaves every deployed top-level file byte-identical (only `bin/cf` or prompts changed) gets no new event, so
+  live-check uses the latest one instead of waiting. "Deployed equals the tree" means every top-level file
+  byte-equal minus its stamp and no extra deployed `*.ts`. No T3 restart. **After the PR that introduces cf@3 merges, run
   `t3/bin/live-check.sh` by hand from a fresh `origin/main` tree, twice (the second run must skip the
   deploy):** it was never run against the live T3, since from an unmerged branch it would redeploy the
   live factory.
@@ -150,8 +161,8 @@ verdict, note }`, see `cf show`):
   alerts on stopped runs).
 - **`perDay` reached:** `cf/pause` is set until the next 00:00 in `config/alerts.json` `timezone`
   (default `Asia/Singapore`), reason with spend and limit (cf-watch alerts on pause on/off); every
-  agent step waits until then. `cf unpause` ends it early: cf@4 runs waiting on the pause wake at
-  once (L57); a cf@2 or cf@3 run that already sleeps on it sleeps out its timer.
+  agent step waits until then. `cf unpause` ends it early: runs waiting on the pause wake at
+  once (L57).
 - **Checked before a step, not during it:** one long step can overshoot.
 
 How spend is computed: Claude Code writes `~/.claude/projects/<cwd>/<session>.jsonl`; a cf agent
@@ -226,7 +237,7 @@ Rollback: set both limits to `null`.
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@2, cf@3 and cf@4 share one body behind a version switch, `cfBodyFor`). Never rename, reorder or
+  shows none of its runs unfinished (the body still carries the branches of the removed cf@2 and cf@3 behind a version switch, `cfBodyFor`, until cf-ports task 3). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes

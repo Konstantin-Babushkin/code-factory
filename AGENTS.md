@@ -30,7 +30,8 @@ Why this stack and every other locked choice: `docs/architecture/decision_log.md
 ## The T3 workflow pipeline (cf@2, L51)
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
-`workflows/cf.ts` (pipeline, `cf-watch`, `cf-debt`), pure `workflows/lib/policy.ts` with table
+`workflows/cf.ts` (pipeline, `cf-debt`), `workflows/cf-watch.ts` (`cf-watch`), pure `workflows/lib/policy.ts` and
+`lib/watch.ts` (alert decisions) with table
 tests in `t3/tests/` (`make t3.test`), prompts, the `cf` CLI in `bin/cf.py`. `make t3.deploy`
 installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
 Read `docs/design/t3-workflows.md` and `docs/guides/t3-workflows.md` first; the T3 workflow API
