@@ -1,7 +1,8 @@
 // The real engine adapter (cf-ports task 3, L59): maps ports/engine.ts onto the T3 workflow globals. The globals
 // are arguments, not read here, so cf.ts stays the one file that touches them; T3's shapes (Option, Schema,
-// Effect) stop in this file. Nothing here is unit-tested: the fake engine covers the pipeline, `tsc` against
-// types/t3.d.ts covers the shapes, and the post-merge live check covers loading (a contract suite is a later task).
+// Effect) stop in this file. tests/engine-t3.test.ts checks every mapping against a typed fake of the globals
+// (tests/fakes/t3-globals.ts) and Stryker mutates the file; what the real runtime does with these effects
+// (journaling, replay, scheduling) is not checked by any test, only by the post-merge live check loading cf.ts.
 import type {
   AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
   RunInfo, Sch, StepTry, StoreEntry,

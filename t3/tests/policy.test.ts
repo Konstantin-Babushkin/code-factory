@@ -118,6 +118,7 @@ test("isLiveStatus, isSha", () => {
   }
   assert.equal(isSha("a".repeat(40)), true);
   assert.equal(isSha("$Format:%H$"), false);
+  assert.equal(isSha(null), false);
 });
 
 test("effectiveGateMode: YOLO turns human into auto, never touches none", () => {
