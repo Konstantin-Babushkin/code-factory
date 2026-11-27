@@ -75,6 +75,8 @@ Ask format: the trigger, 2-3 options, your recommendation, then wait.
 ## Decisions
 
 - `docs/architecture/decision_log.md` is the single source of locked decisions.
+- `docs/architecture/decision_log_v1.md` holds the superseded v1-runner decisions, kept for history, not binding;
+  `decision_log.md` keeps a stub per moved id.
 - `docs/architecture/ideal_decisions.md` holds target decisions that are not in the MVP
   (I01...); promote one into the decision log when its trigger fires.
 - New non-trivial choice: give 2-3 options + tradeoffs + a recommendation, let
