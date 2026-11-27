@@ -15,9 +15,11 @@ class AddArgs:
 
 
 def parse_add_args(argv: list[str]) -> AddArgs:
-    if len(argv) < 2:
-        raise UsageError
-    repo, title, rest = argv[0], argv[1], list(argv[2:])
+    match argv:
+        case [repo, title, *rest]:
+            pass
+        case _:
+            raise UsageError
     brief_source: str | None = None
     task_id: str | None = None
     overrides: list[tuple[str, Json]] = []

@@ -52,6 +52,8 @@ select = [
   "LOG", "G",
   "PT",
   "RUF",
+  "C90",
+  "PL",
 ]
 ignore = ["N818"]
 external = []
@@ -60,6 +62,8 @@ external = []
 # The messages are the one-line text the operator reads on stderr, not a code path to name.
 "t3/bin/cf/**" = ["TRY003"]
 "tests/cf_fakes.py" = ["TRY003"]
+# A test asserts literal expected values; keyword-only builders with defaults read as a table row.
+"tests/**" = ["PLR2004", "PLR0913"]
 
 [tool.mypy]
 python_version = "3.14"
