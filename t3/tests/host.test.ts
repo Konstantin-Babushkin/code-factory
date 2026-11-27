@@ -1,6 +1,6 @@
 // The host port on the fake and on a real temp dir, and what only the real adapter does.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -55,6 +55,23 @@ test("writing into a directory that cannot be written is a failure value, not a 
   const written = host.writeFile(join(locked, "x.txt"), "x");
   assert.equal(written.ok, false);
   chmodSync(locked, 0o700);
+});
+
+test("writeFile replaces a file whole and leaves no temp file next to it", () => {
+  const dir = mkdtempSync(join(tmp, "atomic-"));
+  const host = createHost({ log: () => {} });
+  assert.equal(host.writeFile(join(dir, "r.json"), "first").ok, true);
+  assert.equal(host.writeFile(join(dir, "r.json"), "second").ok, true);
+  assert.equal(readFileSync(join(dir, "r.json"), "utf8"), "second");
+  assert.deepEqual(readdirSync(dir), ["r.json"]);
+});
+
+test("a write that cannot replace its target leaves no temp file", () => {
+  const dir = mkdtempSync(join(tmp, "norename-"));
+  mkdirSync(join(dir, "taken"));
+  const written = createHost({ log: () => {} }).writeFile(join(dir, "taken"), "x");
+  assert.equal(written.ok, false);
+  assert.deepEqual(readdirSync(dir), ["taken"]);
 });
 
 test("a repo config whose name is a directory is a failure value", () => {

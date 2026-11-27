@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -276,3 +277,128 @@ def test_a_changed_file_in_lib_ports_alone_triggers_a_deploy(tmp_path: Path) -> 
     }
     run(("bash", str(LIVE_CHECK)), cwd=tmp_path, env=env, timeout=60)
     assert (tmp_path / "record").read_text(encoding="utf-8").strip() == "deploy ran"
+
+
+def sha256_of_deployed_top_level_files(workflows: Path) -> str:
+    joined = b"".join(f.read_bytes() for f in sorted(workflows.glob("*.ts")))
+    return hashlib.sha256(joined).hexdigest()
+
+
+def sha256_of_top_level_sources_as_deployed() -> str:
+    joined = "".join(text + STAMP for _, text in sorted(top_level_sources().items()))
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+
+
+def run_on_equal_tree_with_rotated_out_log(
+    tmp_path: Path, *, record: dict[str, object] | str | None, since_deploy_needed: bool = False
+) -> tuple[ProcessResult, Path]:
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    deploy_tree_like_source(workflows)
+    if since_deploy_needed:
+        with (workflows / "cf-watch.ts").open("a", encoding="utf-8") as f:
+            f.write("// local edit\n")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    record_file = workflows / "REGISTERED"
+    if isinstance(record, dict):
+        record_file.write_text(json.dumps(record), encoding="utf-8")
+    elif isinstance(record, str):
+        record_file.write_text(record, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "restored").write_text(deployed_form_of_source("cf-watch.ts"), encoding="utf-8")
+    write_script(bin_dir / "make", f'cp "{tmp_path}/restored" "{workflows}/cf-watch.ts"')
+    write_script(
+        bin_dir / "t3",
+        'if [ "$2" = start ]; then echo \'{"run":{"runId":"r1"}}\';'
+        ' else echo \'{"run":{"status":"completed"}}\'; fi',
+    )
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "T3_WORKFLOWS": str(workflows),
+        "LIVE_CHECK_LOGS": str(logs),
+        "LIVE_CHECK_REGISTER_WAIT": "1",
+    }
+    return run(("bash", str(LIVE_CHECK)), cwd=tmp_path, env=env, timeout=60), record_file
+
+
+def matching_record() -> dict[str, object]:
+    return {
+        "workflows_hash": sha256_of_top_level_sources_as_deployed(),
+        "at_ms": 1_700_000_000_000,
+        "workflows": defined_workflows(),
+    }
+
+
+def test_a_saved_record_stands_in_for_a_rotated_out_event(tmp_path: Path) -> None:
+    result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record=matching_record())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1. deploy: skipped" in result.stdout
+    assert "evidence: saved registration record from 1700000000000" in result.stdout
+    assert "3. all of t3/workflows/*.ts registered once" in result.stdout
+
+
+def test_no_event_and_no_saved_record_fails_naming_the_missing_record(tmp_path: Path) -> None:
+    result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record=None)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "no 'Workflows registered' event" in result.stdout
+    assert "no saved registration record" in result.stdout
+
+
+def test_no_event_and_an_unreadable_saved_record_fails_naming_it(tmp_path: Path) -> None:
+    result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record="not json")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "saved registration record" in result.stdout
+    assert "is unreadable" in result.stdout
+
+
+def test_no_event_and_a_record_of_other_files_fails(tmp_path: Path) -> None:
+    other = {
+        "workflows_hash": "0" * 64,
+        "at_ms": 1_700_000_000_000,
+        "workflows": defined_workflows(),
+    }
+    result, _ = run_on_equal_tree_with_rotated_out_log(tmp_path, record=other)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "is for other workflow files than the deployed ones" in result.stdout
+
+
+def test_a_record_never_satisfies_the_wait_for_a_reload(tmp_path: Path) -> None:
+    result, _ = run_on_equal_tree_with_rotated_out_log(
+        tmp_path, record=matching_record(), since_deploy_needed=True
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "after the deploy" in result.stdout
+    assert "saved registration record from" not in result.stdout
+
+
+def test_a_passing_run_leaves_a_record_a_second_run_keeps(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(tmp_path, edit_in_deployed=None, new_events=[])
+    assert result.returncode == 0, result.stdout + result.stderr
+    record_file = tmp_path / "workflows" / "REGISTERED"
+    saved = json.loads(record_file.read_text(encoding="utf-8"))
+    assert saved["workflows_hash"] == sha256_of_deployed_top_level_files(tmp_path / "workflows")
+    assert saved["workflows"] == defined_workflows()
+    logged = json.loads((tmp_path / "logs" / "server.trace.ndjson").read_text(encoding="utf-8"))
+    event_ns = int(logged["events"][0]["timeUnixNano"])
+    assert saved["at_ms"] == event_ns // 10**6
+    assert "evidence: log event from" in result.stdout
+    assert [f.name for f in (tmp_path / "workflows").glob("REGISTERED*")] == ["REGISTERED"]
+    (tmp_path / "logs" / "server.trace.ndjson").unlink()
+    again = run(
+        ("bash", str(LIVE_CHECK)),
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "T3_WORKFLOWS": str(tmp_path / "workflows"),
+            "LIVE_CHECK_LOGS": str(tmp_path / "logs"),
+            "LIVE_CHECK_REGISTER_WAIT": "1",
+        },
+        timeout=60,
+    )
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "evidence: saved registration record" in again.stdout
+    assert json.loads(record_file.read_text(encoding="utf-8")) == saved

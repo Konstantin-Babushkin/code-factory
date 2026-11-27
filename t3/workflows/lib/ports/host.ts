@@ -4,7 +4,7 @@
 // and nothing else. Failures are values (a reason naming the file), never a thrown fs error: the caller decides if
 // a missing file is fatal. The real adapter and the fake (t3/tests/fakes/host.ts) run one contract suite
 // (t3/tests/contract/host.contract.ts).
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,7 @@ export interface HostPort {
   env(name: string): string | null;
   tempDir(): string;
   pathExists(path: string): boolean;
-  // Creates the parent directories.
+  // Creates the parent directories. All or nothing: written to a temp file next to `path`, then renamed over it.
   writeFile(path: string, text: string): HostStep;
   // `link` -> `target`, creating the parent directories of `link`.
   linkDir(target: string, link: string): HostStep;
@@ -113,7 +113,14 @@ export const createHost = (cfg: HostConfig = {}): HostPort => {
     pathExists: (path) => existsSync(path),
     writeFile: (path, text) => logged(step(`cannot write ${path}`, () => {
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
+      const partial = `${path}.${process.pid}.tmp`;
+      try {
+        writeFileSync(partial, text);
+        renameSync(partial, path);
+      } catch (error) {
+        rmSync(partial, { force: true });
+        throw error;
+      }
     })),
     linkDir: (target, link) => logged(step(`cannot link ${link}`, () => {
       mkdirSync(dirname(link), { recursive: true });

@@ -28,3 +28,52 @@ export const missingWorkflows = (expected: ReadonlyArray<string>, registered: Re
 // and lists the name twice, so two files that define cf-watch@1 are only visible here.
 export const duplicateWorkflows = (registered: ReadonlyArray<string>): ReadonlyArray<string> =>
   [...new Set(registered.filter((w, i) => registered.indexOf(w) !== i))].sort();
+
+// What live-check saved the last time steps 2 and 3 passed: the server registered exactly the top-level workflow
+// files whose hash this is, at `atMs`, listing `workflows`. It outlives the server log's rotation.
+export type RegistrationRecord = { readonly workflowsHash: string; readonly atMs: number; readonly workflows: ReadonlyArray<string> };
+
+// The record file as read: null = no file, `unreadable` = a file that is not a record.
+export type SavedRegistration =
+  | { readonly state: "absent" }
+  | { readonly state: "unreadable" }
+  | { readonly state: "saved"; readonly record: RegistrationRecord };
+
+export const registrationRecordText = (record: RegistrationRecord): string =>
+  `${JSON.stringify({ workflows_hash: record.workflowsHash, at_ms: record.atMs, workflows: record.workflows })}\n`;
+
+export const parseRegistrationRecord = (text: string | null): SavedRegistration => {
+  if (text === null) return { state: "absent" };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { state: "unreadable" };
+  }
+  if (typeof raw !== "object" || raw === null) return { state: "unreadable" };
+  const { workflows_hash: hash, at_ms: atMs, workflows } = raw as Record<string, unknown>;
+  const isValid =
+    typeof hash === "string" && hash !== "" && typeof atMs === "number" && Number.isFinite(atMs) &&
+    Array.isArray(workflows) && workflows.every((w) => typeof w === "string");
+  return isValid ? { state: "saved", record: { workflowsHash: hash, atMs, workflows: workflows as string[] } } : { state: "unreadable" };
+};
+
+export type NoRegistrationReason = "reload-expected" | "no-record" | "unreadable-record" | "other-hash";
+
+export type RegistrationEvidence =
+  | { readonly source: "event" | "record"; readonly atMs: number; readonly workflows: ReadonlyArray<string> }
+  | { readonly source: "none"; readonly reason: NoRegistrationReason };
+
+// Where step 2 gets the registration it checks. A log event always wins. Else, when no reload is expected
+// (`sinceMs` 0), the saved record stands if it is for the workflow files deployed now. After a deploy that
+// reloads (`sinceMs` > 0) only a newer log event counts: a record cannot say the new bytes were registered.
+export const chooseRegistration = (
+  event: RegisteredEvent | null, saved: SavedRegistration, currentHash: string, sinceMs: number,
+): RegistrationEvidence => {
+  if (event !== null) return { source: "event", atMs: event.atMs, workflows: event.workflows };
+  if (sinceMs > 0) return { source: "none", reason: "reload-expected" };
+  if (saved.state === "absent") return { source: "none", reason: "no-record" };
+  if (saved.state === "unreadable") return { source: "none", reason: "unreadable-record" };
+  if (saved.record.workflowsHash !== currentHash) return { source: "none", reason: "other-hash" };
+  return { source: "record", atMs: saved.record.atMs, workflows: saved.record.workflows };
+};
