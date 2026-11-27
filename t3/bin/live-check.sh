@@ -6,6 +6,9 @@
 #      in t3/workflows/*.ts (a deploy writes cf.ts, then cf-watch.ts: the event in between lacks cf-watch@1)
 #   3. none of them is registered twice (the loader accepts a duplicate), no file failed to load
 #   4. a manual cf-watch and a manual cf-debt run end completed or skipped
+#   5. `make contract.live`: each port's contract against the live systems (T3 CLI and server log, config and disk, Claude
+#      transcripts, git, one [TEST] Telegram message, a PR round trip on code-factory-smoke). A scene whose secret is absent
+#      prints `skipped: ...` and passes; a failed scene (bounded retries, last error printed) fails this script
 # Idempotent: a deploy reloads the T3 runtime, which interrupts the cf step running this script and
 # runs it again; the second run finds the deploy done and the runs under the same key.
 # The T3 loader reloads only when the bytes of a top-level workflow file change: a deploy that leaves them
@@ -123,4 +126,8 @@ for pair in $RUNS; do
     sleep 5
   done
 done
+
+# 5. the ports' contracts against the live systems; its scene lines (attempts, last error, skips) are the output
+echo "5. contract.live"
+make -C "$ROOT" contract.live || fail "contract.live: a port does not behave live as its contract says (the scene lines above)"
 echo "live-check: OK"

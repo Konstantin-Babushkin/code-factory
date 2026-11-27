@@ -1,0 +1,140 @@
+// The live GitHub scene's sequence, run over a stand-in `gh` that keeps a repo's PRs in memory (the live run itself is
+// `make contract.live`, which opens real PRs on code-factory-smoke): the scene reads each step back through the real
+// GitHub port, leaves the base branch clean, fails with what was wrong, and cleans up a failed attempt.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import * as policy from "../workflows/lib/policy.ts";
+import { createGitHub, type GhRun, type GhRunner } from "../workflows/lib/ports/github.ts";
+import { roundTrip } from "./live/github-round-trip.ts";
+import { bareEngine, Fx, NO_SCHEMAS } from "./fakes/engine.ts";
+
+type Pr = { url: string; head: string; title: string; state: "OPEN" | "MERGED" | "CLOSED"; isDraft: boolean; comments: string[]; mergeCommit: string | null };
+
+const SLUG = "acme/smoke";
+const out = (stdout: string): GhRun => ({ code: 0, stdout, stderr: "" });
+const err = (stderr: string): GhRun => ({ code: 1, stdout: "", stderr });
+
+type Hub = { gh: GhRunner; prs: Pr[]; calls: string[]; files: Set<string>; branches: Set<string>; failOn?: string };
+
+const hub = (): Hub => {
+  const h: Hub = { prs: [], calls: [], files: new Set(), branches: new Set(), gh: async () => err("unset") };
+  const find = (ref: string): Pr | undefined => h.prs.find((p) => p.url === ref || p.head === ref);
+  const view = (p: Pr) => JSON.stringify({
+    state: p.state, isDraft: p.isDraft, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", url: p.url, reviews: [],
+    mergeCommit: p.mergeCommit === null ? null : { oid: p.mergeCommit },
+    comments: p.comments.map((body) => ({ author: { login: "bot" }, body, createdAt: "2026-11-27T08:00:00Z" })),
+  });
+  h.gh = async (args) => {
+    const line = args.join(" ");
+    h.calls.push(line);
+    if (h.failOn !== undefined && line.includes(h.failOn)) return err(`injected failure on ${h.failOn}`);
+    const [a, b, c = ""] = args;
+    if (a === "repo") return out(`${SLUG}\n`);
+    if (a === "api") {
+      if (b.includes("/git/ref/heads/")) return out("a".repeat(40));
+      if (b.endsWith("/git/refs")) { h.branches.add(args.find((x) => x.startsWith("ref="))!.slice(15)); return out("{}"); }
+      if (b.includes("/contents/")) {
+        const file = b.slice(b.indexOf("/contents/") + 10).split("?")[0]!;
+        if (args.includes("PUT")) { h.files.add(file); return out("{}"); }
+        return h.files.has(file) ? out("{}") : err("HTTP 404");
+      }
+      if (b === "-X") { h.branches.delete(args[3]!.split("/heads/")[1]!); return out(""); }
+      if (b.includes("/comments")) return out("[]");
+    }
+    if (a === "pr" && b === "create") {
+      const url = `https://github.com/${SLUG}/pull/${h.prs.length + 1}`;
+      const title = args[args.indexOf("--title") + 1]!;
+      h.prs.push({ url, head: args[args.indexOf("--head") + 1]!, title, state: "OPEN", isDraft: args.includes("--draft"), comments: [], mergeCommit: null });
+      return out(`${url}\n`);
+    }
+    const pr = find(c);
+    if (a === "pr" && b === "view") return pr ? (args.includes("--json") && args[args.indexOf("--json") + 1] === "url" ? out(JSON.stringify({ url: pr.url })) : out(view(pr))) : err("no pull requests found for branch");
+    if (a === "pr" && b === "checks") return err("no checks reported on the 'x' branch");
+    if (a === "pr" && pr !== undefined) {
+      if (b === "ready") pr.isDraft = false;
+      else if (b === "comment") pr.comments.push(args[args.indexOf("--body") + 1]!);
+      else if (b === "merge") {
+        pr.state = "MERGED";
+        pr.mergeCommit = String(h.prs.indexOf(pr) + 1).padStart(40, "b");
+        if (pr.title.startsWith("Revert")) h.files.clear();
+      } else if (b === "close" && pr.state === "OPEN") pr.state = "CLOSED";
+      return out("");
+    }
+    return err(`unexpected gh ${line}`);
+  };
+  return h;
+};
+
+const scene = (h: Hub, revert?: (url: string) => void) => {
+  const logs: string[] = [];
+  const unreachable = (): never => { throw new Error("T3.pullRequests is reachable only inside a workflow run"); };
+  const github = createGitHub({
+    policy, gh: h.gh, engine: bareEngine().engine, schemas: NO_SCHEMAS, pause: async () => {},
+    effects: { act: () => new Fx(async () => unreachable()), waitForChecks: () => new Fx(async () => unreachable()) },
+  });
+  const trip = roundTrip({
+    gh: h.gh, github, project: "/factory/repos/smoke", baseRef: "main", stamp: () => "20261127T080000", log: (l) => logs.push(l),
+    revert: async (a) => {
+      revert?.(a.prUrl);
+      const made = await github.createPr({ cwd: a.project, base: a.baseRef, head: `cf/${a.id}-revert`, title: `Revert ${a.id}: ${a.title}`, body: `Reverts ${a.prUrl}`, isDraft: false });
+      if (made.kind !== "created") throw new Error(made.reason);
+      return made.url;
+    },
+  });
+  return { trip, logs };
+};
+
+test("a whole round trip leaves the base branch as it was: both PRs merged, the file gone, nothing open", async () => {
+  const h = hub();
+  const { trip, logs } = scene(h);
+  await trip.run();
+  assert.deepEqual(h.prs.map((p) => p.state), ["MERGED", "MERGED"]);
+  assert.equal(h.prs[0]!.isDraft, false, "the PR was marked ready before it merged");
+  assert.deepEqual([...h.files], [], "the revert removed the file");
+  assert.ok(logs.some((l) => /revert PR/.test(l)));
+});
+
+test("the PR is a draft when created, and is read back as one by the port", async () => {
+  const h = hub();
+  const { trip } = scene(h);
+  await trip.run();
+  assert.ok(h.calls.some((c) => c.startsWith("pr create --draft")), h.calls.join("\n"));
+});
+
+test("a PR that GitHub shows as not a draft after `ready`... fails the scene with what it saw", async () => {
+  const h = hub();
+  const original = h.gh;
+  h.gh = async (args, cwd) => (args[0] === "pr" && args[1] === "ready" ? out("") : original(args, cwd));
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /a PR marked ready is open and not a draft/);
+});
+
+test("a failing step names the command that failed, and cleanup closes the open PR and deletes the branch", async () => {
+  const h = hub();
+  h.failOn = "pr merge";
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /merge: gh pr merge .* exit 1: injected failure/);
+  h.failOn = undefined;
+  await trip.cleanup();
+  assert.deepEqual(h.prs.map((p) => p.state), ["CLOSED"]);
+  assert.deepEqual([...h.branches], []);
+});
+
+test("a file left on the base branch after the revert fails the scene", async () => {
+  const h = hub();
+  const original = h.gh;
+  h.gh = async (args, cwd) => {
+    const run = await original(args, cwd);
+    if (args[0] === "pr" && args[1] === "merge" && h.prs.filter((p) => p.state === "MERGED").length === 2) h.files.add("contract/20261127T080000.txt");
+    return run;
+  };
+  const { trip } = scene(h);
+  await assert.rejects(trip.run(), /does not hold the file/);
+});
+
+test("cleanup before anything ran does nothing", async () => {
+  const h = hub();
+  await scene(h).trip.cleanup();
+  assert.deepEqual(h.calls, []);
+});

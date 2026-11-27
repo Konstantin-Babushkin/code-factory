@@ -1,0 +1,200 @@
+// The scenes of `make contract.live` (cf-ports task 10, docs/design/cf-ports.md section 4 level 2): one per port, each
+// asking the live system what the port's contract promises. The recorded-fixture and fake suites (t3/tests/contract/)
+// need a scene a test builds (a PR in CONFLICTING state, a refused merge); here only what the live system shows by
+// itself can be checked, so these are the subset of each contract that is checkable live, plus the git contract itself.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+
+import { parseUsageLine, taskDirId } from "../../workflows/lib/budget.ts";
+import * as policy from "../../workflows/lib/policy.ts";
+import { alertSettings } from "../../workflows/lib/watch.ts";
+import { createGitPort } from "../../workflows/lib/ports/git.ts";
+import { createGitHub, execGh, type GhRunner } from "../../workflows/lib/ports/github.ts";
+import type { HostPort } from "../../workflows/lib/ports/host.ts";
+import { createNotify } from "../../workflows/lib/ports/notify.ts";
+import { createShell } from "../../workflows/lib/ports/shell.ts";
+import { createT3Cli, type T3CliPort } from "../../workflows/lib/ports/t3cli.ts";
+import { createT3Log, T3_LOG_DIR } from "../../workflows/lib/ports/t3log.ts";
+import { CLAUDE_PROJECTS, createTranscripts } from "../../workflows/lib/ports/transcripts.ts";
+import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
+import { bareEngine, Fx, NO_SCHEMAS } from "../fakes/engine.ts";
+import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
+import type { Scene } from "./runner.ts";
+
+const DAY_MS = 24 * 3600 * 1000;
+const PROMPT_NAMES = ["discuss", "plan", "implement", "review", "acceptance", "rules"];
+const SMOKE_REPO = "code-factory-smoke";
+
+export type LiveEnv = {
+  // The deployed `config/` (repos/, alerts.json).
+  readonly configDir: string;
+  // The t3/ directory of the tree under test.
+  readonly t3Dir: string;
+  readonly host: HostPort;
+  readonly now: () => number;
+  readonly log: (line: string) => void;
+};
+
+const need = <T>(what: string, value: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string }): T => {
+  if (!value.ok) throw new Error(`${what}: ${value.reason}`);
+  return value.value;
+};
+
+export const hostScene = (env: LiveEnv): Scene => ({
+  name: "host",
+  skipReason: async () => (env.host.pathExists(env.configDir) ? null : `no config dir at ${env.configDir}`),
+  run: async () => {
+    const repos = need("repo configs", env.host.repoConfigs(`${env.configDir}/repos`));
+    assert.ok(repos.length > 0, "no repo config in config/repos");
+    for (const r of repos) assert.equal(typeof r.raw.project, "string", `${r.repo}.json has no project`);
+    const alerts = alertSettings(need("alerts config", env.host.configJson(env.configDir, "alerts.json")));
+    const free = need(`free disk of ${alerts.diskPath}`, env.host.freeDiskGb(alerts.diskPath));
+    assert.ok(Number.isFinite(free) && free >= 0, `free disk ${free}`);
+    const prompts = need("prompts", env.host.prompts(`${env.configDir}/../prompts`));
+    for (const name of PROMPT_NAMES) assert.ok((prompts[name] ?? "") !== "", `prompt ${name} missing or empty`);
+    assert.ok((env.host.env("PATH") ?? "") !== "", "PATH is not set");
+  },
+});
+
+export const t3cliScene = (env: LiveEnv, t3cli: T3CliPort): Scene => ({
+  name: "t3cli",
+  skipReason: async () => {
+    const listed = await t3cli.listRuns();
+    return !listed.ok && listed.reason.startsWith("cannot run t3") ? `no t3 CLI on this host (${listed.reason})` : null;
+  },
+  run: async () => {
+    const listed = await t3cli.listRuns();
+    if (!listed.ok) throw new Error(`list runs: ${listed.reason}`);
+    const runs = listed.runs;
+    assert.ok(runs.length > 0, "the live server lists no run at all");
+    for (const r of runs.slice(0, 3)) {
+      const shown = await t3cli.showRun(r.runId);
+      if (!shown.ok) throw new Error(`show run ${r.runId}: ${shown.reason}`);
+      assert.equal(shown.run.runId, r.runId);
+      assert.equal(shown.run.workflow, r.workflow);
+    }
+    const missing = await t3cli.showRun("no-such-run");
+    assert.equal(missing.ok, false, "showing a run that does not exist must fail");
+    const questions = await t3cli.openQuestions();
+    if (!questions.ok) throw new Error(`open questions: ${questions.reason}`);
+    env.log(`t3cli: ${runs.length} runs listed, newest ${runs[0]!.workflow}@${runs[0]!.version} (${runs[0]!.status})`);
+  },
+});
+
+export const t3logScene = (env: LiveEnv, logDir: string = T3_LOG_DIR): Scene => ({
+  name: "t3log",
+  skipReason: async () => (env.host.listFiles(logDir, "").ok ? null : `no T3 log dir at ${logDir}`),
+  run: async () => {
+    const events = createT3Log({ dir: logDir }).events({ modifiedSinceMs: 0 });
+    const registered = events.filter((e) => e.kind === "registered");
+    assert.ok(registered.length > 0, `no "Workflows registered" event in ${logDir}`);
+    const newest = registered.reduce((a, b) => (b.atMs >= a.atMs ? b : a));
+    assert.ok(newest.workflows.length > 0 && newest.workflows.every((w) => /^[\w-]+@\d+$/.test(w)), `workflow names of the newest registration: ${JSON.stringify(newest.workflows)}`);
+    env.log(`t3log: ${registered.length} registrations, newest lists ${newest.workflows.join(" ")}`);
+  },
+});
+
+export const transcriptsScene = (env: LiveEnv, root: string = CLAUDE_PROJECTS): Scene => {
+  const port = createTranscripts(taskDirId);
+  const read = () => port.usageLines({ root, since: env.now() - 7 * DAY_MS, taskIds: [] });
+  return {
+    name: "transcripts",
+    skipReason: async () => (read().length > 0 ? null : `no cf transcript modified in the last 7 days under ${root}`),
+    run: async () => {
+      const lines = read();
+      const usages = lines.flatMap(({ line }) => parseUsageLine(line) ?? []);
+      assert.ok(usages.length > 0, `none of the ${lines.length} transcript lines read is a usage line`);
+      for (const u of usages.slice(0, 50)) {
+        assert.ok(u.model !== "" && [u.input, u.output, u.read, u.write5m, u.write1h].every(Number.isFinite), `usage line: ${JSON.stringify(u)}`);
+      }
+      env.log(`transcripts: ${lines.length} lines read, ${usages.length} are usage lines`);
+    },
+  };
+};
+
+export const gitScene = (env: LiveEnv): Scene => ({
+  name: "git",
+  skipReason: async () => null,
+  run: () =>
+    new Promise<void>((resolve, reject) => {
+      execFile(process.execPath, ["--test", `${env.t3Dir}/tests/git-real.test.ts`], { maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000 }, (error, stdout, stderr) =>
+        error ? reject(new Error(`git contract on temp repos failed: ${`${stderr}${stdout}`.trim().split("\n").slice(-12).join(" | ")}`)) : resolve());
+    }),
+});
+
+export const notifyScene = (env: LiveEnv): Scene => {
+  const settings = () => {
+    const alerts = env.host.configJson(env.configDir, "alerts.json");
+    return alerts.ok ? alertSettings(alerts.value) : null;
+  };
+  return {
+    name: "notify",
+    skipReason: async () => {
+      const s = settings();
+      if (s === null) return `no alerts config in ${env.configDir}`;
+      if (s.telegramTokenFile === null || s.chatId === null) return "alerts.json has no telegramTokenFile and chatId";
+      return env.host.readText(s.telegramTokenFile).ok ? null : `Telegram token file ${s.telegramTokenFile} is not readable here`;
+    },
+    // A failed send is not retried into a second message: only a refused or failed attempt throws.
+    run: async () => {
+      const s = settings();
+      assert.ok(s !== null, "alerts config disappeared");
+      const logs: string[] = [];
+      const sent = await createNotify({ tokenFile: s.telegramTokenFile, chatId: s.chatId, log: (line) => logs.push(line) })
+        .send(`[TEST] code-factory contract.live ${new Date(env.now()).toISOString()}`);
+      assert.equal(sent.kind, "sent", `Telegram did not accept the message: ${JSON.stringify(sent)} ${logs.join(" | ")}`);
+    },
+  };
+};
+
+const stampOf = (now: number): string => new Date(now).toISOString().replace(/[-:.]/g, "").replace("Z", "");
+
+export const githubScene = (env: LiveEnv, gh: GhRunner = execGh): Scene => {
+  const smoke = () => {
+    const repos = env.host.repoConfigs(`${env.configDir}/repos`);
+    return repos.ok ? repos.value.find((r) => r.repo === SMOKE_REPO) : undefined;
+  };
+  let trip: ReturnType<typeof roundTrip> | null = null;
+  const build = (): ReturnType<typeof roundTrip> => {
+    const config = smoke();
+    assert.ok(config !== undefined, `no ${SMOKE_REPO} repo config`);
+    const project = String(config.raw.project);
+    const baseRef = String(config.raw.baseRef ?? "main");
+    // The T3 engine and `T3.pullRequests` exist only inside a workflow run: the flows that need them throw here.
+    const unreachable = (): never => {
+      throw new Error("T3.pullRequests is reachable only inside a workflow run");
+    };
+    const github = createGitHub({
+      policy, gh, engine: bareEngine().engine, schemas: NO_SCHEMAS,
+      effects: { act: () => new Fx(async () => unreachable()), waitForChecks: () => new Fx(async () => unreachable()) },
+    });
+    const shell = createShell({ policy, serverPath: env.host.env("PATH") ?? undefined });
+    const git = createGitPort({ log: env.log });
+    const ops = createRepoOps({ policy, shell, git, github, host: env.host });
+    const revert: RevertByGit = (a) => ops.git.revertByGit(a);
+    return roundTrip({ gh, github, revert, project, baseRef, stamp: () => stampOf(env.now()), log: env.log });
+  };
+  return {
+    name: "github",
+    skipReason: async () => {
+      if (smoke() === undefined) return `no ${SMOKE_REPO} repo config in ${env.configDir}/repos`;
+      const auth = await gh(["auth", "status"], env.t3Dir);
+      return auth.code === 0 ? null : "gh is not authenticated (no GitHub token)";
+    },
+    run: async () => {
+      trip = build();
+      await trip.run();
+    },
+    cleanup: async () => trip?.cleanup(),
+  };
+};
+
+export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
+  hostScene(env),
+  t3cliScene(env, createT3Cli({ cwd: env.t3Dir, log: () => {} })),
+  t3logScene(env),
+  transcriptsScene(env),
+  gitScene(env),
+  notifyScene(env),
+  githubScene(env),
+];
