@@ -22,6 +22,29 @@ export const isRecentlyEnded = (endedAt: unknown, now: number, windowMs: number)
   return !Number.isNaN(at) && now - at < windowMs;
 };
 
+export type LedgerRun = { readonly id: string; readonly status: string; readonly endedAt: unknown };
+
+const isLiveRun = (status: string): boolean => ["running", "waiting", "paused"].includes(status);
+
+// The `once` keys (relative to cf/alerts/) whose alert source can no longer fire for them, so deleting them
+// never causes a repeat alert: an `image/<sha>` key once origin/main moved past sha (never while head is unknown),
+// a `run/<id>/stopped` key once the run is not a stopped run inside the alert window, a `run/<id>/paused-*` key
+// once the run has ended or is gone. Keys of any other shape are left alone.
+export const prunableLedgerKeys = (
+  keys: ReadonlyArray<string>, runs: ReadonlyArray<LedgerRun>, now: number, stoppedWindowMs: number, head: string | null,
+): ReadonlyArray<string> => {
+  const byId = new Map(runs.map((r) => [r.id, r]));
+  return keys.filter((key) => {
+    const image = /^image\/([0-9a-f]{40})$/.exec(key);
+    if (image !== null) return head !== null && image[1] !== head;
+    const run = /^run\/([^/]+)\/(stopped|paused-.*)$/.exec(key);
+    if (run === null) return false;
+    const r = byId.get(run[1]!);
+    if (run[2] === "stopped") return !(r?.status === "stopped" && isRecentlyEnded(r.endedAt, now, stoppedWindowMs));
+    return r === undefined || !isLiveRun(r.status);
+  });
+};
+
 // The fields whose text is checked against its format; a bad one is reported and the default is used.
 export type CheckedField = "timezone" | "workHours" | "reminderEvery";
 const CHECKED_FIELDS: ReadonlyArray<CheckedField> = ["timezone", "workHours", "reminderEvery"];

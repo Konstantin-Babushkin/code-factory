@@ -3,7 +3,8 @@
 Severity: must
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: fix(t3): prune the cf-watch once ledger keys that can no longer alert
 Date: 2026-11-28
 Source: cf watcher, day shift 2026-11-28 (feeder empty, code review)
 Related files:
