@@ -70,7 +70,7 @@ argument; `lib/spend-cli.ts` (14) is its CLI entry.
 | `t3` CLI | TS: `lib/ports/t3cli.ts` (`openQuestions`: `workflow questions --json`, used by `cf-watch.ts`; task 7, done). Shell and Python, unchanged: `bin/cf/ports/t3.py` (`workflow ...`, signals, `project add`); `live-check.sh` (`workflow start/show`); `update.sh` (`workflow list`, `store list`) |
 | T3 server log (`~/.t3/userdata/logs/server.trace.ndjson*`) | `lib/ports/t3log.ts` (typed `registered` / `loadFailure` events; used by `cf-watch.ts` and `lib/livecheck-cli.ts`, which `live-check.sh` runs; task 7, done). No other reader |
 | GitHub via `T3.pullRequests` | `lib/ports/github.ts` (task 6, done): `act` ready, merge, close, revert; `wait` until checks |
-| GitHub via `gh` | `lib/ports/github.ts` (task 6, done): `pr view`, `pr checks`, `pr list`, `pr create`, `api .../pulls/<n>/comments` |
+| GitHub via `gh` | `lib/ports/github.ts` (task 6, done): `pr view`, `pr checks`, `pr list`, `pr create`, `api --paginate --slurp .../pulls/<n>/comments` |
 | git | `lib/ports/git.ts` (task 4, done); Python: `bin/cf/ports/git.py` (`git clone`, task 11, done) |
 | Telegram | `lib/ports/notify.ts` (task 8, done): token read inside the adapter at send time |
 | Claude transcripts | `lib/ports/transcripts.ts` (task 9; was `lib/spend.ts` `readSpend`), `~/.claude/projects` |

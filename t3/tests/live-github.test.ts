@@ -42,7 +42,7 @@ const hub = (): Hub => {
         return h.files.has(file) ? out("{}") : err("HTTP 404");
       }
       if (b === "-X") { h.branches.delete(args[3]!.split("/heads/")[1]!); return out(""); }
-      if (b.includes("/comments")) return out("[]");
+      if (args.some((x) => x.includes("/comments"))) return out("[[]]");
     }
     if (a === "pr" && b === "create") {
       const url = `https://github.com/${SLUG}/pull/${h.prs.length + 1}`;

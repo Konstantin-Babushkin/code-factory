@@ -55,9 +55,10 @@ export const fixtureGh = (options: GhOptions): { readonly gh: GhRunner; readonly
       return scene.checks === null ? recordedFailure("checks-none") : ok(fixture(scene.checks));
     }
     if (group === "api") {
-      const endpoint = verb ?? "";
+      const endpoint = args.find((a) => a.startsWith("repos/")) ?? "";
       const scene = options.scenes.find((s) => endpoint.startsWith(`repos/${s.url.replace("https://github.com/", "").replace("/pull/", "/pulls/")}/comments`));
-      return scene ? ok(fixture(scene.inline)) : ok("[]");
+      // a recording is one page; --slurp wraps the pages in one array
+      return ok(scene ? `[${fixture(scene.inline)}]` : "[[]]");
     }
     if (group === "pr" && verb === "list") return ok(fixture(options.revertList === "listed" ? "list-reverts.json" : "list-reverts-none.json"));
     if (group === "pr" && verb === "create") return options.create ?? { code: 1, stdout: "", stderr: "fixtureGh: no create answer given" };
