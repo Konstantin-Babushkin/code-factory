@@ -2028,8 +2028,9 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
   archived). The skill's "a wake after `to`" rule only covers a late or queued wake. The next shift's thread writes the report of the ended one (L63).
 - **Human messages.** A message typed into the thread counts as "a human asked for it in this shift" (skill section 3: config changes). It never
   allows a revert-PR merge, a force push, or host work. The thread acts for `cron` only while no live override names someone else (skill section 0).
-- **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stays registered **without the trigger** until its
-  last run has ended (runs last under 15 minutes); then delete it with its two policy exports. Probed 2026-11-28 on a throwaway second T3 server
+- **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stayed registered **without the trigger** until its
+  last run had ended (runs last under 15 minutes). Deleted 2026-11-28 (T-0212), with its two policy exports, once `t3 workflow list` showed no
+  unfinished v1 run. Probed 2026-11-28 on a throwaway second T3 server
   (own `--base-dir`; one file with `cf-trig-probe@1` without a trigger and `cf-trig-probe@2` with `every("1 minute")`): over 3 minutes
   only version 2 ran, once per interval (`trigger:cf-trig-probe/every:60000:<time>`), version 1 never. Not probed: a trigger change under a v1 run
   that is still in flight (a run does not carry its trigger).

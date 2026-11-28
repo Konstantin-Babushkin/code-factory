@@ -157,7 +157,7 @@ test("a broken config ends the tick stopped with the reason and touches no threa
   }
 });
 
-test("openShift, the first step of cf-watcher@1 too, returns the open shift or stops the run", async () => {
+test("openShift, the first step of the tick, returns the open shift or stops the run", async () => {
   const open = scene();
   assert.deepEqual(await run(open, "openShift"), {
     status: "completed", restarts: 0,
