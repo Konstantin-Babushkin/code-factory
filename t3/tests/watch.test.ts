@@ -9,7 +9,7 @@ import {
 } from "../workflows/lib/watch.ts";
 // Namespace import: on code without watcherStopAlerts the file still loads and the tests below fail, not the whole file.
 import * as watch from "../workflows/lib/watch.ts";
-import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
+import { DEFAULT_TIMEZONE } from "../workflows/lib/zone.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
 import type { T3Question } from "../workflows/lib/ports/t3cli.ts";
 import type { T3LogEvent } from "../workflows/lib/ports/t3log.ts";
