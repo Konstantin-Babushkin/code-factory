@@ -1,13 +1,16 @@
 // A fake of the t3 CLI port (cf-ports task 7, 10): the test says what `t3 workflow questions`, `list` and `show` answer.
 // It models what the contracts (tests/contract/t3cli.contract.ts) pin and nothing else; the same contracts run on the
 // real adapter, so a behaviour this fake has wrong fails there.
-import type { ProjectResult, QuestionsResult, RunResult, RunsResult, SignalResult, T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
-import type { QuestionsScene, RunsScene } from "../contract/t3cli.contract.ts";
+import type {
+  ProjectResult, QuestionsResult, RunResult, RunsResult, SignalResult, T3CliPort, T3Question, T3Run, T3Step, ThreadInfo, ThreadSendResult,
+  ThreadShowResult, ThreadStart, ThreadStartResult,
+} from "../../workflows/lib/ports/t3cli.ts";
+import type { QuestionsScene, RunsScene, ThreadsScene } from "../contract/t3cli.contract.ts";
 
 type Held = { readonly run: T3Run; readonly steps: ReadonlyArray<T3Step> };
 type Failure = { readonly ok: false; readonly reason: string };
 
-export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
+export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsScene {
   readonly port: T3CliPort = this;
   calls = 0;
   private answer: QuestionsResult = { ok: true, questions: [] };
@@ -15,6 +18,12 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
   readonly started: Array<{ readonly workflow: string; readonly key: string; readonly input: object }> = [];
   readonly projects: string[] = [];
   readonly signalled: Array<{ readonly workflow: string; readonly channel: string }> = [];
+  // Threads of the server, by id; a thread the test never held is one the server does not know.
+  private readonly threads = new Map<string, ThreadInfo>();
+  readonly startedThreads: ThreadStart[] = [];
+  // A thread the fake starts is in its first turn; true: its turn has already ended (a replay then finds it idle).
+  isNewThreadIdle = false;
+  readonly sentToThreads: Array<{ readonly threadId: string; readonly message: string }> = [];
   // Every call fails like this (the CLI exited, printed junk, hung or is missing).
   private failure: ((noun: string) => Failure) | null = null;
 
@@ -24,6 +33,14 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
 
   holding(runs: ReadonlyArray<Held>): void {
     this.held = runs;
+  }
+
+  holdingThread(threadId: string, info: ThreadInfo): void {
+    this.threads.set(threadId, info);
+  }
+
+  losingThread(threadId: string): void {
+    this.threads.delete(threadId);
   }
 
   exiting(output: string): void {
@@ -82,6 +99,32 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene {
     this.calls += 1;
     if (this.failure !== null) return this.failure("a signal");
     this.signalled.push({ workflow, channel });
+    return { ok: true };
+  }
+
+  async startThread(request: ThreadStart): Promise<ThreadStartResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a started thread");
+    this.startedThreads.push(request);
+    const threadId = `thread-${this.startedThreads.length}`;
+    this.threads.set(threadId, this.isNewThreadIdle
+      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" }
+      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" });
+    return { ok: true, threadId };
+  }
+
+  async showThread(threadId: string): Promise<ThreadShowResult> {
+    this.calls += 1;
+    if (this.failure !== null) return { ...this.failure("a thread"), isMissing: false };
+    const found = this.threads.get(threadId);
+    return found ? { ok: true, thread: found } : { ok: false, reason: `exit 1: Thread ${threadId} was not found.`, isMissing: true };
+  }
+
+  async sendThread(threadId: string, message: string): Promise<ThreadSendResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a sent message");
+    if (!this.threads.has(threadId)) return { ok: false, reason: `exit 1: Thread ${threadId} was not found.` };
+    this.sentToThreads.push({ threadId, message });
     return { ok: true };
   }
 }

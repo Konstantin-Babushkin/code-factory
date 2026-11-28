@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  CRON_HOLDER, isCronShift, shiftAt, watcherBrief, watcherSettings,
-  type ActiveShift, type ShiftOverride, type ShiftSchedule, type ShiftWindow,
+  CRON_HOLDER, isCronShift, isThreadIdle, shiftAt, threadAction, watcherBrief, watcherSettings, watcherStartBrief, watcherThreadKey, watcherThreadTitle,
+  watcherWakeMessage,
+  type ActiveShift, type ShiftOverride, type ShiftSchedule, type ShiftWindow, type ThreadAction, type ThreadSighting,
 } from "../workflows/lib/policy.ts";
 
 const NIGHT: ShiftWindow = { name: "night", from: "22:00", to: "08:00" };
@@ -103,5 +104,51 @@ test("the brief names the shift, its store keys and the skill to play", () => {
   for (const part of [
     "shift `night` of 2026-11-28", "holder `cron`", ".ai_skills/watcher/SKILL.md", "origin/main",
     "cf/watcher/log/night/2026-11-28", "cf/watcher/report/night/2026-11-28", "15 minutes",
+  ]) assert.ok(brief.includes(part), part);
+});
+
+test("what a tick does with the shift's thread follows what it saw of it", () => {
+  const cases: ReadonlyArray<[string, ThreadSighting, ThreadAction]> = [
+    ["no thread stored for the shift: start one", "none", "start"],
+    ["a stored thread that is idle: wake it", "idle", "wake"],
+    ["a stored thread in a turn: send nothing, no pile-up", "busy", "skip-busy"],
+    ["a stored thread the server does not know: start a new one", "gone", "restart"],
+    ["a stored thread the server could not be asked about: do not start a second watcher", "unreadable", "skip-unreadable"],
+  ];
+  for (const [name, sighting, want] of cases) assert.equal(threadAction(sighting), want, name);
+});
+
+test("a thread is idle only when its turn has ended and nothing is open on it", () => {
+  const thread = (status: string, hasActiveRun = false, pendingRequests = 0) => ({ status, hasActiveRun, pendingRequests });
+  const cases: ReadonlyArray<[string, ReturnType<typeof thread>, boolean]> = [
+    ["completed", thread("completed"), true],
+    ["failed turn takes a message", thread("failed"), true],
+    ["interrupted turn takes a message", thread("interrupted"), true],
+    ["running is in a turn", thread("running"), false],
+    ["waiting on a background task is busy", thread("waiting"), false],
+    ["a status nobody has seen is busy", thread("starting"), false],
+    ["an empty status is busy", thread(""), false],
+    ["completed with an active run is busy", thread("completed", true), false],
+    ["completed with an open request is busy", thread("completed", false, 1), false],
+  ];
+  for (const [name, t, want] of cases) assert.equal(isThreadIdle(t), want, name);
+});
+
+test("the shift's thread has one store key and one title per shift and date", () => {
+  assert.equal(watcherThreadKey(cron("night", "2026-11-28")), "cf/watcher/thread/night/2026-11-28");
+  assert.equal(watcherThreadKey(cron("day", "2026-11-29")), "cf/watcher/thread/day/2026-11-29");
+  assert.equal(watcherThreadTitle(cron("night", "2026-11-28")), "cf-watcher: night 2026-11-28");
+});
+
+test("the wake message is `wake: tick at <iso>`", () => {
+  assert.equal(watcherWakeMessage("2026-11-28T16:00:00.000Z"), "wake: tick at 2026-11-28T16:00:00.000Z");
+});
+
+test("the start brief gives the whole role: shift, skill, wake rule, human messages, log and report keys, restart", () => {
+  const brief = watcherStartBrief(cron("night", "2026-11-28"), "2026-11-28T16:00:00.000Z");
+  for (const part of [
+    "whole shift `night` of 2026-11-28", "holder `cron`", ".ai_skills/watcher/SKILL.md", "origin/main", "wake: tick at <iso>",
+    "A message from a human", "cf/watcher/log/night/2026-11-28", "cf/watcher/report/night/2026-11-28", "watcher.json", "alerts.json",
+    "read the shift log first", "tick at 2026-11-28T16:00:00.000Z",
   ]) assert.ok(brief.includes(part), part);
 });

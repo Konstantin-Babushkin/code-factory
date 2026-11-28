@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { T3CliPort, T3Question, T3Run, T3Step } from "../../workflows/lib/ports/t3cli.ts";
+import type { T3CliPort, T3Question, T3Run, T3Step, ThreadInfo, ThreadStart } from "../../workflows/lib/ports/t3cli.ts";
 
 // What `t3 workflow questions --json` answers, in the test's terms; the real scene renders it as T3 prints it.
 export type QuestionsScene = {
@@ -166,6 +166,102 @@ export const runsContract = (subject: RunsSubject): void => {
       assert.equal((await scene.port.startRun("w", "k", {})).ok, false);
       assert.equal((await scene.port.addProject("/repo")).ok, false);
       assert.equal((await scene.port.signalChannel("w", "c")).ok, false);
+    });
+  });
+};
+
+// What `t3 thread start`, `show` and `send` answer, in the test's terms.
+export type ThreadsScene = {
+  readonly port: T3CliPort;
+  // The server holds this thread.
+  holdingThread(threadId: string, info: ThreadInfo): void;
+  exiting(output: string): void;
+  answeringNoList(output: string): void;
+  hanging(): void;
+  missing(): void;
+};
+
+export type ThreadsSubject = { readonly name: string; readonly open: () => ThreadsScene };
+
+const IDLE_THREAD: ThreadInfo = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" };
+const BUSY_THREAD: ThreadInfo = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" };
+const WAITING_THREAD: ThreadInfo = { status: "waiting", hasActiveRun: false, pendingRequests: 1, runtimeMode: "approval-required" };
+export const SHIFT_THREAD_START: ThreadStart = {
+  project: "/factory/repos/code-factory", title: "cf-watcher: night 2026-11-28", message: "You are the cf watcher.\nSecond line.",
+  model: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+};
+
+export const threadsContract = (subject: ThreadsSubject): void => {
+  describe(`t3 cli port, threads: ${subject.name}`, () => {
+    test("a started thread comes back as its id", async () => {
+      const scene = subject.open();
+      const started = await scene.port.startThread(SHIFT_THREAD_START);
+      assert.equal(started.ok, true);
+      assert.notEqual(started.ok ? started.threadId : "", "");
+    });
+
+    test("a held thread is shown with its status, whether a turn is active, the open requests and the runtime mode", async () => {
+      const scene = subject.open();
+      scene.holdingThread("t-idle", IDLE_THREAD);
+      scene.holdingThread("t-busy", BUSY_THREAD);
+      scene.holdingThread("t-asked", WAITING_THREAD);
+      assert.deepEqual(await scene.port.showThread("t-idle"), { ok: true, thread: IDLE_THREAD });
+      assert.deepEqual(await scene.port.showThread("t-busy"), { ok: true, thread: BUSY_THREAD });
+      assert.deepEqual(await scene.port.showThread("t-asked"), { ok: true, thread: WAITING_THREAD });
+    });
+
+    test("a thread the server does not know is missing, not unreadable", async () => {
+      const scene = subject.open();
+      const shown = await scene.port.showThread("nope");
+      assert.equal(shown.ok, false);
+      assert.equal(!shown.ok && shown.isMissing, true);
+      const sent = await scene.port.sendThread("nope", "wake");
+      assert.equal(sent.ok, false);
+    });
+
+    test("a message is accepted by a held thread", async () => {
+      const scene = subject.open();
+      scene.holdingThread("t-idle", IDLE_THREAD);
+      assert.deepEqual(await scene.port.sendThread("t-idle", "wake: tick at 2026-11-28T10:00:00.000Z"), { ok: true });
+    });
+
+    test("a CLI that exits non-zero is a failure that carries what it said, and a thread is not called missing for it", async () => {
+      const scene = subject.open();
+      scene.exiting("Error: cannot reach the T3 server");
+      const started = await scene.port.startThread(SHIFT_THREAD_START);
+      const sent = await scene.port.sendThread("t", "m");
+      const shown = await scene.port.showThread("t");
+      for (const result of [started, sent, shown]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /cannot reach the T3 server/);
+      }
+      assert.equal(!shown.ok && shown.isMissing, false);
+    });
+
+    test("output that is not a thread is a failure that carries what it said", async () => {
+      const scene = subject.open();
+      scene.answeringNoList("Error: no server");
+      for (const result of [await scene.port.startThread(SHIFT_THREAD_START), await scene.port.showThread("t")]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /no server/);
+      }
+    });
+
+    test("a CLI that does not answer in time is a failure and not a missing thread", async () => {
+      const scene = subject.open();
+      scene.hanging();
+      const shown = await scene.port.showThread("t");
+      assert.equal(shown.ok, false);
+      assert.match(shown.ok ? "" : shown.reason, /timed out/);
+      assert.equal(!shown.ok && shown.isMissing, false);
+    });
+
+    test("a missing t3 is a failure, not a thrown error", async () => {
+      const scene = subject.open();
+      scene.missing();
+      assert.equal((await scene.port.startThread(SHIFT_THREAD_START)).ok, false);
+      assert.equal((await scene.port.showThread("t")).ok, false);
+      assert.equal((await scene.port.sendThread("t", "m")).ok, false);
     });
   });
 };

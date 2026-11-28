@@ -1956,7 +1956,7 @@ scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v
   retries a failed step once (counted from `pauses` in `t3 workflow list --json`), clears a proven false red, restarts a
   deferred item, and files and merges debt work when the feeder is empty. What it hands to the human (host, credentials,
   external blockers) is a list in the shift report, never a blocking question.
-- **Clock.** `t3/workflows/cf-watcher.ts`, `every("20 minutes")`. A tick reads the shift (pure `shiftAt`, `lib/policy.ts`) in a
+- **Clock.** **Superseded by L64** (one thread per shift, the tick only wakes it). What L63 decided, for history: `t3/workflows/cf-watcher.ts`, `every("20 minutes")`. A tick reads the shift (pure `shiftAt`, `lib/policy.ts`) in a
   `step.try`; without an open shift held by `cron` it ends `stop("no open shift")` (never `skip`: the runs stay visible).
   Otherwise one `agent.try` plays the skill, model from `config/watcher.json`, `timeout` 15 min: shorter than the interval, so
   a run ends before the next tick and the body has no `sleep` or `wait`. A failed agent ends the run as data and never pauses it
@@ -1968,8 +1968,8 @@ scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v
 - **Store** (T3 store, no new `cf` command; the human uses `t3 workflow store set`):
   `cf/shift/watcher = {until, holder}` is the manual override until `until` (`until` may be left out: no expiry); `holder` is `cron`, a thread id (a manual session plays
   the role) or `none` (off). One holder acts at a time; an expired override falls back to the schedule.
-  `cf/watcher/log/<shift>/<date>` holds the typed entries `{at, item, action, outcome}`: each tick is a fresh thread with no
-  memory, so the next tick and the next shift read the log, and unresolved items carry over.
+  `cf/watcher/log/<shift>/<date>` holds the typed entries `{at, item, action, outcome}`: each tick was a fresh thread with no
+  memory, so the next tick and the next shift read the log, and unresolved items carry over (L64: the shift thread keeps its own context; the log is what a restarted thread and the next shift read).
   `cf/watcher/report/<shift>/<date>` is the shift report with its "for the human" list; the first tick of a later shift writes
   the report of an ended shift that has none.
 - **Guardrails.** `.claude/settings.json` denies force push (`--force*`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**`.
@@ -1992,3 +1992,72 @@ scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v
   `~/.t3/workflows` (deploy drops a top-level file the tree no longer has). Nothing else reads the keys above.
 
 Reason: operator decision (2026-11-28); implements `docs/ideas/done/2026-11-26-cf-manager-agent.md`.
+
+## L64 — Watcher: one thread per shift, the tick wakes it (supersedes the Clock bullet of L63)
+
+L63 ran a fresh agent per 20-minute tick: a `workflow:` thread that lived 1-2 minutes, had no memory and gave the human no channel. The
+human decided (2026-11-28): one agent holds the whole shift (day, night); the tick only wakes it; the human chats with that thread.
+Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift report of L63 stay as they are.
+
+- **Thread.** One ordinary T3 thread per shift, started with `t3 thread start` (project = the code-factory checkout of
+  `config/repos/code-factory.json`, `--provider`/`--model` from `config/watcher.json`, title `cf-watcher: <shift> <date>`, first message =
+  `watcherStartBrief`). Its id is the string at the store key `cf/watcher/thread/<shift>/<date>`.
+- **Tick.** `cf-watcher@2`, `every("20 minutes")`. After the same `shift` step as before (no open shift held by `cron` ends `stopped`,
+  `no open shift`), one `thread` step does all the thread I/O and the key read/write, and the run ends at once; the tick never runs an
+  `agent` step and never waits for the watcher's turn. The decision is the pure `threadAction` (`lib/policy.ts`, table test), the I/O is
+  `lib/watcher-thread.ts` on the `t3` CLI port; the whole tick body is `lib/watcher-tick.ts` on the engine port, run on the fake engine in the tests (`startThread`, `showThread`, `sendThread` of `ports/t3cli.ts`; the host port is files and
+  environment only, it spawns nothing):
+  | the tick sees | action | the run |
+  |---|---|---|
+  | no key for the shift | `start`: new thread with the full brief, key written | ends with the text `started thread <id> ...` |
+  | key, thread idle | `wake`: `t3 thread send <id> "wake: tick at <iso>"` | ends with `woke thread <id>` |
+  | key, thread in a turn (a human, the previous wake) | `skip-busy`: nothing sent, so wakes never queue up | `completed`: `thread <id> is in a turn; no wake sent` (no cf-watch alert, T-0206) |
+  | key, the server says the thread is gone | `restart`: new thread, key overwritten, logged | ends with `restarted thread <id> ...` |
+  | key, the server could not be asked (down, timed out) | `skip-unreadable`: nothing started | `stopped`: `thread <id> cannot be read, not replaced: ...` |
+  | `start` or `send` fails | none | `stopped` with the reason |
+
+  The key is read first inside the step and written right after a start, so a replay of a step that has not been journaled never starts a
+  second thread for the shift. A crash between `thread start` and the key write would start a second thread on the retry: the outcome line
+  with the thread id is logged before the write (`cf-watcher: shift <s> <d>: started: started thread <id>`) so the first one is found in the log.
+- **Narrowing of the task text.** "Gone / unreadable: start a new one" is split: only `gone` (the server answers that the thread is
+  not found / no longer available) restarts. A server that cannot be asked may have a live watcher in that thread; a second watcher would answer
+  the same gate twice, so that tick stops and the next one asks again (stability over speed).
+- **Busy and idle** (`isThreadIdle`): idle = `status` in `completed`, `failed`, `interrupted`, no active run and no open request; every other
+  status, including one nobody has seen, is busy.
+- **Shift end.** The clock wakes a thread only while its shift is open, so a finished shift's thread is left alone and idle (it is not
+  archived). The skill's "a wake after `to`" rule only covers a late or queued wake. The next shift's thread writes the report of the ended one (L63).
+- **Human messages.** A message typed into the thread counts as "a human asked for it in this shift" (skill section 3: config changes). It never
+  allows a revert-PR merge, a force push, or host work. The thread acts for `cron` only while no live override names someone else (skill section 0).
+- **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stays registered **without the trigger** until its
+  last run has ended (runs last under 15 minutes); then delete it with its two policy exports. Probed 2026-11-28 on a throwaway second T3 server
+  (own `--base-dir`; one file with `cf-trig-probe@1` without a trigger and `cf-trig-probe@2` with `every("1 minute")`): over 3 minutes
+  only version 2 ran, once per interval (`trigger:cf-trig-probe/every:60000:<time>`), version 1 never. Not probed: a trigger change under a v1 run
+  that is still in flight (a run does not carry its trigger).
+- **Alerts.** `cf-watch` alerts on a `stopped` cf-watcher tick other than `no open shift` (T-0206). A busy thread (`is in a turn`)
+  is a normal tick: it ends `completed`, so chatting with the watcher raises no alert.
+- **Probed on a throwaway second T3 server, 2026-11-28** (own `--base-dir` and `T3CODE_HOME`, the tree's `cf-watcher.ts` and `lib/`, a
+  config with an always-open shift; the live factory untouched, server and directory removed after): the file registers `cf-watcher@1` and
+  `cf-watcher@2`; a tick ran the steps `shift` and `thread` and ended `completed` with `started thread mcp:... for shift all 2026-11-28`; the
+  key `cf/watcher/thread/all/2026-11-28` held that id; the thread was titled `cf-watcher: all 2026-11-28` and `full-access`; the next tick
+  found it (its turn had `failed`: the throwaway server has no login, which counts as idle) and ended `completed` with `woke thread ...`, and the
+  thread held the message `wake: tick at <iso>` as its second user message. Not probed there: a busy thread and a gone thread on the real
+  engine (no login, so no turn stays running); both are covered on the fake engine (`t3/tests/watcher-tick.test.ts`).
+- **Spike, 2026-11-28, T3 0.1.12, the live server** (one thread created by me, `T-0204 spike (delete me)`, `mcp:6f7178f4-...`; there is no
+  `t3 thread delete`, it is left for a human to archive; nothing else was touched):
+  (a) *Runtime mode.* `t3 thread start` has no runtime-mode flag. A thread started with it in the code-factory project got `runtimeMode:
+  "full-access"` (`t3 thread show --json`, `t3 thread list --json`), as do all 335 threads of that project, and it ran `gh --version` and
+  `t3 workflow store list` without an approval. So the project's default is full-access and nothing more is needed; if that default is ever
+  changed the watcher thread loses `gh`, `git` and store access without any error in the tick (`ThreadInfo.runtimeMode` is read by the port, not
+  checked by the tick).
+  (b) *Busy and idle.* `t3 thread show <id> --json` has `thread.status`, `activeRunId` and `pendingRequestCount`. During a turn: `running`
+  with `activeRunId` set. While a background shell task of that thread is pending (a `sleep 20` the agent started) the turn is over but the thread
+  reads `waiting`, `activeRunId` null; the next run starts when the task ends. At rest: `completed` (threads on the server also show `failed`
+  and `interrupted`). A thread id that does not exist: `show` exits 1 with `Thread <id> is no longer available.`, `send` exits 1 with `Thread
+  <id> was not found.` (the port treats both as `isMissing`). `t3 thread send` to an idle thread started a new run at once; a send to a busy
+  thread is documented to become its next turn and was not probed, the tick never does it.
+  (c) *UI.* The thread is listed by `t3 thread list --project <path>` (`createdBy: agent`, `creationSource: mcp`) with an app link and the title
+  given by `--title`. Not looked at in the browser by the spike: that a message typed into it in the UI is answered is the last check of the
+  task's done-when, on the first live shift.
+- **Not chosen.** A thread per tick (L63: no memory, no channel for the human); a watcher agent kept alive by a workflow step that waits
+  between ticks (a step would hold the whole shift and a reload re-runs it); `thread send --wait` from the tick (the run would sit in the
+  turn and pile up behind the next tick); a `cf` command for chatting (the T3 UI thread is the channel).

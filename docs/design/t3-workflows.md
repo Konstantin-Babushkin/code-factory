@@ -44,6 +44,7 @@ Mapping from the Python runner:
 | usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
 | debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` |
 | watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, a stopped `cf-watcher` tick other than `no open shift` (once per reason per day), usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
+| watcher (L63, L64) | `cf-watcher@2` every 20 min: the tick wakes one T3 thread per shift (`t3 thread start` once, then `t3 thread send "wake: tick at <iso>"`; id at `cf/watcher/thread/<shift>/<date>`), sends nothing while that thread is in a turn, and never runs an agent step; the agent in the thread plays `.ai_skills/watcher` and the human chats with it there |
 | dashboard | T3 app → Workflows |
 | `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`, `hold`, `unhold`) |
 | USD budgets (L24, L25) | cf@3 `budgetUsd: { perTask, perDay }` (L55), both null by default: `<n>/budget?` step before each agent step, `stop-task` stops the run, `pause-day` sets `cf/pause` until local midnight; pure `budgetVerdict`, `spendOf` (`lib/budget.ts`); `lib/spend.ts` reads the transcripts; `cf spend` |
