@@ -18,7 +18,7 @@ wheels/
 # Agent worktrees (ephemeral, land-only)
 .claude/worktrees/
 
-# cf@2 archive baked into the factory image (L28, L52)
+# cf archive baked into the factory image (L28, L52)
 infra/factory/cf/
 
 # Local secrets and smoke vars (FACTORY_*_TOKEN, TELEGRAM_BOT_TOKEN, CF_SMOKE_*)
