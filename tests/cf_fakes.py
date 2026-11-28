@@ -11,7 +11,6 @@ class FakeT3:
     runs: list[Run] = field(default_factory=list)
     steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
     store: dict[str, Json] = field(default_factory=dict)
-    store_text_value: str = ""
     existing_project: bool = False
     failing: set[str] = field(default_factory=set)
     started: Json = None
@@ -59,10 +58,6 @@ class FakeT3:
     def store_entries(self, prefix: str) -> list[StoreEntry]:
         self._call("store_entries", prefix)
         return [StoreEntry(k, v) for k, v in self.store.items() if k.startswith(prefix)]
-
-    def store_text(self, prefix: str) -> str:
-        self._call("store_text", prefix)
-        return self.store_text_value
 
     def add_project(self, checkout: Path) -> bool:
         self._call("add_project", str(checkout))
