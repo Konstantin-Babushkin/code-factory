@@ -23,7 +23,7 @@ const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
 
 const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
-const { debtBrief, debtRunState, debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
+const { debtBrief, debtRunState, debtTitle, debtToStart, readConfig } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 // The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
@@ -123,7 +123,6 @@ const taskFields = {
 const TaskV3 = Schema.Struct({ ...taskFields, config: RepoConfigV3 });
 const TaskV7 = Schema.Struct({ ...taskFields, config: RepoConfigV7 });
 type TaskT = typeof TaskV7.Type;
-type Cfg = typeof RepoConfigV7.Type;
 
 const Spec = Schema.Struct({
   goal: Schema.String,
@@ -315,15 +314,8 @@ const DebtCfg = Schema.Struct({
   enabled: Schema.Boolean, dir: Schema.String, maxQueued: Schema.Number,
   prefer: Schema.optional(Schema.Literals(["severity", "effort"])),
 });
-type DebtCfgT = typeof DebtCfg.Type;
 const decodeDebtCfg = Schema.decodeUnknownSync(DebtCfg);
-const readDebtCfg = (raw: unknown): { readonly ok: true; readonly debt: DebtCfgT } | { readonly ok: false; readonly reason: string } => {
-  try {
-    return { ok: true, debt: decodeDebtCfg(raw) };
-  } catch (error) {
-    return { ok: false, reason: tail(error instanceof Error ? error.message : String(error), 200) };
-  }
-};
+const decodeRepoConfig = Schema.decodeUnknownSync(RepoConfigV7);
 
 const debtOnce = Effect.gen(function* () {
   const started: string[] = [];
@@ -331,15 +323,20 @@ const debtOnce = Effect.gen(function* () {
   const all = yield* runs({ workflow: "cf" });
   for (const { repo, raw } of yield* loadRepos) {
     if (raw.debt === undefined) continue;
-    const decoded = readDebtCfg(raw.debt);
-    if (!decoded.ok) {
-      yield* Effect.logWarning(`debt feed skipped: ${repo}: bad debt config: ${decoded.reason}`);
+    const decodedDebt = readConfig(decodeDebtCfg, raw.debt);
+    if (!decodedDebt.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: bad debt config: ${tail(decodedDebt.reason, 200)}`);
       continue;
     }
-    const debt = decoded.debt;
+    const debt = decodedDebt.value;
     if (!debt.enabled) continue;
     const { debt: _d, ...config } = raw;
-    const cfgv = config as unknown as Cfg;
+    const decodedConfig = readConfig(decodeRepoConfig, config);
+    if (!decodedConfig.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: bad repo config: ${tail(decodedConfig.reason, 200)}`);
+      continue;
+    }
+    const cfgv = decodedConfig.value;
     const fetched = yield* Effect.promise(() => git.fetchBase(cfgv.project, cfgv.baseRef));
     if (!fetched.ok) {
       yield* Effect.logWarning(`debt feed skipped: ${repo}: fetch of ${cfgv.baseRef} failed: ${tail(fetched.reason, 200)}`);

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import * as debt from "../workflows/lib/debt.ts";
 
-const { debtBrief, debtRunState, debtTitle, debtToStart, parseDebtItem } = debt;
+const { debtBrief, debtRunState, debtTitle, debtToStart, parseDebtItem, readConfig } = debt;
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
@@ -161,4 +161,23 @@ test("debtBrief tells the agent to move the item to the sibling resolved dir, ne
     assert.ok(!/remove the file/i.test(brief), path);
     assert.ok(brief.endsWith("\n\n# T\nBody"), path);
   }
+});
+
+test("readConfig returns the decoded value when the decoder accepts the raw config", () => {
+  const decoded = readConfig((raw) => ({ ...(raw as object), checked: true }), { maxRunning: 2 });
+  assert.deepEqual(decoded, { ok: true, value: { maxRunning: 2, checked: true } });
+});
+
+test("readConfig turns a decoder rejection into a reason instead of throwing", () => {
+  const reject = (raw: unknown): never => {
+    throw new Error(`expected a number, got ${JSON.stringify((raw as { maxRunning: unknown }).maxRunning)}`);
+  };
+  assert.deepEqual(readConfig(reject, { maxRunning: "2" }), { ok: false, reason: 'expected a number, got "2"' });
+});
+
+test("readConfig keeps a non-Error rejection as text", () => {
+  const reject = (): never => {
+    throw "bad";
+  };
+  assert.deepEqual(readConfig(reject, {}), { ok: false, reason: "bad" });
 });
