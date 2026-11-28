@@ -1,0 +1,1 @@
+Thread no-such-thread is no longer available. Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.

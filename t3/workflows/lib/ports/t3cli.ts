@@ -1,7 +1,8 @@
 // The t3 CLI port (cf-ports task 7, L59): the one place the TS side spawns `t3`. Today that is the open questions
 // (`t3 workflow questions --json`) and, read-only, the runs (`t3 workflow list --json`, `t3 workflow show <run> --json`),
 // which `make contract.live` uses to see the live engine without writing a workflow file (task 10), and starting a run
-// (`t3 workflow start`) adding a project (`t3 project add`) and signalling a channel (`t3 workflow signal`), which only the live scenes do, on a throwaway server selected by `baseDir`. The adapter owns the process, the timeout and the shape of the vendor JSON; the
+// (`t3 workflow start`) adding a project (`t3 project add`) and signalling a channel (`t3 workflow signal`), which only the live scenes do, on a throwaway server selected by `baseDir`.
+// Threads (L64): `t3 thread start`, `show` and `send`, the watcher's shift thread. The adapter owns the process, the timeout and the shape of the vendor JSON; the
 // pipeline sees a typed list or a failure reason, never an exit code, raw output or a vendor object. The real adapter and
 // the fake (t3/tests/fakes/t3cli.ts) run one contract suite (t3/tests/contract/t3cli.contract.ts); the recorded
 // outputs of the pinned T3 are replayed in t3/tests/t3cli.test.ts.
@@ -51,6 +52,26 @@ export type ProjectResult = { readonly ok: true } | { readonly ok: false; readon
 
 export type SignalResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+export type ThreadModel = { readonly instanceId: string; readonly model: string };
+export type ThreadStart = { readonly project: string; readonly title: string; readonly message: string; readonly model: ThreadModel };
+export type ThreadStartResult =
+  | { readonly ok: true; readonly threadId: string }
+  | { readonly ok: false; readonly reason: string };
+
+// What `t3 thread show` says about a thread, as far as the watcher reads it (T3 0.1.12: `completed`, `failed` and
+// `interrupted` threads take a message; `running` and `waiting` (a background task still pending) are in a turn).
+export type ThreadInfo = {
+  readonly status: string;
+  readonly hasActiveRun: boolean;
+  readonly pendingRequests: number;
+  readonly runtimeMode: string;
+};
+export type ThreadShowResult =
+  | { readonly ok: true; readonly thread: ThreadInfo }
+  // isMissing: the server says the thread does not exist (any other failure leaves it unknown).
+  | { readonly ok: false; readonly reason: string; readonly isMissing: boolean };
+export type ThreadSendResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
 export interface T3CliPort {
   openQuestions(): Promise<QuestionsResult>;
   // Every run, newest first.
@@ -62,6 +83,11 @@ export interface T3CliPort {
   addProject(path: string): Promise<ProjectResult>;
   // Wakes the waits of `workflow` on `channel` with a null value (a wait of the engine port takes none), as `signalAll` of a run does: ok is the CLI accepting it, not a wait having woken.
   signalChannel(workflow: string, channel: string): Promise<SignalResult>;
+  // A new thread in the project folder (no worktree), its first turn is `message`; the thread's runtime mode is the server's (full-access on the factory).
+  startThread(request: ThreadStart): Promise<ThreadStartResult>;
+  showThread(threadId: string): Promise<ThreadShowResult>;
+  // Does not wait for the turn: a busy thread takes the message as its next turn.
+  sendThread(threadId: string, message: string): Promise<ThreadSendResult>;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -146,6 +172,34 @@ export const parseRunShow = (output: string): { readonly run: T3Run; readonly st
   return { run, steps, result: asRecord(shown.run).result ?? null };
 };
 
+// null when `output` is not what `t3 thread start --json` prints (an object with a thread id).
+export const parseThreadStart = (output: string): string | null => {
+  try {
+    return str(asRecord(JSON.parse(output.trim())).threadId);
+  } catch {
+    return null;
+  }
+};
+
+// null when `output` is not what `t3 thread show --json` prints (an object with a thread that has a status).
+export const parseThreadShow = (output: string): ThreadInfo | null => {
+  let value: unknown;
+  try {
+    value = JSON.parse(output.trim());
+  } catch {
+    return null;
+  }
+  const thread = asRecord(asRecord(value).thread);
+  const status = str(thread.status);
+  if (status === null) return null;
+  return {
+    status, hasActiveRun: str(thread.activeRunId) !== null, pendingRequests: num(thread.pendingRequestCount, 0), runtimeMode: str(thread.runtimeMode) ?? "",
+  };
+};
+
+// How T3 0.1.12 words a thread id it does not know, for `show` and for `send`.
+const isMissingThread = (reason: string): boolean => /was not found|is no longer available/.test(reason);
+
 export type T3CliConfig = {
   // Where `t3` is run from.
   readonly cwd: string;
@@ -219,6 +273,19 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
     },
     signalChannel: async (workflow, channel) => {
       const asked = await ask(`signal ${workflow} ${channel}`, ["workflow", "signal", "null", "--workflow", workflow, "--channel", channel], () => true, "unreachable");
+      return asked.ok ? { ok: true } : asked;
+    },
+    startThread: async (request) => {
+      const args = ["thread", "start", "--provider", request.model.instanceId, "--model", request.model.model, "--title", request.title, "--json", request.project, request.message];
+      const asked = await ask(`start thread ${request.title}`, args, parseThreadStart, "output is not a started thread");
+      return asked.ok ? { ok: true, threadId: asked.value } : asked;
+    },
+    showThread: async (threadId) => {
+      const asked = await ask(`show thread ${threadId}`, ["thread", "show", threadId, "--json", "--messages", "1"], parseThreadShow, "output is not a thread");
+      return asked.ok ? { ok: true, thread: asked.value } : { ok: false, reason: asked.reason, isMissing: isMissingThread(asked.reason) };
+    },
+    sendThread: async (threadId, message) => {
+      const asked = await ask(`send to thread ${threadId}`, ["thread", "send", threadId, "--json", message], () => true, "unreachable");
       return asked.ok ? { ok: true } : asked;
     },
   };

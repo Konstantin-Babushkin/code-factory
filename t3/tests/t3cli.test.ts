@@ -4,8 +4,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { createT3Cli, parseQuestions, parseRunShow, parseRuns, type T3Question } from "../workflows/lib/ports/t3cli.ts";
-import { questionsContract, runsContract, type QuestionsScene, type RunsScene } from "./contract/t3cli.contract.ts";
+import { createT3Cli, parseQuestions, parseRunShow, parseRuns, parseThreadShow, parseThreadStart, type T3Question, type ThreadInfo } from "../workflows/lib/ports/t3cli.ts";
+import { questionsContract, runsContract, threadsContract, SHIFT_THREAD_START, type QuestionsScene, type RunsScene, type ThreadsScene } from "./contract/t3cli.contract.ts";
 import { FakeT3Cli } from "./fakes/t3cli.ts";
 import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
 
@@ -103,6 +103,110 @@ const openRealRuns = (): RunsScene => {
   };
 };
 runsContract({ name: "real, on a stub t3", open: openRealRuns });
+
+threadsContract({ name: "fake", open: () => new FakeT3Cli() });
+
+// A stub `t3` that answers `thread start`, `thread show <id>` and `thread send <id>` the way T3 0.1.12 prints them.
+const openRealThreads = (): ThreadsScene => {
+  const dir = mkdtempSync(join(tmp, "t3-threads-"));
+  const binary = join(dir, "t3");
+  let timeoutMs = 10_000;
+  const script = (body: string): void => {
+    writeFileSync(binary, `#!/bin/sh\n${body}\n`);
+    chmodSync(binary, 0o755);
+  };
+  const files = (name: string): string => `'${join(dir, name)}'`;
+  const base = (): void => {
+    writeFileSync(join(dir, "started"), '{"threadId":"t-started","projectId":"p","runId":"r"}');
+    script([
+      'case "$1 $2" in',
+      `  "thread start") cat ${files("started")} ;;`,
+      `  "thread show") if [ -f "${dir}/show-$3" ]; then cat "${dir}/show-$3"; else echo "Thread $3 was not found." >&2; exit 1; fi ;;`,
+      `  "thread send") if [ -f "${dir}/show-$3" ]; then echo '{"status":"starting"}'; else echo "Thread $3 was not found." >&2; exit 1; fi ;;`,
+      '  *) echo "unexpected args: $*" >&2; exit 64 ;;',
+      "esac",
+    ].join("\n"));
+  };
+  base();
+  const printing = (stdout: string, exitCode = 0): void => {
+    writeFileSync(join(dir, "out"), stdout);
+    script(`cat ${files("out")}\nexit ${exitCode}`);
+  };
+  return {
+    get port() {
+      return createT3Cli({ cwd: dir, binary, timeoutMs, log: () => {} });
+    },
+    holdingThread: (threadId: string, info: ThreadInfo) => {
+      writeFileSync(join(dir, `show-${threadId}`), JSON.stringify({
+        thread: { threadId, status: info.status, activeRunId: info.hasActiveRun ? "run:1" : null, pendingRequestCount: info.pendingRequests, runtimeMode: info.runtimeMode, title: "t" },
+        messages: [], error: null,
+      }));
+    },
+    exiting: (output) => printing(output, 1),
+    answeringNoList: (output) => printing(output),
+    hanging: () => {
+      timeoutMs = 300;
+      script("exec sleep 5");
+    },
+    missing: () => rmSync(binary),
+  };
+};
+threadsContract({ name: "real, on a stub t3", open: openRealThreads });
+
+describe("t3 cli port, threads, real adapter only", () => {
+  const recorder = (baseDir?: string) => {
+    const dir = mkdtempSync(join(tmp, "t3-thread-args-"));
+    const binary = join(dir, "t3");
+    writeFileSync(join(dir, "reply"), fixture("thread-start.json"));
+    writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(dir, "args")}'\ncat '${join(dir, "reply")}'\n`);
+    chmodSync(binary, 0o755);
+    return { port: createT3Cli({ cwd: dir, binary, baseDir, log: () => {} }), args: () => readFileSync(join(dir, "args"), "utf8").trim().split("\n") };
+  };
+
+  test("it asks `t3 thread start` with the provider, model and title as flags and the project and the whole message as arguments", async () => {
+    const t3 = recorder("/tmp/some-base");
+    const started = await t3.port.startThread(SHIFT_THREAD_START);
+    assert.deepEqual(started, { ok: true, threadId: "mcp:6f7178f4-79a2-49eb-9eb3-6a104d89ef3e" });
+    assert.deepEqual(t3.args(), [
+      "thread", "start", "--provider", "claudeAgent", "--model", "claude-opus-5-5", "--title", "cf-watcher: night 2026-11-28", "--json",
+      "/factory/repos/code-factory", "You are the cf watcher.", "Second line.", "--base-dir", "/tmp/some-base",
+    ]);
+  });
+
+  test("it asks `t3 thread show <id> --json --messages 1` and `t3 thread send <id> --json <message>`", async () => {
+    const t3 = recorder();
+    await t3.port.showThread("t-1");
+    assert.deepEqual(t3.args(), ["thread", "show", "t-1", "--json", "--messages", "1"]);
+    await t3.port.sendThread("t-1", "wake: tick at 2026-11-28T10:00:00.000Z");
+    assert.deepEqual(t3.args(), ["thread", "send", "t-1", "--json", "wake: tick at 2026-11-28T10:00:00.000Z"]);
+  });
+
+  test("the real `thread show` of a finished thread is idle and full-access", () => {
+    assert.deepEqual(parseThreadShow(fixture("thread-show.json")), { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" });
+  });
+
+  test("the real `thread start` prints the thread id", () => {
+    assert.equal(parseThreadStart(fixture("thread-start.json")), "mcp:6f7178f4-79a2-49eb-9eb3-6a104d89ef3e");
+  });
+
+  test("the real `show` of an unknown thread exits 1 and says it is no longer available, which the adapter calls missing", async () => {
+    assert.equal(fixture("thread-show-missing.exit").trim(), "1");
+    assert.equal(parseThreadShow(fixture("thread-show-missing.stdout")), null);
+    const dir = mkdtempSync(join(tmp, "t3-thread-missing-"));
+    const binary = join(dir, "t3");
+    writeFileSync(join(dir, "err"), fixture("thread-show-missing.stderr"));
+    writeFileSync(binary, `#!/bin/sh\ncat '${join(dir, "err")}' >&2\nexit 1\n`);
+    chmodSync(binary, 0o755);
+    const shown = await createT3Cli({ cwd: dir, binary, log: () => {} }).showThread("no-such-thread");
+    assert.equal(!shown.ok && shown.isMissing, true);
+  });
+
+  test("a thread without a status, a start without a thread id and anything that is not JSON are no data; a missing count is no open request", () => {
+    for (const output of ["", "Error: down", "{}", '{"thread":{}}', '{"thread":{"status":""}}', "[]", "null"]) assert.equal(parseThreadShow(output), null, output);
+    for (const output of ["", "Error: down", "{}", '{"threadId":""}', '{"threadId":3}', "[]", "null"]) assert.equal(parseThreadStart(output), null, output);
+    assert.deepEqual(parseThreadShow('{"thread":{"status":"running","activeRunId":"r"}}'), { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "" });
+  });
+});
 
 describe("t3 cli port, real adapter only", () => {
   test("it asks `t3 workflow questions --json`, nothing else", async () => {

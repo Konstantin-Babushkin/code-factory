@@ -77,6 +77,9 @@ const probeFor = (answer: (action: PrProbeAction) => RunResult, over: { readonly
     },
     addProject: async (path) => { projects.push(path); return over.addProject ?? { ok: true }; },
     signalChannel: async () => ({ ok: true }),
+    startThread: async () => ({ ok: false, reason: "unused" }),
+    showThread: async () => ({ ok: false, reason: "unused", isMissing: false }),
+    sendThread: async () => ({ ok: false, reason: "unused" }),
   };
   let clock = 0;
   const probe = createPrEffectsProbe({

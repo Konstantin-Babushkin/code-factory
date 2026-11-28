@@ -229,6 +229,9 @@ const fakeCli = (starts: Sequence, shows: Sequence, calls: string[] = [], signal
     startRun: async (workflow, key, input) => { calls.push(`start ${workflow} ${key} ${JSON.stringify(input)}`); return last(starts, started++); },
     addProject: async () => ({ ok: true }),
     signalChannel: async (workflow, channel) => { calls.push(`signal ${workflow} ${channel}`); return signal; },
+    startThread: async () => ({ ok: false, reason: "unused" }),
+    showThread: async () => ({ ok: false, reason: "unused", isMissing: false }),
+    sendThread: async () => ({ ok: false, reason: "unused" }),
   };
 };
 
