@@ -64,11 +64,15 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
   at most one fed task per pass (the first repo that has something to feed; the other waits for the next pass):
   1. **A ready idea not yet fed.** Pick an idea file on `origin/main` (`docs/ideas/*.md`, not `done/`, not `TEMPLATE.md`) with the line `Ready: yes` and no store key
      `cf/watcher/fed/<repo>/<idea file name>`; the oldest file name first. Save the file's text from `git show` to a scratch file in your worktree, then
-     `cf add <repo> "<idea title>" --brief <scratch file>` (title = the file's first `# ` line). `cf add` prints the run id; read the `T-NNNN` id from `cf ls` (the run's title).
-     In the same pass write `t3 workflow store set cf/watcher/fed/<repo>/<idea file name> '{"task":"T-NNNN","run":"<run id>","at":"<iso>"}'`. A key that exists means the idea is
+     `cf add <repo> "<idea title>" --brief <scratch file>` (title = the file's first `# ` line). `cf add` prints the run id. The workflow allocates `T-NNNN` in its `id` step after the start, so the run's title may not carry it yet:
+     match the run by that run id in `cf ls` (or `cf show <run id>`) and re-read until the title starts with `T-NNNN`. Never write a key with an empty or guessed task. Then in the same pass write
+     `t3 workflow store set cf/watcher/fed/<repo>/<idea file name> '{"task":"T-NNNN","run":"<run id>","at":"<iso>"}'`. If the id is still missing after a few reads, log `open: fed <idea file> as run <run id>, key not written`;
+     the next pass, before it feeds anything, finishes that key from the run's title (and does not `cf add` that idea again). A key that exists means the idea is
      never added again (a human re-feeds one by deleting its key). Write nothing into the idea file: the human owns it. The idea goes through the normal spec gate;
      a product question in it is for the human (section 2, agent asked questions).
-  2. **Otherwise debt.** Review that repo's code and file 3-4 debt items from its `docs/tech_debt/TEMPLATE.md` with `file:line` evidence and `Severity:`/`Effort:` labels,
+  2. **Otherwise debt.** If the repo's `origin/main` has no `docs/tech_debt/TEMPLATE.md` (enji-guard-radar had none at L65), this pass's docs PR only adds the missing
+     templates, copied from code-factory's `docs/tech_debt/TEMPLATE.md` and `docs/ideas/TEMPLATE.md` (the ideas one carries `Ready: no`); merge it once checks pass, log
+     `open: debt items next pass`, and file the items on the next pass. Otherwise review that repo's code and file 3-4 debt items from its `docs/tech_debt/TEMPLATE.md` with `file:line` evidence and `Severity:`/`Effort:` labels,
      check one of them by hand against the code (drop it if the code disagrees), open a docs PR and merge it once checks pass. Do this in a worktree
      (`make worktree.new SLUG=<slug>` for code-factory; a worktree of the radar checkout for radar), never in a root checkout. `cf-debt` queues the items when the repo's
      `debt.enabled` is true; you never change that or `maxQueued` (section 3).
