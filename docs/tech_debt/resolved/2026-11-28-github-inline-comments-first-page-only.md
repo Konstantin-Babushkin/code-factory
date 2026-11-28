@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0196 commit "fix(t3): github port reads every page of inline review comments"
 Date: 2026-11-28
 Source: night debt audit 3 (read of lib/ports/github.ts)
 Related files:
@@ -27,3 +28,5 @@ A silent partial read, against the no-silent-fallback rule in CODING_VALUES.md.
 Add `--paginate` to the `gh api` call (gh joins the JSON arrays of all pages; check the joined
 output against the gh 2.106.0 behaviour before relying on it), keep `parseInline` as is, update the
 github-real test, and add a fake-gh case with two pages where the comment after `since` is on page 2.
+
+Note: `--paginate` alone does not join pages (gh 2.106.0: each page is a separate JSON array); the fix uses `--paginate --slurp` and flattens the pages.

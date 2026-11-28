@@ -194,10 +194,11 @@ const parseChecks = (raw: string): ReadonlyArray<PrCheck> | null => {
   }));
 };
 
+// `gh api --paginate --slurp` answers one array holding each page's array of comments.
 const parseInline = (raw: string): ReadonlyArray<PrComment> | null => {
-  const list = parseJson(raw);
-  if (!Array.isArray(list)) return null;
-  return list.map(asRecord).map((c): PrComment => {
+  const pages = parseJson(raw);
+  if (!Array.isArray(pages) || !pages.every(Array.isArray)) return null;
+  return pages.flat().map(asRecord).map((c): PrComment => {
     const line = c.line ?? c.original_line;
     return {
       author: text(asRecord(c.user).login),
@@ -246,7 +247,7 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
   const readInline = async (pr: PullRequestRef): Promise<{ readonly kind: "read"; readonly comments: ReadonlyArray<PrComment> } | PrFailure> => {
     const match = PR_URL.exec(pr.url);
     if (match === null) return { kind: "failed", reason: `not a pull request URL: ${pr.url}` };
-    const run = await gh(["api", `repos/${match[1]}/${match[2]}/pulls/${match[3]}/comments?per_page=${INLINE_PER_PAGE}`], pr.project);
+    const run = await gh(["api", "--paginate", "--slurp", `repos/${match[1]}/${match[2]}/pulls/${match[3]}/comments?per_page=${INLINE_PER_PAGE}`], pr.project);
     if (run.code !== 0) return isNotFound(run) ? { kind: "not-found" } : failed("gh api comments", run);
     const comments = parseInline(run.stdout);
     return comments === null ? { kind: "failed", reason: `gh api gave an unreadable answer: ${P.tail(run.stdout, REASON_LIMIT)}` } : { kind: "read", comments };
