@@ -23,7 +23,7 @@ const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
 
 const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
-const { debtRunState, debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
+const { debtBrief, debtRunState, debtTitle, debtToStart } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 // The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
@@ -364,7 +364,7 @@ const debtOnce = Effect.gen(function* () {
       const body = texts.get(f) ?? "";
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
-        brief: `Fix this tech-debt item (${f}). Remove the file in the same change once it is resolved.\n\n${body}`,
+        brief: debtBrief(f, body),
       }, { key });
       started.push(`${repo}: ${f}`);
     }

@@ -91,3 +91,17 @@ export const debtToStart = (
 
 export const debtTitle = (path: string, body: string): string =>
   (/^#\s+(.+)$/m.exec(body)?.[1] ?? path.split("/").pop()?.replace(/\.md$/, "") ?? path).slice(0, 80);
+
+// A closed item moves to the `resolved` directory next to its `active` one (AGENTS.md, L32); it is never deleted.
+export const debtBrief = (path: string, body: string): string => {
+  const slash = path.lastIndexOf("/");
+  const parent = slash < 0 ? "" : path.slice(0, slash).replace(/[^/]*$/, "");
+  const resolved = `${parent}resolved/`;
+  return [
+    `Fix this tech-debt item (${path}).`,
+    `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in:\` line with the commit, and \`git mv\` the file into \`${resolved}\`.`,
+    "If it is not worth fixing or duplicates another item, set `Status: wontfix` and a `Closed: <date>, <reason>` line instead, and move it the same way. Never delete the file.",
+    "",
+    body,
+  ].join("\n");
+};

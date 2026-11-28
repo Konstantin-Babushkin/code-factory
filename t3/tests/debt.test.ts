@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import * as debt from "../workflows/lib/debt.ts";
 
-const { debtRunState, debtTitle, debtToStart, parseDebtItem } = debt;
+const { debtBrief, debtRunState, debtTitle, debtToStart, parseDebtItem } = debt;
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
@@ -144,4 +144,21 @@ test("debtRunState startedKeys has every run key, a keyless run as the empty str
   const state = debtRunState([{ id: "1", key: "cf/r/debt/d/a.md/" }, { id: "2" }, { id: "3", key: null }], new Set(), "r");
   assert.deepEqual([...state.startedKeys].sort(), ["", "cf/r/debt/d/a.md/"]);
   assert.deepEqual([...debtRunState([], new Set(), "r").startedKeys], []);
+});
+
+test("debtBrief tells the agent to move the item to the sibling resolved dir, never to delete it", () => {
+  const cases: ReadonlyArray<[string, string]> = [
+    ["docs/tech_debt/active/a.md", "docs/tech_debt/resolved/"],
+    ["debt/active/a.md", "debt/resolved/"],
+    ["active/a.md", "resolved/"],
+  ];
+  for (const [path, resolved] of cases) {
+    const brief = debtBrief(path, "# T\nBody");
+    assert.ok(brief.includes(`(${path})`), path);
+    assert.ok(brief.includes("`Status: resolved`") && brief.includes("`Resolved in:`"), path);
+    assert.ok(brief.includes(`\`git mv\` the file into \`${resolved}\``), path);
+    assert.ok(brief.includes("`Status: wontfix`") && brief.includes("`Closed:"), path);
+    assert.ok(!/remove the file/i.test(brief), path);
+    assert.ok(brief.endsWith("\n\n# T\nBody"), path);
+  }
 });
