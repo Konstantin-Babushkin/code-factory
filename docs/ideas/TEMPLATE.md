@@ -1,6 +1,8 @@
 # <short title>
 
 Date: YYYY-MM-DD
+Ready: no
+<!-- Ready: only the human sets `yes` (L65): the watcher then turns the idea into one task when the repo's queue is empty and never edits this file. -->
 Source: <what surfaced it>
 Related files:
 - <path>
