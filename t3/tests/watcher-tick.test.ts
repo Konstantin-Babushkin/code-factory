@@ -187,7 +187,7 @@ test("a replay of the thread step that finds the thread still in its first turn 
   const s = scene();
   s.engine.crash = { at: "thread", when: "after-effect" };
   const outcome = await run(s);
-  assert.equal(outcome.status, "stopped");
+  assert.equal(outcome.status, "completed");
   assert.equal(outcome.restarts, 1);
   assert.equal(s.t3.startedThreads.length, 1);
   assert.deepEqual(s.t3.sentToThreads, []);
