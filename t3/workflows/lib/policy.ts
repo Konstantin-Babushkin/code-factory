@@ -691,6 +691,10 @@ export const runtimeProblemText = (result: { readonly kind: "unavailable"; reado
 // How far the merged base could be put in front of the check: `ready` is the one good end.
 export type PostBaseOutcome = "ready" | "no-live-root" | "not-on-base" | "worktree-failed";
 
+// GitHub may set the merge commit, and the fetch may see it, a moment after the merge call returns: only `not-on-base` can
+// change by waiting. No root and a failed worktree are the host's state, and `ready` is the end.
+export const isPostBaseRetryable = (outcome: PostBaseOutcome): boolean => outcome === "not-on-base";
+
 export type LiveCriterionResult = { readonly criterion: string; readonly isUserVisible: boolean; readonly met: boolean; readonly evidence: string };
 export type LiveBaselineResult = { readonly check: string; readonly met: boolean; readonly evidence: string };
 // What the live-check agent observed on the running merged base.

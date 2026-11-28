@@ -268,6 +268,7 @@ const pipelineFor = (version: number) => createPipeline({
   policy: policyModule,
   budget: budgetModule,
   clock: { now: Date.now },
+  pause: (seconds) => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); }),
   prompts: {
     load: async () => {
       const read = host.prompts(`${DIR}prompts/`);

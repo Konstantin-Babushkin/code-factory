@@ -130,8 +130,14 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
 
   // GitHub shows no merge commit for the merged PRs (a scenario's seam).
   noMergeCommit = false;
+  // The next reads of a merged PR show no merge commit yet (GitHub sets it a moment after the merge returns).
+  hiddenMergeCommitReads = 0;
+
+  // Called when a PR becomes merged (a scenario's seam).
+  afterMerge: (() => void) | null = null;
 
   private markMerged(pr: FakePr): void {
+    this.afterMerge?.();
     pr.state = "merged";
     pr.mergeCommit = this.noMergeCommit ? null : MERGE_SHA;
   }
@@ -183,7 +189,12 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
       const seed = nth<PollSeed>(this.polls, this.calls.poll++, { state: "open", changesRequested: null });
       this.applyPoll(pr, seed);
     }
-    return { kind: "read", pr: this.viewOf(pr, options.since) };
+    const view = this.viewOf(pr, options.since);
+    if (pr.state === "merged" && this.hiddenMergeCommitReads > 0) {
+      this.hiddenMergeCommitReads--;
+      return { kind: "read", pr: { ...view, mergeCommit: null } };
+    }
+    return { kind: "read", pr: view };
   }
 
   async findRevertPr(ref: PullRequestRef, prTitle: string): Promise<FindPrResult> {
@@ -226,6 +237,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
       }
       return yield* this.engine().promise((): Promise<never> => Promise.reject(new Error(refusal)));
     }
+    this.afterMerge?.();
     pr.state = "merged";
     pr.mergeMethod = mergeMethod;
     pr.mergeCommit = MERGE_SHA;

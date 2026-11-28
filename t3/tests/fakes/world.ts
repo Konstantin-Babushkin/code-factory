@@ -80,6 +80,8 @@ export class FakeWorld {
   // The post-merge command of the live check, and where it ran.
   readonly postCommandRuns: { readonly dir: string; readonly command: string; readonly timeoutMinutes: number }[] = [];
   // The merge commits the live check was asked to find on the base.
+  // The waits the pipeline asked for between tries, in seconds.
+  readonly pauses: number[] = [];
   readonly baseRequests: { readonly mergeCommit: string | null }[] = [];
   readonly redCheckRuns: { readonly worktree: string; readonly testCommand: string | null }[] = [];
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
@@ -110,6 +112,7 @@ export class FakeWorld {
     this.runtime = new FakeRuntime({ ...world, host, models: (_dir, project) => world.model(project) });
     this.github = new FakeGitHub(clock, repoUrl);
     this.fakeGit = FakeGit.forScenario(MERGE_SHA, baseRef);
+    this.github.afterMerge = () => this.fakeGit.startLag();
     this.ops = createRepoOps({ policy, git: this.fakeGit, shell: new FakeShell(), github: this.github, host: createHost({ log: () => {} }), tempDir: this.tempDir, liveRoot: () => this.liveRoot });
   }
 

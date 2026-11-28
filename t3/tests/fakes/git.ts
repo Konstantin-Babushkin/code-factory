@@ -119,6 +119,14 @@ export class FakeGit implements GitPort, GitScene {
     if (co === null) return fail(`fatal: not a git repository: ${dir}`);
     const heads = co.repo.remote === null ? undefined : this.remotes.get(co.repo.remote);
     if (heads === undefined) return fail("fatal: 'origin' does not appear to be a git repository");
+    if (this.lagging !== null && this.lagging.baseRef === baseRef) {
+      if (this.lagging.fetchesLeft > 0) {
+        this.lagging.fetchesLeft--;
+        co.repo.tracking.set(baseRef, this.lagging.staleSha);
+        return ok;
+      }
+      this.lagging = null;
+    }
     const sha = heads.get(baseRef);
     if (sha === undefined) return fail(`fatal: couldn't find remote ref ${baseRef}`);
     co.repo.tracking.set(baseRef, sha);
@@ -427,6 +435,20 @@ export class FakeGit implements GitPort, GitScene {
     heads.set(baseRef, rewritten.sha);
     return rewritten.sha;
   }
+
+  // From the moment the PR is merged, the next `fetches` fetches of origin/<baseRef> still show a base without the merge commit;
+  // the one after shows the real tip.
+  lagBase(baseRef: string, fetches: number): void {
+    this.lagPlan = { baseRef, fetches };
+  }
+  startLag(): void {
+    if (this.lagPlan === null) return;
+    const stale = this.makeCommit([], this.withFiles(EMPTY_TREE, { "README.md": "before the merge" }), "before the merge", undefined);
+    this.lagging = { baseRef: this.lagPlan.baseRef, fetchesLeft: this.lagPlan.fetches, staleSha: stale.sha };
+    this.lagPlan = null;
+  }
+  private lagPlan: { baseRef: string; fetches: number } | null = null;
+  private lagging: { baseRef: string; fetchesLeft: number; staleSha: string } | null = null;
 
   private scenarioOrigin(): Map<string, string> {
     const heads = this.adoptFrom === null ? undefined : this.remotes.get(this.adoptFrom);

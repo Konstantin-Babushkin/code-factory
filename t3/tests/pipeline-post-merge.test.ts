@@ -242,6 +242,42 @@ test("a PR GitHub gives no merge commit for: held, no revert PR", async () => {
   await assertNotJudged(r, /GitHub reports no merge commit/);
 });
 
+test("a merge commit GitHub sets a moment late: the check waits, tries again and passes", async () => {
+  const r = await run({ setup: (w) => { w.github.hiddenMergeCommitReads = 2; } });
+  assert.equal(resultOf(r).outcome, "merged, live check passed");
+  assert.equal(journalOf<{ outcome: string }>(r, "pm-base").outcome, "ready");
+  assert.deepEqual(r.world.pauses, [10, 10]);
+  assert.equal(holdOf(r), undefined);
+  assert.equal(r.world.reverts().length, 0);
+  const retryLines = r.engine.logs.filter((l) => l.includes("base try "));
+  assert.equal(retryLines.length, 2);
+  assert.ok(retryLines.every((l) => l.includes(RUN_ID) && l.includes(PR) && l.includes("GitHub reports no merge commit")), retryLines.join("\n"));
+});
+
+test("a fetch that does not see the merge yet: the check waits, fetches again and passes", async () => {
+  const r = await run({ setup: (w) => { w.fakeGit.lagBase("main", 2); } });
+  assert.equal(resultOf(r).outcome, "merged, live check passed");
+  assert.deepEqual(r.world.pauses, [10, 10]);
+  assert.deepEqual([journalOf<{ outcome: string }>(r, "pm-base").outcome], ["ready"]);
+});
+
+test("a merge commit that never shows up: bounded tries, then held as before, not a pass", async () => {
+  const r = await run({ setup: (w) => { w.github.standings = [{ state: "MERGED", checks: "none" }]; w.github.noMergeCommit = true; } });
+  await assertNotJudged(r, /GitHub reports no merge commit/);
+  assert.deepEqual(r.world.pauses, [10, 10, 10, 10, 10]);
+  const rewritten = await run({ setup: (w) => { w.fakeGit.rewriteBase("main"); } });
+  await assertNotJudged(rewritten, /is not an ancestor of the tip/);
+  assert.equal(rewritten.world.pauses.length, 5);
+});
+
+test("a host problem is final at once: no wait, no second try", async () => {
+  const noRoot = await run({ setup: (w) => { w.liveRoot = null; } });
+  assert.deepEqual(noRoot.world.pauses, []);
+  const noWorktree = await run({ setup: (w) => { w.fakeGit.addWorktreeAtFailure = "fatal: no space left on device"; } });
+  await assertNotJudged(noWorktree, /worktree-failed.*no space left on device/);
+  assert.deepEqual(noWorktree.world.pauses, []);
+});
+
 test("a worktree that cannot be made: held, no revert PR, nothing started", async () => {
   const r = await run({ setup: (w) => { w.fakeGit.addWorktreeAtFailure = "fatal: no space left on device"; } });
   await assertNotJudged(r, /worktree-failed.*no space left on device/);

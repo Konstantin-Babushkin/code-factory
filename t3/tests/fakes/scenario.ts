@@ -145,6 +145,7 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
     version: opts.version ?? 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    pause: async (seconds) => { world.pauses.push(seconds); },
     prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend,
   });
   try {
