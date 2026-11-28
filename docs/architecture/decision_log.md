@@ -1897,8 +1897,26 @@ Compose stack at the task commit, and again on the merged base.
     (`docs/tech_debt/active/2026-11-27-docker-fixtures-are-hand-written.md`). Unknown until the
     live test: what `up --wait` does with a service that exits 0, and whether `onEnd` runs on a
     cancel.
-  - Live test on `spike` (`docs/guides/t3-workflows.md`, "Live test of the runtime on a Docker host"):
-    **not run yet**. Results go here.
+  - Live test on `spike` (`docs/guides/t3-workflows.md`, "Live test of the runtime on a Docker host"),
+    2026-11-28, Docker 29.10.1 client / 29.10.0 daemon, image at origin/main of that day: **steps 1 to 5 passed;
+    step 6 (numbers) not recorded yet.**
+    - Step 1: `host-docker: on`, `docker ps` inside the container works, a file under `/home/factory/cf-live`
+      is visible to a host `docker run` bind.
+    - Step 2: `contract.live SCENES="docker smoke-product"`: 2 passed, 0 skipped; no `cf-spike-*` project left.
+      It first failed twice, both fixed: the smoke `web` service declared no port (`expose: ["8080"]` added,
+      smoke PR #97), and the Makefile's instance selector shadowed the runtime `CF_INSTANCE`, so stacks were
+      named `cf-radar-*` on `spike` (#155).
+    - Step 3: T-0102 (spike numbering) `rt-plan`, `rt-start`, `accept`, `rt-stop`, merge (smoke PR #99),
+      `pm-base`, `pm-start`, live check `verdict pass`, `pm-stop`; completed, no stack left.
+    - Step 4: T-0103 replaced the page; the pre-merge acceptance passed it (the baseline is checked only after
+      the merge), the live check said `broken` (body `<p>maintenance</p>`), revert PR (smoke #101) opened and
+      not merged by the workflow, hold set; the operator merged the revert and unheld.
+    - Step 5: a hand-started `cf-spike-pre-deadbeefdeadbeef` was removed by `rt-orphans` (`orphan stopped`),
+      `unowned-probe` was left running; `docker restart factory-spike` during T-0104 replayed the run without
+      a second stack; it ended merged (smoke #106), `verdict pass`, no `cf-spike-*` project left.
+    - Still unknown: what `up --wait` does with a service that exits 0, and whether `onEnd` runs on a cancel.
+    - Seen: every replay logs the journaled runtime lines again (`plan ready`, `start started`), so the log
+      shows one start per replay although the daemon saw one.
 
 Reason: operator decision (2026-11-27); `docs/ideas/2026-11-27-run-products-from-cf-tasks.md`.
 
