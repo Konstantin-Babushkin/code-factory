@@ -125,6 +125,17 @@ def test_update_drives_the_radar_instance_by_default() -> None:
     assert result.stdout.strip().splitlines()[-1] == "infra/factory/update.sh radar"
 
 
+PROBE = "--eval=probe: ; @echo $$CF_INSTANCE"
+
+
+@pytest.mark.parametrize("selector", [[], ["INSTANCE=demo"]])
+def test_the_runtime_cf_instance_reaches_recipes_unchanged(selector: list[str]) -> None:
+    result = make("probe", PROBE, *selector, extra_env={"CF_INSTANCE": "spike"})
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "spike"
+
+
 def write_env(name: str, *lines: str) -> None:
     (INSTANCES / name / ".env").write_text(
         "\n".join((f"INSTANCE_NAME={name}", *lines, "")), "utf-8"

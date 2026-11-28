@@ -136,7 +136,7 @@ def test_makefile_update_target_runs_the_host_update_script() -> None:
     targets = MAKEFILE.read_text(encoding="utf-8")
 
     assert "factory.update:" in targets
-    assert "\t@infra/factory/update.sh $(CF_INSTANCE)\n" in targets
+    assert "\t@infra/factory/update.sh $(FACTORY_INSTANCE)\n" in targets
 
 
 @pytest.mark.parametrize("path", ["infra/factory/cf/cf.tar"])
