@@ -99,11 +99,7 @@ def cmd_answer(ctx: Context, argv: list[str]) -> None:
 
 def cmd_pause(ctx: Context, argv: list[str]) -> None:
     need_args(argv, 1)
-    try:
-        minutes = int(argv[0])
-    except ValueError as error:
-        raise UsageError from error
-    until = pause.pause_until(ctx.now(), minutes)
+    until = pause.pause_until(ctx.now(), pause.parse_pause_minutes(argv[0]))
     ctx.t3.store_set("cf/pause", pause.pause_value(until, argv[1:]))
     print(f"paused until {until}")
 

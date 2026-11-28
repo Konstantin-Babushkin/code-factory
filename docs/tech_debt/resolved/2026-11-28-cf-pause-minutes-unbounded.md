@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: T-0199 commit "fix(cf): reject cf pause minutes outside 1..525600"
 Date: 2026-11-28
 Source: night debt audit 3 (read of t3/bin/cf/cli.py and pause.py)
 Related files:

@@ -152,6 +152,23 @@ def test_pause_needs_a_number_of_minutes(world: World, argv: tuple[str, ...]) ->
     assert world.t3.store == {}
 
 
+@pytest.mark.parametrize("minutes", ["0", "-30", "525601", "99999999999"])
+def test_pause_rejects_minutes_outside_one_to_a_year(
+    world: World, capsys: pytest.CaptureFixture[str], minutes: str
+) -> None:
+    assert world.cf("pause", minutes) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "cf pause <minutes>" in captured.err
+    assert world.t3.store == {}
+
+
+@pytest.mark.parametrize("minutes", ["1", "525600"])
+def test_pause_accepts_the_smallest_and_largest_minutes(world: World, minutes: str) -> None:
+    assert world.cf("pause", minutes) == 0
+    assert "cf/pause" in world.t3.store
+
+
 def test_unpause_wakes_each_run_waiting_on_the_pause_and_survives_a_failed_wake(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
