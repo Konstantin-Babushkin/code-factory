@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  baselineChecks, postDirName, postMergeHoldReason, postMergeStopMessage, postMergeVerdict, revertNoteText, runDirRemoval,
-  type LiveReport, type PostMergeEnd,
+  baselineChecks, isPostBaseRetryable, postDirName, postMergeHoldReason, postMergeStopMessage, postMergeVerdict, revertNoteText, runDirRemoval,
+  type LiveReport, type PostBaseOutcome, type PostMergeEnd,
 } from "../workflows/lib/policy.ts";
 
 const good: LiveReport = {
@@ -14,6 +14,15 @@ const good: LiveReport = {
   baseline: [{ check: "login works", met: true, evidence: "logged in" }],
 };
 const report = (over: Partial<LiveReport> = {}, criteria = 1, baseline = 1): PostMergeEnd => ({ stage: "report", report: { ...good, ...over }, criteria, baseline });
+
+describe("which merged-base outcome is worth another try", () => {
+  const table: ReadonlyArray<readonly [PostBaseOutcome, boolean]> = [
+    ["ready", false], ["no-live-root", false], ["not-on-base", true], ["worktree-failed", false],
+  ];
+  for (const [outcome, isRetryable] of table) {
+    test(`${outcome} is ${isRetryable ? "retried" : "final"}`, () => assert.equal(isPostBaseRetryable(outcome), isRetryable));
+  }
+});
 
 describe("what a post-merge check that ended early means", () => {
   const table: ReadonlyArray<readonly [string, PostMergeEnd, "broken" | "cannot-judge", RegExp]> = [

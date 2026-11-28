@@ -239,10 +239,11 @@ blamed on a PR that is not the culprit: read the evidence before merging the rev
 
 **Not proven by `make verify`.** The decisions and the step order are, on the fake engine, fake git, GitHub and runtime
 (`t3/tests/pipeline-post-merge.test.ts`, the table tests of `post-merge-policy.test.ts`). The real Docker lifecycle and a real revert
-after a human merge are the operator's live test on `spike`. ASSUMPTIONS, not checked against the real systems: GitHub's `mergeCommit`
-is set when the merge returns (a merge queue or an eventual one would be `cannot-judge`); for a `rebase` merge it is the last rebased
-commit, which is on the base; T3 accepts a commit SHA as the `baseRef` of an agent's worktree; `git fetch` right after GitHub reports
-the merge sees it; `onEnd` runs on a cancel and waits for the step in flight (as for the runtime check). The live-check agent is not
+after a human merge are the operator's live test on `spike`. `pm-base` reads the PR and
+prepares the base up to 6 times, 10 s apart, while the outcome is `not-on-base` (no `mergeCommit` yet, the fetch does not see the merge
+yet); a merge queue slower than about a minute is still `cannot-judge`. ASSUMPTIONS, not checked against the real systems: for a `rebase`
+merge GitHub's `mergeCommit` is the last rebased commit, which is on the base; T3 accepts a commit SHA as the `baseRef` of an agent's
+worktree; `onEnd` runs on a cancel and waits for the step in flight (as for the runtime check). The live-check agent is not
 held by the spend limit (a merged PR must not stay unchecked), only by the global pause. Rollback: `enabled: false`, or no `runtime`
 block; cf@7 then runs as cf@6.
 

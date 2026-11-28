@@ -231,6 +231,7 @@ export type PipelineDeps = {
   readonly policy: typeof PolicyModule;
   readonly budget: typeof BudgetModule;
   readonly clock: { now(): number };
+  readonly pause: (seconds: number) => Promise<void>;
   readonly prompts: { load(): Promise<Prompts> };
   readonly git: GitOps;
   readonly github: GitHubPort;
@@ -251,6 +252,10 @@ type Ctx = {
   // null: no runtime check in this run (cf@6, or the repo did not switch it on).
   runtime: PolicyModule.RuntimeSettings | null;
 };
+
+// `pm-base` tries the merged base this many times, waiting this long between tries (the revert-PR lookup waits the same way).
+const POST_BASE_TRIES = 6;
+const POST_BASE_PAUSE_SECONDS = 10;
 
 export const createPipeline = (d: PipelineDeps): Pipeline => {
   const e = d.engine;
@@ -775,13 +780,23 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const at = { sha: "-", project: "-" };
     const say = (line: string): Eff<void> => e.logInfo(`${ctx.id} post-merge (run ${ctx.runId}, PR ${prRef.url}, sha ${at.sha}, project ${at.project}): ${line}`);
 
-    const base = yield* e.step("pm-base", S.postBase, io(async (): Promise<PostBase> => {
+    const retries: string[] = [];
+    const tryBase = async (): Promise<PostBase> => {
       const read = await d.github.readPr(prRef);
-      const found: PostBase = read.kind !== "read"
+      return read.kind !== "read"
         ? { outcome: "not-on-base", tip: "", mergeCommit: "", dir: "", detail: `could not read the PR: ${P.prFailureText(read)}` }
         : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
+    };
+    const base = yield* e.step("pm-base", S.postBase, io(async (): Promise<PostBase> => {
+      let found = await tryBase();
+      for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(found.outcome); attempt++) {
+        retries.push(`base try ${attempt} of ${POST_BASE_TRIES} was ${found.outcome}: ${safe(found.detail)}; trying again in ${POST_BASE_PAUSE_SECONDS}s`);
+        await d.pause(POST_BASE_PAUSE_SECONDS);
+        found = await tryBase();
+      }
       return { ...found, detail: safe(found.detail) };
     }));
+    for (const line of retries) yield* say(line);
     at.sha = base.tip === "" ? "-" : base.tip;
     yield* say(`base ${base.outcome}${base.detail === "" ? "" : `: ${base.detail}`}; merge commit ${base.mergeCommit === "" ? "-" : base.mergeCommit}`);
 
