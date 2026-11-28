@@ -72,11 +72,14 @@ export const hostContract = (subject: HostSubject): void => {
       failureNaming(port.repoConfigs(dir), `${dir}/list.json`);
     });
 
-    test("the alerts and prices files are read by name; a missing or malformed one is a failure naming it", () => {
+    test("the alerts, prices and watcher files are read by name; a missing or malformed one is a failure naming it", () => {
       const { port, dir } = subject.open();
       port.writeFile(`${dir}/alerts.json`, '{"diskMinFreeGb":2}');
       assert.deepEqual(port.configJson(dir, "alerts.json"), { ok: true, value: { diskMinFreeGb: 2 } });
       failureNaming(port.configJson(dir, "prices.json"), `${dir}/prices.json`);
+      failureNaming(port.configJson(dir, "watcher.json"), `${dir}/watcher.json`);
+      port.writeFile(`${dir}/watcher.json`, '{"instanceId":"claudeAgent"}');
+      assert.deepEqual(port.configJson(dir, "watcher.json"), { ok: true, value: { instanceId: "claudeAgent" } });
       port.writeFile(`${dir}/prices.json`, "{oops");
       failureNaming(port.configJson(dir, "prices.json"), `${dir}/prices.json`);
     });

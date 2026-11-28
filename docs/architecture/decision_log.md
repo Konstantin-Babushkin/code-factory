@@ -1945,3 +1945,50 @@ kept `mergeOutcome`, the reader of the state JSON that cf@5 and cf@6 journaled t
   second step inside cf@8 "for symmetry" (it would only restate the verdict).
 
 Reason: debt item `2026-11-27-yolo-merge-state-step-redundant.md` (T-0154), re-queued as T-0182 after cf@7 landed.
+
+## L63 — Watcher is a role (skill) played on a schedule by `cf-watcher`; shifts from config, manual override in the store (supersedes L49 for gate answering)
+
+T-0188 and T-0189 waited about 3 h on the spec gate: a chat session played "watcher" from an ad-hoc prompt and its
+scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v1 runner and `cf-watch` only alerts.
+
+- **Role.** `.ai_skills/watcher/SKILL.md` is the one script. Any session (the clock's agent, Codex, a manual chat) plays it
+  identically. It approves spec and plan gates, answers `revise` grounded in this log when the agent asked questions,
+  retries a failed step once (counted from `pauses` in `t3 workflow list --json`), clears a proven false red, restarts a
+  deferred item, and files and merges debt work when the feeder is empty. What it hands to the human (host, credentials,
+  external blockers) is a list in the shift report, never a blocking question.
+- **Clock.** `t3/workflows/cf-watcher.ts`, `every("20 minutes")`. A tick reads the shift (pure `shiftAt`, `lib/policy.ts`) in a
+  `step.try`; without an open shift held by `cron` it ends `stop("no open shift")` (never `skip`: the runs stay visible).
+  Otherwise one `agent.try` plays the skill, model from `config/watcher.json`, `timeout` 15 min: shorter than the interval, so
+  a run ends before the next tick and the body has no `sleep` or `wait`. A failed agent ends the run as data and never pauses it
+  for a person. `daily` is not used for shift start: a `daily` missed by more than 10 min is skipped, so a restart would lose the shift.
+- **Shifts.** `config/watcher.json` = `{ instanceId, model, shifts: [{ name, from, to }] }`; the time zone is the one of
+  `config/alerts.json`. `from` is inclusive, `to` exclusive, `from > to` wraps midnight, the first matching shift wins. A shift's
+  date is its start date in that zone (a night shift keeps one key across midnight). A malformed file ends the tick `stopped`
+  with the reason.
+- **Store** (T3 store, no new `cf` command; the human uses `t3 workflow store set`):
+  `cf/shift/watcher = {until, holder}` is the manual override until `until` (`until` may be left out: no expiry); `holder` is `cron`, a thread id (a manual session plays
+  the role) or `none` (off). One holder acts at a time; an expired override falls back to the schedule.
+  `cf/watcher/log/<shift>/<date>` holds the typed entries `{at, item, action, outcome}`: each tick is a fresh thread with no
+  memory, so the next tick and the next shift read the log, and unresolved items carry over.
+  `cf/watcher/report/<shift>/<date>` is the shift report with its "for the human" list; the first tick of a later shift writes
+  the report of an ended shift that has none.
+- **Guardrails.** `.claude/settings.json` denies force push (`--force*`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**`.
+  **Prompt-only, not enforced by a rule:** the watcher never merges a revert PR and never approves a task with an external
+  blocker (for example T-0159, T-0170, T-0175). A permission rule cannot tell those PRs and tasks apart from the ones it may
+  touch, so only the skill text holds them; the shift log is how a violation is found.
+- **Evidence** (`cf-watch`, 409 ticks over 34 h): the next tick is the previous run's start plus the interval, the largest gap
+  was 335 s, and the T3 restart on 2026-11-27 14:21 did not break the sequence (14:19:29, 14:24:29). Not verified: a run longer
+  than the interval; the 15 min timeout avoids it.
+- **Probed, 2026-11-28, T3 0.1.12, throwaway second T3 server** (own `--base-dir`, `cf-watcher.ts` and the tree's `lib/` in its
+  `workflows/`; the live factory untouched): the file registers `cf-watcher@1`; a tick with `cf/shift/watcher = {"holder":"none"}`
+  (no `until`) or a thread-id holder ends `stopped` `no open shift`; with holder `cron` the body reaches `agent.try`, and an agent that
+  cannot start (project path missing) ends the run `stopped` `watcher agent failed: ...`, `pauses` 0; an override entry that does not fit
+  its schema (`{"until":5}`) ends `stopped` `cannot read the shift: ...` (`step.try` turns the decode failure into data); a `watcher.json`
+  without `model` ends `stopped` with the reason. Not probed: an agent that starts and runs the skill (it spends a real turn); that is the
+  operator's first live shift after `make t3.deploy`.
+- **Not chosen.** A watcher inside `cf.ts` (the pipeline must stay free of operator policy); a `daily` shift clock (see above);
+  a `cf` command for the override (the store CLI is enough); a blocking question to the human (the point is that nobody waits).
+- **Rollback.** Set `cf/shift/watcher` to `{"until": "<far future>", "holder": "none"}`, or delete `cf-watcher.ts` from
+  `~/.t3/workflows` (deploy drops a top-level file the tree no longer has). Nothing else reads the keys above.
+
+Reason: operator decision (2026-11-28); implements `docs/ideas/done/2026-11-26-cf-manager-agent.md`.

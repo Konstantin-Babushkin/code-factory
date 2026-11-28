@@ -775,3 +775,113 @@ export const postMergeStopMessage = (problem: PostMergeProblem, prUrl: string, r
   problem.kind === "broken"
     ? `live check failed: ${prUrl} merged, ${revertNote ?? "revert PR not opened"}, ${repo} on hold (cf unhold ${repo})`
     : `live check could not judge: ${prUrl} merged, no revert PR opened, ${repo} on hold (cf unhold ${repo}): ${cut(problem.reason, 300)}`;
+
+// ---------- watcher shifts (L63) ----------
+
+export type ShiftWindow = { readonly name: string; readonly from: string; readonly to: string };
+export type WatcherSettings = { readonly model: ModelRef; readonly shifts: ReadonlyArray<ShiftWindow> };
+export type WatcherSettingsResult =
+  | { readonly ok: true; readonly value: WatcherSettings }
+  | { readonly ok: false; readonly reason: string };
+// `until` is an ISO instant, or null for an override that never expires; `holder` is `cron`, a thread id or `none`.
+export type ShiftOverride = { readonly until: string | null; readonly holder: string };
+export type ShiftSchedule = { readonly timeZone: string; readonly shifts: ReadonlyArray<ShiftWindow> };
+export type ActiveShift = { readonly name: string; readonly holder: string; readonly date: string };
+
+export const CRON_HOLDER = "cron";
+export const MANUAL_SHIFT = "manual";
+
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const SHIFT_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+const minutesOfDay = (clock: string): number => {
+  const m = CLOCK.exec(clock);
+  return m === null ? NaN : Number(m[1]) * 60 + Number(m[2]);
+};
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+const shiftProblem = (raw: unknown, i: number): string | null => {
+  const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const where = `shifts[${i}]`;
+  if (!nonEmpty(o.name) || !SHIFT_NAME.test(o.name)) return `${where}.name must be lowercase letters, digits and dashes`;
+  if (!nonEmpty(o.from) || !CLOCK.test(o.from)) return `${where}.from must be HH:MM`;
+  if (!nonEmpty(o.to) || !CLOCK.test(o.to)) return `${where}.to must be HH:MM`;
+  if (o.from === o.to) return `${where} starts and ends at ${o.from}`;
+  return null;
+};
+
+// config/watcher.json: `instanceId` and `model` of the agent, and the shift windows (the time zone is alerts.json's).
+export const watcherSettings = (raw: unknown): WatcherSettingsResult => {
+  const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  if (!nonEmpty(o.instanceId)) return { ok: false, reason: "watcher.json: instanceId must be a non-empty string" };
+  if (!nonEmpty(o.model)) return { ok: false, reason: "watcher.json: model must be a non-empty string" };
+  if (!Array.isArray(o.shifts) || o.shifts.length === 0) return { ok: false, reason: "watcher.json: shifts must be a non-empty list" };
+  const shifts = o.shifts as ReadonlyArray<unknown>;
+  for (const [i, shift] of shifts.entries()) {
+    const problem = shiftProblem(shift, i);
+    if (problem !== null) return { ok: false, reason: `watcher.json: ${problem}` };
+  }
+  const names = shifts.map((s) => (s as ShiftWindow).name);
+  if (new Set(names).size !== names.length) return { ok: false, reason: "watcher.json: shift names must be unique" };
+  return {
+    ok: true,
+    value: {
+      model: { instanceId: o.instanceId, model: o.model },
+      shifts: shifts.map((s) => ({ name: (s as ShiftWindow).name, from: (s as ShiftWindow).from, to: (s as ShiftWindow).to })),
+    },
+  };
+};
+
+type LocalTime = { readonly date: string; readonly yesterday: string; readonly minutes: number };
+
+const localTime = (now: Date, timeZone: string): LocalTime => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const part = (t: string): number => Number(parts.find((p) => p.type === t)?.value);
+  const [y, mo, d] = [part("year"), part("month"), part("day")];
+  return {
+    date: new Date(Date.UTC(y, mo - 1, d)).toISOString().slice(0, 10),
+    yesterday: new Date(Date.UTC(y, mo - 1, d - 1)).toISOString().slice(0, 10),
+    minutes: part("hour") * 60 + part("minute"),
+  };
+};
+
+const isWithin = (minutes: number, window: ShiftWindow): boolean => {
+  const [from, to] = [minutesOfDay(window.from), minutesOfDay(window.to)];
+  return from < to ? minutes >= from && minutes < to : minutes >= from || minutes < to;
+};
+
+// The shift window that covers `local` and the date it started on: a window that wraps midnight started yesterday after midnight.
+const scheduledShift = (local: LocalTime, shifts: ReadonlyArray<ShiftWindow>): { readonly name: string; readonly date: string } | null => {
+  const window = shifts.find((s) => isWithin(local.minutes, s));
+  if (window === undefined) return null;
+  const wraps = minutesOfDay(window.from) > minutesOfDay(window.to);
+  return { name: window.name, date: wraps && local.minutes < minutesOfDay(window.to) ? local.yesterday : local.date };
+};
+
+// Who holds the shift at `now`: the schedule's shift held by `cron`, unless a manual override that has not expired says
+// otherwise. An override outside every scheduled shift is the shift `manual`. Null: no shift and no override.
+export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverride | null): ActiveShift | null => {
+  const local = localTime(now, schedule.timeZone);
+  const scheduled = scheduledShift(local, schedule.shifts);
+  const until = override === null ? NaN : override.until === null ? Infinity : Date.parse(override.until);
+  if (override !== null && until > now.getTime()) {
+    return { name: scheduled?.name ?? MANUAL_SHIFT, holder: override.holder, date: scheduled?.date ?? local.date };
+  }
+  return scheduled === null ? null : { ...scheduled, holder: CRON_HOLDER };
+};
+
+export const isCronShift = (shift: ActiveShift | null): boolean => shift !== null && shift.holder === CRON_HOLDER;
+
+export const WATCHER_AGENT_TIMEOUT = "15 minutes";
+export const NO_OPEN_SHIFT = "no open shift";
+
+export const watcherBrief = (shift: ActiveShift, nowIso: string): string =>
+  [
+    `You are the cf watcher on shift \`${shift.name}\` of ${shift.date}, holder \`cron\`, tick at ${nowIso}.`,
+    "Run `git fetch origin main`, read `.ai_skills/watcher/SKILL.md` with `git show origin/main:.ai_skills/watcher/SKILL.md`, and play it exactly.",
+    `Shift log key: \`cf/watcher/log/${shift.name}/${shift.date}\`; report key: \`cf/watcher/report/${shift.name}/${shift.date}\`.`,
+    `You have ${WATCHER_AGENT_TIMEOUT}; write every action to the shift log before you end.`,
+  ].join("\n");

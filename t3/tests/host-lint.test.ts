@@ -19,6 +19,7 @@ const WHERE_PROCESS: ReadonlyArray<[string, string]> = [
   ["repo-ops", "workflows/lib/repo-ops.ts"],
   ["cf.ts", "workflows/cf.ts"],
   ["cf-watch.ts", "workflows/cf-watch.ts"],
+  ["cf-watcher.ts", "workflows/cf-watcher.ts"],
 ];
 for (const [where, file] of WHERE_PROCESS) {
   test(`reading process from ${where} fails lint`, async () => {
@@ -33,6 +34,7 @@ const WHERE_FS: ReadonlyArray<[string, string]> = [
   ["livecheck-cli.ts", "workflows/lib/livecheck-cli.ts"],
   ["cf.ts", "workflows/cf.ts"],
   ["cf-watch.ts", "workflows/cf-watch.ts"],
+  ["cf-watcher.ts", "workflows/cf-watcher.ts"],
 ];
 for (const [where, file] of WHERE_FS) {
   test(`importing node:fs from ${where} fails lint`, async () => {
