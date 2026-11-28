@@ -21,6 +21,8 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
   // Threads of the server, by id; a thread the test never held is one the server does not know.
   private readonly threads = new Map<string, ThreadInfo>();
   readonly startedThreads: ThreadStart[] = [];
+  // A thread the fake starts is in its first turn; true: its turn has already ended (a replay then finds it idle).
+  isNewThreadIdle = false;
   readonly sentToThreads: Array<{ readonly threadId: string; readonly message: string }> = [];
   // Every call fails like this (the CLI exited, printed junk, hung or is missing).
   private failure: ((noun: string) => Failure) | null = null;
@@ -105,7 +107,9 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
     if (this.failure !== null) return this.failure("a started thread");
     this.startedThreads.push(request);
     const threadId = `thread-${this.startedThreads.length}`;
-    this.threads.set(threadId, { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" });
+    this.threads.set(threadId, this.isNewThreadIdle
+      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" }
+      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" });
     return { ok: true, threadId };
   }
 

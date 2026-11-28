@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import * as policy from "../workflows/lib/policy.ts";
 import { CRON_HOLDER, type ActiveShift } from "../workflows/lib/policy.ts";
 import { tendShiftThread, type ShiftThreadOutcome, type ShiftThreadTick } from "../workflows/lib/watcher-thread.ts";
 import { FakeT3Cli } from "./fakes/t3cli.ts";
@@ -16,7 +17,7 @@ const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtim
 const tick = (storedThread: string | null, at = AT): ShiftThreadTick => ({ shift: SHIFT, at, project: "/factory/repos/code-factory", model: MODEL, storedThread });
 const tend = async (t3cli: FakeT3Cli, storedThread: string | null, at = AT): Promise<{ outcome: ShiftThreadOutcome; lines: string[] }> => {
   const lines: string[] = [];
-  const outcome = await tendShiftThread({ t3cli, log: (line) => lines.push(line) }, tick(storedThread, at));
+  const outcome = await tendShiftThread({ t3cli, log: (line) => lines.push(line), policy }, tick(storedThread, at));
   return { outcome, lines };
 };
 
@@ -118,14 +119,6 @@ test("the ticks of a shift: the first starts the thread, the next wakes that sam
   assert.equal((await run("2026-11-28T17:20:00.000Z")).kind, "woke");
   assert.equal(t3.startedThreads.length, 1);
   assert.deepEqual(t3.sentToThreads.map((s) => s.message), ["wake: tick at 2026-11-28T16:40:00.000Z", "wake: tick at 2026-11-28T17:20:00.000Z"]);
-});
-
-test("a replayed tick with the id already stored never starts a second thread for the shift", async () => {
-  const t3 = new FakeT3Cli();
-  const first = await tend(t3, null);
-  const replay = await tend(t3, first.outcome.keep);
-  assert.equal(replay.outcome.kind, "skipped");
-  assert.equal(t3.startedThreads.length, 1);
 });
 
 test("a lost thread is replaced once: the tick after the restart sees the new id", async () => {

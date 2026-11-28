@@ -2005,7 +2005,7 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
 - **Tick.** `cf-watcher@2`, `every("20 minutes")`. After the same `shift` step as before (no open shift held by `cron` ends `stopped`,
   `no open shift`), one `thread` step does all the thread I/O and the key read/write, and the run ends at once; the tick never runs an
   `agent` step and never waits for the watcher's turn. The decision is the pure `threadAction` (`lib/policy.ts`, table test), the I/O is
-  `lib/watcher-thread.ts` on the `t3` CLI port (`startThread`, `showThread`, `sendThread` of `ports/t3cli.ts`; the host port is files and
+  `lib/watcher-thread.ts` on the `t3` CLI port; the whole tick body is `lib/watcher-tick.ts` on the engine port, run on the fake engine in the tests (`startThread`, `showThread`, `sendThread` of `ports/t3cli.ts`; the host port is files and
   environment only, it spawns nothing):
   | the tick sees | action | the run |
   |---|---|---|
@@ -2029,10 +2029,19 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
 - **Human messages.** A message typed into the thread counts as "a human asked for it in this shift" (skill section 3: config changes). It never
   allows a revert-PR merge, a force push, or host work. The thread acts for `cron` only while no live override names someone else (skill section 0).
 - **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stays registered **without the trigger** until its
-  last run has ended (runs last under 15 minutes); then delete it with its two policy exports. ASSUMPTION: a trigger fires only for the
-  latest version of a workflow; if both versions tick, `t3 workflow list` shows two runs per interval: remove the v1 body at once.
+  last run has ended (runs last under 15 minutes); then delete it with its two policy exports. Probed 2026-11-28 on a throwaway second T3 server
+  (own `--base-dir`; one file with `cf-trig-probe@1` without a trigger and `cf-trig-probe@2` with `every("1 minute")`): over 3 minutes
+  only version 2 ran, once per interval (`trigger:cf-trig-probe/every:60000:<time>`), version 1 never. Not probed: a trigger change under a v1 run
+  that is still in flight (a run does not carry its trigger).
 - **Alerts.** `cf-watch` alerts on `cf` runs only, so a `stopped` cf-watcher tick still alerts nobody (debt
   `2026-11-28-cf-watcher-failures-never-alert`). When that is built, a busy thread (`is in a turn`) is a normal tick, not an alert.
+- **Probed on a throwaway second T3 server, 2026-11-28** (own `--base-dir` and `T3CODE_HOME`, the tree's `cf-watcher.ts` and `lib/`, a
+  config with an always-open shift; the live factory untouched, server and directory removed after): the file registers `cf-watcher@1` and
+  `cf-watcher@2`; a tick ran the steps `shift` and `thread` and ended `completed` with `started thread mcp:... for shift all 2026-11-28`; the
+  key `cf/watcher/thread/all/2026-11-28` held that id; the thread was titled `cf-watcher: all 2026-11-28` and `full-access`; the next tick
+  found it (its turn had `failed`: the throwaway server has no login, which counts as idle) and ended `completed` with `woke thread ...`, and the
+  thread held the message `wake: tick at <iso>` as its second user message. Not probed there: a busy thread and a gone thread on the real
+  engine (no login, so no turn stays running); both are covered on the fake engine (`t3/tests/watcher-tick.test.ts`).
 - **Spike, 2026-11-28, T3 0.1.12, the live server** (one thread created by me, `T-0204 spike (delete me)`, `mcp:6f7178f4-...`; there is no
   `t3 thread delete`, it is left for a human to archive; nothing else was touched):
   (a) *Runtime mode.* `t3 thread start` has no runtime-mode flag. A thread started with it in the code-factory project got `runtimeMode:
