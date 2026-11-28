@@ -1,7 +1,7 @@
 // live-check's decisions through their real entry: a node process on a temp log dir, as live-check.sh runs it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -91,4 +91,47 @@ test("a log dir that does not exist has no registration (and so no evidence) and
   const missing = join(tmp, "no-such-dir");
   assert.equal(evidence(missing, "0", "h"), "none\nno-record\n");
   assert.equal(livecheck("load-failures", missing, "0"), "\n");
+});
+
+const failing = (...args: string[]) => spawnSync("node", [ENTRY, ...args], { encoding: "utf8" });
+
+const treeWith = (files: Record<string, string>): string => {
+  const root = mkdtempSync(join(tmp, "tree-"));
+  mkdirSync(join(root, "workflows"));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, "workflows", name), text);
+  return root;
+};
+
+test("`expected` lists the workflows of every top-level workflow file, sorted", () => {
+  const root = treeWith({
+    "a.ts": 'workflow("cf", { version: 6 }, body);\nworkflow("cf", { version: 8 }, body);',
+    "b.ts": 'workflow("cf-watch", { version: 1 }, body);',
+  });
+  assert.equal(livecheck("expected", root), "cf-watch@1\ncf@6\ncf@8\n");
+});
+
+test("`expected` exits 1 naming the file it cannot read, and prints no list", { skip: process.getuid?.() === 0 }, () => {
+  const root = treeWith({ "a.ts": 'workflow("cf", { version: 6 }, body);', "b.ts": 'workflow("cf-watch", { version: 1 }, body);' });
+  const unreadable = join(root, "workflows", "b.ts");
+  chmodSync(unreadable, 0o000);
+  try {
+    const run = failing("expected", root);
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "");
+    assert.match(run.stderr, /b\.ts/);
+  } finally {
+    chmodSync(unreadable, 0o644);
+  }
+});
+
+test("`field` prints the value at a dotted path", () => {
+  assert.equal(livecheck("field", '{"run":{"status":"completed"}}', "run.status"), "completed\n");
+});
+
+test("`field` on input that is not JSON exits 1 with a one-line reason and no stack trace", () => {
+  const run = failing("field", "<not json>", "run.status");
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, "");
+  assert.equal(run.stderr.trim().split("\n").length, 1);
+  assert.doesNotMatch(run.stderr, /\n\s+at /);
 });
