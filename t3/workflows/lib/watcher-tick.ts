@@ -1,7 +1,6 @@
 // The body of a cf-watcher tick on the engine port (L63, L64), so the fake engine can run it: the `shift` step (which shift
-// does `cron` hold now), then, for cf-watcher@2, the one `thread` step (start, wake or leave the shift's thread). cf-watcher.ts
-// wires it to T3 and keeps the body of cf-watcher@1, which shares `openShift`. A tick that does nothing ends `stopped`, never
-// `skipped`, so the runs stay visible in `t3 workflow list`; it never pauses for a person. Policy comes in as an argument
+// does `cron` hold now), then the one `thread` step (start, wake or leave the shift's thread). cf-watcher.ts
+// wires it to T3. A tick that does nothing ends `stopped`, never `skipped`, so the runs stay visible in `t3 workflow list`; it never pauses for a person. Policy comes in as an argument
 // (a static runtime import of a lib file would be served from the T3 module cache, see watch.ts).
 import type { Engine, Flow, Sch } from "./ports/engine.ts";
 import type { HostPort } from "./ports/host.ts";

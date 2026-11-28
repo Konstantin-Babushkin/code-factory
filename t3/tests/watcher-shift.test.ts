@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  CRON_HOLDER, isCronShift, isThreadIdle, shiftAt, threadAction, watcherBrief, watcherSettings, watcherStartBrief, watcherThreadKey, watcherThreadTitle,
+  CRON_HOLDER, isCronShift, isThreadIdle, shiftAt, threadAction, watcherSettings, watcherStartBrief, watcherThreadKey, watcherThreadTitle,
   watcherWakeMessage,
   type ActiveShift, type ShiftOverride, type ShiftSchedule, type ShiftWindow, type ThreadAction, type ThreadSighting,
 } from "../workflows/lib/policy.ts";
@@ -97,14 +97,6 @@ test("watcher.json: a valid file is read, every malformed one names its problem"
     assert.equal(got.ok, false, name);
     assert.ok(!got.ok && got.reason.includes(mention), `${name}: ${JSON.stringify(got)}`);
   }
-});
-
-test("the brief names the shift, its store keys and the skill to play", () => {
-  const brief = watcherBrief(cron("night", "2026-11-28"), "2026-11-28T16:00:00.000Z");
-  for (const part of [
-    "shift `night` of 2026-11-28", "holder `cron`", ".ai_skills/watcher/SKILL.md", "origin/main",
-    "cf/watcher/log/night/2026-11-28", "cf/watcher/report/night/2026-11-28", "15 minutes",
-  ]) assert.ok(brief.includes(part), part);
 });
 
 test("what a tick does with the shift's thread follows what it saw of it", () => {

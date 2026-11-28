@@ -875,17 +875,7 @@ export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverr
 
 export const isCronShift = (shift: ActiveShift | null): boolean => shift !== null && shift.holder === CRON_HOLDER;
 
-// cf-watcher@1 (one agent per tick): kept with its body until the runs of that version have ended (L64); delete with it.
-export const WATCHER_AGENT_TIMEOUT = "15 minutes";
 export const NO_OPEN_SHIFT = "no open shift";
-
-export const watcherBrief = (shift: ActiveShift, nowIso: string): string =>
-  [
-    `You are the cf watcher on shift \`${shift.name}\` of ${shift.date}, holder \`cron\`, tick at ${nowIso}.`,
-    "Run `git fetch origin main`, read `.ai_skills/watcher/SKILL.md` with `git show origin/main:.ai_skills/watcher/SKILL.md`, and play it exactly.",
-    `Shift log key: \`cf/watcher/log/${shift.name}/${shift.date}\`; report key: \`cf/watcher/report/${shift.name}/${shift.date}\`.`,
-    `You have ${WATCHER_AGENT_TIMEOUT}; write every action to the shift log before you end.`,
-  ].join("\n");
 
 // ---------- the shift thread (L64) ----------
 
