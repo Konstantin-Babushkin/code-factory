@@ -72,8 +72,17 @@ const localDate = (at: number, timeZone: string): string => {
 export type WatcherRun = { readonly status: string; readonly detail: string; readonly endedAt: unknown };
 export type WatcherAlert = { readonly key: string; readonly text: string };
 
+// FNV-1a 32-bit over the UTF-16 code units, as 8 hex digits: a stable short fingerprint, no node:* import.
+const fingerprint = (text: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+};
+
 // A cf-watcher tick that ended `stopped` for a reason other than "no open shift" means the watcher itself is broken
 // (bad config, bad model, failing agent). One alert per reason per local day, not per 20-min tick: the key carries both.
+// The key is the day, a readable slug cut to 40 characters, and a fingerprint of the whole reason: reasons that share
+// their first 40 characters (a common prefix plus a different cause) stay distinct.
 export const watcherStopAlerts = (
   watcherRuns: ReadonlyArray<WatcherRun>, now: number, windowMs: number, timeZone: string, idleReason: string,
 ): ReadonlyArray<WatcherAlert> => {
@@ -82,7 +91,7 @@ export const watcherStopAlerts = (
     const reason = r.detail.trim();
     if (r.status !== "stopped" || reason === "" || reason === idleReason || !isRecentlyEnded(r.endedAt, now, windowMs)) continue;
     const slug = reason.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-    const key = `watcher/${localDate(Date.parse(String(r.endedAt)), timeZone)}/${slug}`;
+    const key = `watcher/${localDate(Date.parse(String(r.endedAt)), timeZone)}/${slug}-${fingerprint(reason)}`;
     if (!alerts.has(key)) alerts.set(key, { key, text: formatWatcherStopped(reason) });
   }
   return [...alerts.values()];

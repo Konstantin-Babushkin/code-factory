@@ -455,11 +455,11 @@ test("watcherStopAlerts: only a broken stopped tick alerts, once per reason per 
   const failed = "watcher agent failed: boom";
   const cases: ReadonlyArray<[string, ReadonlyArray<ReturnType<typeof tick>>, ReadonlyArray<string>]> = [
     ["idle tick (no open shift) never alerts", [tick(IDLE, "2026-11-28T09:40:00Z")], []],
-    ["config problem alerts", [tick("cannot read the shift: bad json", "2026-11-28T09:40:00Z")], ["watcher/2026-11-28/cannot-read-the-shift-bad-json"]],
-    ["failed agent alerts", [tick(failed, "2026-11-28T09:40:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom"]],
-    ["same reason, many ticks, same day: one alert", [tick(failed, "2026-11-28T09:40:00Z"), tick(failed, "2026-11-28T09:20:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom"]],
-    ["same reason on the next day: new key", [tick(failed, "2026-11-28T09:40:00Z"), tick(failed, "2026-11-27T22:40:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom", "watcher/2026-11-27/watcher-agent-failed-boom"]],
-    ["two reasons same day: two alerts", [tick(failed, "2026-11-28T09:40:00Z"), tick("cannot read the shift: x", "2026-11-28T09:20:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom", "watcher/2026-11-28/cannot-read-the-shift-x"]],
+    ["config problem alerts", [tick("cannot read the shift: bad json", "2026-11-28T09:40:00Z")], ["watcher/2026-11-28/cannot-read-the-shift-bad-json-4a50a5dc"]],
+    ["failed agent alerts", [tick(failed, "2026-11-28T09:40:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom-ccbd7b46"]],
+    ["same reason, many ticks, same day: one alert", [tick(failed, "2026-11-28T09:40:00Z"), tick(failed, "2026-11-28T09:20:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom-ccbd7b46"]],
+    ["same reason on the next day: new key", [tick(failed, "2026-11-28T09:40:00Z"), tick(failed, "2026-11-27T22:40:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom-ccbd7b46", "watcher/2026-11-27/watcher-agent-failed-boom-ccbd7b46"]],
+    ["two reasons same day: two alerts", [tick(failed, "2026-11-28T09:40:00Z"), tick("cannot read the shift: x", "2026-11-28T09:20:00Z")], ["watcher/2026-11-28/watcher-agent-failed-boom-ccbd7b46", "watcher/2026-11-28/cannot-read-the-shift-x-ef7ff241"]],
     ["running, done and paused runs do not alert", [tick(failed, "2026-11-28T09:40:00Z", "running"), tick(failed, "2026-11-28T09:40:00Z", "done"), tick(failed, "2026-11-28T09:40:00Z", "paused")], []],
     ["a stopped run older than the window does not alert", [tick(failed, "2026-11-27T09:59:00Z")], []],
     ["a stopped run without a reason or end time does not alert", [tick("", "2026-11-28T09:40:00Z"), tick(failed, "")], []],
@@ -467,11 +467,23 @@ test("watcherStopAlerts: only a broken stopped tick alerts, once per reason per 
   for (const [name, runs, want] of cases) assert.deepEqual(keys(runs), want, name);
 });
 
+test("watcherStopAlerts: reasons that share a long prefix each raise their own alert, per day", () => {
+  const start = "cannot tend the watcher thread: t3 thread start failed: exit 1";
+  const send = "cannot tend the watcher thread: t3 thread send failed: exit 1";
+  const keys = (runs: ReadonlyArray<ReturnType<typeof tick>>) => watch.watcherStopAlerts(runs, NOW, DAY_MS, "UTC", IDLE).map((a) => a.key);
+  const both = keys([tick(start, "2026-11-28T09:40:00Z"), tick(send, "2026-11-28T09:20:00Z")]);
+  assert.equal(both.length, 2);
+  assert.equal(new Set(both).size, 2);
+  assert.deepEqual(keys([tick(start, "2026-11-28T09:40:00Z"), tick(start, "2026-11-28T09:20:00Z")]).length, 1);
+  assert.deepEqual(keys([tick(start, "2026-11-28T09:40:00Z")]), keys([tick(start, "2026-11-28T09:00:00Z")]));
+  assert.match(both[0]!, /^watcher\/2026-11-28\/[a-z0-9-]+-[0-9a-f]{8}$/);
+});
+
 test("watcherStopAlerts: the day is the local day of the configured zone", () => {
   const run = tick("watcher agent failed: x", "2026-11-28T18:30:00Z");
-  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "Asia/Singapore", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
-  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "UTC", IDLE)[0]?.key, "watcher/2026-11-28/watcher-agent-failed-x");
-  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "No/Such_Zone", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "Asia/Singapore", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x-bf10c523");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "UTC", IDLE)[0]?.key, "watcher/2026-11-28/watcher-agent-failed-x-bf10c523");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "No/Such_Zone", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x-bf10c523");
 });
 
 test("watcherStopAlerts: alert text is the [WATCHER] line with the one-line reason, no cf show", () => {
