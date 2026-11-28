@@ -175,6 +175,7 @@ t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
 	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib/ports $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos
 	cp t3/workflows/config.example/repos/example.json $(T3_WORKFLOWS)/config.example/repos/
+	cp t3/workflows/config.example/watcher.json $(T3_WORKFLOWS)/config.example/
 	cp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
 	cp t3/workflows/lib/ports/*.ts $(T3_WORKFLOWS)/lib/ports/
 	cp t3/workflows/prompts/*.md $(T3_WORKFLOWS)/prompts/
@@ -186,6 +187,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	mv $(T3_WORKFLOWS)/bin/cf_pkg.new $(T3_WORKFLOWS)/bin/cf_pkg
 	install -m 0755 t3/bin/launcher.py $(T3_WORKFLOWS)/bin/cf
 	[ -f $(T3_WORKFLOWS)/config/alerts.json ] || cp t3/workflows/config.example/alerts.json $(T3_WORKFLOWS)/config/
+	[ -f $(T3_WORKFLOWS)/config/watcher.json ] || cp t3/workflows/config.example/watcher.json $(T3_WORKFLOWS)/config/
 	@# Top-level workflow files. First drop deployed ones this tree no longer has: an older tree's cf.ts still defines
 	@# cf-watch@1, so a leftover cf-watch.ts would be a second definition. Then write cf.ts, then the rest, each only
 	@# when its bytes change (the loader reloads per write). Every file ends with the same lib stamp, so a lib-only
@@ -197,7 +199,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	  cmp -s "$$stamped" "$(T3_WORKFLOWS)/$$f" || cp "$$stamped" "$(T3_WORKFLOWS)/$$f" || exit 1; \
 	done
 	$(MAKE) --no-print-directory t3.mark
-	@echo "deployed; the T3 server reloads the workflow files (cf.ts, cf-watch.ts) and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
+	@echo "deployed; the T3 server reloads the workflow files (cf.ts, cf-watch.ts, cf-watcher.ts) and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
 
 # --- Contracts of the ports against the live systems (cf-ports task 10, docs/design/cf-ports.md section 4 level 2) ---
 

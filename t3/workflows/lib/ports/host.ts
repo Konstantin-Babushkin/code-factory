@@ -16,7 +16,7 @@ export type HostStep = { readonly ok: true } | { readonly ok: false; readonly re
 export type RepoConfigFile = { readonly repo: string; readonly raw: Record<string, unknown> };
 
 // The JSON files of `config/` that cf reads besides the per-repo ones.
-export type ConfigJsonName = "alerts.json" | "prices.json";
+export type ConfigJsonName = "alerts.json" | "prices.json" | "watcher.json";
 
 export interface HostPort {
   // Free space (GB, 1024^3) available to a non-root user on the filesystem holding `path`.

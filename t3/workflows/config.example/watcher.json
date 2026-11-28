@@ -1,0 +1,8 @@
+{
+  "instanceId": "claudeAgent",
+  "model": "claude-opus-5-5",
+  "shifts": [
+    { "name": "night", "from": "22:00", "to": "08:00" },
+    { "name": "day", "from": "08:00", "to": "22:00" }
+  ]
+}
