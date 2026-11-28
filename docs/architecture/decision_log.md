@@ -2077,9 +2077,7 @@ code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two 
   pass as the `cf add`; an idea with a key is never added again. A human re-feeds an idea by deleting its key. `cf add` is keyed by a hash of repo, title and brief
   (`cf/<repo>/<hash>/`, T3's `--key`, which starts a run once as for `cf-debt`; not probed for `cf add` on the live server), so a pass that crashes between the `cf add` and the key write and repeats the add with an unchanged idea should not start a second run.
 - **Templates in the other repo.** enji-guard-radar's `origin/main` had neither `docs/ideas/TEMPLATE.md` nor `docs/tech_debt/TEMPLATE.md` when this was logged.
-  Both are prepared as one commit (`131213d`, branch `docs/cf-T-0209-templates` in the radar checkout, worktree
-  `~/.t3/worktrees/enji-guard-radar/cf-T-0209-templates`, radar `make verify` passed); the task agent may not push or open a PR, so a human or the pipeline pushes that branch and opens the radar PR.
-  Until it is merged the skill's fallback applies to any repo without the templates: its first debt pass adds them, copied from code-factory's (skill section 2).
+  Both were added by radar PR #77 (merged as `279139b`). The skill's fallback still applies to any other repo without the templates: its first debt pass adds them, copied from code-factory's (skill section 2).
   Ideas feed without a template (only the `Ready: yes` line is read).
 - **Task id.** `T-NNNN` is allocated by the workflow's `id` step after the start, so the key is written only once the run's title in `cf ls` carries it; never with a guessed task.
 - **One fed task per pass.** Across both repos. A feature still goes through the normal spec gate (radar is `yolo`: an auto gate still stops on
