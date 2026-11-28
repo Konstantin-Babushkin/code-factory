@@ -119,13 +119,16 @@ factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf
 worktree.bootstrap: ## once per clone: per-worktree config
 	git config extensions.worktreeConfig true
 
-worktree.new: ## make worktree.new SLUG=<slug> : branch agent/<slug> off current HEAD into .claude/worktrees/<slug>
+worktree.new: ## make worktree.new SLUG=<slug> [BASE=<ref>] : fetch origin, branch agent/<slug> off BASE (default origin/main) into .claude/worktrees/<slug>; worktree.land still merges into the root checkout's current branch
 	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
 	@echo "$(SLUG)" | grep -qE '^[a-zA-Z0-9_-]+$$' || { echo "Bad SLUG (alnum/_/- only)"; exit 1; }
-	@BASE=$$(git symbolic-ref --short HEAD); \
-	git worktree add .claude/worktrees/$(SLUG) -b agent/$(SLUG) $$BASE; \
-	git -C .claude/worktrees/$(SLUG) config --worktree worktree.base $$BASE; \
-	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (base $$BASE)"
+	@START="$(or $(BASE),origin/main)"; \
+	LAND_BRANCH=$$(git symbolic-ref --short HEAD) || { echo "root checkout is on a detached HEAD; check out a branch first"; exit 1; }; \
+	git fetch origin || { echo "git fetch origin failed; no worktree created"; exit 1; }; \
+	git rev-parse --verify --quiet "$$START^{commit}" >/dev/null || { echo "No such start ref: $$START; no worktree created"; exit 1; }; \
+	git worktree add --no-track .claude/worktrees/$(SLUG) -b agent/$(SLUG) "$$START" || exit 1; \
+	git -C .claude/worktrees/$(SLUG) config --worktree worktree.base $$LAND_BRANCH || exit 1; \
+	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (from $$START, lands on $$LAND_BRANCH)"
 
 worktree.land: ## make worktree.land SLUG=<slug> MSG="<commit>" : verify, squash-merge, clean up
 	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
