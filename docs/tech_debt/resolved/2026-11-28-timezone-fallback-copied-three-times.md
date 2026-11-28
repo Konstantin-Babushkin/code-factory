@@ -3,7 +3,8 @@
 Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: refactor(t3): one zone-safe formatter and default zone in lib/zone.ts
 Date: 2026-11-28
 Source: cf watcher night pass 2026-11-28T19:28Z (code review)
 Related files:
