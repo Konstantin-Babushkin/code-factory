@@ -1,7 +1,7 @@
 # Factory container: setup and linking
 
 The `factory` container (L10) runs `t3 serve` with Claude Code, Codex and gsd, and
-nothing else: the pipeline is the T3 workflow cf@2 (L51, L52), deployed by the
+nothing else: the pipeline is the cf T3 workflow (L51, L52), deployed by the
 entrypoint. Agents and worktrees live only inside it. Running tasks:
 `docs/guides/t3-workflows.md`.
 
@@ -17,7 +17,7 @@ Files under `infra/factory/secrets/` (gitignored, mode 600):
 ## Run
 
 ```
-make factory.build   # cf@2 (Makefile + t3/) at HEAD of this checkout; REF=<commit> picks another
+make factory.build   # the cf workflow (Makefile + t3/) at HEAD of this checkout; REF=<commit> picks another
 make factory.up        # refuses to start without both secrets
 make factory.logs
 ```
@@ -82,11 +82,8 @@ host timer runs it every 5 minutes. Each run:
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
 as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
 tree or a workflow run and sends no Telegram (L27). `cf-watch` alerts when the image
-stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. Two limits: a cf@2 or cf@3 run that already
-slept on the pause wakes at the pause's expiry, not at the unpause, so it idles up to that long
-(a cf@4 run waits on the pause and `cf unpause` wakes it at once, L57);
-and a run that read "no pause" just before the pause was set can still start a turn in the gap
-between its pause check and the agent start.
+stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. One limit: a run that read "no pause" just before the pause was set can still start a turn in the gap
+between its pause check and the agent start (a live run waits on the pause and `cf unpause` wakes it at once, L57).
 
 ### Install the timer (once)
 
@@ -251,4 +248,4 @@ pairing codes with `docker exec factory t3 auth pairing list` / `revoke <id>`.
 
 `make factory.codex-login` — ChatGPT device auth, persisted in the
 `codex-state` volume. A repo config names its agents by T3 `instanceId` and model;
-a Codex agent in cf@2 is not checked yet.
+a Codex agent in the cf workflow is not checked yet.

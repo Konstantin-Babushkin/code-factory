@@ -83,7 +83,7 @@ instance.guard:
 
 CF_ARCHIVE := infra/factory/cf/cf.tar
 
-factory.build: ## make factory.build [REF=<commit>] : bake cf@2 (Makefile + t3/) at that commit (default HEAD) into the image (L28, L52)
+factory.build: ## make factory.build [REF=<commit>] : bake the cf workflow (Makefile + t3/) at that commit (default HEAD) into the image (L28, L52)
 	@sha=$$(git rev-parse --verify --quiet "$(or $(REF),HEAD)^{commit}") || { echo "REF $(or $(REF),HEAD) is not a commit"; exit 1; }; \
 	echo "factory.build: cf at $$sha ($(or $(REF),HEAD))"; \
 	mkdir -p "$$(dirname "$(CF_ARCHIVE)")" && \
@@ -111,7 +111,7 @@ factory.pair: instance.guard ## one-time pairing code for linking the container 
 factory.codex-login: instance.guard ## one-time ChatGPT device login for Codex inside the container
 	$(FACTORY_COMPOSE) exec factory codex login --device-auth
 
-factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf@2 from origin/main when no cf run is busy (L31, L52)
+factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf image from origin/main when no cf run is busy (L31, L52)
 	@infra/factory/update.sh $(CF_INSTANCE)
 
 # --- Worktrees: isolated, parallel agent work ---

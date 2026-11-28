@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host-side auto-update of the pinned cf@2 image (L31, L52). Run by a host timer every 5 minutes.
+# Host-side auto-update of the pinned cf image (L31, L52). Run by a host timer every 5 minutes.
 # Usage: update.sh <instance>; `make factory.update` passes the Makefile's DEFAULT_INSTANCE (L46).
 # Never changes the host working tree or any workflow run; sends no Telegram (L27).
 set -eu

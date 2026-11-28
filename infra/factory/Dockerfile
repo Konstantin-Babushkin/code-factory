@@ -81,7 +81,7 @@ RUN mkdir -p /home/factory/.claude/projects
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state
 
-# cf@2 is the archive of one commit, never the working tree it will modify (L06, L28, L52):
+# The cf workflow is the archive of one commit, never the working tree it will modify (L06, L28, L52):
 # `make factory.build REF=<commit>` archives `Makefile` and `t3/`; the entrypoint deploys them.
 ARG CODE_FACTORY_REF
 COPY --chown=factory:factory infra/factory/cf/cf.tar /tmp/cf.tar
