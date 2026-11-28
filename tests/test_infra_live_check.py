@@ -130,6 +130,7 @@ def run_live_check_on_tree(
     edit_in_deployed: str | None,
     new_events: list[str],
     stale_deployed_file: str | None = None,
+    is_old_event_logged: bool = True,
 ) -> ProcessResult:
     workflows = tmp_path / "workflows"
     workflows.mkdir()
@@ -141,7 +142,8 @@ def run_live_check_on_tree(
             f.write("// local edit\n")
     logs = tmp_path / "logs"
     logs.mkdir()
-    (logs / "server.trace.ndjson").write_text(registered_line(-HOUR_NS), encoding="utf-8")
+    old_event = registered_line(-HOUR_NS) if is_old_event_logged else ""
+    (logs / "server.trace.ndjson").write_text(old_event, encoding="utf-8")
     (tmp_path / "newer.ndjson").write_text("".join(new_events), encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -173,6 +175,25 @@ def test_a_tree_equal_to_the_deployed_files_skips_the_deploy(tmp_path: Path) -> 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1. deploy: skipped" in result.stdout
     assert not (tmp_path / "record").exists()
+
+
+def test_a_skipped_deploy_passes_when_rotation_dropped_the_last_registration(
+    tmp_path: Path,
+) -> None:
+    result = run_live_check_on_tree(
+        tmp_path, edit_in_deployed=None, new_events=[], is_old_event_logged=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "none left in the rotated logs" in result.stdout
+    assert "4. cf-watch run r1: completed" in result.stdout
+
+
+def test_a_deploy_still_fails_when_rotation_left_no_registration(tmp_path: Path) -> None:
+    result = run_live_check_on_tree(
+        tmp_path, edit_in_deployed="cf-watch.ts", new_events=[], is_old_event_logged=False
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "no 'Workflows registered' event" in result.stdout
 
 
 def test_a_changed_cf_watch_file_alone_triggers_a_deploy_that_waits_for_a_newer_event(
