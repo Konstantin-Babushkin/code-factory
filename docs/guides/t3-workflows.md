@@ -463,6 +463,13 @@ t3 workflow store delete cf/shift/watcher
   `<shift>/<date>`; `outcome` starting `open:` carries over to the next pass) and `t3 workflow store list cf/watcher/report/`
   (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
   failed tick shows as `stopped` with its reason; a busy one (`... is in a turn; no wake sent`, normal while you chat) as `completed`.
+- **Feeding an empty repo (L65).** For `code-factory` and `enji-guard-radar`, when the repo has no live or queued run, the watcher (one task per pass) first turns an idea
+  on `origin/main` that has the line `Ready: yes` into one task (`cf add <repo> "<idea title>" --brief <idea file>`) and writes
+  `cf/watcher/fed/<repo>/<idea file name>` = `{task, run, at}`; with no ready idea it files 3-4 debt items from the repo's `docs/tech_debt/TEMPLATE.md` and merges the docs PR,
+  and `cf-debt` queues them. You mark an idea ready by editing its `Ready:` line (the template default is `Ready: no`); the watcher never edits idea files.
+  `t3 workflow store list cf/watcher/fed/` shows what was fed; delete a key to let the watcher feed that idea again. `debt.enabled` and `maxQueued` of a repo
+  stay yours (`config/repos/<repo>.json`): with `debt.enabled: false` the debt items are filed but not queued.
+  A repo without `docs/tech_debt/TEMPLATE.md` or `docs/ideas/TEMPLATE.md` on `origin/main` (enji-guard-radar at L65) first gets both, copied from code-factory's, in a watcher docs PR; its debt items follow the next pass. Radar has both since its PR #77.
 - **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.

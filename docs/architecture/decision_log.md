@@ -2061,3 +2061,31 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
 - **Not chosen.** A thread per tick (L63: no memory, no channel for the human); a watcher agent kept alive by a workflow step that waits
   between ticks (a step would hold the whole shift and a reload re-runs it); `thread send --wait` from the tick (the run would sit in the
   turn and pile up behind the next tick); a `cf` command for chatting (the T3 UI thread is the channel).
+
+## L65 — Watcher feeds code-factory and enji-guard-radar: debt it files, and ideas the human marked `Ready: yes` (amends the feeder rule of L63, L64)
+
+The human wants cf to keep working on enji-guard-radar with nobody around (decided 2026-11-28). The "feeder empty" rule of L63 filed debt for
+code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two ideas and `debt.enabled: false`.
+
+- **Ready marker.** An idea in `<repo>/docs/ideas/*.md` is ready for a task when the file carries a line exactly `Ready: yes`. Only the
+  human sets it; the template field defaults to `Ready: no` (`docs/ideas/TEMPLATE.md` in both repos, so both read the same). The watcher never writes into an idea file.
+- **Empty.** A repo (code-factory or enji-guard-radar, no other) is empty when `cf ls` shows no live run of it and none queued. Then, in this order:
+  1. a ready idea with no fed key becomes one task: `cf add <repo> "<idea title>" --brief <idea file text>`;
+  2. otherwise the watcher reviews that repo's code, files 3-4 debt items from the repo's `docs/tech_debt/TEMPLATE.md` (`file:line` evidence, `Severity:`/`Effort:`),
+     checks one by hand, opens a docs PR and merges it once checks pass; `cf-debt` queues them where the repo config has `debt.enabled: true` (set by the human, as `maxQueued`).
+- **Once only.** The idea-to-task link is durable state in the T3 store: `cf/watcher/fed/<repo>/<idea file name>` = `{task, run, at}`, written in the same
+  pass as the `cf add`; an idea with a key is never added again. A human re-feeds an idea by deleting its key. `cf add` is keyed by a hash of repo, title and brief
+  (`cf/<repo>/<hash>/`, T3's `--key`, which starts a run once as for `cf-debt`; not probed for `cf add` on the live server), so a pass that crashes between the `cf add` and the key write and repeats the add with an unchanged idea should not start a second run.
+- **Templates in the other repo.** enji-guard-radar's `origin/main` had neither `docs/ideas/TEMPLATE.md` nor `docs/tech_debt/TEMPLATE.md` when this was logged.
+  Both were added by radar PR #77 (merged as `279139b`). The skill's fallback still applies to any other repo without the templates: its first debt pass adds them, copied from code-factory's (skill section 2).
+  Ideas feed without a template (only the `Ready: yes` line is read).
+- **Task id.** `T-NNNN` is allocated by the workflow's `id` step after the start, so the key is written only once the run's title in `cf ls` carries it; never with a guessed task.
+- **One fed task per pass.** Across both repos. A feature still goes through the normal spec gate (radar is `yolo`: an auto gate still stops on
+  open questions, and the watcher leaves product questions for the human, section 2 of the skill). The watcher never invents product features.
+- **Where.** The skill alone (`.ai_skills/watcher/SKILL.md` sections 1 and 2); no code in `lib/policy.ts`: the choice is two list reads and one `cf add`, and a
+  pure function would only restate the skill's text. Revisit if a third repo or a ranking of ideas is wanted (both out of scope here).
+- **Not chosen.** A marker in the file name or the front of the idea (a rename moves the key); the watcher marking an idea as fed in the file (the human owns it);
+  a new `cf` command for feeding; feeding repos other than these two.
+- **Rollback.** Revert this entry and the skill section; `cf/watcher/fed/*` keys are read only by the skill, delete them with `t3 workflow store delete`.
+
+Reason: operator decision (2026-11-28), task T-0209; builds on the one-thread-per-shift skill of L64.
