@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 // lib/ is loaded with the file's mtime in the URL (a static import is cached by the T3 loader); see cf.ts.
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
-const { cut, holdRecord, holdTransition, isLiveStatus, isSha, slugify, tail } =
+const { NO_OPEN_SHIFT, cut, holdRecord, holdTransition, isLiveStatus, isSha, slugify, tail } =
   (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
 const GIT_PORT = fileURLToPath(new URL("./lib/ports/git.ts", import.meta.url));
 const { createGitPort } =
@@ -19,7 +19,7 @@ const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, homeRepo, isImageStale,
   isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition,
+  prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition, watcherStopAlerts,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
@@ -58,7 +58,7 @@ const Hold = Schema.Struct({
 });
 
 // Every 5 min: a new cf question alerts at once; open ones are reminded every `reminderEvery` inside
-// `workHours` (first pass of the day = one digest); stopped and paused runs, the usage pause, a
+// `workHours` (first pass of the day = one digest); stopped and paused runs, a stopped cf-watcher tick (once per reason per day), the usage pause, a
 // workflow file that failed to load, low disk and a lagging image alert once. Telegram when a token
 // file is configured (read at send time, never journaled or returned); otherwise alerts only land in
 // the ledger under cf/alerts/ (`t3 workflow store list cf/alerts/`). Only an accepted send is
@@ -89,6 +89,7 @@ type Pass = {
   readonly prevPass: string | null;
   readonly lines: string[];
   readonly runs: ReadonlyArray<T3Types.Run>;
+  readonly watcherRuns: ReadonlyArray<T3Types.Run>;
   // Sends `text`; true when accepted (recorded), false when the next pass should retry.
   readonly deliver: (text: string) => Effect.Effect<boolean>;
   // One alert per ledger key until pruneLedger deletes it (only once its source can no longer fire for it).
@@ -159,6 +160,15 @@ const runAlerts = (pass: Pass) =>
       } else if (status === "paused") {
         yield* pass.once(`run/${id}/paused-${slugify(detail)}`, formatPaused(String(r.title), id, detail));
       }
+    }
+  });
+
+// cf-watcher ticks that ended `stopped` with a reason: the watcher is broken, once per reason per day
+const watcherAlerts = (pass: Pass) =>
+  Effect.gen(function* () {
+    const stopped = pass.watcherRuns.map((r) => ({ status: String(r.status), detail: String(r.detail ?? ""), endedAt: r.endedAt }));
+    for (const a of watcherStopAlerts(stopped, pass.now, STOPPED_WINDOW_MS, pass.cfg.timezone, NO_OPEN_SHIFT)) {
+      yield* pass.once(a.key, a.text);
     }
   });
 
@@ -280,9 +290,11 @@ const watchOnce = Effect.gen(function* () {
     now, iso, cfg, lines, deliver, once,
     prevPass: Option.getOrNull(yield* ledger("last-pass").get),
     runs: yield* runs({ workflow: "cf" }),
+    watcherRuns: yield* runs({ workflow: "cf-watcher" }),
   };
   yield* questionAlerts(pass);
   yield* runAlerts(pass);
+  yield* watcherAlerts(pass);
   yield* pauseAlert(pass);
   yield* holdAlerts(pass);
   yield* loadAlerts(pass);
