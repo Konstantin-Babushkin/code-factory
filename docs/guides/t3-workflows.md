@@ -458,6 +458,10 @@ t3 workflow store delete cf/shift/watcher
   Read the shift log to catch a breach.
 - **Deploy.** `make t3.deploy` installs `cf-watcher.ts` and seeds `config/watcher.json`; edit that file for your model and shifts.
   A tick in flight is re-run by a reload like any other agent step.
+  The first live shift is an operator step: deploy when no `cf` run is mid-agent (the reload re-runs in-flight steps), check
+  `t3 workflow list` for `cf-watcher@1`, then set `cf/shift/watcher` to `cron` and read the next tick. To try the file without touching
+  the live server, copy `cf-watcher.ts`, a `lib/` symlink and a `config/` into the `workflows/` of a second `t3 serve --base-dir <tmp>`
+  (the method of `t3/tests/live/throwaway-t3.ts`) and `t3 workflow start cf-watcher ... --base-dir <tmp>`.
 
 ## Troubleshooting
 

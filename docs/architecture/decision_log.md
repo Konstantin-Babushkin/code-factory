@@ -1960,6 +1960,13 @@ scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v
 - **Evidence** (`cf-watch`, 409 ticks over 34 h): the next tick is the previous run's start plus the interval, the largest gap
   was 335 s, and the T3 restart on 2026-11-27 14:21 did not break the sequence (14:19:29, 14:24:29). Not verified: a run longer
   than the interval; the 15 min timeout avoids it.
+- **Probed, 2026-11-28, T3 0.1.12, throwaway second T3 server** (own `--base-dir`, `cf-watcher.ts` and the tree's `lib/` in its
+  `workflows/`; the live factory untouched): the file registers `cf-watcher@1`; a tick with `cf/shift/watcher = {"holder":"none"}`
+  (no `until`) or a thread-id holder ends `stopped` `no open shift`; with holder `cron` the body reaches `agent.try`, and an agent that
+  cannot start (project path missing) ends the run `stopped` `watcher agent failed: ...`, `pauses` 0; an override entry that does not fit
+  its schema (`{"until":5}`) ends `stopped` `cannot read the shift: ...` (`step.try` turns the decode failure into data); a `watcher.json`
+  without `model` ends `stopped` with the reason. Not probed: an agent that starts and runs the skill (it spends a real turn); that is the
+  operator's first live shift after `make t3.deploy`.
 - **Not chosen.** A watcher inside `cf.ts` (the pipeline must stay free of operator policy); a `daily` shift clock (see above);
   a `cf` command for the override (the store CLI is enough); a blocking question to the human (the point is that nobody waits).
 - **Rollback.** Set `cf/shift/watcher` to `{"until": "<far future>", "holder": "none"}`, or delete `cf-watcher.ts` from
