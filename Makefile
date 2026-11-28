@@ -57,7 +57,7 @@ debt.list: ## list tech-debt items by severity; the directories are the index (L
 	done
 
 ideas.list: ## list ideas; the directory is the index (L35)
-	@find docs/ideas -name '20*.md' | sort | while read -r f; do echo "$$(head -1 "$$f" | cut -c3-)  $$f"; done
+	@find docs/ideas -path docs/ideas/done -prune -o -name '20*.md' -print | sort | while read -r f; do echo "$$(head -1 "$$f" | cut -c3-)  $$f"; done
 
 # --- Factory container (L10) ---
 

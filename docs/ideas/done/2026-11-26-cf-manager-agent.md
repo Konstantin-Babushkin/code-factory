@@ -15,3 +15,6 @@ Without it no project runs unattended past a gate; the operator answers every qu
 
 ## Next step
 Revisit when a project should run without a human at the gates. Design it on T3 primitives (an agent step answering `ask`) and log a decision before porting.
+
+## Done
+2026-11-28: built as the watcher role, `cf-watcher` and `.ai_skills/watcher` (L63, T-0198). L63 supersedes L49 for gate answering.
