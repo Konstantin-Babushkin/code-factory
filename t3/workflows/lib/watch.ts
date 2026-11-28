@@ -1,8 +1,9 @@
 // Pure decisions of cf-watch (alerts and reminders): no T3 globals, no I/O, so `node --test` covers
 // them (t3/tests/watch.test.ts). cf-watch.ts imports this file dynamically with its mtime in the URL.
 // It imports only types from policy.ts: a static runtime import would be served from the module cache
-// after a policy-only change, so the few helpers it needs from there are private copies below. The one runtime
-// import is zone.ts (the shared zone fallback).
+// after a policy-only change, so the few helpers it needs from there are private copies below. The one allowed runtime
+// import is zone.ts (the shared zone fallback), and it has that cache problem: a zone.ts-only change reaches a running
+// T3 only after this file is touched or edited (cf.ts and cf-watch.ts key their dynamic import on its mtime).
 import type { Hold, Pause } from "./policy.ts";
 import type { NotifyResult } from "./ports/notify.ts";
 import type { T3Question } from "./ports/t3cli.ts";

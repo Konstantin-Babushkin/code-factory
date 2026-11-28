@@ -1,7 +1,8 @@
 // USD spend limits (cf@3, L55): config, price table, transcript usage lines, sums and verdicts.
 // Pure: no T3 globals, no I/O, no runtime import of another lib module (a static one would be served from the T3
-// module cache after a change there; zone.ts is the one exception), so `node --test` covers it. cf.ts imports this file
-// dynamically with its mtime in the URL.
+// module cache after a change there), so `node --test` covers it. cf.ts imports this file dynamically with its mtime in the URL.
+// The one allowed runtime import is zone.ts, and it has that cache problem: a zone.ts-only change reaches a running T3
+// only after this file is touched or edited (its mtime is the cache key).
 import { localDateFormatter } from "./zone.ts";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
