@@ -24,7 +24,14 @@ const savedRegistration = (file: string) => {
 };
 
 const field = (json: string, path: string): string => {
-  const value = path.split(".").reduce<unknown>((o, k) => (o == null ? o : (o as Record<string, unknown>)[k]), JSON.parse(json));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (e) {
+    console.error(`field ${path}: input is not JSON: ${e instanceof Error ? e.message : String(e)}`.split("\n")[0]);
+    process.exit(1);
+  }
+  const value = path.split(".").reduce<unknown>((o, k) => (o == null ? o : (o as Record<string, unknown>)[k]), parsed);
   return String(value ?? "");
 };
 
@@ -36,8 +43,16 @@ if (cmd === "expected") {
     console.error(names.reason);
     process.exit(1);
   }
-  const source = names.value.map((f) => { const text = host.readText(`${dir}/${f}`); return text.ok ? text.value : ""; }).join("\n");
-  console.log(workflowVersions(source).join("\n"));
+  const texts: string[] = [];
+  for (const f of names.value) {
+    const text = host.readText(`${dir}/${f}`);
+    if (!text.ok) {
+      console.error(text.reason);
+      process.exit(1);
+    }
+    texts.push(text.value);
+  }
+  console.log(workflowVersions(texts.join("\n")).join("\n"));
 } else if (cmd === "evidence") {
   // evidence <logDir> <sinceMs> <workflowsHash> <recordFile>: `event`|`record`, its time, its workflows (one per line), or `none` and why.
   const [logDir, sinceText, currentHash, recordFile] = [a[0]!, a[1]!, a[2]!, a[3]!];
