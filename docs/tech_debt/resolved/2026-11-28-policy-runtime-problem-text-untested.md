@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: test(t3): table-test runtimeProblemText and diskRecord
 Date: 2026-11-28
 Source: night debt audit 3 (exported names of policy.ts and watch.ts not named in any t3/tests file)
 Related files:
