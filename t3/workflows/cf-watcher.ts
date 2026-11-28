@@ -22,45 +22,51 @@ const { workflow, step, agent, stop, store, every, Tick } = T3;
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 const host = createHost({ log: (line) => console.error(line) });
 
-const overrideEntry = store.entry("cf/shift/watcher", Schema.Struct({ until: Schema.String, holder: Schema.String }));
+const overrideEntry = store.entry("cf/shift/watcher", Schema.Struct({ until: Schema.optional(Schema.String), holder: Schema.String }));
 
 const Shift = Schema.Struct({
   name: Schema.String, holder: Schema.String, date: Schema.String, at: Schema.String,
   project: Schema.String, instanceId: Schema.String, model: Schema.String,
 });
+// What a tick found: the shift cron holds (null when none), or what is wrong with its config. A config problem is
+// returned as data, not thrown: whether `step.try` turns a thrown defect into a failure is unverified on T3 0.1.12,
+// and a tick must never pause.
+const Found = Schema.Struct({ shift: Schema.NullOr(Shift), problem: Schema.NullOr(Schema.String) });
+type Found = typeof Found.Type;
 
-const readFile = <A>(name: "alerts.json" | "watcher.json", read: (raw: unknown) => A): A => {
-  const file = host.configJson(`${DIR}config`, name);
-  if (!file.ok) throw new Error(file.reason);
-  return read(file.value);
-};
+const problem = (reason: string): Found => ({ shift: null, problem: reason });
 
-// The shift this tick plays, or null when `cron` does not hold one. Thrown errors (a missing or malformed file) end the
-// tick through `step.try`.
 const readShift = Effect.gen(function* () {
-  const timeZone = readFile("alerts.json", (raw) => alertSettings(raw).timezone);
-  const settings = readFile("watcher.json", watcherSettings);
-  if (!settings.ok) throw new Error(settings.reason);
+  const alerts = host.configJson(`${DIR}config`, "alerts.json");
+  if (!alerts.ok) return problem(alerts.reason);
+  const file = host.configJson(`${DIR}config`, "watcher.json");
+  if (!file.ok) return problem(file.reason);
+  const settings = watcherSettings(file.value);
+  if (!settings.ok) return problem(settings.reason);
   const now = new Date();
-  const shift = shiftAt(now, { timeZone, shifts: settings.value.shifts }, Option.getOrNull(yield* overrideEntry.get));
+  const stored = Option.getOrNull(yield* overrideEntry.get);
+  const override = stored === null ? null : { until: stored.until ?? null, holder: stored.holder };
+  const shift = shiftAt(now, { timeZone: alertSettings(alerts.value).timezone, shifts: settings.value.shifts }, override);
   if (shift === null || !isCronShift(shift)) {
     yield* Effect.logInfo(`cf-watcher: ${shift === null ? "no shift" : `shift ${shift.name} held by ${shift.holder}`} at ${now.toISOString()}; the clock does not act`);
-    return null;
+    return { shift: null, problem: null } satisfies Found;
   }
   const repos = host.repoConfigs(`${DIR}config/repos/`);
-  if (!repos.ok) throw new Error(repos.reason);
+  if (!repos.ok) return problem(repos.reason);
   const raw = repos.value.find((r) => r.repo === "code-factory")?.raw;
   const home = raw === undefined ? null : homeRepo(raw);
-  if (home === null) throw new Error("config/repos/code-factory.json has no project; the watcher needs the code-factory checkout");
+  if (home === null) return problem("config/repos/code-factory.json has no project; the watcher needs the code-factory checkout");
   yield* Effect.logInfo(`cf-watcher: shift ${shift.name} ${shift.date} held by cron at ${now.toISOString()}`);
-  return { ...shift, at: now.toISOString(), project: home.project, ...settings.value.model };
+  return { shift: { ...shift, at: now.toISOString(), project: home.project, ...settings.value.model }, problem: null } satisfies Found;
 });
 
 workflow("cf-watcher", { version: 1, payload: Tick, triggers: [every("20 minutes")] },
   Effect.fn(function* () {
-    const read = yield* step.try("shift", { returns: Schema.NullOr(Shift) }, readShift);
+    // step.try: an override entry that does not fit its schema fails the read; the tick ends instead of pausing.
+    const read = yield* step.try("shift", { returns: Found }, readShift);
     if (read.outcome === "failed") return yield* stop(`cannot read the shift: ${tail(read.reason, 300)}`);
-    const shift = read.value;
+    if (read.value.problem !== null) return yield* stop(`cannot read the shift: ${tail(read.value.problem, 300)}`);
+    const shift = read.value.shift;
     if (shift === null) return yield* stop(NO_OPEN_SHIFT);
     const watched = yield* agent.try("watch", {
       project: shift.project,

@@ -49,6 +49,7 @@ test("a manual override that has not expired decides the holder", () => {
     ["cron inside a shift keeps the shift name", SGT, live("cron"), cron("night", "2026-11-28")],
     ["a thread id takes the shift from cron", SGT, live("thr-1"), { name: "night", holder: "thr-1", date: "2026-11-28" }],
     ["none switches the shift off", SGT, live("none"), { name: "night", holder: "none", date: "2026-11-28" }],
+    ["an override without until never expires", SGT, { until: null, holder: "none" }, { name: "night", holder: "none", date: "2026-11-28" }],
     ["cron outside every shift is the manual shift", DAY_ONLY, live("cron"), { name: "manual", holder: "cron", date: "2026-11-29" }],
   ];
   for (const [name, schedule, override, want] of cases) assert.deepEqual(shiftAt(at(night), schedule, override), want, name);

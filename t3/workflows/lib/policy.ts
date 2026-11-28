@@ -783,8 +783,8 @@ export type WatcherSettings = { readonly model: ModelRef; readonly shifts: Reado
 export type WatcherSettingsResult =
   | { readonly ok: true; readonly value: WatcherSettings }
   | { readonly ok: false; readonly reason: string };
-// `until` is an ISO instant; `holder` is `cron`, a thread id or `none`.
-export type ShiftOverride = { readonly until: string; readonly holder: string };
+// `until` is an ISO instant, or null for an override that never expires; `holder` is `cron`, a thread id or `none`.
+export type ShiftOverride = { readonly until: string | null; readonly holder: string };
 export type ShiftSchedule = { readonly timeZone: string; readonly shifts: ReadonlyArray<ShiftWindow> };
 export type ActiveShift = { readonly name: string; readonly holder: string; readonly date: string };
 
@@ -866,7 +866,7 @@ const scheduledShift = (local: LocalTime, shifts: ReadonlyArray<ShiftWindow>): {
 export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverride | null): ActiveShift | null => {
   const local = localTime(now, schedule.timeZone);
   const scheduled = scheduledShift(local, schedule.shifts);
-  const until = override === null ? NaN : Date.parse(override.until);
+  const until = override === null ? NaN : override.until === null ? Infinity : Date.parse(override.until);
   if (override !== null && until > now.getTime()) {
     return { name: scheduled?.name ?? MANUAL_SHIFT, holder: override.holder, date: scheduled?.date ?? local.date };
   }

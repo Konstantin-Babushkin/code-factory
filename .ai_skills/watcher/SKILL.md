@@ -13,7 +13,7 @@ Terse. The shift report is for a human who reads it in the morning.
 Shift and override come from the store and `config/watcher.json` (`~/.t3/workflows/config/`, read only).
 
 ```sh
-t3 workflow store list cf/shift/watcher       # {until, holder}; missing or until in the past = no override
+t3 workflow store list cf/shift/watcher       # {until?, holder}; missing key or until in the past = no override; no until = no expiry
 t3 workflow store list cf/watcher/log/        # what earlier ticks did
 ```
 

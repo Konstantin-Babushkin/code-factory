@@ -435,8 +435,8 @@ bad `watcher.json` ends the run `stopped` with the reason; the run never pauses 
   inclusive, `to` exclusive, `from` after `to` wraps midnight, first match wins, names are lowercase letters, digits and dashes).
   The time zone is `timezone` of `config/alerts.json`. Example: `t3/workflows/config.example/watcher.json` (night 22:00-08:00, day 08:00-22:00).
   A shift's date is the date it started on, so a night shift keeps one key after midnight.
-- **Override** `cf/shift/watcher = {"until": "<iso>", "holder": "<cron | thread id | none>"}`. Live until `until`, then the schedule holds again.
-  One holder acts at a time.
+- **Override** `cf/shift/watcher = {"until": "<iso>", "holder": "<cron | thread id | none>"}`. Live until `until`, then the schedule holds again;
+  without `until` it never expires (delete the key to end it). One holder acts at a time.
 
 ```sh
 # start a shift now (outside the schedule too) for 8 h
@@ -453,7 +453,7 @@ t3 workflow store delete cf/shift/watcher
   `<shift>/<date>`; `outcome` starting `open:` carries over to the next tick) and `t3 workflow store list cf/watcher/report/`
   (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
   failed agent shows as `stopped` with `watcher agent failed: ...`.
-- **Guardrails.** `.claude/settings.json` denies force push, `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
+- **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.
 - **Deploy.** `make t3.deploy` installs `cf-watcher.ts` and seeds `config/watcher.json`; edit that file for your model and shifts.

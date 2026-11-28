@@ -1947,13 +1947,13 @@ scheduled tasks never fired. L49 (manager agent at gates) was dropped with the v
   date is its start date in that zone (a night shift keeps one key across midnight). A malformed file ends the tick `stopped`
   with the reason.
 - **Store** (T3 store, no new `cf` command; the human uses `t3 workflow store set`):
-  `cf/shift/watcher = {until, holder}` is the manual override until `until`; `holder` is `cron`, a thread id (a manual session plays
+  `cf/shift/watcher = {until, holder}` is the manual override until `until` (`until` may be left out: no expiry); `holder` is `cron`, a thread id (a manual session plays
   the role) or `none` (off). One holder acts at a time; an expired override falls back to the schedule.
   `cf/watcher/log/<shift>/<date>` holds the typed entries `{at, item, action, outcome}`: each tick is a fresh thread with no
   memory, so the next tick and the next shift read the log, and unresolved items carry over.
   `cf/watcher/report/<shift>/<date>` is the shift report with its "for the human" list; the first tick of a later shift writes
   the report of an ended shift that has none.
-- **Guardrails.** `.claude/settings.json` denies force push, `git reset --hard` and edits under `~/.t3/workflows/config/**`.
+- **Guardrails.** `.claude/settings.json` denies force push (`--force*`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**`.
   **Prompt-only, not enforced by a rule:** the watcher never merges a revert PR and never approves a task with an external
   blocker (for example T-0159, T-0170, T-0175). A permission rule cannot tell those PRs and tasks apart from the ones it may
   touch, so only the skill text holds them; the shift log is how a violation is found.
