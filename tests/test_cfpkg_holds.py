@@ -9,7 +9,7 @@ from cf.holds import (
     hold_value,
     parse_holds,
 )
-from cf.jsonvalue import ShapeError
+from cf.jsonvalue import Json, ShapeError
 from cf.model import StoreEntry
 from cf.pause import format_pause_line, pause_until, pause_value
 from cf.repos import is_valid_repo_name, repo_name_from_url
@@ -125,6 +125,6 @@ def test_no_pause_key_is_not_paused() -> None:
     "value",
     [{"reason": "deploy"}, {"until": "soon", "reason": "deploy"}, {"until": "2026-11-28T17:30:00"}],
 )
-def test_a_pause_without_a_usable_until_is_a_shape_error(value: dict[str, str]) -> None:
+def test_a_pause_without_a_usable_until_is_a_shape_error(value: Json) -> None:
     with pytest.raises(ShapeError):
         format_pause_line([StoreEntry("cf/pause", value)], PAUSE_NOW)
