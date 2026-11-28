@@ -1899,7 +1899,8 @@ Compose stack at the task commit, and again on the merged base.
     cancel.
   - Live test on `spike` (`docs/guides/t3-workflows.md`, "Live test of the runtime on a Docker host"),
     2026-11-28, Docker 29.10.1 client / 29.10.0 daemon, image at origin/main of that day: **steps 1 to 5 passed;
-    step 6 (numbers) not recorded yet.**
+    step 6 partly.** `make factory.build` 40 s (one timed run, after a cache prune); the idle `spike` container
+    453.8 MiB RAM, 34 PIDs. Not measured: RAM during a task, `docker system df`, `docker inspect`.
     - Step 1: `host-docker: on`, `docker ps` inside the container works, a file under `/home/factory/cf-live`
       is visible to a host `docker run` bind.
     - Step 2: `contract.live SCENES="docker smoke-product"`: 2 passed, 0 skipped; no `cf-spike-*` project left.
