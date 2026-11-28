@@ -4,7 +4,7 @@ Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
 Status: resolved
-Resolved in: f62b947061a7ef74f6d0b48654f39d0a8241aa90 (fix(cf): cf add and cf init report unreadable or unwritable config files as one line)
+Resolved in: a119306a067ff7d9ec5ca60d15bf5995ce849787 (fix(cf): cf add and cf init report unreadable or unwritable config files as one line)
 Date: 2026-11-28
 Source: night debt audit 2 (2026-11-28)
 Related files:
