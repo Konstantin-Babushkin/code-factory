@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
+  alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
   homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
@@ -123,6 +123,16 @@ test("pauseTransition and pauseRecord", () => {
   assert.equal(pauseRecord(on, now), `on:${on.until}`);
   assert.equal(pauseRecord(past, now), "off");
   assert.equal(pauseRecord(null, now), "off");
+});
+
+test("diskRecord is low only below the minimum free GB", () => {
+  const cases: ReadonlyArray<[string, number, number, string]> = [
+    ["below the minimum", 0.99, 1, "low"],
+    ["no free space", 0, 1, "low"],
+    ["exactly the minimum", 1, 1, "ok"],
+    ["above the minimum", 1.01, 1, "ok"],
+  ];
+  for (const [name, free, min, want] of cases) assert.equal(diskRecord(free, min), want, name);
 });
 
 test("diskTransition", () => {
