@@ -57,8 +57,13 @@ For `t3/`, `make verify` runs:
   and the two workflow files keep `statSync` for the mtime of their dynamic imports; the `*-cli.ts` entry files build the host port and may read `process`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
-  `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
-  file is `t3/reports/stryker-incremental.json`, gitignored because it changes on every lib edit.
+  `t3/stryker.config.json`). The incremental file `t3/reports/stryker-incremental.json` is gitignored (it changes
+  on every lib edit), so a fresh worktree has none. A full pass is ~7,100 mutants and took 20 minutes on 2026-11-28,
+  so the target keeps one shared copy outside git, `STRYKER_CACHE` (default `~/.cache/code-factory/stryker-incremental.json`,
+  override with `make STRYKER_CACHE=<file> ...`): it seeds the local file when that is missing and publishes it back
+  atomically after a green run (`t3/mutation/incremental_cache.py`). Stryker keys results by file content, so a new
+  worktree re-tests only mutants of changed files; with nothing changed it finished in 42 s. A failed run publishes
+  nothing. Warm a new host once with `make t3.mutation`, which also publishes.
 
 For the Python `cf` package, `make verify` also runs:
 

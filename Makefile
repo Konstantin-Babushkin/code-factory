@@ -169,11 +169,20 @@ t3.lint: t3.install ## ESLint and dependency-cruiser over t3/
 	cd t3 && ./node_modules/.bin/eslint .
 	cd t3 && ./node_modules/.bin/depcruise workflows tests --config .dependency-cruiser.cjs
 
-t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed (what verify runs); fails below thresholds.break
-	cd t3 && ./node_modules/.bin/stryker run
+# One incremental file shared by every worktree, outside git: a fresh worktree seeds from it instead of a full pass
+# (~6,700 mutants), and every green run publishes back, so it stays fresh. Override: make STRYKER_CACHE=<file> ...
+STRYKER_CACHE ?= $(HOME)/.cache/code-factory/stryker-incremental.json
+STRYKER_LOCAL = t3/reports/stryker-incremental.json
+STRYKER_CACHE_TOOL = uv run python t3/mutation/incremental_cache.py
 
-t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file, survivors in t3/reports/mutation.json
+t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed, seeded from $(STRYKER_CACHE) in a fresh worktree (what verify runs); fails below thresholds.break
+	$(STRYKER_CACHE_TOOL) seed $(STRYKER_CACHE) $(STRYKER_LOCAL)
+	cd t3 && ./node_modules/.bin/stryker run
+	$(STRYKER_CACHE_TOOL) publish $(STRYKER_CACHE) $(STRYKER_LOCAL)
+
+t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file and $(STRYKER_CACHE), survivors in t3/reports/mutation.json
 	cd t3 && ./node_modules/.bin/stryker run --force
+	$(STRYKER_CACHE_TOOL) publish $(STRYKER_CACHE) $(STRYKER_LOCAL)
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
 	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib/ports $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos

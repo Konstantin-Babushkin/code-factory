@@ -3,8 +3,9 @@
 Severity: must
 Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
 Date: 2026-11-28
+Resolved in: 4392f40 feat(t3): share the Stryker incremental file across worktrees (T-0217)
 Source: cf watcher passes 2026-11-28 (PRs #164, #171, #175)
 Related files:
 - Makefile:13
