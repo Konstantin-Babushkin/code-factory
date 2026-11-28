@@ -2076,9 +2076,11 @@ code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two 
 - **Once only.** The idea-to-task link is durable state in the T3 store: `cf/watcher/fed/<repo>/<idea file name>` = `{task, run, at}`, written in the same
   pass as the `cf add`; an idea with a key is never added again. A human re-feeds an idea by deleting its key. `cf add` is keyed by a hash of repo, title and brief
   (`cf/<repo>/<hash>/`, T3's `--key`, which starts a run once as for `cf-debt`; not probed for `cf add` on the live server), so a pass that crashes between the `cf add` and the key write and repeats the add with an unchanged idea should not start a second run.
-- **Templates missing in the other repo.** enji-guard-radar's `origin/main` had neither `docs/ideas/TEMPLATE.md` nor `docs/tech_debt/TEMPLATE.md` when this was logged.
-  The task's own change set is this repo; the radar PR is not part of it (a task agent works in its worktree and opens no PR). The watcher adds both templates
-  to a repo that lacks them, copied from code-factory's, in its first debt pass there (skill section 2); until then ideas still feed (the idea file needs no template, only the `Ready: yes` line).
+- **Templates in the other repo.** enji-guard-radar's `origin/main` had neither `docs/ideas/TEMPLATE.md` nor `docs/tech_debt/TEMPLATE.md` when this was logged.
+  Both are prepared as one commit (`131213d`, branch `docs/cf-T-0209-templates` in the radar checkout, worktree
+  `~/.t3/worktrees/enji-guard-radar/cf-T-0209-templates`, radar `make verify` passed); the task agent may not push or open a PR, so a human or the pipeline pushes that branch and opens the radar PR.
+  Until it is merged the skill's fallback applies to any repo without the templates: its first debt pass adds them, copied from code-factory's (skill section 2).
+  Ideas feed without a template (only the `Ready: yes` line is read).
 - **Task id.** `T-NNNN` is allocated by the workflow's `id` step after the start, so the key is written only once the run's title in `cf ls` carries it; never with a guessed task.
 - **One fed task per pass.** Across both repos. A feature still goes through the normal spec gate (radar is `yolo`: an auto gate still stops on
   open questions, and the watcher leaves product questions for the human, section 2 of the skill). The watcher never invents product features.

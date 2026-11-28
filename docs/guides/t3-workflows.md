@@ -469,7 +469,7 @@ t3 workflow store delete cf/shift/watcher
   and `cf-debt` queues them. You mark an idea ready by editing its `Ready:` line (the template default is `Ready: no`); the watcher never edits idea files.
   `t3 workflow store list cf/watcher/fed/` shows what was fed; delete a key to let the watcher feed that idea again. `debt.enabled` and `maxQueued` of a repo
   stay yours (`config/repos/<repo>.json`): with `debt.enabled: false` the debt items are filed but not queued.
-  A repo without `docs/tech_debt/TEMPLATE.md` or `docs/ideas/TEMPLATE.md` on `origin/main` (enji-guard-radar at L65) first gets both, copied from code-factory's, in a watcher docs PR; its debt items follow the next pass.
+  A repo without `docs/tech_debt/TEMPLATE.md` or `docs/ideas/TEMPLATE.md` on `origin/main` (enji-guard-radar at L65) first gets both, copied from code-factory's, in a watcher docs PR; its debt items follow the next pass. For radar the templates are prepared on the branch `docs/cf-T-0209-templates` of its checkout, waiting for a push and a PR.
 - **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.
