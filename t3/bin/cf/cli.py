@@ -34,11 +34,23 @@ def repo_arg(argv: list[str], count: int) -> str:
     return argv[0]
 
 
-def read_brief_file(path: str) -> str:
+def read_text_file(path: Path, what: str) -> str:
     try:
-        return Path(path).read_text()
+        return path.read_text()
     except (OSError, UnicodeDecodeError) as error:
-        raise CliError(f"cannot read brief {path}: {error}") from error
+        raise CliError(f"cannot read {what} {path}: {error}") from error
+
+
+def read_brief_file(path: str) -> str:
+    return read_text_file(Path(path), "brief")
+
+
+def write_config_file(path: Path, text: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    except OSError as error:
+        raise CliError(f"cannot write config {path}: {error}") from error
 
 
 def cmd_add(ctx: Context, argv: list[str]) -> None:
@@ -46,7 +58,7 @@ def cmd_add(ctx: Context, argv: list[str]) -> None:
     cfg_path = ctx.workflows_root / "config" / "repos" / f"{repo}.json"
     if not cfg_path.exists():
         raise CliError(f"no repo config {cfg_path}")
-    config = as_object(parse_json(cfg_path.read_text()), f"config {cfg_path}")
+    config = as_object(parse_json(read_text_file(cfg_path, "repo config")), f"config {cfg_path}")
     args = add.parse_add_args(argv)
     if args.brief_source is None:
         raise CliError("--brief is required")
@@ -190,10 +202,9 @@ def cmd_init(ctx: Context, argv: list[str]) -> None:
     if cfg_path.exists():
         print(f"{cfg_path} exists, kept")
         return
-    config = as_object(parse_json(example.read_text()), f"config {example}")
+    config = as_object(parse_json(read_text_file(example, "example config")), f"config {example}")
     config["project"] = str(checkout)
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(json.dumps(config, indent=2) + "\n")
+    write_config_file(cfg_path, json.dumps(config, indent=2) + "\n")
     print(f"wrote {cfg_path}")
 
 
