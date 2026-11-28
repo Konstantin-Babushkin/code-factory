@@ -875,6 +875,7 @@ export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverr
 
 export const isCronShift = (shift: ActiveShift | null): boolean => shift !== null && shift.holder === CRON_HOLDER;
 
+// cf-watcher@1 (one agent per tick): kept with its body until the runs of that version have ended (L64); delete with it.
 export const WATCHER_AGENT_TIMEOUT = "15 minutes";
 export const NO_OPEN_SHIFT = "no open shift";
 
@@ -885,3 +886,46 @@ export const watcherBrief = (shift: ActiveShift, nowIso: string): string =>
     `Shift log key: \`cf/watcher/log/${shift.name}/${shift.date}\`; report key: \`cf/watcher/report/${shift.name}/${shift.date}\`.`,
     `You have ${WATCHER_AGENT_TIMEOUT}; write every action to the shift log before you end.`,
   ].join("\n");
+
+// ---------- the shift thread (L64) ----------
+
+// The one thread of a shift: its id is kept under this store key.
+export const watcherThreadKey = (shift: ActiveShift): string => `cf/watcher/thread/${shift.name}/${shift.date}`;
+
+export const watcherThreadTitle = (shift: ActiveShift): string => `cf-watcher: ${shift.name} ${shift.date}`;
+
+// What a tick saw of the shift's thread: `none` = no id stored for the shift; `gone` = the server says the thread does
+// not exist; `unreadable` = the server could not be asked (down, timed out): the thread may well be alive.
+export type ThreadSighting = "none" | "idle" | "busy" | "gone" | "unreadable";
+export type ThreadAction = "start" | "wake" | "skip-busy" | "skip-unreadable" | "restart";
+
+export type ThreadStatus = { readonly status: string; readonly hasActiveRun: boolean; readonly pendingRequests: number };
+
+// Idle = the thread takes a message as a new turn at once. T3 0.1.12 (spike, L64): `completed`, `failed` and `interrupted`
+// end a turn; `running` is in a turn and `waiting` has a background task pending (it starts another turn when that ends).
+// A status nobody has seen counts as busy: a wake that piles up behind a turn is worse than a skipped tick.
+const IDLE_THREAD_STATUSES: ReadonlyArray<string> = ["completed", "failed", "interrupted"];
+
+export const isThreadIdle = (thread: ThreadStatus): boolean =>
+  IDLE_THREAD_STATUSES.includes(thread.status) && !thread.hasActiveRun && thread.pendingRequests === 0;
+
+// A second thread starts only when the first is known to be gone: an unreadable one may still be acting, and two
+// watchers on one shift would answer the same gate twice.
+export const threadAction = (sighting: ThreadSighting): ThreadAction =>
+  sighting === "none" ? "start"
+  : sighting === "idle" ? "wake"
+  : sighting === "busy" ? "skip-busy"
+  : sighting === "gone" ? "restart"
+  : "skip-unreadable";
+
+// The first message of a shift thread: the whole role, so a thread restarted in mid-shift knows what to read.
+export const watcherStartBrief = (shift: ActiveShift, nowIso: string): string =>
+  [
+    `You are the cf watcher for the whole shift \`${shift.name}\` of ${shift.date}, holder \`cron\`. This thread is yours until the shift ends; started at ${nowIso}.`,
+    "Run `git fetch origin main`, read `.ai_skills/watcher/SKILL.md` with `git show origin/main:.ai_skills/watcher/SKILL.md`, and play it exactly.",
+    "A clock tick sends `wake: tick at <iso>` every 20 minutes: run one pass (sections 1-4) and end the turn. A message from a human is not a wake: answer it and act on it within section 3.",
+    `Shift log key: \`cf/watcher/log/${shift.name}/${shift.date}\`; report key: \`cf/watcher/report/${shift.name}/${shift.date}\`. Shift windows: \`~/.t3/workflows/config/watcher.json\`, time zone: \`alerts.json\` there.`,
+    `This thread may be a restart (the first one was lost): read the shift log first and do not redo what it records. Run the first pass now (tick at ${nowIso}) and end the turn.`,
+  ].join("\n");
+
+export const watcherWakeMessage = (nowIso: string): string => `wake: tick at ${nowIso}`;
