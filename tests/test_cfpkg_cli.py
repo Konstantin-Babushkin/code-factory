@@ -73,6 +73,25 @@ def test_ls_shows_live_cf_runs_and_all_shows_ended_ones(
     assert len(capsys.readouterr().out.splitlines()) == 2
 
 
+def test_ls_says_so_when_no_cf_run_is_live(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hint = "no live cf runs (use --all to include ended runs)\n"
+
+    assert world.cf("ls") == 0
+    assert capsys.readouterr().out == hint
+    world.t3.runs = [run("r2", "T-2 done", "completed"), run("w1", "other", "running", "other")]
+    assert world.cf("ls") == 0
+    assert capsys.readouterr().out == hint
+
+
+def test_ls_all_says_so_when_there_is_no_cf_run_at_all(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("ls", "--all") == 0
+    assert capsys.readouterr().out == "no cf runs\n"
+
+
 def test_show_by_task_id_prints_header_steps_and_no_result_when_absent(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
