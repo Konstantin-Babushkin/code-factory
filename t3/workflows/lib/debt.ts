@@ -105,3 +105,14 @@ export const debtBrief = (path: string, body: string): string => {
     body,
   ].join("\n");
 };
+
+export type ConfigRead<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
+
+// A repo config block through its schema decoder: a rejection becomes a reason the feed logs, never a thrown step failure.
+export const readConfig = <T>(decode: (raw: unknown) => T, raw: unknown): ConfigRead<T> => {
+  try {
+    return { ok: true, value: decode(raw) };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+};
