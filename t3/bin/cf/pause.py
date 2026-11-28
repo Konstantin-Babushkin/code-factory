@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta
 
 from cf.errors import UsageError
-from cf.jsonvalue import Json
+from cf.jsonvalue import Json, ShapeError, optional_str
+from cf.model import StoreEntry
 
+PAUSE_KEY = "cf/pause"
 MAX_PAUSE_MINUTES = 525600
 
 
@@ -22,3 +24,15 @@ def pause_until(now: datetime, minutes: int) -> str:
 
 def pause_value(until: str, reason_words: list[str]) -> Json:
     return {"until": until, "reason": " ".join(reason_words) or "manual"}
+
+
+def format_pause_line(entries: list[StoreEntry]) -> str:
+    for entry in entries:
+        if entry.key != PAUSE_KEY:
+            continue
+        if not isinstance(entry.value, dict):
+            raise ShapeError(f"pause {entry.key} is not an object")
+        until = optional_str(entry.value, "until")
+        reason = optional_str(entry.value, "reason")
+        return f"paused until {until}  {reason}"
+    return "not paused"

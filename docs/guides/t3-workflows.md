@@ -84,7 +84,7 @@ cf show T-0102           # steps, result
 cf answer T-0102 merge | changes "what to fix" | close "why"   # human gate
 cf answer T-0102 approve | revise "answers"                     # spec/plan gates
 cf answer T-0102 retry | stop                                   # failed agent step
-cf pause 60 "reason" | cf unpause | cf status                    # global pause switch, store dump, holds
+cf pause 60 "reason" | cf unpause | cf status                    # global pause switch, pause and holds (raw store: t3 workflow store list cf/)
 cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new runs of <repo> wait
 ```
 

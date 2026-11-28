@@ -102,9 +102,6 @@ class T3Cli:
             "store", self._workflow("store", "list", prefix, "--json"), parse_store_entries
         )
 
-    def store_text(self, prefix: str) -> str:
-        return self._workflow("store", "list", prefix)
-
     def add_project(self, checkout: Path) -> bool:
         command = "t3 project add"
         out = self._execute(command, ["project", "add", str(checkout)])

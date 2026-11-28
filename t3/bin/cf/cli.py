@@ -100,7 +100,7 @@ def cmd_answer(ctx: Context, argv: list[str]) -> None:
 def cmd_pause(ctx: Context, argv: list[str]) -> None:
     need_args(argv, 1)
     until = pause.pause_until(ctx.now(), pause.parse_pause_minutes(argv[0]))
-    ctx.t3.store_set("cf/pause", pause.pause_value(until, argv[1:]))
+    ctx.t3.store_set(pause.PAUSE_KEY, pause.pause_value(until, argv[1:]))
     print(f"paused until {until}")
 
 
@@ -113,7 +113,7 @@ def pause_waits(ctx: Context) -> list[tuple[str, str]]:
 
 
 def cmd_unpause(ctx: Context, _: list[str]) -> None:
-    ctx.t3.store_delete("cf/pause")
+    ctx.t3.store_delete(pause.PAUSE_KEY)
     # Runs since cf@4 wait on the pause (L57), woken one by one: a channel signal wakes only one.
     # A failure here is not an error: a waiting run re-reads the pause within 10 minutes anyway.
     try:
@@ -148,7 +148,7 @@ def cmd_unhold(ctx: Context, argv: list[str]) -> None:
 
 
 def cmd_status(ctx: Context, _: list[str]) -> None:
-    print(ctx.t3.store_text("cf/").strip() or "(store empty)")
+    print(pause.format_pause_line(ctx.t3.store_entries(pause.PAUSE_KEY)))
     current = holds.parse_holds(ctx.t3.store_entries(holds.HOLD_PREFIX))
     print("\nholds:" if current else "\nholds: none")
     for hold in current:

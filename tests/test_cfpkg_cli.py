@@ -230,23 +230,31 @@ def test_unhold_succeeds_when_the_wake_fails(
     assert "radar released" in capsys.readouterr().out
 
 
-def test_status_prints_the_store_and_the_holds(
+def test_status_prints_the_pause_and_the_holds_not_the_rest_of_the_store(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    world.t3.store_text_value = "cf/next-id\n109\n"
+    world.t3.store["cf/pause"] = {"until": "2026-11-26T11:00:00+00:00", "reason": "deploy"}
+    world.t3.store["cf/pause-other"] = {"until": "x", "reason": "not the pause"}
+    world.t3.store["cf/alerts/image/abc"] = "sent"
+    world.t3.store["cf/watcher/shift"] = "log"
+    world.t3.store["cf/next-id"] = 109
     world.t3.store["cf/hold/radar"] = {"since": "s", "reason": "why", "pr": None, "revertPr": "u"}
 
     assert world.cf("status") == 0
     assert capsys.readouterr().out == (
-        "cf/next-id\n109\n\nholds:\n  radar  since s  why  pr=None  revert=u\n"
+        "paused until 2026-11-26T11:00:00+00:00  deploy\n"
+        "\nholds:\n  radar  since s  why  pr=None  revert=u\n"
     )
+    assert not any(call.startswith("store_text") for call in world.t3.calls)
 
 
-def test_status_with_an_empty_store_and_no_holds(
+def test_status_with_no_pause_and_no_holds(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    world.t3.store["cf/alerts/image/abc"] = "sent"
+
     assert world.cf("status") == 0
-    assert capsys.readouterr().out == "(store empty)\n\nholds: none\n"
+    assert capsys.readouterr().out == "not paused\n\nholds: none\n"
 
 
 def test_spend_defaults_to_live_tasks(world: World, capsys: pytest.CaptureFixture[str]) -> None:

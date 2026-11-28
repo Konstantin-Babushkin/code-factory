@@ -35,7 +35,7 @@ def run_cf(
         f"""echo "$*" >> {record}
 case "$*" in
   "workflow store list cf/hold/ --json") cat {listing} ;;
-  "workflow store list cf/") printf 'cf/next-id\\n109\\n' ;;
+  "workflow store list cf/pause --json") printf '[]' ;;
 esac""",
     )
     env = {
@@ -108,7 +108,7 @@ def test_status_lists_holds(tmp_path: Path) -> None:
     result, _ = run_cf(tmp_path, "status", holds=HOLDS)
 
     assert result.returncode == 0, result.stderr
-    assert "cf/next-id" in result.stdout
+    assert "not paused" in result.stdout
     assert "holds:" in result.stdout
     line = next(x for x in result.stdout.splitlines() if x.strip().startswith("radar"))
     assert "live test failed" in line
