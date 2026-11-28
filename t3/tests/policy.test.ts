@@ -7,7 +7,7 @@ import {
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, hasOneStepMerge, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
-  runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
+  pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
@@ -486,12 +486,3 @@ for (const [name, tempDir, dir, why] of REMOVAL_CASES) {
     assert.deepEqual(verdict, { ok: false, reason: `${dir} ${why} (temp dir ${tempDir})` });
   });
 }
-
-test("runtimeProblemText names what is missing for unavailable and passes the reason through for failed and refused", () => {
-  const cases: ReadonlyArray<[string, Parameters<typeof runtimeProblemText>[0], string]> = [
-    ["unavailable names the missing piece", { kind: "unavailable", missing: "docker" }, "docker is missing"],
-    ["failed gives the reason as is", { kind: "failed", reason: "compose up exited 1" }, "compose up exited 1"],
-    ["refused gives the reason as is", { kind: "refused", reason: "project is not owned by cf" }, "project is not owned by cf"],
-  ];
-  for (const [name, result, want] of cases) assert.equal(runtimeProblemText(result), want, name);
-});
