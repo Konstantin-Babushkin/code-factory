@@ -3,7 +3,8 @@
 Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: fix(cf): cf ls says when no run is live (T-0218)
 Date: 2026-11-28
 Source: cf watcher night pass 2026-11-28T21:08Z
 Related files:

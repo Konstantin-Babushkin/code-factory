@@ -24,6 +24,12 @@ def cf_runs(runs: list[Run], *, include_ended: bool) -> list[Run]:
     return cf if include_ended else [run for run in cf if run.status not in ENDED_STATUSES]
 
 
+def empty_ls_message(*, is_all_requested: bool) -> str:
+    if is_all_requested:
+        return "no cf runs"
+    return "no live cf runs (use --all to include ended runs)"
+
+
 def format_run_line(run: Run) -> str:
     version = "?" if run.version is None else run.version
     return f"{run.run_id}  v{version}  {run.status:9}  {(run.detail or '')[:28]:28}  {run.title}"
