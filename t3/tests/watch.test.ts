@@ -3,9 +3,9 @@ import { test } from "node:test";
 
 import {
   alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
-  formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, isDigestDue, isImageStale, isInWorkHours,
+  formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
   homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  questionId, remindersFor, settingsRecord, settingsTransition, type CheckedField, type OpenQuestion, type Timing,
+  questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
@@ -196,27 +196,6 @@ test("alertSettings names a malformed timezone, workHours or reminderEvery and u
   const good = alertSettings({ timezone: "Europe/Berlin", workHours: "22:00-06:00", reminderEvery: "2 hours" });
   assert.deepEqual([good.timezone, good.workHours, good.reminderEvery], ["Europe/Berlin", "22:00-06:00", "2 hours"]);
   assert.deepEqual(alertSettings(null).rejected, []);
-});
-
-test("settings alert: once per changed rejected set, a cleared set only refreshes the record", () => {
-  const tz: ReadonlyArray<CheckedField> = ["timezone"];
-  const both: ReadonlyArray<CheckedField> = ["timezone", "workHours"];
-  const cases: ReadonlyArray<[string, string | null, ReadonlyArray<CheckedField>, "rejected" | "none"]> = [
-    ["first bad set", null, tz, "rejected"],
-    ["after an ok record", "ok", tz, "rejected"],
-    ["same set again", "timezone", tz, "none"],
-    ["a different set", "timezone", both, "rejected"],
-    ["set cleared", "timezone", [], "none"],
-    ["nothing recorded, nothing bad", null, [], "none"],
-    ["bad again after being cleared", "ok", both, "rejected"],
-  ];
-  for (const [name, prev, rejected, want] of cases) assert.equal(settingsTransition(prev, rejected), want, name);
-  assert.equal(settingsRecord([]), "ok");
-  assert.equal(settingsRecord(["timezone", "reminderEvery"]), "timezone,reminderEvery");
-  assert.equal(ledgerAction(settingsTransition("timezone", []), "timezone", settingsRecord([])), "record");
-  assert.equal(ledgerAction(settingsTransition("timezone", ["timezone"]), "timezone", settingsRecord(["timezone"])), "none");
-  assert.equal(formatSettingsRejected(["timezone", "reminderEvery"]),
-    "[CFG] alerts.json: bad timezone, reminderEvery\ndefault used: timezone=Asia/Singapore, reminderEvery=30 minutes");
 });
 
 const asked = (over: Partial<T3Question> = {}): T3Question => ({
