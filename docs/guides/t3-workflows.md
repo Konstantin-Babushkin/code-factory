@@ -415,7 +415,7 @@ Rollback: set both limits to `null`.
     store-only alerts.
   - **Ledger** `t3 workflow store list cf/alerts/`: `q/<identity>` (question state), `run/<id>/…`,
     `pause`, `hold/<repo>` (`on:<since>` / `off`), `disk`, `image/<sha>`, `load/…`, `settings` (`ok` or the rejected field names), `last-pass`. Each pass deletes the `image/<sha>` keys of an older
-    origin/main head and the `run/<id>/…` keys whose run left the stopped window or ended (`prunableLedgerKeys`). The old flat `cf/alerts/<run>/<status>/<slug>`
+    origin/main head and the `run/<id>/…` keys whose run left the stopped window or ended, and the `load/…` keys alerted before the log scan start (previous pass minus 30 min; `prunableLedgerKeys`). The old flat `cf/alerts/<run>/<status>/<slug>`
     and `cf/seen/*` rows are no longer read or written; delete them by hand
     (`t3 workflow store delete <key>`) when you like.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`

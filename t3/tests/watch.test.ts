@@ -380,6 +380,11 @@ const LEDGER_RUNS = [
   { id: "r-done", status: "completed", endedAt: "2026-11-27T01:00:00Z" },
 ];
 
+const LOAD_OVERLAP = 30 * 60000;
+const LOAD_SINCE = LEDGER_NOW - LOAD_OVERLAP;
+const ctx = (head: string | null) => ({ runs: LEDGER_RUNS, now: LEDGER_NOW, stoppedWindowMs: DAY, head, loadScanSinceMs: LOAD_SINCE });
+const alertedAt = (ms: number) => `${new Date(ms).toISOString()} [LOAD] cf.ts`;
+
 test("prunableLedgerKeys: only keys whose alert source can no longer fire", () => {
   const cases: ReadonlyArray<[string, string, string | null, boolean]> = [
     ["image of an older head", `image/${OLD_HEAD}`, HEAD, true],
@@ -397,21 +402,46 @@ test("prunableLedgerKeys: only keys whose alert source can no longer fire", () =
     ["question state", "q/r1/human-1", HEAD, false],
     ["pause record", "pause", HEAD, false],
     ["hold record", "hold/code-factory", HEAD, false],
-    ["load failure", "load/cf-ts/boom", HEAD, false],
     ["last pass", "last-pass", HEAD, false],
     ["run key of unknown shape", "run/r-done/other", HEAD, false],
   ];
   for (const [name, key, head, pruned] of cases) {
-    assert.deepEqual(prunableLedgerKeys([key], LEDGER_RUNS, LEDGER_NOW, DAY, head), pruned ? [key] : [], name);
+    assert.deepEqual(prunableLedgerKeys([{ key, value: "x" }], ctx(head)), pruned ? [key] : [], name);
   }
 });
 
+test("prunableLedgerKeys: a load key goes once its alert time is before the log scan start", () => {
+  const cases: ReadonlyArray<[string, string, boolean]> = [
+    ["alerted long before the scan start", alertedAt(LOAD_SINCE - DAY), true],
+    ["alerted a moment before the scan start", alertedAt(LOAD_SINCE - 1), true],
+    ["alerted exactly at the scan start", alertedAt(LOAD_SINCE), false],
+    ["alerted inside the scan window", alertedAt(LOAD_SINCE + 60000), false],
+    ["time not readable", "not-a-time [LOAD] cf.ts", false],
+    ["empty value", "", false],
+  ];
+  for (const [name, value, pruned] of cases) {
+    assert.deepEqual(prunableLedgerKeys([{ key: "load/cf-ts/boom", value }], ctx(HEAD)), pruned ? ["load/cf-ts/boom"] : [], name);
+  }
+});
+
+test("loadScanSince: previous pass minus the overlap, now minus the overlap on the first pass", () => {
+  assert.equal(watch.loadScanSince("2026-11-28T11:00:00.000Z", LEDGER_NOW, LOAD_OVERLAP), Date.parse("2026-11-28T10:30:00Z"));
+  assert.equal(watch.loadScanSince(null, LEDGER_NOW, LOAD_OVERLAP), LOAD_SINCE);
+});
+
 test("prunableLedgerKeys: a pruned key could not alert again", () => {
-  const keys = ["run/r-stopped-new/stopped", "run/r-stopped-old/stopped", `image/${OLD_HEAD}`, `image/${HEAD}`];
-  const pruned = prunableLedgerKeys(keys, LEDGER_RUNS, LEDGER_NOW, DAY, HEAD);
-  assert.deepEqual(pruned, ["run/r-stopped-old/stopped", `image/${OLD_HEAD}`]);
+  const entries = [
+    "run/r-stopped-new/stopped", "run/r-stopped-old/stopped", `image/${OLD_HEAD}`, `image/${HEAD}`, "load/old/x", "load/new/y",
+  ].map((key) => ({ key, value: key === "load/old/x" ? alertedAt(LOAD_SINCE - 1) : alertedAt(LOAD_SINCE) }));
+  const pruned = prunableLedgerKeys(entries, ctx(HEAD));
+  assert.deepEqual(pruned, ["run/r-stopped-old/stopped", `image/${OLD_HEAD}`, "load/old/x"]);
   const old = LEDGER_RUNS.find((r) => r.id === "r-stopped-old")!;
   assert.equal(isRecentlyEnded(old.endedAt, LEDGER_NOW, DAY), false);
+
+  // The failure was logged at or before its alert time; every later scan starts at or after LOAD_SINCE.
+  const failure: T3LogEvent = { kind: "loadFailure", atMs: LOAD_SINCE - 1, file: "old.ts", reason: "x" };
+  const nextSince = watch.loadScanSince(new Date(LEDGER_NOW).toISOString(), LEDGER_NOW + 5 * 60000, LOAD_OVERLAP);
+  assert.deepEqual(loadFailuresSince([failure], nextSince), []);
 });
 
 const IDLE = "no open shift";
