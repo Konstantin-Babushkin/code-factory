@@ -320,6 +320,18 @@ test("a crash after the stack was started and journaled, then replay: one start,
   await leftBehind(r);
 });
 
+test("a replay does not say a journaled outcome again: one line per base, plan, start, agent, stop, drop and verdict", async () => {
+  const sayings = (r: ScenarioResult): string[] => r.engine.logs.filter((l) => l.includes(" post-merge (")).map((l) => l.split("): ")[1]!);
+  const once = sayings(await run());
+  assert.deepEqual(once.map((l) => l.split(/[ ;:]/)[0]), ["base", "plan", "start", "agent", "stopped", "worktree", "verdict"]);
+  for (const at of ["pm-base", "pm-plan", "pm-start", "pm-stop", "pm-drop"]) {
+    const r = await run({ crash: { at, when: "after-journal" } });
+    assert.equal(r.outcome.status, "completed", at);
+    assert.equal(r.outcome.restarts, 1, at);
+    assert.deepEqual(sayings(r), once, at);
+  }
+});
+
 test("a crash while the start was in flight: it runs again under the same project name and the stack is stopped once", async () => {
   const r = await run({ crash: { at: "pm-start", when: "after-effect" } });
   assert.equal(r.outcome.status, "completed");

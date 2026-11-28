@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: fix(t3): say each runtime log line once per real step run, not once per replay
 Date: 2026-11-28
 Source: L61 live test on the spike instance (2026-11-28)
 Related files:
