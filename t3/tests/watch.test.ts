@@ -5,7 +5,7 @@ import {
   alertSettings, attemptNote, deliveryOutcome, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
   homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  questionId, remindersFor, type OpenQuestion, type Timing,
+  questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
@@ -163,7 +163,7 @@ test("isRecentlyEnded, isImageStale", () => {
 test("alertSettings fills defaults and ignores unknown fields", () => {
   const defaults = {
     telegramTokenFile: null, chatId: null, reminderEvery: "30 minutes", workHours: "09:00-21:00",
-    timezone: "Asia/Singapore", diskMinFreeGb: 1, diskPath: "/factory",
+    timezone: "Asia/Singapore", diskMinFreeGb: 1, diskPath: "/factory", rejected: [],
   };
   assert.deepEqual(alertSettings({}), defaults);
   assert.deepEqual(alertSettings(null), defaults);
@@ -174,6 +174,28 @@ test("alertSettings fills defaults and ignores unknown fields", () => {
   assert.equal(alertSettings({ diskMinFreeGb: "x", timezone: 5 }).diskMinFreeGb, 1);
   assert.equal(alertSettings({ diskMinFreeGb: 2.5 }).diskMinFreeGb, 2.5);
   assert.equal(alertSettings({}).timezone, DEFAULT_TIMEZONE);
+});
+
+test("alertSettings names a malformed timezone, workHours or reminderEvery and uses its default", () => {
+  const cases: ReadonlyArray<[string, Record<string, unknown>, ReadonlyArray<CheckedField>]> = [
+    ["unknown zone", { timezone: "Europe/Berln" }, ["timezone"]],
+    ["zone with a space", { timezone: "Asia Singapore" }, ["timezone"]],
+    ["words for the interval", { reminderEvery: "every 5 mins" }, ["reminderEvery"]],
+    ["zero interval", { reminderEvery: "0 minutes" }, ["reminderEvery"]],
+    ["unit missing", { reminderEvery: "30" }, ["reminderEvery"]],
+    ["hours without minutes", { workHours: "9-21" }, ["workHours"]],
+    ["hour out of range", { workHours: "25:00-26:00" }, ["workHours"]],
+    ["minute out of range", { workHours: "09:60-21:00" }, ["workHours"]],
+    ["all three, in the fixed order", { reminderEvery: "x", workHours: "y", timezone: "z" }, ["timezone", "workHours", "reminderEvery"]],
+    ["valid values", { timezone: "Europe/Berlin", workHours: "22:00-06:00", reminderEvery: "2 hours" }, []],
+    ["missing, empty and non-string values are not rejected", { timezone: "", workHours: 5, reminderEvery: null }, []],
+  ];
+  for (const [name, raw, want] of cases) assert.deepEqual(alertSettings(raw).rejected, want, name);
+  const bad = alertSettings({ timezone: "Europe/Berln", workHours: "9-21", reminderEvery: "soon" });
+  assert.deepEqual([bad.timezone, bad.workHours, bad.reminderEvery], [DEFAULT_TIMEZONE, "09:00-21:00", "30 minutes"]);
+  const good = alertSettings({ timezone: "Europe/Berlin", workHours: "22:00-06:00", reminderEvery: "2 hours" });
+  assert.deepEqual([good.timezone, good.workHours, good.reminderEvery], ["Europe/Berlin", "22:00-06:00", "2 hours"]);
+  assert.deepEqual(alertSettings(null).rejected, []);
 });
 
 const asked = (over: Partial<T3Question> = {}): T3Question => ({

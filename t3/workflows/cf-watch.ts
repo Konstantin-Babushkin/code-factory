@@ -17,9 +17,9 @@ const { createGitPort } =
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
-  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, homeRepo, isImageStale,
+  formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, homeRepo, isImageStale,
   isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  remindersFor,
+  remindersFor, settingsRecord, settingsTransition,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
@@ -207,6 +207,18 @@ const diskAlert = (pass: Pass) =>
     });
   });
 
+// A timezone, workHours or reminderEvery in alerts.json that failed its format check and runs on its default.
+const settingsAlert = (pass: Pass) =>
+  Effect.gen(function* () {
+    const { rejected } = pass.cfg;
+    if (rejected.length > 0) pass.lines.push(`settings: alerts.json ${rejected.join(", ")} rejected; defaults in use`);
+    const prev = Option.getOrNull(yield* ledger("settings").get);
+    yield* recordTransition(pass, {
+      key: "settings", prev, move: settingsTransition(prev, rejected), current: settingsRecord(rejected),
+      text: () => formatSettingsRejected(rejected),
+    });
+  });
+
 // Image behind origin/main
 const imageAlert = (pass: Pass) =>
   Effect.gen(function* () {
@@ -261,6 +273,7 @@ const watchOnce = Effect.gen(function* () {
   yield* loadAlerts(pass);
   yield* diskAlert(pass);
   yield* imageAlert(pass);
+  yield* settingsAlert(pass);
 
   yield* ledger("last-pass").set(iso);
   return lines;

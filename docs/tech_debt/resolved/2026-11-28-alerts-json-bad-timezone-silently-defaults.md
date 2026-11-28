@@ -2,7 +2,8 @@
 
 Severity: must
 Effort: low
-Status: active
+Status: resolved
+Resolved in: fix(t3): alerts.json timezone, workHours and reminderEvery that fail their check are reported, not swallowed
 Date: 2026-11-28
 Source: night debt audit 3 (read of lib/watch.ts and lib/budget.ts)
 Related files:

@@ -406,11 +406,13 @@ Rollback: set both limits to `null`.
     (`/run/secrets/telegram_token`) and `chatId` (the bot must be in that chat), `reminderEvery`
     `"30 minutes"`, `workHours` `"09:00-21:00"` (`"22:00-06:00"` crosses midnight; start
     inclusive, end exclusive), `timezone` `"Asia/Singapore"`, `diskMinFreeGb` `1`, `diskPath`
-    `"/factory"`. `questionStaleHours` is gone. The token is read at send time and never
+    `"/factory"`. A `timezone`, `workHours` or `reminderEvery` that is present but malformed (unknown
+    zone, text that does not parse) takes its default, is named in the pass report and sends one
+    `[CFG]` alert per changed set of bad fields (ledger `settings`). `questionStaleHours` is gone. The token is read at send time and never
     journaled, logged or returned (L51 "Alerts", amends L26). Set `telegramTokenFile` to null for
     store-only alerts.
   - **Ledger** `t3 workflow store list cf/alerts/`: `q/<identity>` (question state), `run/<id>/…`,
-    `pause`, `hold/<repo>` (`on:<since>` / `off`), `disk`, `image/<sha>`, `load/…`, `last-pass`. The old flat `cf/alerts/<run>/<status>/<slug>`
+    `pause`, `hold/<repo>` (`on:<since>` / `off`), `disk`, `image/<sha>`, `load/…`, `settings` (`ok` or the rejected field names), `last-pass`. The old flat `cf/alerts/<run>/<status>/<slug>`
     and `cf/seen/*` rows are no longer read or written; delete them by hand
     (`t3 workflow store delete <key>`) when you like.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
