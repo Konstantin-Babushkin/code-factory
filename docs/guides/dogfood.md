@@ -1,7 +1,7 @@
 # Dogfood: code-factory works its own backlog
 
 > **Superseded (L52, 2026-11-26).** This protocol drives the removed v1 runner; no
-> `code-factory` command below exists any more. Dogfooding now runs on the cf workflow (ROADMAP
+> `code-factory` command below exists any more. Dogfooding now runs on cf@2 (ROADMAP
 > Phase 6, `docs/guides/t3-workflows.md`). Kept as the record of the Phase 5 run.
 
 The protocol for the Phase 5 run (L28, D-04..D-08, D-18). The pinned runner works

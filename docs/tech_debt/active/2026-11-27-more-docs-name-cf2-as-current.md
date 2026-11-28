@@ -2,8 +2,7 @@
 
 Severity: nice
 Effort: low
-Status: resolved
-Resolved in: 6df213d5d58439fa71b9bfbb8d1807881362594c
+Status: active
 Date: 2026-11-27
 Source: T-0186 (the cf@2 wording fix in AGENTS.md, overview.md and design/t3-workflows.md)
 Related files:

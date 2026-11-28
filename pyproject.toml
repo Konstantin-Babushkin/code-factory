@@ -1,7 +1,7 @@
 [project]
 name = "code-factory"
 version = "0.1.0"
-description = "Task conveyor for AI coding agents on T3 workflows: human-aligned specs, worktree execution, cross-model verification."
+description = "Task conveyor for AI coding agents on T3 workflows (cf@2): human-aligned specs, worktree execution, cross-model verification."
 readme = "README.md"
 authors = [
     { name = "Konstantin Babushkin", email = "konstantin.b@maddevs.io" }
