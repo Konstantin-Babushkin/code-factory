@@ -478,9 +478,24 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const RUNTIME_LOG_TAIL_LINES = 60;
   const RUNTIME_TEXT_CHARS = 3000;
 
+  // Every line below is written inside the step that made the outcome it reports: the body replays from the top, and a
+  // replay returns the journaled result without running the step, so the line is said once per real run of the step.
   function* sayRuntime(ctx: RunName, project: string, line: string): Flow<void> {
     yield* e.logInfo(`${ctx.id} runtime (run ${ctx.runId}, project ${project === "" ? "-" : project}): ${line}`);
   }
+
+  const planLine = (plan: RuntimePlan): string =>
+    `plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`;
+  const startLine = (started: RuntimeStart): string => `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`;
+  const stopLine = (stopped: { outcome: RuntimeStop["outcome"]; detail: string }): string =>
+    stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`;
+
+  // A step body that runs `run` and then says a line about its result.
+  const ioSaying = <A>(run: () => Promise<A>, say: (value: A) => Eff<void>) => function* (): Flow<A> {
+    const value = yield* flow(e.promise(run));
+    yield* flow(say(value));
+    return value;
+  };
 
   function* releaseRuntimeLock(repo: string, runId: string): Flow<boolean> {
     const holder = yield* runtimeLockEntry(repo).get;
@@ -599,6 +614,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   function* stopStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const stopped = yield* stopProject(ctx, rt, plan);
+    yield* sayRuntime(ctx, plan.project, stopLine(stopped));
     const accept: Acceptance | null = verdict === null ? null : {
       passed: verdict.passed,
       results: verdict.results.map((x) => ({ criterion: safe(x.criterion), met: x.met, evidence: safe(x.evidence) })),
@@ -607,9 +623,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   }
 
   function* stopRound(ctx: Ctx, rt: PolicyModule.RuntimeSettings, tag: string, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
-    const stopped = yield* e.step(`rt-stop-${tag}`, S.runtimeStop, () => stopStack(ctx, rt, plan, verdict));
-    yield* sayRuntime(ctx, stopped.project, stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`);
-    return stopped;
+    return yield* e.step(`rt-stop-${tag}`, S.runtimeStop, () => stopStack(ctx, rt, plan, verdict));
   }
 
   // One acceptance round on the runtime path: plan → lock → start → agent → stop. A product that does not start is a failed
@@ -628,8 +642,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const tag = `${c}-${r}${a === 1 ? "" : `#${a}`}`;
       yield* gateAgent(who, n);
 
-      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, io(planStack(ctx.runId, "pre", rt, at.worktreePath)));
-      yield* sayRuntime(ctx, plan.project, `plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`);
+      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, ioSaying(
+        planStack(ctx.runId, "pre", rt, at.worktreePath), (made) => sayRuntime(ctx, made.project, planLine(made))));
       const planVerdict = P.runtimeVerdict(plan.outcome);
       if (planVerdict === "stop") return yield* e.stop(`runtime check ${plan.outcome}: ${plan.detail}`);
       if (planVerdict === "send-back") {
@@ -637,9 +651,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       }
       if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, tag, plan.project);
 
-      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, io(startStack(
-        ctx, rt, "pre", at.worktreePath, commit, plan.project, (project, services, logTail) => runtimeBrief(ctx, rt, commit, project, services, logTail))));
-      yield* sayRuntime(ctx, started.project, `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`);
+      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, ioSaying(
+        startStack(ctx, rt, "pre", at.worktreePath, commit, plan.project, (project, services, logTail) => runtimeBrief(ctx, rt, commit, project, services, logTail)),
+        (began) => sayRuntime(ctx, began.project, startLine(began))));
       const startVerdict = P.runtimeVerdict(started.outcome);
       const services = started.services.map((x) => x.name);
 
@@ -685,10 +699,16 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       services: P.runtimeServicesText(services), logTail,
     });
 
+  type PostSay = (line: string) => Eff<void>;
+
   // After the agent, always: stop the stack of the merged base, and write down the agent's report and failure redacted.
-  function* stopPostStack(ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, res: AgentTry<PolicyModule.LiveReport> | null): Flow<PostStop> {
+  function* stopPostStack(
+    ctx: Ctx, rt: PolicyModule.RuntimeSettings, plan: RuntimePlan, res: AgentTry<PolicyModule.LiveReport> | null, say: PostSay,
+  ): Flow<PostStop> {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
+    if (res !== null) yield* say(`agent ${res.outcome}`);
     const stopped = yield* stopProject(ctx, rt, plan);
+    yield* say(stopLine(stopped));
     const report = res !== null && res.outcome === "done" ? res.value : null;
     return {
       project: plan.project, ...stopped,
@@ -704,28 +724,32 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // The stages after the merged base is in place; it ends at the first stage that cannot go on, or at the agent's report.
   function* checkMergedBase(
     ctx: Ctx, rt: PolicyModule.RuntimeSettings, prRef: PullRequestRef, postMerge: { command: string | null; timeoutMinutes: number },
-    base: PostBase, say: (line: string) => Eff<void>, at: { project: string },
+    base: PostBase, say: PostSay, at: { project: string },
   ): Flow<PolicyModule.PostMergeEnd> {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const command = postMerge.command;
     if (command !== null) {
-      const ran = yield* e.step("pm-command", S.live, io(async () => {
+      const ran = yield* e.step("pm-command", S.live, ioSaying(async () => {
         const run = await d.git.commandIn({ dir: base.dir, command, timeoutMinutes: postMerge.timeoutMinutes });
         return { ...run, tail: safe(run.tail) };
-      }));
-      yield* say(`command ${ran.ok ? "passed" : "failed"}`);
+      }, (result) => say(`command ${result.ok ? "passed" : "failed"}`)));
       if (!ran.ok) return { stage: "command", command, tail: ran.tail };
     }
-    const plan = yield* e.step("pm-plan", S.runtimePlan, io(planStack(ctx.runId, "post", rt, base.dir)));
+    const plan = yield* e.step("pm-plan", S.runtimePlan, ioSaying(planStack(ctx.runId, "post", rt, base.dir), (made) => {
+      at.project = made.project === "" ? "-" : made.project;
+      return say(planLine(made));
+    }));
     at.project = plan.project === "" ? "-" : plan.project;
-    yield* say(`plan ${plan.outcome}${plan.detail === "" ? "" : `: ${plan.detail}`}${plan.conflicts.length > 0 ? `; isolation conflicts: ${plan.conflicts.join("; ")}` : ""}`);
     if (plan.outcome !== "ready") return { stage: "plan", outcome: plan.outcome, detail: plan.detail };
     if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, "pm", plan.project);
 
-    const started = yield* e.step("pm-start", S.runtimeStart, io(startStack(
-      ctx, rt, "post", base.dir, base.tip, plan.project, (project, services, logTail) => liveCheckBrief(ctx, rt, prRef.url, base, project, services, logTail))));
+    const started = yield* e.step("pm-start", S.runtimeStart, ioSaying(
+      startStack(ctx, rt, "post", base.dir, base.tip, plan.project, (project, services, logTail) => liveCheckBrief(ctx, rt, prRef.url, base, project, services, logTail)),
+      (began) => {
+        at.project = began.project;
+        return say(startLine(began));
+      }));
     at.project = started.project;
-    yield* say(`start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`);
 
     let res: AgentTry<PolicyModule.LiveReport> | null = null;
     if (started.outcome === "started") {
@@ -735,10 +759,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         runtimeMode: "full-access", timeout: "1 hour", returns: S.liveReport,
         workspace: { type: "worktree", baseRef: base.tip, branch: `${ctx.branch}--live-check` }, brief: started.brief,
       });
-      yield* say(`agent ${res.outcome}`);
     }
-    const stopped = yield* e.step("pm-stop", S.postStop, () => stopPostStack(ctx, rt, plan, res));
-    yield* say(stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`);
+    const stopped = yield* e.step("pm-stop", S.postStop, () => stopPostStack(ctx, rt, plan, res, say));
 
     if (started.outcome !== "started") return { stage: "start", outcome: started.outcome, detail: started.detail };
     if (stopped.report === null) return { stage: "agent", reason: stopped.failure };
@@ -778,7 +800,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   ): Flow<RunResult> {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const at = { sha: "-", project: "-" };
-    const say = (line: string): Eff<void> => e.logInfo(`${ctx.id} post-merge (run ${ctx.runId}, PR ${prRef.url}, sha ${at.sha}, project ${at.project}): ${line}`);
+    const say: PostSay = (line) => e.logInfo(`${ctx.id} post-merge (run ${ctx.runId}, PR ${prRef.url}, sha ${at.sha}, project ${at.project}): ${line}`);
 
     const retries: string[] = [];
     const tryBase = async (): Promise<PostBase> => {
@@ -787,29 +809,33 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         ? { outcome: "not-on-base", tip: "", mergeCommit: "", dir: "", detail: `could not read the PR: ${P.prFailureText(read)}` }
         : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
     };
-    const base = yield* e.step("pm-base", S.postBase, io(async (): Promise<PostBase> => {
-      let found = await tryBase();
-      for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(found.outcome); attempt++) {
-        retries.push(`base try ${attempt} of ${POST_BASE_TRIES} was ${found.outcome}: ${safe(found.detail)}; trying again in ${POST_BASE_PAUSE_SECONDS}s`);
-        await d.pause(POST_BASE_PAUSE_SECONDS);
-        found = await tryBase();
-      }
-      return { ...found, detail: safe(found.detail) };
-    }));
-    for (const line of retries) yield* say(line);
+    const base = yield* e.step("pm-base", S.postBase, function* (): Flow<PostBase> {
+      const found = yield* flow(e.promise(async (): Promise<PostBase> => {
+        let tried = await tryBase();
+        for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(tried.outcome); attempt++) {
+          retries.push(`base try ${attempt} of ${POST_BASE_TRIES} was ${tried.outcome}: ${safe(tried.detail)}; trying again in ${POST_BASE_PAUSE_SECONDS}s`);
+          await d.pause(POST_BASE_PAUSE_SECONDS);
+          tried = await tryBase();
+        }
+        return { ...tried, detail: safe(tried.detail) };
+      }));
+      for (const line of retries) yield* say(line);
+      at.sha = found.tip === "" ? "-" : found.tip;
+      yield* say(`base ${found.outcome}${found.detail === "" ? "" : `: ${found.detail}`}; merge commit ${found.mergeCommit === "" ? "-" : found.mergeCommit}`);
+      return found;
+    });
     at.sha = base.tip === "" ? "-" : base.tip;
-    yield* say(`base ${base.outcome}${base.detail === "" ? "" : `: ${base.detail}`}; merge commit ${base.mergeCommit === "" ? "-" : base.mergeCommit}`);
 
     const notReady = base.outcome;
     const end: PolicyModule.PostMergeEnd = notReady !== "ready"
       ? { stage: "base", outcome: notReady, detail: base.detail }
       : yield* checkMergedBase(ctx, rt, prRef, postMerge, base, say, at);
 
-    const dropped = yield* e.step("pm-drop", S.string, io(() => d.git.dropBase({ project: ctx.cfg.project, runId: ctx.runId })));
-    yield* say(dropped === "" ? "worktree removed" : `worktree not removed: ${dropped}`);
-
     const verdict = P.postMergeVerdict(end);
-    yield* say(`verdict ${verdict.kind}${verdict.kind === "pass" ? "" : `: ${verdict.reason}`}`);
+    yield* e.step("pm-drop", S.string, ioSaying(() => d.git.dropBase({ project: ctx.cfg.project, runId: ctx.runId }), function* (dropped) {
+      yield* say(dropped === "" ? "worktree removed" : `worktree not removed: ${dropped}`);
+      yield* say(`verdict ${verdict.kind}${verdict.kind === "pass" ? "" : `: ${verdict.reason}`}`);
+    }));
     if (verdict.kind === "pass") return { ...merged, outcome: "merged, live check passed" };
 
     const reason = P.postMergeHoldReason(verdict, prRef.url);

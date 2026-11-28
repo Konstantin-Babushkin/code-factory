@@ -259,6 +259,16 @@ test("a crash after the start step was journaled and before the agent: one start
   assert.deepEqual(r.world.runtime.projects(), []);
 });
 
+test("a replay does not say a journaled outcome again: one plan, one start and one stop line per real run of the step", async () => {
+  for (const at of ["rt-plan-1-1", "rt-start-1-1", "rt-stop-1-1"]) {
+    const r = await run({ crash: { at, when: "after-journal" } });
+    assert.equal(r.outcome.status, "completed", at);
+    assert.equal(r.outcome.restarts, 1, at);
+    const lines = r.engine.logs.filter((l) => l.includes(` runtime (run ${RUN_ID}, project ${PROJECT}): `));
+    assert.deepEqual(lines.map((l) => l.split("): ")[1]), ["plan ready", "start started", "stopped"], `${at}: ${lines.join("\n")}`);
+  }
+});
+
 test("a crash while the start was in flight: the step runs again under the same project name and the stack is stopped once", async () => {
   const r = await run({ crash: { at: "rt-start-1-1", when: "after-effect" } });
   assert.equal(r.outcome.status, "completed");
