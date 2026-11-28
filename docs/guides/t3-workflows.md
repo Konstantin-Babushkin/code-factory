@@ -21,7 +21,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 |---|---|
 | `cf.ts` | wiring only for `cf@6`, `cf@7` and `cf@8` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
-| `cf-watcher.ts` | `cf-watcher@1` (the clock of the watcher role, L63); its pure decisions (`shiftAt`, `watcherSettings`, `watcherBrief`) are in `lib/policy.ts` |
+| `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64; `cf-watcher@1`, one agent per tick, keeps its body without the trigger until its runs have ended); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
 | `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6/cf@7/cf@8 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
@@ -425,12 +425,20 @@ Rollback: set both limits to `null`.
   the first two keys (default `"severity"`). Run key `cf/<repo>/debt/<path>/` makes each item
   start at most once.
 
-## Watcher shifts (L63)
+## Watcher shifts (L63, L64)
 
-`cf-watcher` ticks every 20 min. A tick reads the shift in a `step.try`; if `cron` holds no shift it ends `stopped`
-with `no open shift` (never `skipped`, so the runs stay in `t3 workflow list`). Otherwise one agent (`watch`, 15 min timeout,
-shorter than the interval, `full-access` in the code-factory checkout) plays `.ai_skills/watcher/SKILL.md`. A failed agent or a
-bad `watcher.json` ends the run `stopped` with the reason; the run never pauses for a person.
+`cf-watcher@2` ticks every 20 min. A tick reads the shift in a `step.try`; if `cron` holds no shift it ends `stopped`
+with `no open shift` (never `skipped`, so the runs stay in `t3 workflow list`). Otherwise one `thread` step finds the shift's one
+thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with no agent step and no wait for the watcher's turn:
+
+- no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written;
+- thread idle: `t3 thread send <id> "wake: tick at <iso>"`; the watcher runs one pass of `.ai_skills/watcher/SKILL.md` and ends its turn;
+- thread in a turn (a human is chatting, or the last wake still runs): nothing sent, the run ends `stopped` with `thread <id> is in a turn; no wake sent`;
+- thread gone (the server says so): a new thread, key overwritten; thread unreadable (server down): `stopped`, nothing started.
+
+**Talk to the watcher** by opening that thread in the T3 UI (title `cf-watcher: <shift> <date>`, id: `t3 workflow store list cf/watcher/thread/`)
+and typing: it answers and acts within the skill's limits. A bad `watcher.json` or a failed thread call ends the run `stopped` with the reason;
+the run never pauses for a person.
 
 - **Schedule** `config/watcher.json`: `{ "instanceId", "model", "shifts": [{ "name", "from", "to" }] }` (`HH:MM`, `from`
   inclusive, `to` exclusive, `from` after `to` wraps midnight, first match wins, names are lowercase letters, digits and dashes).
@@ -451,16 +459,16 @@ t3 workflow store delete cf/shift/watcher
 ```
 
 - **Read** the log and the report: `t3 workflow store list cf/watcher/log/` (entries `{at, item, action, outcome}`, one key per
-  `<shift>/<date>`; `outcome` starting `open:` carries over to the next tick) and `t3 workflow store list cf/watcher/report/`
+  `<shift>/<date>`; `outcome` starting `open:` carries over to the next pass) and `t3 workflow store list cf/watcher/report/`
   (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
-  failed agent shows as `stopped` with `watcher agent failed: ...`.
+  busy or failed tick shows as `stopped` with its reason (`... is in a turn; no wake sent` is normal while you chat).
 - **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.
 - **Deploy.** `make t3.deploy` installs `cf-watcher.ts` and seeds `config/watcher.json`; edit that file for your model and shifts.
-  A tick in flight is re-run by a reload like any other agent step.
+  A tick in flight is re-run by a reload; the thread step reads the key first, so it does not start a second thread.
   The first live shift is an operator step: deploy when no `cf` run is mid-agent (the reload re-runs in-flight steps), check
-  `t3 workflow list` for `cf-watcher@1`, then set `cf/shift/watcher` to `cron` and read the next tick. To try the file without touching
+  `t3 workflow list` for `cf-watcher@2` (and no `cf-watcher@1` run still going), then set `cf/shift/watcher` to `cron` and read the next tick. To try the file without touching
   the live server, copy `cf-watcher.ts`, a `lib/` symlink and a `config/` into the `workflows/` of a second `t3 serve --base-dir <tmp>`
   (the method of `t3/tests/live/throwaway-t3.ts`) and `t3 workflow start cf-watcher ... --base-dir <tmp>`.
 

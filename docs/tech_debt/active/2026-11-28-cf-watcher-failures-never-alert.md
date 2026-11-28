@@ -24,3 +24,5 @@ conveyor loses its watcher silently, exactly when no human is around.
 ## Next step
 Alert on a cf-watcher run stopped with any reason other than `NO_OPEN_SHIFT`, once per reason per day (not per tick),
 with the decision as a pure function in lib/watch.ts and a table test.
+Since cf-watcher@2 (L64) a tick also ends `stopped` with `thread <id> is in a turn; no wake sent` while a human chats with the watcher or a
+wake still runs: that is normal and must not alert; match on the other reasons, not on `stopped` alone.
