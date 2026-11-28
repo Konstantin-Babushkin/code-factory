@@ -3,7 +3,8 @@
 Severity: nice
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: refactor(t3): make WatcherTick.openShift internal to createWatcherTick (T-0215)
 Date: 2026-11-28
 Source: cf watcher night pass 2026-11-28T19:28Z (code review, after T-0212)
 Related files:

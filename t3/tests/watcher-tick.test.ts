@@ -31,13 +31,12 @@ const scene = (over: { readonly watcher?: unknown; readonly repo?: unknown; read
   return { engine: bareEngine(), t3: new FakeT3Cli(), host, logs: [] };
 };
 
-const run = (s: Scene, body: "body" | "openShift" = "body", at = NIGHT_AT): Promise<RunOutcome> => {
+const run = (s: Scene, at = NIGHT_AT): Promise<RunOutcome> => {
   const tick = createWatcherTick({
     engine: s.engine.engine, schemas: SCHEMAS, policy, watch, thread, host: s.host, t3cli: s.t3, configDir: CONFIG,
     now: () => new Date(at), log: (line) => s.logs.push(line),
   });
-  const flow = body === "body" ? tick.body : tick.openShift;
-  return s.engine.runWorkflow("run-1", flow as () => Flow<unknown>, function* () {});
+  return s.engine.runWorkflow("run-1", tick.body as () => Flow<unknown>, function* () {});
 };
 
 test("the first tick of an open cron shift starts the thread, keeps its id under the shift's key and ends at once", async () => {
@@ -155,20 +154,6 @@ test("a broken config ends the tick stopped with the reason and touches no threa
     assert.match(outcome.reason ?? "", reason, name);
     assert.equal(s.t3.calls, 0, name);
   }
-});
-
-test("openShift, the first step of the tick, returns the open shift or stops the run", async () => {
-  const open = scene();
-  assert.deepEqual(await run(open, "openShift"), {
-    status: "completed", restarts: 0,
-    result: {
-      name: "night", holder: "cron", date: "2026-11-28", at: NIGHT_AT, project: "/factory/repos/code-factory",
-      instanceId: "claudeAgent", model: "claude-opus-5-5",
-    },
-  });
-  assert.equal(open.t3.calls, 0);
-  const closed = scene({ watcher: { ...NIGHT_AND_DAY, shifts: [{ name: "day", from: "08:00", to: "22:00" }] } });
-  assert.deepEqual(await run(closed, "openShift"), { status: "stopped", reason: "no open shift", restarts: 0 });
 });
 
 // The server dies after the thread was started and its key written, before the `thread` step was journaled: T3 runs the step again.

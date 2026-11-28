@@ -47,8 +47,6 @@ export type WatcherTickDeps = {
 };
 
 export type WatcherTick = {
-  // The `shift` step, then the open cron shift; a tick without one stops here.
-  readonly openShift: () => Flow<WatcherShift>;
   // cf-watcher@2.
   readonly body: () => Flow<string>;
 };
@@ -113,5 +111,5 @@ export const createWatcherTick = (deps: WatcherTickDeps): WatcherTick => {
     return tended.value.text;
   };
 
-  return { openShift, body };
+  return { body };
 };
