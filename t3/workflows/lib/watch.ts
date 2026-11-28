@@ -26,23 +26,38 @@ export type LedgerRun = { readonly id: string; readonly status: string; readonly
 
 const isLiveRun = (status: string): boolean => ["running", "waiting", "paused"].includes(status);
 
+export type LedgerEntry = { readonly key: string; readonly value: string };
+export type LedgerContext = {
+  readonly runs: ReadonlyArray<LedgerRun>;
+  readonly now: number;
+  readonly stoppedWindowMs: number;
+  readonly head: string | null;
+  readonly loadScanSinceMs: number;
+};
+
+// Where this pass's log scan for load failures starts: the previous pass minus the overlap that retries a refused send.
+export const loadScanSince = (prevPass: string | null, now: number, overlapMs: number): number =>
+  (prevPass === null ? now : Date.parse(prevPass)) - overlapMs;
+
 // The `once` keys (relative to cf/alerts/) whose alert source can no longer fire for them, so deleting them
 // never causes a repeat alert: an `image/<sha>` key once origin/main moved past sha (never while head is unknown),
 // a `run/<id>/stopped` key once the run is not a stopped run inside the alert window, a `run/<id>/paused-*` key
-// once the run has ended or is gone. Keys of any other shape are left alone.
-export const prunableLedgerKeys = (
-  keys: ReadonlyArray<string>, runs: ReadonlyArray<LedgerRun>, now: number, stoppedWindowMs: number, head: string | null,
-): ReadonlyArray<string> => {
-  const byId = new Map(runs.map((r) => [r.id, r]));
-  return keys.filter((key) => {
+// once the run has ended or is gone, a `load/…` key once its alert time (the value starts with the ISO time) is before
+// the log scan start: the failure was logged at or before that time, and no later scan starts earlier (the previous pass
+// only moves forward), so none can see it again. A load key with an unreadable time is kept.
+// Keys of any other shape are left alone.
+export const prunableLedgerKeys = (entries: ReadonlyArray<LedgerEntry>, ctx: LedgerContext): ReadonlyArray<string> => {
+  const byId = new Map(ctx.runs.map((r) => [r.id, r]));
+  return entries.filter(({ key, value }) => {
     const image = /^image\/([0-9a-f]{40})$/.exec(key);
-    if (image !== null) return head !== null && image[1] !== head;
+    if (image !== null) return ctx.head !== null && image[1] !== ctx.head;
+    if (key.startsWith("load/")) return Date.parse(value.split(" ")[0] ?? "") < ctx.loadScanSinceMs;
     const run = /^run\/([^/]+)\/(stopped|paused-.*)$/.exec(key);
     if (run === null) return false;
     const r = byId.get(run[1]!);
-    if (run[2] === "stopped") return !(r?.status === "stopped" && isRecentlyEnded(r.endedAt, now, stoppedWindowMs));
+    if (run[2] === "stopped") return !(r?.status === "stopped" && isRecentlyEnded(r.endedAt, ctx.now, ctx.stoppedWindowMs));
     return r === undefined || !isLiveRun(r.status);
-  });
+  }).map((e) => e.key);
 };
 
 const localDate = (at: number, timeZone: string): string => {

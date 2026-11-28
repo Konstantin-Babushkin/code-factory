@@ -19,7 +19,7 @@ const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, homeRepo, isImageStale,
   isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition, watcherStopAlerts,
+  loadScanSince, prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition, watcherStopAlerts,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
@@ -70,6 +70,7 @@ const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState
 const LEDGER_PREFIX = "cf/alerts/";
 const RUN_LEDGER = `${LEDGER_PREFIX}run/`;
 const IMAGE_LEDGER = `${LEDGER_PREFIX}image/`;
+const LOAD_LEDGER = `${LEDGER_PREFIX}load/`;
 const ledger = (key: string) => store.entry(`${LEDGER_PREFIX}${key}`, Schema.String);
 const HOLD_LEDGER_KEY = "hold/";
 const HOLD_LEDGER = `cf/alerts/${HOLD_LEDGER_KEY}`;
@@ -199,7 +200,7 @@ const holdAlerts = (pass: Pass) =>
 // A workflow file that failed to load
 const loadAlerts = (pass: Pass) =>
   Effect.gen(function* () {
-    const since = (pass.prevPass === null ? pass.now : Date.parse(pass.prevPass)) - LOAD_SCAN_OVERLAP_MS;
+    const since = loadScanSince(pass.prevPass, pass.now, LOAD_SCAN_OVERLAP_MS);
     for (const f of loadFailuresSince(t3log.events({ modifiedSinceMs: since }), since)) {
       yield* pass.once(`load/${slugify(f.file)}/${slugify(f.reason)}`, formatLoadFailure(f));
     }
@@ -252,13 +253,20 @@ const imageAlert = (pass: Pass) =>
     return head;
   });
 
-// Deletes the `once` keys whose alert can no longer fire (decision: prunableLedgerKeys). Lists only the run/ and
-// image/ prefixes: the q/ rows under cf/alerts/ are structs and would fail the String schema.
+// Deletes the `once` keys whose alert can no longer fire (decision: prunableLedgerKeys). Lists only the run/, image/ and
+// load/ prefixes: the q/ rows under cf/alerts/ are structs and would fail the String schema.
 const pruneLedger = (pass: Pass, head: string | null) =>
   Effect.gen(function* () {
-    const listed = [...(yield* store.entries(RUN_LEDGER, Schema.String)), ...(yield* store.entries(IMAGE_LEDGER, Schema.String))];
+    const listed = [
+      ...(yield* store.entries(RUN_LEDGER, Schema.String)),
+      ...(yield* store.entries(IMAGE_LEDGER, Schema.String)),
+      ...(yield* store.entries(LOAD_LEDGER, Schema.String)),
+    ];
     const runs = pass.runs.map((r) => ({ id: String(r.id), status: String(r.status), endedAt: r.endedAt }));
-    const stale = prunableLedgerKeys(listed.map((e) => e.key.slice(LEDGER_PREFIX.length)), runs, pass.now, STOPPED_WINDOW_MS, head);
+    const stale = prunableLedgerKeys(
+      listed.map((e) => ({ key: e.key.slice(LEDGER_PREFIX.length), value: e.value })),
+      { runs, now: pass.now, stoppedWindowMs: STOPPED_WINDOW_MS, head, loadScanSinceMs: loadScanSince(pass.prevPass, pass.now, LOAD_SCAN_OVERLAP_MS) },
+    );
     for (const key of stale) yield* ledger(key).delete;
     if (stale.length > 0) pass.lines.push(`ledger: pruned ${stale.length} of ${listed.length} once keys`);
   });
