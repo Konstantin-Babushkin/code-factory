@@ -22,6 +22,14 @@ export const isRecentlyEnded = (endedAt: unknown, now: number, windowMs: number)
   return !Number.isNaN(at) && now - at < windowMs;
 };
 
+// The fields whose text is checked against its format; a bad one is reported and the default is used.
+export type CheckedField = "timezone" | "workHours" | "reminderEvery";
+const CHECKED_FIELDS: ReadonlyArray<CheckedField> = ["timezone", "workHours", "reminderEvery"];
+const DEFAULT_EVERY = "30 minutes";
+const CHECKED_DEFAULTS: Readonly<Record<CheckedField, string>> = {
+  timezone: DEFAULT_TIMEZONE, workHours: DEFAULT_WORK_HOURS, reminderEvery: DEFAULT_EVERY,
+};
+
 export type AlertSettings = {
   readonly telegramTokenFile: string | null;
   readonly chatId: string | null;
@@ -30,21 +38,44 @@ export type AlertSettings = {
   readonly timezone: string;
   readonly diskMinFreeGb: number;
   readonly diskPath: string;
+  readonly rejected: ReadonlyArray<CheckedField>;
 };
 
 const num = (v: unknown, fallback: number): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback);
 
-// config/alerts.json with defaults for every missing or mistyped field.
+const isKnownZone = (zone: string): boolean => {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const IS_VALID: Readonly<Record<CheckedField, (text: string) => boolean>> = {
+  timezone: isKnownZone,
+  workHours: (text) => workHoursRange(text) !== null,
+  reminderEvery: (text) => everyMs(text) !== null,
+};
+
+// config/alerts.json with defaults for every missing or mistyped field. A given but malformed timezone,
+// workHours or reminderEvery takes its default too and is named in `rejected`, so the operator is told.
 export const alertSettings = (raw: unknown): AlertSettings => {
   const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const given: Readonly<Record<CheckedField, string | null>> = {
+    timezone: str(o.timezone), workHours: str(o.workHours), reminderEvery: str(o.reminderEvery),
+  };
+  const rejected = CHECKED_FIELDS.filter((f) => given[f] !== null && !IS_VALID[f](given[f]!));
+  const checked = (f: CheckedField): string => (given[f] !== null && !rejected.includes(f) ? given[f] : CHECKED_DEFAULTS[f]);
   return {
     telegramTokenFile: str(o.telegramTokenFile),
     chatId: str(o.chatId),
-    reminderEvery: str(o.reminderEvery) ?? "30 minutes",
-    workHours: str(o.workHours) ?? DEFAULT_WORK_HOURS,
-    timezone: str(o.timezone) ?? DEFAULT_TIMEZONE,
+    reminderEvery: checked("reminderEvery"),
+    workHours: checked("workHours"),
+    timezone: checked("timezone"),
     diskMinFreeGb: num(o.diskMinFreeGb, 1),
     diskPath: str(o.diskPath) ?? "/factory",
+    rejected,
   };
 };
 
@@ -72,20 +103,24 @@ export const openQuestion = (q: T3Question): OpenQuestion => ({
   choices: q.choices, links: q.links, excerpt: cut(q.detail, EXCERPT_LIMIT),
 });
 
-export const parseEvery = (text: string, fallbackMs: number = DEFAULT_REMINDER_MS): number => {
+const everyMs = (text: string): number | null => {
   const m = /^\s*(\d+)\s*(minutes?|hours?)\s*$/i.exec(text);
   const n = m ? Number(m[1]) : 0;
-  if (!m || n <= 0) return fallbackMs;
+  if (!m || n <= 0) return null;
   return n * (m[2]!.toLowerCase().startsWith("h") ? 3600000 : 60000);
 };
 
-// "HH:MM-HH:MM" as minutes of the day; start === end means all day; anything else is the default.
-const parseWorkHours = (text: string): readonly [number, number] => {
+export const parseEvery = (text: string, fallbackMs: number = DEFAULT_REMINDER_MS): number => everyMs(text) ?? fallbackMs;
+
+// "HH:MM-HH:MM" as minutes of the day (start === end means all day); null when malformed.
+const workHoursRange = (text: string): readonly [number, number] | null => {
   const m = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/.exec(text);
   const ok = m !== null && Number(m[1]) < 24 && Number(m[3]) < 24 && Number(m[2]) < 60 && Number(m[4]) < 60;
-  if (!ok) return parseWorkHours(DEFAULT_WORK_HOURS);
-  return [Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4])];
+  return ok ? [Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4])] : null;
 };
+
+const parseWorkHours = (text: string): readonly [number, number] =>
+  workHoursRange(text) ?? parseWorkHours(DEFAULT_WORK_HOURS);
 
 const localMinutes = (now: Date, timeZone: string): number => {
   const at = (zone: string) => {
@@ -166,6 +201,12 @@ export const ledgerAction = (move: string, recorded: string | null, current: str
   if (move !== "none") return "deliver";
   return recorded === current ? "none" : "record";
 };
+
+// What cf/alerts/settings records: the rejected field names, or "ok".
+export const settingsRecord = (rejected: ReadonlyArray<CheckedField>): string => (rejected.length === 0 ? "ok" : rejected.join(","));
+// An alert only for a rejected set that differs from the recorded one; clearing it only refreshes the record.
+export const settingsTransition = (prevRecorded: string | null, rejected: ReadonlyArray<CheckedField>): "rejected" | "none" =>
+  rejected.length > 0 && prevRecorded !== settingsRecord(rejected) ? "rejected" : "none";
 
 export type HomeRepo = { readonly project: string; readonly baseRef: string };
 // The checkout and base branch of the code-factory repo config (config/repos/<repo>.json); null when `project` is missing.
@@ -251,6 +292,12 @@ export const formatDisk = (kind: "low" | "recovered", path: string, freeGb: numb
   kind === "low"
     ? message(`[DISK] ${path}`, `${freeGb.toFixed(2)} GB free, min ${minGb}`)
     : message(`[DISK ok] ${path}`, `${freeGb.toFixed(2)} GB free`);
+
+export const formatSettingsRejected = (rejected: ReadonlyArray<CheckedField>): string =>
+  message(
+    `[CFG] alerts.json: bad ${rejected.join(", ")}`,
+    fact(`default used: ${rejected.map((f) => `${f}=${CHECKED_DEFAULTS[f]}`).join(", ")}`),
+  );
 
 export const formatLoadFailure = (f: LoadFailure): string => message(`[LOAD] ${f.file}`, fact(f.reason));
 
