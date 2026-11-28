@@ -248,6 +248,29 @@ def test_status_prints_the_pause_and_the_holds_not_the_rest_of_the_store(
     assert not any(call.startswith("store_text") for call in world.t3.calls)
 
 
+def test_status_ignores_a_key_that_only_starts_with_the_pause_key(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.store["cf/pause-x"] = {"until": "x", "reason": "not the pause"}
+
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == "not paused\n\nholds: none\n"
+
+
+def test_status_with_only_a_pause(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    world.t3.store["cf/pause"] = {"until": "2026-11-26T11:00:00+00:00", "reason": "deploy"}
+
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == (
+        "paused until 2026-11-26T11:00:00+00:00  deploy\n\nholds: none\n"
+    )
+
+
+def test_status_with_an_empty_store(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == "not paused\n\nholds: none\n"
+
+
 def test_status_with_no_pause_and_no_holds(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
