@@ -17,9 +17,9 @@ export type ShiftThreadTick = {
 };
 
 // started / restarted: a new thread, `keep` is its id (the store key is written). woke: the stored thread got the wake.
-// skipped: nothing sent, on purpose. failed: the thread could not be started or written to.
+// busy: the thread is in a turn, nothing sent (a normal tick). skipped: the thread cannot be read, nothing sent. failed: the thread could not be started or written to.
 export type ShiftThreadOutcome = {
-  readonly kind: "started" | "woke" | "restarted" | "skipped" | "failed";
+  readonly kind: "started" | "woke" | "restarted" | "busy" | "skipped" | "failed";
   readonly keep: string | null;
   readonly text: string;
 };
@@ -42,7 +42,7 @@ const tend = async (deps: ShiftThreadDeps, tick: ShiftThreadTick): Promise<Shift
   const action = policy.threadAction(sighting);
   deps.log(`cf-watcher: ${where}: thread ${storedThread ?? "none"} seen ${sighting}, action ${action}`);
 
-  if (action === "skip-busy") return { kind: "skipped", keep: null, text: `thread ${storedThread} is in a turn; no wake sent` };
+  if (action === "skip-busy") return { kind: "busy", keep: null, text: `thread ${storedThread} is in a turn; no wake sent` };
   if (action === "skip-unreadable") {
     const reason = shown !== null && !shown.ok ? policy.tail(shown.reason, 200) : "";
     return { kind: "skipped", keep: null, text: `thread ${storedThread} cannot be read, not replaced: ${reason}` };

@@ -45,11 +45,11 @@ test("a stored thread that is idle gets `wake: tick at <iso>` and nothing is sta
   assert.deepEqual(t3.startedThreads, []);
 });
 
-test("a stored thread in a turn gets nothing: the tick is skipped with the reason", async () => {
+test("a stored thread in a turn gets nothing: the outcome is busy with the reason", async () => {
   const t3 = new FakeT3Cli();
   t3.holdingThread("thread-9", BUSY);
   const { outcome } = await tend(t3, "thread-9");
-  assert.deepEqual(outcome, { kind: "skipped", keep: null, text: "thread thread-9 is in a turn; no wake sent" });
+  assert.deepEqual(outcome, { kind: "busy", keep: null, text: "thread thread-9 is in a turn; no wake sent" });
   assert.deepEqual(t3.sentToThreads, []);
   assert.deepEqual(t3.startedThreads, []);
 });
@@ -101,7 +101,7 @@ test("a long reason is cut to its end", async () => {
   assert.ok(outcome.text.endsWith("the end") && outcome.text.length < 300, outcome.text);
 });
 
-test("the ticks of a shift: the first starts the thread, the next wakes that same thread once it is idle, the one in a turn is skipped", async () => {
+test("the ticks of a shift: the first starts the thread, the next wakes that same thread once it is idle, the one in a turn is busy", async () => {
   const t3 = new FakeT3Cli();
   let stored: string | null = null;
   const run = async (at: string): Promise<ShiftThreadOutcome> => {
@@ -110,11 +110,11 @@ test("the ticks of a shift: the first starts the thread, the next wakes that sam
     return outcome;
   };
   assert.equal((await run("2026-11-28T16:00:00.000Z")).kind, "started");
-  assert.equal((await run("2026-11-28T16:20:00.000Z")).kind, "skipped");
+  assert.equal((await run("2026-11-28T16:20:00.000Z")).kind, "busy");
   t3.holdingThread("thread-1", IDLE);
   assert.equal((await run("2026-11-28T16:40:00.000Z")).kind, "woke");
   t3.holdingThread("thread-1", BUSY);
-  assert.equal((await run("2026-11-28T17:00:00.000Z")).kind, "skipped");
+  assert.equal((await run("2026-11-28T17:00:00.000Z")).kind, "busy");
   t3.holdingThread("thread-1", IDLE);
   assert.equal((await run("2026-11-28T17:20:00.000Z")).kind, "woke");
   assert.equal(t3.startedThreads.length, 1);

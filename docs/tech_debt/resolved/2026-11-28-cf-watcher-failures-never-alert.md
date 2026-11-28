@@ -3,7 +3,8 @@
 Severity: must
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: 2430d8f2b3fea50e824be928007bf116321f3f45
 Date: 2026-11-28
 Source: cf watcher, day shift 2026-11-28 (feeder empty, code review)
 Related files:

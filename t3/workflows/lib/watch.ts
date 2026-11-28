@@ -45,6 +45,34 @@ export const prunableLedgerKeys = (
   });
 };
 
+const localDate = (at: number, timeZone: string): string => {
+  const on = (zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  try {
+    return on(timeZone);
+  } catch {
+    return on(DEFAULT_TIMEZONE);
+  }
+};
+
+export type WatcherRun = { readonly status: string; readonly detail: string; readonly endedAt: unknown };
+export type WatcherAlert = { readonly key: string; readonly text: string };
+
+// A cf-watcher tick that ended `stopped` for a reason other than "no open shift" means the watcher itself is broken
+// (bad config, bad model, failing agent). One alert per reason per local day, not per 20-min tick: the key carries both.
+export const watcherStopAlerts = (
+  watcherRuns: ReadonlyArray<WatcherRun>, now: number, windowMs: number, timeZone: string, idleReason: string,
+): ReadonlyArray<WatcherAlert> => {
+  const alerts = new Map<string, WatcherAlert>();
+  for (const r of watcherRuns) {
+    const reason = r.detail.trim();
+    if (r.status !== "stopped" || reason === "" || reason === idleReason || !isRecentlyEnded(r.endedAt, now, windowMs)) continue;
+    const slug = reason.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    const key = `watcher/${localDate(Date.parse(String(r.endedAt)), timeZone)}/${slug}`;
+    if (!alerts.has(key)) alerts.set(key, { key, text: formatWatcherStopped(reason) });
+  }
+  return [...alerts.values()];
+};
+
 // The fields whose text is checked against its format; a bad one is reported and the default is used.
 export type CheckedField = "timezone" | "workHours" | "reminderEvery";
 const CHECKED_FIELDS: ReadonlyArray<CheckedField> = ["timezone", "workHours", "reminderEvery"];
@@ -304,6 +332,8 @@ const showCommand = (runTitle: string, runId: string): string => `cf show ${spli
 
 export const formatStopped = (title: string, id: string, detail: string): string =>
   message(tagLine("STOP", title), fact(detail), showCommand(title, id));
+
+export const formatWatcherStopped = (reason: string): string => message("[WATCHER] tick stopped", fact(reason));
 
 export const formatPaused = (title: string, id: string, detail: string): string =>
   message(tagLine("PAUSED", title), fact(detail), showCommand(title, id));

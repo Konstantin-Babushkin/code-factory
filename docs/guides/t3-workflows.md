@@ -433,12 +433,13 @@ thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with
 
 - no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written;
 - thread idle: `t3 thread send <id> "wake: tick at <iso>"`; the watcher runs one pass of `.ai_skills/watcher/SKILL.md` and ends its turn;
-- thread in a turn (a human is chatting, or the last wake still runs): nothing sent, the run ends `stopped` with `thread <id> is in a turn; no wake sent`;
+- thread in a turn (a human is chatting, or the last wake still runs): nothing sent, the run ends `completed` with `thread <id> is in a turn; no wake sent` (a normal tick, no alert);
 - thread gone (the server says so): a new thread, key overwritten; thread unreadable (server down): `stopped`, nothing started.
 
 **Talk to the watcher** by opening that thread in the T3 UI (title `cf-watcher: <shift> <date>`, id: `t3 workflow store list cf/watcher/thread/`)
 and typing: it answers and acts within the skill's limits. A bad `watcher.json` or a failed thread call ends the run `stopped` with the reason;
 the run never pauses for a person.
+`cf-watch` alerts (`[WATCHER] tick stopped`) on any `stopped` tick except `no open shift`, once per reason per local day, not per tick.
 
 - **Schedule** `config/watcher.json`: `{ "instanceId", "model", "shifts": [{ "name", "from", "to" }] }` (`HH:MM`, `from`
   inclusive, `to` exclusive, `from` after `to` wraps midnight, first match wins, names are lowercase letters, digits and dashes).
@@ -461,7 +462,7 @@ t3 workflow store delete cf/shift/watcher
 - **Read** the log and the report: `t3 workflow store list cf/watcher/log/` (entries `{at, item, action, outcome}`, one key per
   `<shift>/<date>`; `outcome` starting `open:` carries over to the next pass) and `t3 workflow store list cf/watcher/report/`
   (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
-  busy or failed tick shows as `stopped` with its reason (`... is in a turn; no wake sent` is normal while you chat).
+  failed tick shows as `stopped` with its reason; a busy one (`... is in a turn; no wake sent`, normal while you chat) as `completed`.
 - **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.

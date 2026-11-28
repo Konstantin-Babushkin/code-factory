@@ -63,12 +63,12 @@ test("the next tick wakes the stored idle thread, starts nothing and leaves the 
   assert.equal(s.engine.store.get(KEY), "thread-9");
 });
 
-test("a tick that finds the thread in a turn sends nothing, ends stopped with the reason and leaves the key", async () => {
+test("a tick that finds the thread in a turn sends nothing, ends completed (no cf-watch alert) and leaves the key", async () => {
   const s = scene();
   s.engine.store.set(KEY, "thread-9");
   s.t3.holdingThread("thread-9", BUSY);
   const outcome = await run(s);
-  assert.deepEqual(outcome, { status: "stopped", reason: "thread thread-9 is in a turn; no wake sent", restarts: 0 });
+  assert.deepEqual(outcome, { status: "completed", result: "thread thread-9 is in a turn; no wake sent", restarts: 0 });
   assert.deepEqual(s.t3.sentToThreads, []);
   assert.deepEqual(s.t3.startedThreads, []);
   assert.equal(s.engine.store.get(KEY), "thread-9");

@@ -2011,7 +2011,7 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
   |---|---|---|
   | no key for the shift | `start`: new thread with the full brief, key written | ends with the text `started thread <id> ...` |
   | key, thread idle | `wake`: `t3 thread send <id> "wake: tick at <iso>"` | ends with `woke thread <id>` |
-  | key, thread in a turn (a human, the previous wake) | `skip-busy`: nothing sent, so wakes never queue up | `stopped`: `thread <id> is in a turn; no wake sent` |
+  | key, thread in a turn (a human, the previous wake) | `skip-busy`: nothing sent, so wakes never queue up | `completed`: `thread <id> is in a turn; no wake sent` (no cf-watch alert, T-0206) |
   | key, the server says the thread is gone | `restart`: new thread, key overwritten, logged | ends with `restarted thread <id> ...` |
   | key, the server could not be asked (down, timed out) | `skip-unreadable`: nothing started | `stopped`: `thread <id> cannot be read, not replaced: ...` |
   | `start` or `send` fails | none | `stopped` with the reason |
@@ -2033,8 +2033,8 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
   (own `--base-dir`; one file with `cf-trig-probe@1` without a trigger and `cf-trig-probe@2` with `every("1 minute")`): over 3 minutes
   only version 2 ran, once per interval (`trigger:cf-trig-probe/every:60000:<time>`), version 1 never. Not probed: a trigger change under a v1 run
   that is still in flight (a run does not carry its trigger).
-- **Alerts.** `cf-watch` alerts on `cf` runs only, so a `stopped` cf-watcher tick still alerts nobody (debt
-  `2026-11-28-cf-watcher-failures-never-alert`). When that is built, a busy thread (`is in a turn`) is a normal tick, not an alert.
+- **Alerts.** `cf-watch` alerts on a `stopped` cf-watcher tick other than `no open shift` (T-0206). A busy thread (`is in a turn`)
+  is a normal tick: it ends `completed`, so chatting with the watcher raises no alert.
 - **Probed on a throwaway second T3 server, 2026-11-28** (own `--base-dir` and `T3CODE_HOME`, the tree's `cf-watcher.ts` and `lib/`, a
   config with an always-open shift; the live factory untouched, server and directory removed after): the file registers `cf-watcher@1` and
   `cf-watcher@2`; a tick ran the steps `shift` and `thread` and ended `completed` with `started thread mcp:... for shift all 2026-11-28`; the
