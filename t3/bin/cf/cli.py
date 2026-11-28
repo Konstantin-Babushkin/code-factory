@@ -148,7 +148,7 @@ def cmd_unhold(ctx: Context, argv: list[str]) -> None:
 
 
 def cmd_status(ctx: Context, _: list[str]) -> None:
-    print(pause.format_pause_line(ctx.t3.store_entries(pause.PAUSE_KEY)))
+    print(pause.format_pause_line(ctx.t3.store_entries(pause.PAUSE_KEY), ctx.now()))
     current = holds.parse_holds(ctx.t3.store_entries(holds.HOLD_PREFIX))
     print("\nholds:" if current else "\nholds: none")
     for hold in current:
