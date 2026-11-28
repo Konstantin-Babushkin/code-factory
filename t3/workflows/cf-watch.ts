@@ -19,7 +19,7 @@ const {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, homeRepo, isImageStale,
   isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  remindersFor, settingsRecord, settingsTransition,
+  prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
@@ -67,7 +67,10 @@ const Hold = Schema.Struct({
 const QState = Schema.Struct({ runId: Schema.String, firstSentAt: Schema.String, lastSentAt: Schema.String, title: Schema.String });
 const Q_PREFIX = "cf/alerts/q/";
 const qEntry = (id: string) => store.entry(`${Q_PREFIX}${ledgerKey(id)}`, QState);
-const ledger = (key: string) => store.entry(`cf/alerts/${key}`, Schema.String);
+const LEDGER_PREFIX = "cf/alerts/";
+const RUN_LEDGER = `${LEDGER_PREFIX}run/`;
+const IMAGE_LEDGER = `${LEDGER_PREFIX}image/`;
+const ledger = (key: string) => store.entry(`${LEDGER_PREFIX}${key}`, Schema.String);
 const HOLD_LEDGER_KEY = "hold/";
 const HOLD_LEDGER = `cf/alerts/${HOLD_LEDGER_KEY}`;
 const STOPPED_WINDOW_MS = 24 * 3600000;
@@ -88,7 +91,7 @@ type Pass = {
   readonly runs: ReadonlyArray<T3Types.Run>;
   // Sends `text`; true when accepted (recorded), false when the next pass should retry.
   readonly deliver: (text: string) => Effect.Effect<boolean>;
-  // One alert per ledger key, ever.
+  // One alert per ledger key until pruneLedger deletes it (only once its source can no longer fire for it).
   readonly once: (key: string, text: string) => Effect.Effect<void>;
 };
 
@@ -219,7 +222,7 @@ const settingsAlert = (pass: Pass) =>
     });
   });
 
-// Image behind origin/main
+// Image behind origin/main; returns the resolved head (null when it could not be resolved).
 const imageAlert = (pass: Pass) =>
   Effect.gen(function* () {
     const revision = readOr(`${host.env("HOME") ?? ""}/code-factory/t3/REVISION`).trim();
@@ -227,7 +230,7 @@ const imageAlert = (pass: Pass) =>
     const home = raw === undefined ? null : homeRepo(raw);
     if (!isSha(revision) || home === null) {
       pass.lines.push("image: no REVISION or no code-factory repo config; lag check skipped");
-      return;
+      return null;
     }
     const base = `origin/${home.baseRef}`;
     const head = yield* Effect.promise(() => git.resolveRef(home.project, base));
@@ -236,6 +239,18 @@ const imageAlert = (pass: Pass) =>
     else if (isImageStale(missed.committedAt.join("\n"), pass.now, 2 * 3600000)) {
       yield* pass.once(`image/${head}`, formatImageStale(missed.committedAt.length, head));
     }
+    return head;
+  });
+
+// Deletes the `once` keys whose alert can no longer fire (decision: prunableLedgerKeys). Lists only the run/ and
+// image/ prefixes: the q/ rows under cf/alerts/ are structs and would fail the String schema.
+const pruneLedger = (pass: Pass, head: string | null) =>
+  Effect.gen(function* () {
+    const listed = [...(yield* store.entries(RUN_LEDGER, Schema.String)), ...(yield* store.entries(IMAGE_LEDGER, Schema.String))];
+    const runs = pass.runs.map((r) => ({ id: String(r.id), status: String(r.status), endedAt: r.endedAt }));
+    const stale = prunableLedgerKeys(listed.map((e) => e.key.slice(LEDGER_PREFIX.length)), runs, pass.now, STOPPED_WINDOW_MS, head);
+    for (const key of stale) yield* ledger(key).delete;
+    if (stale.length > 0) pass.lines.push(`ledger: pruned ${stale.length} of ${listed.length} once keys`);
   });
 
 const watchOnce = Effect.gen(function* () {
@@ -272,8 +287,9 @@ const watchOnce = Effect.gen(function* () {
   yield* holdAlerts(pass);
   yield* loadAlerts(pass);
   yield* diskAlert(pass);
-  yield* imageAlert(pass);
+  const head = yield* imageAlert(pass);
   yield* settingsAlert(pass);
+  yield* pruneLedger(pass, head);
 
   yield* ledger("last-pass").set(iso);
   return lines;

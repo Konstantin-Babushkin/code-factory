@@ -5,7 +5,7 @@ import {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
   homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
+  prunableLedgerKeys, questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
@@ -364,4 +364,50 @@ test("homeRepo: project is required, baseRef defaults to main", () => {
   assert.equal(homeRepo({ baseRef: "dev" }), null);
   assert.equal(homeRepo({ project: "" }), null);
   assert.equal(homeRepo({ project: 7 }), null);
+});
+
+const HEAD = "a".repeat(40);
+const OLD_HEAD = "b".repeat(40);
+const LEDGER_NOW = Date.parse("2026-11-28T12:00:00Z");
+const DAY = 24 * 3600000;
+const LEDGER_RUNS = [
+  { id: "r-stopped-new", status: "stopped", endedAt: "2026-11-28T01:00:00Z" },
+  { id: "r-stopped-old", status: "stopped", endedAt: "2026-11-26T01:00:00Z" },
+  { id: "r-paused", status: "paused", endedAt: null },
+  { id: "r-running", status: "running", endedAt: null },
+  { id: "r-done", status: "completed", endedAt: "2026-11-27T01:00:00Z" },
+];
+
+test("prunableLedgerKeys: only keys whose alert source can no longer fire", () => {
+  const cases: ReadonlyArray<[string, string, string | null, boolean]> = [
+    ["image of an older head", `image/${OLD_HEAD}`, HEAD, true],
+    ["image of the current head", `image/${HEAD}`, HEAD, false],
+    ["image while the head is unknown", `image/${OLD_HEAD}`, null, false],
+    ["image key that is not a sha", "image/not-a-sha", HEAD, false],
+    ["stopped run inside the window", "run/r-stopped-new/stopped", HEAD, false],
+    ["stopped run outside the window", "run/r-stopped-old/stopped", HEAD, true],
+    ["stopped key of a run that is gone", "run/r-gone/stopped", HEAD, true],
+    ["stopped key of a run that runs again", "run/r-running/stopped", HEAD, true],
+    ["paused key of a paused run", "run/r-paused/paused-waiting-for-usage", HEAD, false],
+    ["paused key of a running run", "run/r-running/paused-waiting-for-usage", HEAD, false],
+    ["paused key of an ended run", "run/r-done/paused-waiting-for-usage", HEAD, true],
+    ["paused key of a run that is gone", "run/r-gone/paused-x", HEAD, true],
+    ["question state", "q/r1/human-1", HEAD, false],
+    ["pause record", "pause", HEAD, false],
+    ["hold record", "hold/code-factory", HEAD, false],
+    ["load failure", "load/cf-ts/boom", HEAD, false],
+    ["last pass", "last-pass", HEAD, false],
+    ["run key of unknown shape", "run/r-done/other", HEAD, false],
+  ];
+  for (const [name, key, head, pruned] of cases) {
+    assert.deepEqual(prunableLedgerKeys([key], LEDGER_RUNS, LEDGER_NOW, DAY, head), pruned ? [key] : [], name);
+  }
+});
+
+test("prunableLedgerKeys: a pruned key could not alert again", () => {
+  const keys = ["run/r-stopped-new/stopped", "run/r-stopped-old/stopped", `image/${OLD_HEAD}`, `image/${HEAD}`];
+  const pruned = prunableLedgerKeys(keys, LEDGER_RUNS, LEDGER_NOW, DAY, HEAD);
+  assert.deepEqual(pruned, ["run/r-stopped-old/stopped", `image/${OLD_HEAD}`]);
+  const old = LEDGER_RUNS.find((r) => r.id === "r-stopped-old")!;
+  assert.equal(isRecentlyEnded(old.endedAt, LEDGER_NOW, DAY), false);
 });
