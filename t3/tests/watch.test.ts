@@ -5,8 +5,10 @@ import {
   alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale, formatLoadFailure,
   formatNewQuestion, formatPause, formatPaused, formatReminders, formatStopped, isDigestDue, isImageStale, isInWorkHours,
   homeRepo, isRecentlyEnded, isReminderDue, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
-  prunableLedgerKeys, questionId, remindersFor, watcherStopAlerts, type CheckedField, type OpenQuestion, type Timing,
+  prunableLedgerKeys, questionId, remindersFor, type CheckedField, type OpenQuestion, type Timing,
 } from "../workflows/lib/watch.ts";
+// Namespace import: on code without watcherStopAlerts the file still loads and the tests below fail, not the whole file.
+import * as watch from "../workflows/lib/watch.ts";
 import { DEFAULT_TIMEZONE } from "../workflows/lib/budget.ts";
 import type { Hold } from "../workflows/lib/policy.ts";
 import type { T3Question } from "../workflows/lib/ports/t3cli.ts";
@@ -419,7 +421,7 @@ const tick = (detail: string, endedAt: string, status = "stopped") => ({ status,
 
 test("watcherStopAlerts: only a broken stopped tick alerts, once per reason per local day", () => {
   const keys = (runs: ReadonlyArray<ReturnType<typeof tick>>, zone = "UTC") =>
-    watcherStopAlerts(runs, NOW, DAY_MS, zone, IDLE).map((a) => a.key);
+    watch.watcherStopAlerts(runs, NOW, DAY_MS, zone, IDLE).map((a) => a.key);
   const failed = "watcher agent failed: boom";
   const cases: ReadonlyArray<[string, ReadonlyArray<ReturnType<typeof tick>>, ReadonlyArray<string>]> = [
     ["idle tick (no open shift) never alerts", [tick(IDLE, "2026-11-28T09:40:00Z")], []],
@@ -437,12 +439,12 @@ test("watcherStopAlerts: only a broken stopped tick alerts, once per reason per 
 
 test("watcherStopAlerts: the day is the local day of the configured zone", () => {
   const run = tick("watcher agent failed: x", "2026-11-28T18:30:00Z");
-  assert.equal(watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "Asia/Singapore", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
-  assert.equal(watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "UTC", IDLE)[0]?.key, "watcher/2026-11-28/watcher-agent-failed-x");
-  assert.equal(watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "No/Such_Zone", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "Asia/Singapore", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "UTC", IDLE)[0]?.key, "watcher/2026-11-28/watcher-agent-failed-x");
+  assert.equal(watch.watcherStopAlerts([run], NOW + 9 * 3600000, DAY_MS, "No/Such_Zone", IDLE)[0]?.key, "watcher/2026-11-29/watcher-agent-failed-x");
 });
 
 test("watcherStopAlerts: alert text is the [WATCHER] line with the one-line reason, no cf show", () => {
-  const [a] = watcherStopAlerts([tick("watcher agent failed:\nboom", "2026-11-28T09:40:00Z")], NOW, DAY_MS, "UTC", IDLE);
+  const [a] = watch.watcherStopAlerts([tick("watcher agent failed:\nboom", "2026-11-28T09:40:00Z")], NOW, DAY_MS, "UTC", IDLE);
   assert.equal(a?.text, "[WATCHER] tick stopped\nwatcher agent failed: boom");
 });
