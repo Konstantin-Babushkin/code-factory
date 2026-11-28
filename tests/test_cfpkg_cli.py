@@ -336,6 +336,25 @@ def test_add_with_an_unreadable_brief_file_says_so_and_starts_nothing(
     assert world.t3.calls == []
 
 
+def test_add_with_an_unreadable_repo_config_says_so_and_starts_nothing(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_path = world.write_config("radar", "{}")
+    config_path.write_bytes(b"\xff\xfe\x00")
+    assert world.cf("add", "radar", "T", "--brief", "-") == 1
+    unreadable_file_error = capsys.readouterr().err.splitlines()
+
+    config_path.unlink()
+    config_path.mkdir()
+    assert world.cf("add", "radar", "T", "--brief", "-") == 1
+    unreadable_dir_error = capsys.readouterr().err.splitlines()
+
+    for error_lines in (unreadable_file_error, unreadable_dir_error):
+        assert len(error_lines) == 1
+        assert error_lines[0].startswith(f"cannot read repo config {config_path}: ")
+    assert world.t3.calls == []
+
+
 def test_add_with_an_empty_brief_fails(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     world.write_config("radar", "{}")
 
@@ -407,6 +426,34 @@ def test_init_without_the_deployed_example_fails_before_cloning(
     assert world.cf("init", "https://x/foo.git") == 1
     assert "run make t3.deploy" in capsys.readouterr().err
     assert world.git.cloned == []
+
+
+def test_init_with_an_unreadable_example_says_so_and_writes_no_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example = world.root / "config.example" / "repos" / "example.json"
+    example.mkdir(parents=True)
+
+    assert world.cf("init", "https://x/foo.git") == 1
+    error_lines = capsys.readouterr().err.splitlines()
+    assert len(error_lines) == 1
+    assert error_lines[0].startswith(f"cannot read example config {example}: ")
+    assert not (world.root / "config" / "repos" / "foo.json").exists()
+
+
+def test_init_with_an_unwritable_config_dir_says_so(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.write_example()
+    (world.root / "config").mkdir()
+    (world.root / "config" / "repos").write_text("not a dir", encoding="utf-8")
+
+    assert world.cf("init", "https://x/foo.git") == 1
+    error_lines = capsys.readouterr().err.splitlines()
+    assert len(error_lines) == 1
+    assert error_lines[0].startswith(
+        f"cannot write config {world.root / 'config' / 'repos' / 'foo.json'}: "
+    )
 
 
 @pytest.mark.parametrize(
