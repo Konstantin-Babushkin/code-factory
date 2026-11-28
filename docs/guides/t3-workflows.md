@@ -447,7 +447,7 @@ per port against the live system the port wraps (`t3/tests/live/`), after the de
 |---|---|---|
 | `host` | the deployed `config/repos/*.json` (each has a `project`), `alerts.json`, free disk of its `diskPath`, the deployed prompts, `PATH` | the deployed config dir |
 | `t3cli` | `t3 workflow list/show --json` on the live server (typed runs and steps; an unknown run fails), open questions | `t3` and a server |
-| `t3log` | a `Workflows registered` event of the live server log with `name@version` names | the T3 log dir |
+| `t3log` | the newest `Workflows registered` event of the live server log, if the rotated files still hold one, lists `name@version` names; none in the window passes and logs `no registration in window` (a merge that deploys nothing logs no event) | the T3 log dir |
 | `transcripts` | a real Claude transcript read of the last 7 days: its usage lines parse | a cf transcript |
 | `git` | the git contract (`tests/git-real.test.ts`) on temp repos | `git` |
 | `notify` | **one** Telegram message `[TEST] code-factory contract.live <time>` to the configured chat | token file and chat id in `alerts.json` |

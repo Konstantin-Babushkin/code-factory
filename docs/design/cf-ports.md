@@ -270,8 +270,8 @@ suites need scenes a test builds: a CONFLICTING PR, a refused merge):
 - `notify`: one Telegram message `[TEST] ...` to the configured chat;
 - `docker` (L61): the runtime port against the host daemon, with a throwaway one-service stack under `CF_LIVE_ROOT`: describe, start, connect and an
   HTTP request to the service name, redacted logs, listOwned, a refused stop of a non-cf stack, stop. Skips without `docker`, a daemon, `CF_INSTANCE` or `CF_LIVE_ROOT`;
-- `transcripts`: a real transcript read of the last 7 days; `host`: the deployed config, disk, prompts; `t3log`: a real
-  registration event; `git`: the git contract on temp repos.
+- `transcripts`: a real transcript read of the last 7 days; `host`: the deployed config, disk, prompts; `t3log`: the newest real
+  registration event, when the rotated log still holds one (none in the window passes); `git`: the git contract on temp repos.
 
 Bounded retries (3 attempts, growing pause; attempt count and last error in the output), a failed attempt cleans up its PRs.
 A failure exits non-zero: the same path as a failed post-merge command (alert by cf-watch, YOLO hold and revert PR). A scene whose
