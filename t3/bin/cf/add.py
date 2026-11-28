@@ -14,6 +14,15 @@ class AddArgs:
     overrides: tuple[tuple[str, Json], ...] = field(default_factory=tuple)
 
 
+def parse_override(value: str) -> tuple[str, Json]:
+    key, has_equals, raw = value.partition("=")
+    if not key or not has_equals:
+        raise CliError("--set needs key=json")
+    if key == "debt":
+        raise CliError("--set cannot override debt")
+    return key, parse_json(raw)
+
+
 def parse_add_args(argv: list[str]) -> AddArgs:
     match argv:
         case [repo, title, *rest]:
@@ -35,8 +44,7 @@ def parse_add_args(argv: list[str]) -> AddArgs:
         elif flag == "--id":
             task_id = value
         else:
-            key, _, raw = value.partition("=")
-            overrides.append((key, parse_json(raw)))
+            overrides.append(parse_override(value))
     return AddArgs(repo, title, brief_source, task_id, tuple(overrides))
 
 
