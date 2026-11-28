@@ -430,7 +430,8 @@ Rollback: set both limits to `null`.
 `cf-watcher` ticks every 20 min. A tick reads the shift in a `step.try`; if `cron` holds no shift it ends `stopped`
 with `no open shift` (never `skipped`, so the runs stay in `t3 workflow list`). Otherwise one agent (`watch`, 15 min timeout,
 shorter than the interval, `full-access` in the code-factory checkout) plays `.ai_skills/watcher/SKILL.md`. A failed agent or a
-bad `watcher.json` ends the run `stopped` with the reason; the run never pauses for a person.
+bad `watcher.json` ends the run `stopped` with the reason; the run never pauses for a person. `cf-watch` alerts
+(`[WATCHER] tick stopped`) on any such run except `no open shift`, once per reason per local day, not per tick.
 
 - **Schedule** `config/watcher.json`: `{ "instanceId", "model", "shifts": [{ "name", "from", "to" }] }` (`HH:MM`, `from`
   inclusive, `to` exclusive, `from` after `to` wraps midnight, first match wins, names are lowercase letters, digits and dashes).
