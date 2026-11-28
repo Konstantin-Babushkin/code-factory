@@ -7,7 +7,8 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
   cf answer <run|T-NNNN> <choice> [reason]   answer the open question:
       merge / changes / close, approve / revise, retry / stop
   cf pause <minutes> [reason] | cf unpause | cf status   (minutes 1..525600; unpause wakes the runs
-      waiting on the pause at once)
+      waiting on the pause at once; status prints the pause and the holds, the raw store is
+      `t3 workflow store list cf/`)
   cf spend [T-NNNN ...]            USD spent today and by each task (default: live tasks), from the
       Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
   cf init <repo-url> [<name>]      new repo: clone to /factory/repos/<name> ($CF_REPOS),
