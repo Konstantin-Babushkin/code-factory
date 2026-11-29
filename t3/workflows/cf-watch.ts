@@ -237,7 +237,7 @@ const settingsAlert = (pass: Pass) =>
     });
   });
 
-// The cf-tg chat bridge (L66) stays off while a key it needs is unset: one alert per distinct set of missing keys.
+// The cf-tg chat bridge (L67) stays off while a key it needs is unset: one alert per distinct set of missing keys.
 const chatBridgeAlert = (pass: Pass) =>
   Effect.gen(function* () {
     const prev = Option.getOrNull(yield* ledger("chat-bridge").get);

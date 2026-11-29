@@ -261,7 +261,7 @@ export const settingsRecord = (rejected: ReadonlyArray<CheckedField>): string =>
 export const settingsTransition = (prevRecorded: string | null, rejected: ReadonlyArray<CheckedField>): "rejected" | "none" =>
   rejected.length > 0 && prevRecorded !== settingsRecord(rejected) ? "rejected" : "none";
 
-// The cf-tg chat bridge stays off while an alerts.json key it needs is unset (L66): one alert for each distinct set of missing keys.
+// The cf-tg chat bridge stays off while an alerts.json key it needs is unset (L67): one alert for each distinct set of missing keys.
 export const chatBridgeRecord = (missing: ReadonlyArray<string>): string => (missing.length === 0 ? "on" : missing.join(","));
 export const chatBridgeTransition = (prevRecorded: string | null, missing: ReadonlyArray<string>): "off" | "none" =>
   missing.length > 0 && prevRecorded !== chatBridgeRecord(missing) ? "off" : "none";
