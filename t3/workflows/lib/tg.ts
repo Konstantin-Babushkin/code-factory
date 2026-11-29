@@ -2,7 +2,7 @@
 // messages looks like after an update batch, when the typing indicator is due, how a turn of the watcher thread ends, what is
 // logged. No I/O and no node:*; the cycle that acts on them is lib/chat-cycle.ts. Policy answers it needs (is a thread idle, what to do
 // with a thread) come in as arguments: a static runtime import of policy.ts would be served from the T3 module cache (see watch.ts).
-import type { ThreadShowResult } from "./ports/t3cli.ts";
+import type { ThreadMessage, ThreadShowResult } from "./ports/t3cli.ts";
 import type { TelegramUpdate } from "./ports/telegram.ts";
 import type { ActiveShift, ThreadAction } from "./policy.ts";
 
@@ -41,7 +41,8 @@ export type ChatItem = {
   readonly text: string;
   readonly phase: ChatPhase;
   readonly threadId: string | null;
-  // The thread's latest run id when the message was sent: the turn that answers it has another one.
+  // The thread's latest run id seen just before the message was sent. Only a lower bound: the message's own turn is found after it
+  // in the thread's messages, so an earlier message with the same text (or a wake turn that started before the send) is never taken for it.
   readonly baselineRunId: string | null;
   readonly sentAt: string | null;
   readonly answer: string | null;
@@ -61,6 +62,8 @@ export const HARD_MS = 56_000;
 export const CALL_MS = 8_000;
 export const LEASE_MS = 62_000;
 export const TYPING_EVERY_MS = 4_000;
+// How many of the thread's latest messages are read to find the turn of a sent message: far more than a turn or a few wake turns write.
+export const MESSAGE_WINDOW = 100;
 export const TURN_LIMIT_MS = 30 * 60_000;
 export const DELIVERY_LIMIT_MS = 30 * 60_000;
 export const MAX_REPLY_ATTEMPTS = 5;
@@ -128,18 +131,35 @@ export const deliveryChoice = (action: ThreadAction, ageMs: number): DeliveryCho
 
 export type TurnVerdict =
   | { readonly kind: "waiting" }
-  | { readonly kind: "reply"; readonly outcome: "answered" | "failed" | "timed-out"; readonly text: string };
+  // `runId`: the turn that answered, null when none was found (the thread is gone, or the wait ran out).
+  | { readonly kind: "reply"; readonly outcome: "answered" | "failed" | "timed-out"; readonly text: string; readonly runId: string | null };
 
-// The turn that answers a message is the first one after the one the thread was in when the message was sent. `isIdle` is policy.isThreadIdle of the thread.
+// The turn of a sent message is the one of the first user message with its marked text after the baseline run's messages. A wake turn that
+// started before the send has other text, an earlier identical message lies before the baseline.
+const turnOfMessage = (item: ChatItem, messages: ReadonlyArray<ThreadMessage>): number => {
+  const baselineAt = item.baselineRunId === null ? -1 : messages.findLastIndex((m) => m.runId === item.baselineRunId);
+  const sentText = markedFromTelegram(item.text).trim();
+  return messages.findIndex((m, at) => at > baselineAt && m.role === "user" && m.text.trim() === sentText && m.runId !== null);
+};
+
+// The turn is over when it is the thread's latest and the thread is idle, or when a later turn has written messages.
+const isTurnOver = (messages: ReadonlyArray<ThreadMessage>, at: number, latestRunId: string | null): boolean =>
+  latestRunId === messages[at]!.runId || messages.slice(at + 1).some((m) => m.runId !== null && m.runId !== messages[at]!.runId);
+
+// `isIdle` is policy.isThreadIdle of the thread.
 export const turnVerdict = (item: ChatItem, shown: ThreadShowResult, isIdle: boolean, nowMs: number): TurnVerdict => {
-  if (shown.ok && isIdle && shown.thread.latestRunId !== item.baselineRunId) {
-    const reply = shown.thread.lastReply;
-    return shown.thread.status === "completed" && reply !== null
-      ? { kind: "reply", outcome: "answered", text: reply }
-      : { kind: "reply", outcome: "failed", text: FAILED_TEXT };
+  if (shown.ok && isIdle) {
+    const { messages, latestRunId, status } = shown.thread;
+    const at = turnOfMessage(item, messages);
+    if (at >= 0 && isTurnOver(messages, at, latestRunId)) {
+      const runId = messages[at]!.runId;
+      const reply = messages.findLast((m) => m.role === "assistant" && m.runId === runId && m.text !== "")?.text ?? null;
+      const isFailed = latestRunId === runId && status !== "completed";
+      return reply !== null && !isFailed ? { kind: "reply", outcome: "answered", text: reply, runId } : { kind: "reply", outcome: "failed", text: FAILED_TEXT, runId };
+    }
   }
-  if (!shown.ok && shown.isMissing) return { kind: "reply", outcome: "failed", text: GONE_TEXT };
-  return nowMs - Date.parse(item.sentAt ?? item.receivedAt) > TURN_LIMIT_MS ? { kind: "reply", outcome: "timed-out", text: TIMED_OUT_TEXT } : { kind: "waiting" };
+  if (!shown.ok && shown.isMissing) return { kind: "reply", outcome: "failed", text: GONE_TEXT, runId: null };
+  return nowMs - Date.parse(item.sentAt ?? item.receivedAt) > TURN_LIMIT_MS ? { kind: "reply", outcome: "timed-out", text: TIMED_OUT_TEXT, runId: null } : { kind: "waiting" };
 };
 
 export type ReplyFailure = { readonly kind: "retry"; readonly item: ChatItem } | { readonly kind: "abandon"; readonly attempts: number };
