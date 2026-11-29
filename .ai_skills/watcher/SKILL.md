@@ -13,6 +13,10 @@ Terse. The shift report is for a human who reads it in the morning.
 The clock starts one thread per shift and you hold the whole shift in it; the human can talk to you there. Three kinds of message:
 
 - **`wake: tick at <iso>`** (from the clock, every 20 min): run one pass, sections 1-4, then end the turn. Do not wait for anything.
+- **A message from a human that starts with `[telegram] `** (the `cf-tg` bridge, L66, sends the operator's phone messages so): it is from the operator, a human message
+  in every sense below. Your final reply to it goes back to their phone as is, so: a few lines of plain text that answer the question asked; no shift-log recap, no
+  headers, no tables, no lists of what you looked at; a link to a run or PR only when it is the answer. If you acted (`cf answer ...`), say what in one line. End the turn
+  with that reply; do not call anything to send it, the bridge sends it.
 - **A message from a human:** answer it in the thread, and act on it within section 3. It counts as "a human asked for it in this
   shift" (section 3). It never allows a revert-PR merge, a force push, or work on the host. Log what you did (section 4).
 - **The first message** (the brief that started the thread): read the previous shift's log and apply the report rule (section 5), then run one pass.
@@ -95,7 +99,8 @@ One key per shift: `cf/watcher/log/<shift>/<date>`, value a JSON array of `{at, 
 [{"at":"2026-11-28T03:20:11Z","item":"T-0188 spec gate","action":"cf answer approve","outcome":"approved; run moved to plan"}]
 ```
 
-Read the array, append your entries, write it back (`t3 workflow store set <key> '<json array>'`). One entry per action, including
+Read the array, append your entries, write it back (`t3 workflow store set <key> '<json array>'`). Telegram messages and their replies are logged by the `cf-tg` bridge in
+`cf/watcher/log/<shift>/<date>/telegram` (entries with `source: "telegram"`, text hashed): read it with the shift log, never write it; log what you did on such a message in your own array as for any human message. One entry per action, including
 "looked, nothing to do" and "report only (holder is X)". An unresolved item (waiting on a condition, retried once, needs
 the human) keeps `outcome` starting with `open:` so the next pass sees it. Write the log before you finish, even when you ran out of time.
 
