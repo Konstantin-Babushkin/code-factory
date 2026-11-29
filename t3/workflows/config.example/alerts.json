@@ -1,6 +1,8 @@
 {
   "telegramTokenFile": null,
   "chatId": null,
+  "telegramChatTokenFile": null,
+  "telegramOperatorId": null,
   "reminderEvery": "30 minutes",
   "workHours": "09:00-21:00",
   "timezone": "Asia/Singapore",

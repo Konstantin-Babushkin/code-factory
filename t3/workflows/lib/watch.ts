@@ -261,6 +261,13 @@ export const settingsRecord = (rejected: ReadonlyArray<CheckedField>): string =>
 export const settingsTransition = (prevRecorded: string | null, rejected: ReadonlyArray<CheckedField>): "rejected" | "none" =>
   rejected.length > 0 && prevRecorded !== settingsRecord(rejected) ? "rejected" : "none";
 
+// The cf-tg chat bridge stays off while an alerts.json key it needs is unset (L66): one alert for each distinct set of missing keys.
+export const chatBridgeRecord = (missing: ReadonlyArray<string>): string => (missing.length === 0 ? "on" : missing.join(","));
+export const chatBridgeTransition = (prevRecorded: string | null, missing: ReadonlyArray<string>): "off" | "none" =>
+  missing.length > 0 && prevRecorded !== chatBridgeRecord(missing) ? "off" : "none";
+export const formatChatBridgeOff = (missing: ReadonlyArray<string>): string =>
+  message("[TG] cf-tg chat bridge is off", fact(`alerts.json: ${missing.join(", ")} not set`));
+
 export type HomeRepo = { readonly project: string; readonly baseRef: string };
 // The checkout and base branch of the code-factory repo config (config/repos/<repo>.json); null when `project` is missing.
 export const homeRepo = (raw: Readonly<Record<string, unknown>>): HomeRepo | null => {

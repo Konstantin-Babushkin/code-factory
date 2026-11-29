@@ -16,11 +16,13 @@ const { createGitPort } =
   (await import(`./lib/ports/git.ts?v=${statSync(GIT_PORT).mtimeMs}`)) as typeof import("./lib/ports/git.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const {
-  alertSettings, attemptNote, deliveryOutcome, diskRecord, diskTransition, formatDisk, formatHold, formatImageStale,
+  alertSettings, attemptNote, chatBridgeRecord, chatBridgeTransition, deliveryOutcome, diskRecord, diskTransition, formatChatBridgeOff, formatDisk, formatHold, formatImageStale,
   formatLoadFailure, formatNewQuestion, formatPause, formatPaused, formatReminders, formatSettingsRejected, formatStopped, homeRepo, isImageStale,
   isRecentlyEnded, ledgerAction, ledgerKey, loadFailuresSince, openQuestion, parseEvery, pauseRecord, pauseTransition,
   loadScanSince, prunableLedgerKeys, remindersFor, settingsRecord, settingsTransition, watcherStopAlerts,
 } = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
+const TG = fileURLToPath(new URL("./lib/tg.ts", import.meta.url));
+const { chatSettings } = (await import(`./lib/tg.ts?v=${statSync(TG).mtimeMs}`)) as typeof import("./lib/tg.ts");
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
 const NOTIFY = fileURLToPath(new URL("./lib/ports/notify.ts", import.meta.url));
@@ -87,6 +89,8 @@ type Pass = {
   readonly now: number;
   readonly iso: string;
   readonly cfg: ReturnType<typeof alertSettings>;
+  // The alerts.json keys the cf-tg chat bridge needs and does not have; empty when the bridge can run.
+  readonly chatMissing: ReadonlyArray<string>;
   readonly prevPass: string | null;
   readonly lines: string[];
   readonly runs: ReadonlyArray<T3Types.Run>;
@@ -233,6 +237,16 @@ const settingsAlert = (pass: Pass) =>
     });
   });
 
+// The cf-tg chat bridge (L66) stays off while a key it needs is unset: one alert per distinct set of missing keys.
+const chatBridgeAlert = (pass: Pass) =>
+  Effect.gen(function* () {
+    const prev = Option.getOrNull(yield* ledger("chat-bridge").get);
+    yield* recordTransition(pass, {
+      key: "chat-bridge", prev, move: chatBridgeTransition(prev, pass.chatMissing), current: chatBridgeRecord(pass.chatMissing),
+      text: () => formatChatBridgeOff(pass.chatMissing),
+    });
+  });
+
 // Image behind origin/main; returns the resolved head (null when it could not be resolved).
 const imageAlert = (pass: Pass) =>
   Effect.gen(function* () {
@@ -278,6 +292,7 @@ const watchOnce = Effect.gen(function* () {
   const now = Date.now();
   const iso = new Date(now).toISOString();
   const lines: string[] = [];
+  const chat = chatSettings(alerts.value);
   const notify = createNotify({ tokenFile: cfg.telegramTokenFile, chatId: cfg.chatId });
 
   const deliver = (text: string) =>
@@ -295,7 +310,7 @@ const watchOnce = Effect.gen(function* () {
     });
 
   const pass: Pass = {
-    now, iso, cfg, lines, deliver, once,
+    now, iso, cfg, lines, deliver, once, chatMissing: chat.ok ? [] : chat.missing,
     prevPass: Option.getOrNull(yield* ledger("last-pass").get),
     runs: yield* runs({ workflow: "cf" }),
     watcherRuns: yield* runs({ workflow: "cf-watcher" }),
@@ -309,6 +324,7 @@ const watchOnce = Effect.gen(function* () {
   yield* diskAlert(pass);
   const head = yield* imageAlert(pass);
   yield* settingsAlert(pass);
+  yield* chatBridgeAlert(pass);
   yield* pruneLedger(pass, head);
 
   yield* ledger("last-pass").set(iso);
