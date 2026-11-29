@@ -148,7 +148,7 @@ directories are the index (L35); list with `make debt.list` / `make ideas.list`.
 - Project-specific skills live in `.ai_skills/` (see its `README.md`). When a
   project workflow repeats, add a skill there (use `skill-creator`) instead of
   re-deriving it each session.
-- Parallel work: `make worktree.new SLUG=<slug>` / `make worktree.land SLUG=<slug> MSG="..."`.
+- Parallel work: `make worktree.new SLUG=<slug>`; land the branch through a GitHub PR, never by committing on the root checkout's `main` (L67).
 
 ## Code style
 

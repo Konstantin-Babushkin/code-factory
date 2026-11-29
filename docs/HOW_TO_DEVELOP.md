@@ -31,9 +31,10 @@
 затем снова `make verify`.
 
 ## 6. Влить worktree
-`make worktree.land SLUG=<slug> MSG="<commit message>"`. Прогоняет
-`make verify` на слитом результате, делает один squash-коммит, удаляет
-worktree и ветку. Откажет, если что-то не закоммичено или не проверено.
+Запушь ветку `agent/<slug>`, открой GitHub PR и смержи его (как cf). В корневой
+checkout не коммить: локальный `main` корня должен оставаться предком `origin/main`,
+иначе синхронизация корня пропускает его (L66, L67). После мержа удали worktree
+(`git worktree remove .claude/worktrees/<slug>`) и ветку.
 
 ## 7. Приёмка
 `gsd-verify-work`. Проверь, что сделано то, что просили. Не так — назад к

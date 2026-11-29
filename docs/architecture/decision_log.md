@@ -2106,10 +2106,24 @@ cf merges every PR on GitHub, so nothing advanced `/factory/repos/code-factory`'
   what the L31/L52 "update by hand" rule exists to stop. The sync therefore never rewrites the running `update.sh`.
 - **Failure.** A sync problem never changes the rebuild, restart or rollback decisions or the exit code of the pass. No reset, merge commit, stash or force.
 - **Diverged root.** `make worktree.land` squash-merges into the root's current branch, so a root that landed work diverges and is skipped (`diverged`)
-  until a human resolves it. Left as is; filed as debt.
+  until a human resolves it. Closed by L67: `worktree.land` is removed.
 - **Not chosen.** `worktree.new` refusing a root behind origin (only that target is fixed; `AGENTS.md`, `.ai_skills/` and the other targets stay stale); the skills
   reading origin's files (same).
 - **Operator step.** This change touches `infra/factory/`, so the sync skips it: pull the root by hand once after merge (`git -C /factory/repos/code-factory pull --ff-only`).
 - **Rollback.** Delete the call in `update.sh` (the `sync_root.sh` block) and revert this entry; a root already advanced is a plain `main` of `origin/main`, nothing to undo.
 
 Reason: operator decision (2026-11-29), task T-0220; amends L31 and builds on the L52 skip rules.
+
+## L67 — `make worktree.land` is removed; branches land through GitHub PRs (amends L66)
+
+`worktree.land` squash-merged `agent/<slug>` into the root checkout's current branch and committed there. cf merges every PR on GitHub, so a root that landed work this
+way had a local `main` with commits `origin/main` lacks, and the L66 root sync logged `skip: diverged` on every pass.
+
+- **Options.** (a) Remove `worktree.land` and what exists only for it. (b) Keep it, but make it push `agent/<slug>` and open a PR. (c) Leave it and document the divergence.
+- **Chosen: (a).** The operator does not use it and cf never calls it (operator decision 2026-11-29, watcher thread); (b) would duplicate the cf pipeline's PR flow; (c) keeps the trap.
+- **What goes.** The `worktree.land` and `worktree.bootstrap` targets, the `worktree.base` per-worktree config and the root-must-be-on-a-branch check in `worktree.new`
+  (all existed only to tell `worktree.land` where to commit). `worktree.new` is unchanged otherwise (T-0216: fetch, branch off `origin/main`).
+- **How work lands.** Push `agent/<slug>`, merge a GitHub PR, remove the worktree by hand (`docs/HOW_TO_DEVELOP.md` step 6, `AGENTS.md`).
+- **Rollback.** Revert the change; `git log -S'worktree.land' -- Makefile` has the old target. Worktrees made meanwhile carry no `worktree.base`, so recreate them if `worktree.land` returns.
+
+Reason: operator decision (2026-11-29), task T-0224; closes the L66 'Diverged root' debt item.
