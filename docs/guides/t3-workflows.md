@@ -299,7 +299,7 @@ questions. New runs start on cf@8 (`cf add` and `cf-debt`); cf@6 and cf@7 stay r
 - **`postMerge`:** `{ "command": "<sh>", "timeoutMinutes": 30 }`, default `command: null` (no live
   test). After the merge the command runs with `sh -lc` (the server's PATH is put in front, since a login
   shell resets it and drops `t3`; the same for `verifyCommand` and `e2eCommand`) in a fresh detached worktree of
-  `origin/<baseRef>` (`/tmp/cf-live-<run>`, removed after the step and in `onEnd`). The step is safe
+  `origin/<baseRef>` (`$CF_RUN_TMP/cf-live-<run>`, the OS temp dir when unset, L66; removed after the step and in `onEnd`). The step is safe
   to run twice: a deploy inside the command reloads the runtime, which re-runs the step.
 - **Live test failed:** the run opens a revert PR (`pullRequests.act(pr, "revert")`; fallback:
   `git revert` of the merge commit on `cf/<id>-revert` and `gh pr create`), sets the hold
