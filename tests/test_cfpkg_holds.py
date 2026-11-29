@@ -48,9 +48,7 @@ def test_a_hold_that_is_not_an_object_is_a_shape_error() -> None:
 
 def test_a_hold_line_and_banner() -> None:
     hold = Hold("radar", "s", "live test failed", "https://x/7", None)
-    assert (
-        format_hold_line(hold) == "  radar  since s  live test failed  pr=https://x/7  revert=None"
-    )
+    assert format_hold_line(hold) == "  radar  since s  live test failed  pr=https://x/7"
     assert hold_banner("radar", "why") == "radar on hold: why"
 
 
@@ -128,3 +126,19 @@ def test_no_pause_key_is_not_paused() -> None:
 def test_a_pause_without_a_usable_until_is_a_shape_error(value: Json) -> None:
     with pytest.raises(ShapeError):
         format_pause_line([StoreEntry("cf/pause", value)], PAUSE_NOW)
+
+
+@pytest.mark.parametrize(
+    ("pr", "revert_pr", "suffix"),
+    [
+        (None, None, ""),
+        ("https://x/7", None, "  pr=https://x/7"),
+        (None, "https://x/8", "  revert=https://x/8"),
+        ("https://x/7", "https://x/8", "  pr=https://x/7  revert=https://x/8"),
+    ],
+)
+def test_a_hold_line_prints_pr_and_revert_only_when_set(
+    pr: str | None, revert_pr: str | None, suffix: str
+) -> None:
+    hold = Hold("radar", "s", "why", pr, revert_pr)
+    assert format_hold_line(hold) == f"  radar  since s  why{suffix}"
