@@ -2090,3 +2090,26 @@ code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two 
 - **Rollback.** Revert this entry and the skill section; `cf/watcher/fed/*` keys are read only by the skill, delete them with `t3 workflow store delete`.
 
 Reason: operator decision (2026-11-28), task T-0209; builds on the one-thread-per-shift skill of L64.
+
+## L66 — The update timer fast-forwards the root checkout's `main` (amends L31)
+
+cf merges every PR on GitHub, so nothing advanced `/factory/repos/code-factory`'s local `main`: 12 commits behind on 2026-11-28, and `make` from the root,
+`AGENTS.md` and `.ai_skills/` read from it were stale (T-0220). L31 said the update never touches the host working tree; this is its one exception.
+
+- **Where.** `infra/factory/sync_root.sh`, run by `update.sh` right after its `git fetch origin main` and before every skip exit, so every 5-minute pass
+  syncs, also when the image is current or the diff has no cf change. It runs under the update lock.
+- **When.** Only when the root is on `main`, has no uncommitted tracked change (untracked files are ignored; `--ff-only` refuses to overwrite one), local `main` is an ancestor
+  of `origin/main`, and the `HEAD..origin/main` diff does not touch `infra/factory/` or change the `Makefile` beyond the `t3.*` targets
+  (`makefile_scope.awk`, fail closed). Then `git merge --ff-only origin/main`. Otherwise the root is left untouched and one line says why
+  (`factory-update root: skip: ...`: other branch, detached HEAD, dirty, diverged, infra/factory, Makefile, cannot read or compare).
+- **Why those skips.** The sync would otherwise rewrite the host's own `update.sh`, `compose.yaml` and `factory.*` targets with nobody looking, which is
+  what the L31/L52 "update by hand" rule exists to stop. The sync therefore never rewrites the running `update.sh`.
+- **Failure.** A sync problem never changes the rebuild, restart or rollback decisions or the exit code of the pass. No reset, merge commit, stash or force.
+- **Diverged root.** `make worktree.land` squash-merges into the root's current branch, so a root that landed work diverges and is skipped (`diverged`)
+  until a human resolves it. Left as is; filed as debt.
+- **Not chosen.** `worktree.new` refusing a root behind origin (only that target is fixed; `AGENTS.md`, `.ai_skills/` and the other targets stay stale); the skills
+  reading origin's files (same).
+- **Operator step.** This change touches `infra/factory/`, so the sync skips it: pull the root by hand once after merge (`git -C /factory/repos/code-factory pull --ff-only`).
+- **Rollback.** Delete the call in `update.sh` (the `sync_root.sh` block) and revert this entry; a root already advanced is a plain `main` of `origin/main`, nothing to undo.
+
+Reason: operator decision (2026-11-29), task T-0220; amends L31 and builds on the L52 skip rules.
