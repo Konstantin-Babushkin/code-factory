@@ -1,4 +1,5 @@
 MISSING_BINARY_EXIT_CODE = 127
+TIMEOUT_EXIT_CODE = 124
 
 
 class ToolError(Exception):
@@ -35,3 +36,7 @@ class UsageError(CliError):
 def first_line(text: str) -> str:
     stripped = text.strip()
     return stripped.splitlines()[0] if stripped else ""
+
+
+def timed_out_detail(timeout_seconds: float) -> str:
+    return f"timed out after {timeout_seconds:g}s"

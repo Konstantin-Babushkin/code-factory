@@ -158,3 +158,41 @@ def test_a_missing_node_binary_is_flagged() -> None:
     with pytest.raises(SpendError) as caught:
         NodeSpend(Path("s.ts"), Path("c")).report([])
     assert caught.value.is_missing_binary
+
+
+TINY_TIMEOUT = 0.3
+HANG_FOREVER = "while :; do :; done"
+
+
+def test_a_hanging_t3_command_is_a_timed_out_t3_error(bin_dir: Path) -> None:
+    write_script(bin_dir / "t3", HANG_FOREVER)
+    t3 = T3Cli(timeout_seconds=TINY_TIMEOUT)
+
+    with pytest.raises(T3Error) as caught:
+        t3.list_runs()
+    assert str(caught.value) == "t3 workflow list failed: timed out after 0.3s"
+    assert not caught.value.is_missing_binary
+
+    with pytest.raises(T3Error) as project:
+        t3.add_project(Path("/x"))
+    assert project.value.command == "t3 project add"
+
+
+def test_a_hanging_git_clone_is_a_timed_out_git_error(bin_dir: Path, tmp_path: Path) -> None:
+    write_script(bin_dir / "git", HANG_FOREVER)
+
+    with pytest.raises(GitError) as caught:
+        GitCli(timeout_seconds=TINY_TIMEOUT).clone("u", tmp_path / "y")
+
+    assert str(caught.value) == "git clone failed: timed out after 0.3s"
+    assert not caught.value.is_missing_binary
+
+
+def test_a_hanging_spend_run_is_a_timed_out_spend_error(bin_dir: Path) -> None:
+    write_script(bin_dir / "node", HANG_FOREVER)
+
+    with pytest.raises(SpendError) as caught:
+        NodeSpend(Path("s.ts"), Path("c"), timeout_seconds=TINY_TIMEOUT).report([])
+
+    assert str(caught.value) == "spend failed: timed out after 0.3s"
+    assert not caught.value.is_missing_binary
