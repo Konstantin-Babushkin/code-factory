@@ -16,8 +16,8 @@ import { FakeT3Cli } from "./fakes/t3cli.ts";
 const SHIFT: ActiveShift = { name: "night", holder: CRON_HOLDER, date: "2026-11-28" };
 const AT = "2026-11-28T16:00:00.000Z";
 const MODEL = { instanceId: "claudeAgent", model: "claude-opus-5-5" };
-const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
-const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
+const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
+const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
 
 const tick = (storedThread: string | null, at = AT): ShiftThreadTick => ({ shift: SHIFT, at, storedThread });
 const tend = async (t3cli: FakeT3Cli, storedThread: string | null, at = AT): Promise<{ outcome: ShiftThreadOutcome; lines: string[] }> => {

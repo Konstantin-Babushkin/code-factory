@@ -2158,8 +2158,11 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   (whoever holds it); with no open shift, the shift `day` of today (the first shift of `watcher.json` when none is named `day`). No thread, or one the server no longer knows:
   `t3 thread start` with the watcher brief (the message waits for that first turn); busy or unreadable: wait; idle: `t3 thread send "[telegram] <text>"`. The `[telegram] ` mark is what
   the watcher skill keys its concise-reply rule on. A message that could not be delivered in 30 min is answered with an error line.
-- **Reply.** After the send the cycle watches the thread: the turn that answers the message is the first one after the thread's `latestRunId` at the time of the send. When the thread is
-  idle again and that run id changed, the thread's last message (`t3 thread show --messages 1`) if it is the assistant's is the reply; a `failed`/`interrupted` turn or one with no assistant text
+- **Reply.** After the send the cycle watches the thread: the turn that answers the message is found in the thread, not from a run id read before the send (T-0226): `t3 thread show --messages 100` lists
+  every message with its `role` and `runId`, and a user message shares its `runId` with the assistant's reply (probed 2026-11-29 on T3 0.1.12, fixtures `thread-show-turns.json`, `thread-send.json`). The turn
+  is the one of the first user message whose text is the sent `[telegram] <text>` after the messages of the thread's latest run seen just before the send (that run id only bounds the search, so an earlier
+  identical message is not taken); a wake turn that started between that look and the send has other text and is skipped. `t3 thread send --json` prints the run it started on an idle thread, but what it prints for a busy thread
+  was not observed, so cf-tg does not use it. When that turn is over (the thread is idle and it is the latest run, or a later turn has written messages), its last assistant text is the reply (T3 gives no per-run status: `failed`/`interrupted` is read from the thread only while the operator's turn is still its latest run, so an interrupted turn that left partial assistant text and was followed by a wake turn is mirrored as its answer; and more than 100 messages after the operator's message push it out of the window, which ends as `did not answer in time`, never as another turn's text); a `failed`/`interrupted` turn or one with no assistant text
   gives the line `The watcher's turn failed; see its thread.`; 30 min without an end gives `... did not answer in time ...`; a vanished thread gives its own line. Every accepted message gets
   exactly one answer, sent as a reply to it, plain text, cut to 4096 characters, no dependence on the agent remembering a send step. A refused send is retried on the next pass, at most
   5 times, then given up and logged.
@@ -2167,8 +2170,7 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   Between two ticks (the cycle ends a few seconds before the next starts) the indicator can lapse for a moment.
 - **Shift log.** Every accepted message, send, turn end and reply is an entry `{at, item, action, outcome, source: "telegram"}` with ids, thread and outcome and a digest of the text, never the text, at
   `cf/watcher/log/<shift>/<date>/telegram`, written only by cf-tg (the watcher agent rewrites its own array `cf/watcher/log/<shift>/<date>` by read-append-write, so a second writer there would lose entries).
-- **Known gaps (accepted, filed as debt).** The reply is attributed by run id: the turn after the thread's `latestRunId` seen just before the send. A cf-watcher wake that starts a turn between that
-  `show` and the `send` makes the wake turn's reply the answer (seconds of window; the wake turn is the one in flight, and the operator's message runs as the next one). cf-tg also starts the thread when none exists (L69 puts that start and the key write under one lease shared with cf-watcher, so the second writer no longer races the first);
+- **Known gaps (accepted, filed as debt).** cf-tg also starts the thread when none exists (L69 puts that start and the key write under one lease shared with cf-watcher, so the second writer no longer races the first);
   a crash between a send to the thread or to Telegram and the write of the state after it repeats that one send.
 - **Not chosen.** Inline buttons or commands (operator: free text only); a separate long-poll process (needs operator approval; the probe shows a step may block); one `getUpdates` per tick with a 4 s stall in typing
   (the cycle polls again with the time left); a webhook (no inbound port, L10).

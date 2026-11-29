@@ -108,16 +108,16 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
     this.startedThreads.push(request);
     const threadId = `thread-${this.startedThreads.length}`;
     this.threads.set(threadId, this.isNewThreadIdle
-      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null }
-      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null });
+      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] }
+      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] });
     return { ok: true, threadId };
   }
 
-  async showThread(threadId: string): Promise<ThreadShowResult> {
+  async showThread(threadId: string, recentMessages = 1): Promise<ThreadShowResult> {
     this.calls += 1;
     if (this.failure !== null) return { ...this.failure("a thread"), isMissing: false };
     const found = this.threads.get(threadId);
-    return found ? { ok: true, thread: found } : { ok: false, reason: `exit 1: Thread ${threadId} was not found.`, isMissing: true };
+    return found ? { ok: true, thread: { ...found, messages: found.messages.slice(-recentMessages) } } : { ok: false, reason: `exit 1: Thread ${threadId} was not found.`, isMissing: true };
   }
 
   async sendThread(threadId: string, message: string): Promise<ThreadSendResult> {

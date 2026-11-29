@@ -11,7 +11,7 @@ import { textDigest } from "../workflows/lib/chat-digest.ts";
 import { TELEGRAM_CALL_TIMEOUT_MS } from "../workflows/lib/ports/telegram.ts";
 import { createChatTick, type ChatTickSchemas } from "../workflows/lib/chat-tick.ts";
 import { createWatcherTick, type WatcherTickSchemas } from "../workflows/lib/watcher-tick.ts";
-import type { ThreadInfo } from "../workflows/lib/ports/t3cli.ts";
+import type { ThreadInfo, ThreadMessage } from "../workflows/lib/ports/t3cli.ts";
 import type { Flow, Sch } from "../workflows/lib/ports/engine.ts";
 import type { TelegramUpdate } from "../workflows/lib/ports/telegram.ts";
 import { bareEngine, type CrashPoint, type RunOutcome } from "./fakes/engine.ts";
@@ -32,11 +32,11 @@ const NIGHT_ONLY = { ...DAY_AND_NIGHT, shifts: [{ name: "night", from: "22:00", 
 const SCHEMAS = { cycled: {}, state: {}, log: {}, override: {}, string: {}, lease: {} } as unknown as ChatTickSchemas;
 const SECS = 1000;
 
-const idle = (latestRunId: string, lastReply: string | null, status = "completed"): ThreadInfo => ({
-  status, hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId, lastReply,
+const idle = (latestRunId: string, messages: ReadonlyArray<ThreadMessage>, status = "completed"): ThreadInfo => ({
+  status, hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId, messages,
 });
-const busy = (latestRunId: string): ThreadInfo => ({
-  status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId, lastReply: null,
+const busy = (latestRunId: string, messages: ReadonlyArray<ThreadMessage> = []): ThreadInfo => ({
+  status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId, messages,
 });
 
 const operator = (updateId: number, text: string, over: { chatId?: string; fromId?: string } = {}): TelegramUpdate => ({
@@ -56,6 +56,8 @@ class World {
   // How long a turn of the watcher thread takes, and what the agent answers (null: the turn ends without a reply).
   turnMs = 20 * SECS;
   turnStatus = "completed";
+  // How long the thread sits idle between a turn and the turn queued behind it.
+  turnGapMs = 0;
   // How long every call to T3 or Telegram takes (a slow server); a call is cut off by its own timeout, `tg.CALL_MS`, in real life.
   callMs = 0;
   private holders = 0;
@@ -64,6 +66,12 @@ class World {
   private timers: Timer[] = [];
   private seq = 0;
   private runs = 0;
+  // What each thread has said so far, the turns that wait for the thread to be free, and the threads that are in a turn.
+  private readonly transcripts = new Map<string, ThreadMessage[]>();
+  private readonly waitingTurns = new Map<string, Array<{ run: string; text: string; reply: string | null }>>();
+  private readonly inTurn = new Set<string>();
+  // Runs once, right before a message is sent to the thread: a wake turn that starts after the bridge's last look at the thread.
+  beforeSend: ((threadId: string) => void) | null = null;
 
   constructor(over: { alerts?: Record<string, unknown> | null; watcher?: unknown; repo?: unknown } = {}) {
     if (over.alerts !== null) {
@@ -79,7 +87,7 @@ class World {
     this.telegram.onSent = (kind) => { if (kind === "typing") this.typedAt.push(this.ms); };
     const slow = async (): Promise<void> => { if (this.callMs > 0) await this.sleep(this.callMs); };
     const showThread = this.t3.showThread.bind(this.t3);
-    this.t3.showThread = async (threadId) => { await slow(); return showThread(threadId); };
+    this.t3.showThread = async (threadId, count) => { await slow(); return showThread(threadId, count); };
     const sendMessage = this.telegram.sendMessage.bind(this.telegram);
     this.telegram.sendMessage = async (chatId, text, replyTo) => { await slow(); return sendMessage(chatId, text, replyTo); };
     const sendTyping = this.telegram.sendTyping.bind(this.telegram);
@@ -87,15 +95,18 @@ class World {
     const sendThread = this.t3.sendThread.bind(this.t3);
     this.t3.sendThread = async (threadId, message) => {
       await slow();
+      const before = this.beforeSend;
+      this.beforeSend = null;
+      before?.(threadId);
       const sent = await sendThread(threadId, message);
-      if (sent.ok) this.startTurn(threadId, this.agentReply(message));
+      if (sent.ok) this.startTurn(threadId, message, this.agentReply(message));
       return sent;
     };
     const startThread = this.t3.startThread.bind(this.t3);
     this.t3.startThread = async (request) => {
       await slow();
       const started = await startThread(request);
-      if (started.ok) this.startTurn(started.threadId, "first pass done");
+      if (started.ok) this.startTurn(started.threadId, request.message, "first pass done");
       return started;
     };
   }
@@ -108,17 +119,41 @@ class World {
     this.timers.push({ at, order: this.seq++, fire });
   }
 
-  // The thread is in a turn now and its turn ends after `turnMs`.
-  startTurn(threadId: string, reply: string | null): void {
+  // `userText` is a new turn of the thread: it starts now, or when the turn in flight has ended (a busy thread takes a message as its next turn).
+  startTurn(threadId: string, userText: string, reply: string | null): void {
     this.runs += 1;
-    const run = `run-${this.runs + 1}`;
-    this.t3.holdingThread(threadId, busy(run));
-    this.at(this.ms + this.turnMs, () => this.t3.holdingThread(threadId, idle(run, reply, this.turnStatus)));
+    const queue = this.waitingTurns.get(threadId) ?? [];
+    queue.push({ run: `run-${this.runs + 1}`, text: userText, reply });
+    this.waitingTurns.set(threadId, queue);
+    this.beginNextTurn(threadId);
+  }
+
+  private beginNextTurn(threadId: string): void {
+    if (this.inTurn.has(threadId)) return;
+    const turn = this.waitingTurns.get(threadId)?.shift();
+    if (turn === undefined) return;
+    this.inTurn.add(threadId);
+    const said = this.transcripts.get(threadId) ?? [];
+    this.transcripts.set(threadId, said);
+    said.push({ role: "user", runId: turn.run, text: turn.text });
+    this.t3.holdingThread(threadId, busy(turn.run, [...said]));
+    this.at(this.ms + this.turnMs, () => {
+      if (turn.reply !== null) said.push({ role: "assistant", runId: turn.run, text: turn.reply });
+      this.t3.holdingThread(threadId, idle(turn.run, [...said], this.turnStatus));
+      const next = (): void => {
+        this.inTurn.delete(threadId);
+        this.beginNextTurn(threadId);
+      };
+      if (this.turnGapMs > 0) this.at(this.ms + this.turnGapMs, next);
+      else next();
+    });
   }
 
   holdIdleThread(threadId = "thread-9", run = "run-1"): void {
     this.engine.store.set(DAY_THREAD_KEY, threadId);
-    this.t3.holdingThread(threadId, idle(run, "earlier pass"));
+    const said: ThreadMessage[] = [{ role: "user", runId: run, text: "wake: tick" }, { role: "assistant", runId: run, text: "earlier pass" }];
+    this.transcripts.set(threadId, said);
+    this.t3.holdingThread(threadId, idle(run, said));
   }
 
   operatorWrites(afterMs: number, ...updates: TelegramUpdate[]): void {
@@ -266,7 +301,7 @@ test("a thread the server no longer knows is replaced, and the message goes to t
 test("messages that arrive while the thread is in a turn wait, and are delivered after it ends, one at a time, in order, each answered as a reply to its own message", async () => {
   const w = new World();
   w.holdIdleThread();
-  w.startTurn("thread-9", "earlier pass done");
+  w.startTurn("thread-9", "wake: tick", "earlier pass done");
   w.operatorWrites(2 * SECS, operator(1, "first"));
   w.operatorWrites(3 * SECS, operator(2, "second"));
   await w.ticks(4);
@@ -284,7 +319,7 @@ test("a turn that fails sends one short error line instead of a reply", async ()
   w.operatorWrites(2 * SECS, operator(1, "do it"));
   await w.ticks(1);
   assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: tg.FAILED_TEXT, replyTo: 10 }]);
-  assert.deepEqual(w.logOf().map((e) => e.outcome).filter((o) => o === "failed"), ["failed"]);
+  assert.deepEqual(w.logOf().map((e) => e.outcome).filter((o) => o.startsWith("failed")), ["failed, run-2"]);
 });
 
 test("a turn that ends with no assistant text sends the error line", async () => {
@@ -382,7 +417,7 @@ test("the shift log has the Telegram traffic with ids, thread and outcome, its s
   assert.deepEqual(w.actions(), ["accepted", "sent to the watcher thread", "turn ended", "replied in Telegram"]);
   assert.ok(w.logOf().every((e) => e.source === "telegram"));
   assert.ok(w.logOf().every((e) => e.item === `telegram message 10 (update 1, text ${textDigest("my password is hunter2")})`));
-  assert.deepEqual(w.logOf().map((e) => e.outcome), ["queued", "thread thread-9", "answered", "sent"]);
+  assert.deepEqual(w.logOf().map((e) => e.outcome), ["queued", "thread thread-9", "answered, run-2", "sent"]);
   const everything = JSON.stringify(w.logOf()) + w.engine.logs.join("\n") + w.logs.join("\n");
   assert.ok(!everything.includes("hunter2"), "the text is in no log");
 });
@@ -663,4 +698,67 @@ test("a cf-watcher tick that comes while the first message's thread is being sta
   assert.match(watcherOutcome.reason ?? "", /^cf-tg is starting the thread of shift day 2026-11-29 \(lease until /);
   assert.equal(w.t3.startedThreads.length, 1);
   assert.equal(w.engine.store.get(DAY_THREAD_KEY), "thread-1");
+});
+
+test("a wake turn that starts after the bridge looked at the thread and before its send is not mirrored as the answer, the operator's own turn is", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  w.turnGapMs = 5 * SECS;
+  w.beforeSend = (threadId) => w.startTurn(threadId, "wake: tick at 2026-11-29T04:00:00.000Z", "shift pass summary");
+  const shownIdle: Array<{ runId: string | null; reply: string | undefined }> = [];
+  const showThread = w.t3.showThread.bind(w.t3);
+  w.t3.showThread = async (threadId, count) => {
+    const shown = await showThread(threadId, count);
+    if (shown.ok && shown.thread.status === "completed") shownIdle.push({ runId: shown.thread.latestRunId, reply: shown.thread.messages.at(-1)?.text });
+    return shown;
+  };
+  w.operatorWrites(2 * SECS, operator(1, "how is T-0001?"));
+  await w.ticks(3);
+  assert.ok(shownIdle.some((s) => s.runId === "run-2" && s.reply === "shift pass summary"), "the bridge saw the thread idle after the wake turn alone");
+  assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: "answer to [telegram] how is T-0001?", replyTo: 10 }]);
+  assert.deepEqual(w.stateOf(), { offset: 2, queue: [] });
+  assert.deepEqual(w.logOf().map((e) => e.outcome), ["queued", "thread thread-9", "answered, run-3", "sent"]);
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn not found yet: waiting"), "waiting while the wake turn ran");
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn run-3: waiting"), "waiting while its own turn ran");
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn run-3 ended: answered"));
+});
+
+test("the same text sent twice is answered twice, each time with its own turn's reply", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  let n = 0;
+  w.agentReply = () => `reply ${++n}`;
+  w.operatorWrites(2 * SECS, operator(1, "status?"), operator(2, "status?"));
+  await w.ticks(4);
+  assert.deepEqual(w.telegram.sentMessages.map((m) => [m.text, m.replyTo]), [["reply 1", 10], ["reply 2", 20]]);
+});
+
+// The operator's message (run-2, text "slow one") followed by `wakes` finished wake turns, each two messages.
+const threadAfterWakes = (wakes: number): ThreadInfo => {
+  const messages: ThreadMessage[] = [
+    { role: "user", runId: "run-1", text: "wake: tick" }, { role: "assistant", runId: "run-1", text: "earlier pass" },
+    { role: "user", runId: "run-2", text: "[telegram] slow one" }, { role: "assistant", runId: "run-2", text: "own answer" },
+  ];
+  for (let n = 0; n < wakes; n += 1) messages.push({ role: "user", runId: `wake-${n}`, text: "wake: tick" }, { role: "assistant", runId: `wake-${n}`, text: `summary ${n}` });
+  return idle(`wake-${wakes - 1}`, messages);
+};
+
+test("the operator's message stays inside the window the bridge reads after a burst of wake turns, and is answered with its own turn's reply", async () => {
+  const w = new World();
+  w.t3.holdingThread("thread-9", threadAfterWakes(40));
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem({ sentAt: new Date(NOON).toISOString() })] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: "own answer", replyTo: 40 }]);
+});
+
+test("a burst of wake turns that pushes the operator's message out of the window is waited out and ends as timed-out, never as a wake turn's reply", async () => {
+  const w = new World();
+  w.t3.holdingThread("thread-9", threadAfterWakes(tg.MESSAGE_WINDOW));
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem({ sentAt: new Date(NOON).toISOString() })] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, []);
+  assert.equal(w.stateOf().queue[0]!.phase, "awaiting-turn");
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem()] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: tg.TIMED_OUT_TEXT, replyTo: 40 }]);
 });
