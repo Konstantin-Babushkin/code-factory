@@ -239,3 +239,17 @@ def test_update_advances_the_root_when_the_diff_has_no_cf_change(
     assert result.returncode == 0, result.stderr
     assert hosts.head() == new
     assert "skip: no cf change" in result.stdout
+
+
+def test_update_advances_the_root_when_the_new_sha_failed_before(
+    hosts: Hosts, tmp_path: Path
+) -> None:
+    new = hosts.publish(**{"t3__x.ts": "x"})
+    common_dir = Path(git(hosts.root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    (common_dir / "factory-update.failed").write_text(f"{new}\n", encoding="utf-8")
+
+    result = update_in_clone(hosts, tmp_path, pin=hosts.first)
+
+    assert result.returncode == 0, result.stderr
+    assert hosts.head() == new
+    assert "failed before" in result.stdout
