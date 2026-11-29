@@ -262,7 +262,7 @@ def test_status_prints_the_pause_and_the_holds_not_the_rest_of_the_store(
     assert world.cf("status") == 0
     assert capsys.readouterr().out == (
         "paused until 2026-11-26T11:00:00+00:00  deploy\n"
-        "\nholds:\n  radar  since s  why  pr=None  revert=u\n"
+        "\nholds:\n  radar  since s  why  revert=u\n"
     )
     assert not any(call.startswith("store_text") for call in world.t3.calls)
 

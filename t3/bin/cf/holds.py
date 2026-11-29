@@ -44,9 +44,12 @@ def parse_holds(entries: list[StoreEntry]) -> list[Hold]:
 
 
 def format_hold_line(hold: Hold) -> str:
-    return (
-        f"  {hold.repo}  since {hold.since}  {hold.reason}  pr={hold.pr}  revert={hold.revert_pr}"
-    )
+    line = f"  {hold.repo}  since {hold.since}  {hold.reason}"
+    if hold.pr is not None:
+        line += f"  pr={hold.pr}"
+    if hold.revert_pr is not None:
+        line += f"  revert={hold.revert_pr}"
+    return line
 
 
 def hold_banner(repo: str, reason: str) -> str:
