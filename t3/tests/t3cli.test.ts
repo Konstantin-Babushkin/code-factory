@@ -138,8 +138,8 @@ const openRealThreads = (): ThreadsScene => {
     },
     holdingThread: (threadId: string, info: ThreadInfo) => {
       writeFileSync(join(dir, `show-${threadId}`), JSON.stringify({
-        thread: { threadId, status: info.status, activeRunId: info.hasActiveRun ? "run:1" : null, pendingRequestCount: info.pendingRequests, runtimeMode: info.runtimeMode, title: "t" },
-        messages: [], error: null,
+        thread: { threadId, status: info.status, activeRunId: info.hasActiveRun ? "run:1" : null, pendingRequestCount: info.pendingRequests, runtimeMode: info.runtimeMode, latestRunId: info.latestRunId, title: "t" },
+        messages: info.lastReply === null ? [] : [{ role: "assistant", runId: info.latestRunId, text: info.lastReply }], error: null,
       }));
     },
     exiting: (output) => printing(output, 1),
@@ -182,7 +182,19 @@ describe("t3 cli port, threads, real adapter only", () => {
   });
 
   test("the real `thread show` of a finished thread is idle and full-access", () => {
-    assert.deepEqual(parseThreadShow(fixture("thread-show.json")), { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" });
+    assert.deepEqual(parseThreadShow(fixture("thread-show.json")), {
+      status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access",
+      latestRunId: "run:thread:mcp%3A6f7178f4-79a2-49eb-9eb3-6a104d89ef3e:ordinal:5", lastReply: "Task bxhnpvcw1 finished with exit code 0. Nothing else to do.",
+    });
+  });
+
+  test("a last message the user or a tool wrote is no reply, and an empty message list is none", () => {
+    const shown = (messages: string): unknown => parseThreadShow(`{"thread":{"status":"completed","latestRunId":"r2"},"messages":${messages}}`);
+    const none = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "", latestRunId: "r2", lastReply: null };
+    assert.deepEqual(shown('[{"role":"user","text":"hi"}]'), none);
+    assert.deepEqual(shown("[]"), none);
+    assert.deepEqual(shown('[{"role":"assistant","text":""}]'), none);
+    assert.deepEqual(shown('[{"role":"user","text":"a"},{"role":"assistant","text":"done"}]'), { ...none, lastReply: "done" });
   });
 
   test("the real `thread start` prints the thread id", () => {
@@ -204,7 +216,7 @@ describe("t3 cli port, threads, real adapter only", () => {
   test("a thread without a status, a start without a thread id and anything that is not JSON are no data; a missing count is no open request", () => {
     for (const output of ["", "Error: down", "{}", '{"thread":{}}', '{"thread":{"status":""}}', "[]", "null"]) assert.equal(parseThreadShow(output), null, output);
     for (const output of ["", "Error: down", "{}", '{"threadId":""}', '{"threadId":3}', "[]", "null"]) assert.equal(parseThreadStart(output), null, output);
-    assert.deepEqual(parseThreadShow('{"thread":{"status":"running","activeRunId":"r"}}'), { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "" });
+    assert.deepEqual(parseThreadShow('{"thread":{"status":"running","activeRunId":"r"}}'), { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "", latestRunId: null, lastReply: null });
   });
 });
 

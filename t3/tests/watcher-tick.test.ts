@@ -17,8 +17,8 @@ const KEY = "cf/watcher/thread/night/2026-11-28";
 // 00:00 in Asia/Singapore: the night shift of 2026-11-28.
 const NIGHT_AT = "2026-11-28T16:00:00.000Z";
 const NIGHT_AND_DAY = { instanceId: "claudeAgent", model: "claude-opus-5-5", shifts: [{ name: "night", from: "22:00", to: "08:00" }, { name: "day", from: "08:00", to: "22:00" }] };
-const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" };
-const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" };
+const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
+const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
 const SCHEMAS: WatcherTickSchemas = { found: {} as Sch<never>, tended: {} as Sch<never>, override: {} as Sch<never>, string: {} as Sch<string> };
 
 type Scene = { readonly engine: ReturnType<typeof bareEngine>; readonly t3: FakeT3Cli; readonly host: FakeHost; readonly logs: string[] };

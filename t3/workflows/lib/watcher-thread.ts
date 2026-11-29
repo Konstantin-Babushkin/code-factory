@@ -30,7 +30,7 @@ export type ShiftThreadDeps = {
   readonly policy: typeof PolicyModule;
 };
 
-const sightingOf = (policy: typeof PolicyModule, shown: ThreadShowResult): ThreadSighting =>
+export const sightingOf = (policy: typeof PolicyModule, shown: ThreadShowResult): ThreadSighting =>
   shown.ok ? (policy.isThreadIdle(shown.thread) ? "idle" : "busy") : shown.isMissing ? "gone" : "unreadable";
 
 const tend = async (deps: ShiftThreadDeps, tick: ShiftThreadTick): Promise<ShiftThreadOutcome> => {

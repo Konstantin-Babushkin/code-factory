@@ -108,8 +108,8 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
     this.startedThreads.push(request);
     const threadId = `thread-${this.startedThreads.length}`;
     this.threads.set(threadId, this.isNewThreadIdle
-      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" }
-      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" });
+      ? { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null }
+      : { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null });
     return { ok: true, threadId };
   }
 
