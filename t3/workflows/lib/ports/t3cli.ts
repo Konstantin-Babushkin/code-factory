@@ -65,6 +65,10 @@ export type ThreadInfo = {
   readonly hasActiveRun: boolean;
   readonly pendingRequests: number;
   readonly runtimeMode: string;
+  // The id of the thread's latest turn (it changes when a new turn starts), null when it has none.
+  readonly latestRunId: string | null;
+  // The text of the thread's last message when the assistant wrote it (cf-tg mirrors it to Telegram), else null.
+  readonly lastReply: string | null;
 };
 export type ThreadShowResult =
   | { readonly ok: true; readonly thread: ThreadInfo }
@@ -192,8 +196,11 @@ export const parseThreadShow = (output: string): ThreadInfo | null => {
   const thread = asRecord(asRecord(value).thread);
   const status = str(thread.status);
   if (status === null) return null;
+  const messages = asRecord(value).messages;
+  const last = asRecord(Array.isArray(messages) ? messages.at(-1) : null);
   return {
     status, hasActiveRun: str(thread.activeRunId) !== null, pendingRequests: num(thread.pendingRequestCount, 0), runtimeMode: str(thread.runtimeMode) ?? "",
+    latestRunId: str(thread.latestRunId), lastReply: last.role === "assistant" ? str(last.text) : null,
   };
 };
 

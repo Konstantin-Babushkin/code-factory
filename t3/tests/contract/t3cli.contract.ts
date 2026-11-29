@@ -183,9 +183,9 @@ export type ThreadsScene = {
 
 export type ThreadsSubject = { readonly name: string; readonly open: () => ThreadsScene };
 
-const IDLE_THREAD: ThreadInfo = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" };
-const BUSY_THREAD: ThreadInfo = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" };
-const WAITING_THREAD: ThreadInfo = { status: "waiting", hasActiveRun: false, pendingRequests: 1, runtimeMode: "approval-required" };
+const IDLE_THREAD: ThreadInfo = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
+const BUSY_THREAD: ThreadInfo = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, lastReply: null };
+const WAITING_THREAD: ThreadInfo = { status: "waiting", hasActiveRun: false, pendingRequests: 1, runtimeMode: "approval-required", latestRunId: null, lastReply: null };
 export const SHIFT_THREAD_START: ThreadStart = {
   project: "/factory/repos/code-factory", title: "cf-watcher: night 2026-11-28", message: "You are the cf watcher.\nSecond line.",
   model: { instanceId: "claudeAgent", model: "claude-opus-5-5" },

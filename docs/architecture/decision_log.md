@@ -2127,3 +2127,51 @@ way had a local `main` with commits `origin/main` lacks, and the L66 root sync l
 - **Rollback.** Revert the change; `git log -S'worktree.land' -- Makefile` has the old target. Worktrees made meanwhile carry no `worktree.base`, so recreate them if `worktree.land` returns.
 
 Reason: operator decision (2026-11-29), task T-0224; closes the L66 'Diverged root' debt item.
+
+## L68 — cf-tg: the operator chats with the watcher from Telegram, free text only (extends L64)
+
+The operator wants to answer from the phone in plain words and have the watcher agent act on it, as in the shift thread of L64. Operator decisions
+(2026-11-29, idea `2026-11-06-telegram-two-way-bot`, task T-0223): no buttons and no command syntax; the agent reads the text and acts within section 3 of the
+watcher skill (`cf answer` etc.), so task state keeps its one writer.
+
+- **Runtime.** A T3 workflow `cf-tg@1` (`t3/workflows/cf-tg.ts`) on `every("1 minute")`. A tick is one step, `cycle`, of at most 50 s: a long poll of `getUpdates`
+  (`timeout` = the seconds left of the 50, so the first poll of a tick asks for 50) in a loop, and every 4 s while it waits a pass over the queue. **Probed 2026-11-29 on a throwaway
+  second T3 server (own `--base-dir`, T3 0.1.12; the live factory untouched, server stopped after):** a step that blocks 75 s inside `every("1 minute")` does
+  not stall the trigger: the next tick started at +60 s while the first was still running, and the first ended `completed` after 75 s, so a step may block for
+  many seconds (no step timeout hit) **but ticks do overlap when a step outlasts the interval.** So the cycle is bounded, not just short: it polls for 50 s at most
+  (`CYCLE_MS`), every call it makes has a timeout of 8 s (`CALL_MS`: the Telegram port's call timeout, and `timeoutMs` of the t3 CLI port built in `cf-tg.ts`; a long poll's HTTP
+  timeout is its seconds and 4 s), and it starts no call that could end after 56 s (`HARD_MS`; typing needs time for the calls after it, a delivery for two): late in a cycle it only
+  polls, and the work waits for the next tick. A cycle that cannot be bounded for lack of a reply still ends at the timeouts, never past ~56 s. And because overlap is T3's, not ours, the
+  cycle holds a store lease `cf/tg/lease` = `{holder, until}` (62 s, taken with `update`, given back at the end): a cycle that finds another's live lease does nothing and its tick ends
+  `stopped`, so two cycles never write `cf/tg/state` or poll one token (a second `getUpdates` consumer gets 409) at once. A crashed cycle's lease runs out by itself and costs one tick.
+  Not probed: that `store.entry.update` is atomic on T3 (the bounds make a real overlap rare; the lease is the second line). No separate daemon.
+- **Who is heard.** Only a message whose `chat.id` is `chatId` and whose `from.id` is `telegramOperatorId` (alerts.json). Anything else (another chat or user, an edit, a message without text)
+  is dropped and logged with the update id and the reason, never its text; its update is still confirmed. Keys: `telegramChatTokenFile` (the bridge's own bot: one `getUpdates`
+  consumer per token, so never cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
+  the three unset the tick ends `stopped` naming the key and calls neither Telegram nor T3, and `cf-watch` alerts once per distinct set of missing keys
+  (`chat-bridge` ledger key; there is no `doctor` command, this alert is the report). The token file must be mode 0600: the adapter refuses another mode before
+  any request, and reads the file at every call.
+- **State.** One store entry, `cf/tg/state` = `{offset, queue}`, written only by the cycle. A batch of updates is queued and the offset moved past it in one write, so a
+  restart neither replays nor loses a message (Telegram re-sends an update it was not confirmed; one below the offset or already queued is ignored). The queue holds the
+  message text until it is answered (the T3 store is local, like the thread it goes to).
+- **Delivery.** The head of the queue only, one message at a time, in order. The target is the shift's thread, `cf/watcher/thread/<shift>/<date>`, of the shift open now
+  (whoever holds it); with no open shift, the shift `day` of today (the first shift of `watcher.json` when none is named `day`). No thread, or one the server no longer knows:
+  `t3 thread start` with the watcher brief (the message waits for that first turn); busy or unreadable: wait; idle: `t3 thread send "[telegram] <text>"`. The `[telegram] ` mark is what
+  the watcher skill keys its concise-reply rule on. A message that could not be delivered in 30 min is answered with an error line.
+- **Reply.** After the send the cycle watches the thread: the turn that answers the message is the first one after the thread's `latestRunId` at the time of the send. When the thread is
+  idle again and that run id changed, the thread's last message (`t3 thread show --messages 1`) if it is the assistant's is the reply; a `failed`/`interrupted` turn or one with no assistant text
+  gives the line `The watcher's turn failed; see its thread.`; 30 min without an end gives `... did not answer in time ...`; a vanished thread gives its own line. Every accepted message gets
+  exactly one answer, sent as a reply to it, plain text, cut to 4096 characters, no dependence on the agent remembering a send step. A refused send is retried on the next pass, at most
+  5 times, then given up and logged.
+- **Typing.** `sendChatAction("typing")` right after a message is accepted and again every 4 s while any message waits (queued, behind a busy turn, or in its turn), until its reply is sent.
+  Between two ticks (the cycle ends a few seconds before the next starts) the indicator can lapse for a moment.
+- **Shift log.** Every accepted message, send, turn end and reply is an entry `{at, item, action, outcome, source: "telegram"}` with ids, thread and outcome and a digest of the text, never the text, at
+  `cf/watcher/log/<shift>/<date>/telegram`, written only by cf-tg (the watcher agent rewrites its own array `cf/watcher/log/<shift>/<date>` by read-append-write, so a second writer there would lose entries).
+- **Known gaps (accepted, filed as debt).** The reply is attributed by run id: the turn after the thread's `latestRunId` seen just before the send. A cf-watcher wake that starts a turn between that
+  `show` and the `send` makes the wake turn's reply the answer (seconds of window; the wake turn is the one in flight, and the operator's message runs as the next one). cf-tg also writes `cf/watcher/thread/<shift>/<date>` when it starts a thread (the second writer of L64's key; the window is the few seconds of a `thread start`);
+  a crash between a send to the thread or to Telegram and the write of the state after it repeats that one send.
+- **Not chosen.** Inline buttons or commands (operator: free text only); a separate long-poll process (needs operator approval; the probe shows a step may block); one `getUpdates` per tick with a 4 s stall in typing
+  (the cycle polls again with the time left); a webhook (no inbound port, L10).
+- **Rollback.** Delete `t3/workflows/cf-tg.ts` from the deploy (`make t3.deploy` removes deployed files the tree lacks); `cf/tg/state` and `cf/watcher/log/*/*/telegram` are read by nobody else. The new alerts.json keys are ignored by every other workflow.
+
+Reason: operator decision (2026-11-29), task T-0223; builds on the one-thread-per-shift model of L64 and the Telegram alerts of L59 (`cf-watch`).

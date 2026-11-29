@@ -22,6 +22,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `cf.ts` | wiring only for `cf@6`, `cf@7` and `cf@8` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
+| `cf-tg.ts` | `cf-tg@1` (the operator's Telegram chat with the watcher thread, L68); its pure decisions are `lib/tg.ts` and `chatShift` in `lib/policy.ts`, the cycle `lib/chat-cycle.ts`, the tick body `lib/chat-tick.ts` on the engine port, the bot `lib/ports/telegram.ts`, all tested on the fakes |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
 | `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6/cf@7/cf@8 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
@@ -444,6 +445,14 @@ thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with
 **Talk to the watcher** by opening that thread in the T3 UI (title `cf-watcher: <shift> <date>`, id: `t3 workflow store list cf/watcher/thread/`)
 and typing: it answers and acts within the skill's limits. A bad `watcher.json` or a failed thread call ends the run `stopped` with the reason;
 the run never pauses for a person.
+
+**Talk to the watcher from the phone (L68).** `cf-tg@1` ticks every minute and runs one cycle of at most 56 s (a store lease `cf/tg/lease` keeps two cycles from acting at once): it long-polls its own bot and hands each
+message from the operator to the shift's thread as `[telegram] <text>`, one at a time, in order (a busy thread: the message waits; no open shift:
+the day's thread is started). The chat shows `typing` every 4 s until the thread's final reply is sent back as a reply to the message; a failed or
+timed-out turn gets one short error line. Set in `config/alerts.json`: `telegramChatTokenFile` (the bridge's own bot token, mode 0600, never the
+alert bot's file), `chatId` (shared with cf-watch) and `telegramOperatorId` (your Telegram user id); until all three are set the tick ends `stopped`
+(`chat bridge off: <key> not set`) and cf-watch alerts once. State: `cf/tg/state` (`{offset, queue}`); Telegram traffic of a shift:
+`t3 workflow store list cf/watcher/log/<shift>/<date>/telegram` (ids and a text digest only).
 `cf-watch` alerts (`[WATCHER] tick stopped`) on any `stopped` tick except `no open shift`, once per reason per local day, not per tick.
 
 - **Schedule** `config/watcher.json`: `{ "instanceId", "model", "shifts": [{ "name", "from", "to" }] }` (`HH:MM`, `from`

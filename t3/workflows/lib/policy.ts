@@ -873,6 +873,15 @@ export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverr
   return scheduled === null ? null : { ...scheduled, holder: CRON_HOLDER };
 };
 
+// The shift an operator message from the chat bridge goes to: the open one (whoever holds it), else the shift `day` of today (the
+// first of the schedule when it has no `day`): a message from the operator always reaches a thread (L68).
+export const chatShift = (now: Date, schedule: ShiftSchedule, override: ShiftOverride | null): ActiveShift => {
+  const open = shiftAt(now, schedule, override);
+  if (open !== null) return open;
+  const window = schedule.shifts.find((s) => s.name === "day") ?? schedule.shifts[0]!;
+  return { name: window.name, holder: CRON_HOLDER, date: localTime(now, schedule.timeZone).date };
+};
+
 export const isCronShift = (shift: ActiveShift | null): boolean => shift !== null && shift.holder === CRON_HOLDER;
 
 export const NO_OPEN_SHIFT = "no open shift";

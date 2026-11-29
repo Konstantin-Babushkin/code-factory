@@ -31,7 +31,7 @@ Why this stack and every other locked choice: `docs/architecture/decision_log.md
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
 `workflows/cf.ts` (wires and registers cf@6, cf@7, cf@8 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@6, cf@7 and cf@8 body on the
-engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), pure `workflows/lib/policy.ts` and
+engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), `workflows/cf-tg.ts` (`cf-tg`, the operator's Telegram chat with the watcher thread, L68), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table tests and fake-engine scenarios in `t3/tests/` (`make t3.test`), prompts,
 the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
 installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
