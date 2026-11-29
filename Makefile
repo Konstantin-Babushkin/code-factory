@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.newfactory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
+.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.new factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
 
 install:
 	uv sync

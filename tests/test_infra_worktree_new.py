@@ -135,3 +135,12 @@ def test_bad_slug_is_still_rejected(repos: Repos) -> None:
 
     assert result.returncode != 0
     assert "Bad SLUG" in result.stdout
+
+
+def test_phony_line_declares_worktree_new_and_factory_build_as_separate_targets() -> None:
+    first_line = MAKEFILE.read_text(encoding="utf-8").splitlines()[0]
+    assert first_line.startswith(".PHONY:")
+
+    declared = set(first_line.removeprefix(".PHONY:").split())
+
+    assert {"worktree.new", "factory.build"} <= declared
