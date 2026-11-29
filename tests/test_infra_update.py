@@ -58,6 +58,7 @@ echo "git $*" >> "$FAKE_DIR/calls.log"
 case "$1 $2" in
   "rev-parse --path-format=absolute") echo "$FAKE_DIR/gitdir" ;;
   "fetch -q") exit "${FAKE_FETCH_RC:-0}" ;;
+  "symbolic-ref -q") echo "side" ;;
   "rev-parse origin/main") echo "$NEW_SHA" ;;
   "diff --name-only") cat "$FAKE_DIR/diff.txt" ;;
   "diff -U0") cat "$FAKE_DIR/makefile.diff" ;;
@@ -217,6 +218,44 @@ def assert_log_format(result: ProcessResult) -> None:
 def assert_untouched(host: Host) -> None:
     calls = host.calls()
     assert not any(c.startswith(("make ", "docker tag", "t3 ")) for c in calls)
+
+
+@pytest.mark.parametrize("env", [{"PIN_SHA": NEW_SHA}, {}])
+def test_update_syncs_the_root_right_after_the_fetch_on_every_pass(
+    host: Host, env: dict[str, str]
+) -> None:
+    result = host.update(**env)
+
+    assert result.returncode == 0, result.stderr
+    assert in_order(host.calls(), "git fetch -q origin main", "git symbolic-ref", "docker inspect")
+    assert "factory-update root: skip: root is on side, not main" in result.stdout
+    assert_log_format(result)
+
+
+def test_update_syncs_the_root_before_a_skip_on_an_infra_diff(host: Host) -> None:
+    host.diff("infra/factory/update.sh")
+
+    result = host.update()
+
+    assert in_order(host.calls(), "git symbolic-ref", "git diff --name-only")
+    assert "skip: rule infra/factory/" in result.stdout
+
+
+def test_update_goes_on_when_the_root_sync_script_fails(host: Host, tmp_path: Path) -> None:
+    broken = tmp_path / "broken-repo"
+    (broken / "infra" / "factory").mkdir(parents=True)
+    for name in ("update.sh", "update_state.py", "makefile_scope.awk"):
+        (broken / "infra" / "factory" / name).write_text(
+            (REPO_ROOT / "infra" / "factory" / name).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    (broken / "infra" / "factory" / "sync_root.sh").write_text("exit 3\n", encoding="utf-8")
+
+    result = run(("sh", "infra/factory/update.sh", "radar"), cwd=broken, env=host.env, timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    assert "factory-update root: error: sync_root.sh failed" in result.stdout
+    assert "skip: no cf change" not in result.stdout
+    assert "cf changed, updating" in result.stdout
 
 
 def test_update_skips_build_when_image_is_current(host: Host) -> None:

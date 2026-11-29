@@ -64,24 +64,29 @@ host timer runs it every 5 minutes. Each run:
    (their recipe lines, `.PHONY` names and `##` help; `infra/factory/makefile_scope.awk`
    decides, and anything it cannot read counts as beyond). The `t3.*` targets run in the
    container from the image's own archive, so a new image carries them. Compose and the
-   `factory.*` targets come from this host checkout, which the script never changes: pull the
-   checkout and update by hand (below).
-3. Tags the image the container runs `code-factory/factory:previous` and runs
+   `factory.*` targets come from this host checkout, which the script changes only as step 3
+   says: pull the checkout and update by hand (below) when it skips for those diffs.
+3. Before any skip, fast-forwards the checkout's local `main` to `origin/main` (L66,
+   `infra/factory/sync_root.sh`), only when it is on `main`, has no uncommitted tracked change,
+   is not diverged, and the diff touches neither `infra/factory/` nor more than the `t3.*`
+   Makefile targets. Otherwise it leaves the checkout alone and logs why
+   (`factory-update root: skip: ...`).
+4. Tags the image the container runs `code-factory/factory:previous` and runs
    `make factory.build REF=<origin/main sha>` while runs go on.
-4. Pauses new agent turns (`cf pause`, reason `factory-update`, a backstop expiry of the
+5. Pauses new agent turns (`cf pause`, reason `factory-update`, a backstop expiry of the
    two timeouts plus 5 minutes), then waits up to 60 minutes until no `cf` run is busy:
    `running` (a code step) or `waiting` on an agent turn. Runs waiting on a person, a PR or a
    sleep replay after the restart. A pause someone else set (operator, usage limit, budget) is
    left as is and never removed. On timeout it retags `:previous` as `:dev` and tries again on a
    later run. If the pause cannot be set or read, it skips the same way.
-5. `make factory.up INSTANCE=<instance>`, then waits up to 10 minutes until the container
+6. `make factory.up INSTANCE=<instance>`, then waits up to 10 minutes until the container
    runs the new revision and `t3 workflow list` and `cf status` answer. Then `cf unpause`,
    only if the pause is still the script's own (same reason and same expiry); every exit path (timeout, rollback, signal)
    does the same.
 
 A failed build, a failed `up` or an unhealthy container rolls back: retag `:previous`
-as `:dev`, `make factory.up`, exit non-zero. The script never touches the working
-tree or a workflow run and sends no Telegram (L27). `cf-watch` alerts when the image
+as `:dev`, `make factory.up`, exit non-zero. The script touches the working
+tree only for the fast-forward of step 3, never a workflow run, and sends no Telegram (L27). `cf-watch` alerts when the image
 stays behind `origin/main` on `t3`, `infra` or `Makefile` for over 2 h; read the log. One limit: a run that read "no pause" just before the pause was set can still start a turn in the gap
 between its pause check and the agent start (a live run waits on the pause and `cf unpause` wakes it at once, L57).
 
@@ -130,6 +135,7 @@ Or cron (`crontab -e`):
 `~/.local/state/factory-update.log` (cron). Each step prints one line,
 `<UTC time> factory-update <step>: <detail>`:
 
+- `factory-update root: ...`: the root fast-forward of step 3: `fast-forwarded root main <old> -> <new>`, `root already current`, or `skip: <reason>`.
 - `skip: ...`: nothing changed. Covers the image being current, no cf change,
   an `infra/factory/` diff (`rule infra/factory/`), a `Makefile` diff beyond the `t3.*`
   targets (`rule Makefile`), a cf run still busy after 60 minutes, another run holding

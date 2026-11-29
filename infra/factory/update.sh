@@ -1,7 +1,8 @@
 #!/bin/sh
 # Host-side auto-update of the pinned cf image (L31, L52). Run by a host timer every 5 minutes.
 # Usage: update.sh <instance>; `make factory.update` passes the Makefile's DEFAULT_INSTANCE (L46).
-# Never changes the host working tree or any workflow run; sends no Telegram (L27).
+# Changes no workflow run and sends no Telegram (L27). The one write to the host working tree is
+# sync_root.sh, a fast-forward of the root checkout's main under its guards (L66).
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -165,6 +166,10 @@ if ! git fetch -q origin main; then
 fi
 new=$(git rev-parse origin/main)
 log fetch "origin/main at $new"
+
+if ! sh infra/factory/sync_root.sh; then
+  log root "error: sync_root.sh failed; the root is left as is"
+fi
 
 running_image=$(docker inspect "$container" --format '{{.Image}}' 2>/dev/null || true)
 if [ -z "$running_image" ]; then
