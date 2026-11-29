@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
+.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.new factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
 
 install:
 	uv sync
@@ -116,40 +116,14 @@ factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf
 
 # --- Worktrees: isolated, parallel agent work ---
 
-worktree.bootstrap: ## once per clone: per-worktree config
-	git config extensions.worktreeConfig true
-
-worktree.new: ## make worktree.new SLUG=<slug> [BASE=<ref>] : fetch origin, branch agent/<slug> off BASE (default origin/main) into .claude/worktrees/<slug>; worktree.land still merges into the root checkout's current branch
+worktree.new: ## make worktree.new SLUG=<slug> [BASE=<ref>] : fetch origin, branch agent/<slug> off BASE (default origin/main) into .claude/worktrees/<slug>; land the branch through a GitHub PR
 	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
 	@echo "$(SLUG)" | grep -qE '^[a-zA-Z0-9_-]+$$' || { echo "Bad SLUG (alnum/_/- only)"; exit 1; }
 	@START="$(or $(BASE),origin/main)"; \
-	LAND_BRANCH=$$(git symbolic-ref --short HEAD) || { echo "root checkout is on a detached HEAD; check out a branch first"; exit 1; }; \
 	git fetch origin || { echo "git fetch origin failed; no worktree created"; exit 1; }; \
 	git rev-parse --verify --quiet "$$START^{commit}" >/dev/null || { echo "No such start ref: $$START; no worktree created"; exit 1; }; \
 	git worktree add --no-track .claude/worktrees/$(SLUG) -b agent/$(SLUG) "$$START" || exit 1; \
-	git -C .claude/worktrees/$(SLUG) config --worktree worktree.base $$LAND_BRANCH || exit 1; \
-	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (from $$START, lands on $$LAND_BRANCH)"
-
-worktree.land: ## make worktree.land SLUG=<slug> MSG="<commit>" : verify, squash-merge, clean up
-	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
-	@test -n "$(MSG)" || { echo 'MSG= required'; exit 1; }
-	@WT=$$(git rev-parse --show-toplevel)/.claude/worktrees/$(SLUG); \
-	test -d "$$WT" || { echo "No worktree at $$WT"; exit 1; }; \
-	BASE=$$(git -C $$WT config worktree.base); \
-	test -n "$$BASE" || { echo "worktree.base not set; run worktree.bootstrap then recreate"; exit 1; }; \
-	git -C $$WT diff --quiet && git -C $$WT diff --cached --quiet || { echo "Dirty worktree; commit/reset first"; exit 1; }; \
-	test "$$(git symbolic-ref --short HEAD)" = "$$BASE" || { echo "Switch main checkout to $$BASE first"; exit 1; }; \
-	LOCK=$$(git rev-parse --git-dir)/worktree-land.lock; \
-	until mkdir "$$LOCK" 2>/dev/null; do echo "another land in progress on $$BASE; waiting..."; sleep 1; done; \
-	trap 'rmdir "$$LOCK" 2>/dev/null' EXIT; \
-	git diff --quiet && git diff --cached --quiet || { echo "Dirty $$BASE; commit/reset first"; exit 1; }; \
-	: "reset --hard HEAD is safe: base verified clean just above, under the lock, so it only discards the failed squash"; \
-	git merge --squash agent/$(SLUG) || { git reset --hard HEAD; echo "CONFLICT - resolve in worktree, retry"; exit 1; }; \
-	$(MAKE) verify || { git reset --hard HEAD; echo "verify failed on merged result; not landing"; exit 1; }; \
-	git commit -m "$(MSG)"; \
-	git worktree remove --force $$WT; \
-	git branch -D agent/$(SLUG); \
-	echo "landed agent/$(SLUG) on $$BASE"
+	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (from $$START)"
 
 T3_WORKFLOWS ?= $(HOME)/.t3/workflows
 T3_TOP_FILES = cf.ts $(filter-out cf.ts,$(notdir $(sort $(wildcard t3/workflows/*.ts))))
