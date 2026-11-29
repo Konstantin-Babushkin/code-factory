@@ -1,11 +1,12 @@
 // The body of a cf-watcher tick on the engine port (L63, L64), so the fake engine can run it: the `shift` step (which shift
-// does `cron` hold now), then the one `thread` step (start, wake or leave the shift's thread). cf-watcher.ts
+// does `cron` hold now), then the one `thread` step (wake or leave the shift's thread; a start goes through the leased `startShiftThread` it shares with cf-tg, L69). cf-watcher.ts
 // wires it to T3. A tick that does nothing ends `stopped`, never `skipped`, so the runs stay visible in `t3 workflow list`; it never pauses for a person. Policy comes in as an argument
 // (a static runtime import of a lib file would be served from the T3 module cache, see watch.ts).
 import type { Engine, Flow, Sch } from "./ports/engine.ts";
 import type { HostPort } from "./ports/host.ts";
 import type { T3CliPort } from "./ports/t3cli.ts";
 import type * as PolicyModule from "./policy.ts";
+import type { Lease } from "./policy.ts";
 import type * as WatchModule from "./watch.ts";
 import type * as ThreadModule from "./watcher-thread.ts";
 
@@ -30,6 +31,7 @@ export type WatcherTickSchemas = {
   readonly tended: Sch<TendedThread>;
   readonly override: Sch<ShiftOverrideEntry>;
   readonly string: Sch<string>;
+  readonly lease: Sch<Lease>;
 };
 
 export type WatcherTickDeps = {
@@ -90,17 +92,28 @@ export const createWatcherTick = (deps: WatcherTickDeps): WatcherTick => {
     return read.value.shift;
   };
 
-  // Everything that touches the shift's thread is this one step: the key is read first and written right after a start, so a
-  // replay of a step that did not finish never starts a second thread for the shift.
+  // Everything that touches the shift's thread is this one step: the key is read first, and a start goes through the leased
+  // `startShiftThread` that re-reads it, so a replay of a step that did not finish never starts a second thread for the shift, and nor
+  // does a cf-tg cycle starting one at the same time (L69).
   const tendThread = (shift: WatcherShift) => function* (): Flow<TendedThread> {
     const key = engine.store.entry(policy.watcherThreadKey(shift), schemas.string);
     const stored = yield* key.get;
+    const where = `shift ${shift.name} ${shift.date}`;
     const tended = yield* engine.promise(() => deps.thread.tendShiftThread({ t3cli: deps.t3cli, log: deps.log, policy }, {
-      shift: { name: shift.name, holder: shift.holder, date: shift.date }, at: shift.at, project: shift.project,
-      model: { instanceId: shift.instanceId, model: shift.model }, storedThread: stored,
+      shift: { name: shift.name, holder: shift.holder, date: shift.date }, at: shift.at, storedThread: stored,
     }));
-    if (tended.keep !== null) yield* key.set(tended.keep);
-    return { kind: tended.kind, text: tended.text };
+    if (tended.kind !== "must-start") return { kind: tended.kind, text: tended.text };
+    const started = yield* deps.thread.startShiftThread({ engine, policy, t3cli: deps.t3cli, schemas, now: () => deps.now().getTime() }, {
+      shift: { name: shift.name, holder: shift.holder, date: shift.date }, holder: "cf-watcher", seen: stored, at: shift.at,
+      project: shift.project, model: { instanceId: shift.instanceId, model: shift.model },
+    });
+    if (started.kind === "started") {
+      const verb = tended.isRestart ? "restarted" : "started";
+      return { kind: verb, text: `${verb} thread ${started.threadId} for ${where}` };
+    }
+    if (started.kind === "already-started") return { kind: "busy", text: `thread ${started.threadId} of ${where} was started by cf-tg meanwhile; no wake sent` };
+    if (started.kind === "leased") return { kind: "skipped", text: `${started.holder} is starting the thread of ${where} (lease until ${started.until}); none started here` };
+    return { kind: "failed", text: `cannot start the thread of ${where}: ${policy.tail(started.reason, 200)}` };
   };
 
   const body = function* (): Flow<string> {

@@ -1,6 +1,6 @@
 // cf-tg: the chat bridge between the operator's Telegram and the watcher's shift thread (L68). Every minute a tick runs one cycle of
 // about 50 s: it long-polls its own bot (`getUpdates`, timeout up to 50 s), queues the operator's messages, hands them one at a time to the
-// shift's thread (the same thread cf-watcher keeps, `cf/watcher/thread/<shift>/<date>`; none open: the day's thread is started), repeats
+// shift's thread (the same thread cf-watcher keeps, `cf/watcher/thread/<shift>/<date>`; none open: the day's thread is started, under the lease it shares with cf-watcher, L69), repeats
 // "typing" every 4 s while one waits, and sends the turn's final reply back as a reply to the message. The decisions are pure
 // (lib/tg.ts, policy.ts `chatShift`); the cycle is lib/chat-cycle.ts and the tick body lib/chat-tick.ts (both run on fakes in
 // t3/tests); this file only wires them to T3. Its own file so a deploy and reload are independent of the others (see cf-watch.ts for why

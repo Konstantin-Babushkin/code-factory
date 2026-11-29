@@ -2168,10 +2168,31 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
 - **Shift log.** Every accepted message, send, turn end and reply is an entry `{at, item, action, outcome, source: "telegram"}` with ids, thread and outcome and a digest of the text, never the text, at
   `cf/watcher/log/<shift>/<date>/telegram`, written only by cf-tg (the watcher agent rewrites its own array `cf/watcher/log/<shift>/<date>` by read-append-write, so a second writer there would lose entries).
 - **Known gaps (accepted, filed as debt).** The reply is attributed by run id: the turn after the thread's `latestRunId` seen just before the send. A cf-watcher wake that starts a turn between that
-  `show` and the `send` makes the wake turn's reply the answer (seconds of window; the wake turn is the one in flight, and the operator's message runs as the next one). cf-tg also writes `cf/watcher/thread/<shift>/<date>` when it starts a thread (the second writer of L64's key; the window is the few seconds of a `thread start`);
+  `show` and the `send` makes the wake turn's reply the answer (seconds of window; the wake turn is the one in flight, and the operator's message runs as the next one). cf-tg also starts the thread when none exists (L69 puts that start and the key write under one lease shared with cf-watcher, so the second writer no longer races the first);
   a crash between a send to the thread or to Telegram and the write of the state after it repeats that one send.
 - **Not chosen.** Inline buttons or commands (operator: free text only); a separate long-poll process (needs operator approval; the probe shows a step may block); one `getUpdates` per tick with a 4 s stall in typing
   (the cycle polls again with the time left); a webhook (no inbound port, L10).
 - **Rollback.** Delete `t3/workflows/cf-tg.ts` from the deploy (`make t3.deploy` removes deployed files the tree lacks); `cf/tg/state` and `cf/watcher/log/*/*/telegram` are read by nobody else. The new alerts.json keys are ignored by every other workflow.
 
 Reason: operator decision (2026-11-29), task T-0223; builds on the one-thread-per-shift model of L64 and the Telegram alerts of L59 (`cf-watch`).
+
+## L69 — One leased start of the shift's thread, shared by cf-watcher and cf-tg (amends L64, L68)
+
+The key `cf/watcher/thread/<shift>/<date>` had one writer (L64); L68 gave it a second, because a message can arrive with no open cron shift, where cf-watcher starts
+nothing. Both read the key, ran `t3 thread start` and wrote the key in separate runs, so a tick and a first message of the shift that saw no thread in the same few
+seconds started two threads for one shift, and the later write won (the other thread stayed running, unreferenced). Debt item T-0227.
+
+- **Options.** (a) One function both workflows call under a store lease [chosen: smallest change, no new workflow, the lease pattern of L68's `cf/tg/lease`]. (b) cf-tg asks cf-watcher to
+  start (`t3 workflow start cf-watcher`) [not chosen: cf-watcher acts only on a cron-held shift, so it cannot serve a message outside one, and two cf-watcher runs would still race].
+- **Rule.** `startShiftThread` (`lib/watcher-thread.ts`) is the only code that calls `t3 thread start` for a shift's watcher thread and the only code that writes the key. It takes the
+  lease `cf/watcher/thread-lease/<shift>/<date>` = `{holder, until}` (`update`, pure `leaseAfter` in `lib/policy.ts`, `THREAD_LEASE_MS` = 150 s, longer than the t3 CLI port's 2 min
+  timeout; given back at the end, runs out by itself after a crash), then re-reads the key: an id other than the one the caller saw means another run started a thread (`already-started`,
+  nothing starts); else it starts the thread, writes the key and gives the lease back. A failed start writes no key.
+- **Callers.** cf-watcher's `thread` step (holder `cf-watcher`): a `must-start` outcome of `tendShiftThread` goes through `startShiftThread`; a held lease ends the tick `stopped` (the next tick, 20 min later,
+  wakes the thread), `already-started` ends it `completed` with no wake. cf-tg's delivery (holder `cf-tg`): a held lease or `already-started` leaves the message queued, and the next pass (4 s) finds the thread and
+  waits for its first turn like any busy thread. A holder asking again takes its own lease back, so a replayed step is not locked out by its first try.
+- **ASSUMPTION (unprobed, as in L68).** `store.entry.update` is atomic on T3, so two runs cannot both be handed the lease. The lease and the re-read under it narrow the window to that;
+  if `update` is not atomic the old race remains, now one store write wide instead of one `thread start` wide.
+- **Rollback.** Revert the change: cf-watcher and cf-tg go back to starting the thread on their own. The lease keys `cf/watcher/thread-lease/*` are read by nobody else.
+
+Reason: tech debt T-0227 (2026-11-29); builds on L64 (one thread per shift) and L68 (cf-tg).

@@ -891,6 +891,20 @@ export const NO_OPEN_SHIFT = "no open shift";
 // The one thread of a shift: its id is kept under this store key.
 export const watcherThreadKey = (shift: ActiveShift): string => `cf/watcher/thread/${shift.name}/${shift.date}`;
 
+// Starting the shift's thread is the one write of that key, and cf-watcher and cf-tg both do it (L69): whoever starts holds this
+// lease for the shift. It outlives the slowest `t3 thread start` (the t3 CLI port's 2 min timeout) and runs out by itself if its holder dies.
+export const watcherThreadLeaseKey = (shift: ActiveShift): string => `cf/watcher/thread-lease/${shift.name}/${shift.date}`;
+export const THREAD_LEASE_MS = 150_000;
+
+// A store lease: kept by one holder until `until`.
+export type Lease = { readonly holder: string; readonly until: string };
+// The lease after `holder` asked for it for `ttlMs`: kept as it is when another holder's has not run out, else this holder's.
+export const leaseAfter = (current: Lease | null, holder: string, nowMs: number, ttlMs: number): Lease =>
+  current !== null && current.holder !== holder && Date.parse(current.until) > nowMs
+    ? current
+    : { holder, until: new Date(nowMs + ttlMs).toISOString() };
+export const releasedLease = (holder: string, nowMs: number): Lease => ({ holder, until: new Date(nowMs).toISOString() });
+
 export const watcherThreadTitle = (shift: ActiveShift): string => `cf-watcher: ${shift.name} ${shift.date}`;
 
 // What a tick saw of the shift's thread: `none` = no id stored for the shift; `gone` = the server says the thread does
