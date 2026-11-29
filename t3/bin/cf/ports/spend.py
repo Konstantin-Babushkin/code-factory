@@ -1,9 +1,17 @@
 import subprocess
 from pathlib import Path
 
-from cf.errors import MISSING_BINARY_EXIT_CODE, SpendError, first_line
+from cf.errors import (
+    MISSING_BINARY_EXIT_CODE,
+    TIMEOUT_EXIT_CODE,
+    SpendError,
+    first_line,
+    timed_out_detail,
+)
 from cf.jsonvalue import ShapeError, as_list, as_object, parse_json, required_float, required_str
 from cf.model import SpendReport
+
+SPEND_TIMEOUT_SECONDS = 120.0
 
 
 def parse_spend_report(text: str, task_ids: list[str]) -> SpendReport:
@@ -21,9 +29,12 @@ def parse_spend_report(text: str, task_ids: list[str]) -> SpendReport:
 
 
 class NodeSpend:
-    def __init__(self, script: Path, config_dir: Path) -> None:
+    def __init__(
+        self, script: Path, config_dir: Path, timeout_seconds: float = SPEND_TIMEOUT_SECONDS
+    ) -> None:
         self._script = script
         self._config_dir = config_dir
+        self._timeout_seconds = timeout_seconds
 
     def report(self, task_ids: list[str]) -> SpendReport:
         command = "spend"
@@ -33,7 +44,12 @@ class NodeSpend:
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=self._timeout_seconds,
             )
+        except subprocess.TimeoutExpired as error:
+            raise SpendError(
+                command, TIMEOUT_EXIT_CODE, timed_out_detail(self._timeout_seconds)
+            ) from error
         except FileNotFoundError as error:
             raise SpendError(
                 command, MISSING_BINARY_EXIT_CODE, "node not on PATH", is_missing_binary=True

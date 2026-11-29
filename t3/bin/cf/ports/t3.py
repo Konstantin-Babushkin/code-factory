@@ -3,7 +3,13 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from cf.errors import MISSING_BINARY_EXIT_CODE, T3Error, first_line
+from cf.errors import (
+    MISSING_BINARY_EXIT_CODE,
+    TIMEOUT_EXIT_CODE,
+    T3Error,
+    first_line,
+    timed_out_detail,
+)
 from cf.jsonvalue import (
     Json,
     ShapeError,
@@ -17,6 +23,7 @@ from cf.jsonvalue import (
 from cf.model import Run, RunDetail, StartedRun, Step, StoreEntry
 
 PROJECT_EXISTS_MARKER = "ProjectAlreadyExistsError"
+T3_TIMEOUT_SECONDS = 60.0
 
 
 def parse_run(raw: Json) -> Run:
@@ -67,8 +74,9 @@ def parse_store_entries(text: str) -> list[StoreEntry]:
 
 
 class T3Cli:
-    def __init__(self, binary: str = "t3") -> None:
+    def __init__(self, binary: str = "t3", timeout_seconds: float = T3_TIMEOUT_SECONDS) -> None:
         self._binary = binary
+        self._timeout_seconds = timeout_seconds
 
     def list_runs(self) -> list[Run]:
         return self._parsed("list", self._workflow("list", "--json"), parse_runs)
@@ -121,8 +129,16 @@ class T3Cli:
     def _execute(self, command: str, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         try:
             return subprocess.run(
-                [self._binary, *args], capture_output=True, text=True, check=False
+                [self._binary, *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=self._timeout_seconds,
             )
+        except subprocess.TimeoutExpired as error:
+            raise T3Error(
+                command, TIMEOUT_EXIT_CODE, timed_out_detail(self._timeout_seconds)
+            ) from error
         except FileNotFoundError as error:
             raise T3Error(
                 command,
