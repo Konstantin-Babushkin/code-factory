@@ -718,6 +718,9 @@ test("a wake turn that starts after the bridge looked at the thread and before i
   assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: "answer to [telegram] how is T-0001?", replyTo: 10 }]);
   assert.deepEqual(w.stateOf(), { offset: 2, queue: [] });
   assert.deepEqual(w.logOf().map((e) => e.outcome), ["queued", "thread thread-9", "answered, run-3", "sent"]);
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn not found yet: waiting"), "waiting while the wake turn ran");
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn run-3: waiting"), "waiting while its own turn ran");
+  assert.ok(w.engine.logs.includes("cf-tg: message 10: thread thread-9 turn run-3 ended: answered"));
 });
 
 test("the same text sent twice is answered twice, each time with its own turn's reply", async () => {
@@ -728,4 +731,34 @@ test("the same text sent twice is answered twice, each time with its own turn's 
   w.operatorWrites(2 * SECS, operator(1, "status?"), operator(2, "status?"));
   await w.ticks(4);
   assert.deepEqual(w.telegram.sentMessages.map((m) => [m.text, m.replyTo]), [["reply 1", 10], ["reply 2", 20]]);
+});
+
+// The operator's message (run-2, text "slow one") followed by `wakes` finished wake turns, each two messages.
+const threadAfterWakes = (wakes: number): ThreadInfo => {
+  const messages: ThreadMessage[] = [
+    { role: "user", runId: "run-1", text: "wake: tick" }, { role: "assistant", runId: "run-1", text: "earlier pass" },
+    { role: "user", runId: "run-2", text: "[telegram] slow one" }, { role: "assistant", runId: "run-2", text: "own answer" },
+  ];
+  for (let n = 0; n < wakes; n += 1) messages.push({ role: "user", runId: `wake-${n}`, text: "wake: tick" }, { role: "assistant", runId: `wake-${n}`, text: `summary ${n}` });
+  return idle(`wake-${wakes - 1}`, messages);
+};
+
+test("the operator's message stays inside the window the bridge reads after a burst of wake turns, and is answered with its own turn's reply", async () => {
+  const w = new World();
+  w.t3.holdingThread("thread-9", threadAfterWakes(40));
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem({ sentAt: new Date(NOON).toISOString() })] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: "own answer", replyTo: 40 }]);
+});
+
+test("a burst of wake turns that pushes the operator's message out of the window is waited out and ends as timed-out, never as a wake turn's reply", async () => {
+  const w = new World();
+  w.t3.holdingThread("thread-9", threadAfterWakes(tg.MESSAGE_WINDOW));
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem({ sentAt: new Date(NOON).toISOString() })] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, []);
+  assert.equal(w.stateOf().queue[0]!.phase, "awaiting-turn");
+  w.engine.store.set(STATE_KEY, { offset: 5, queue: [sentItem()] });
+  await w.ticks(1);
+  assert.deepEqual(w.telegram.sentMessages, [{ chatId: CHAT, text: tg.TIMED_OUT_TEXT, replyTo: 40 }]);
 });

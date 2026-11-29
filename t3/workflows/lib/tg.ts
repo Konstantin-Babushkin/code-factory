@@ -130,7 +130,8 @@ export const deliveryChoice = (action: ThreadAction, ageMs: number): DeliveryCho
   : "wait";
 
 export type TurnVerdict =
-  | { readonly kind: "waiting" }
+  // `runId`: the turn of the message when it is found in the thread but not over yet, else null (not recorded yet, or the thread cannot be read).
+  | { readonly kind: "waiting"; readonly runId: string | null }
   // `runId`: the turn that answered, null when none was found (the thread is gone, or the wait ran out).
   | { readonly kind: "reply"; readonly outcome: "answered" | "failed" | "timed-out"; readonly text: string; readonly runId: string | null };
 
@@ -148,10 +149,12 @@ const isTurnOver = (messages: ReadonlyArray<ThreadMessage>, at: number, latestRu
 
 // `isIdle` is policy.isThreadIdle of the thread.
 export const turnVerdict = (item: ChatItem, shown: ThreadShowResult, isIdle: boolean, nowMs: number): TurnVerdict => {
-  if (shown.ok && isIdle) {
+  let matchedRunId: string | null = null;
+  if (shown.ok) {
     const { messages, latestRunId, status } = shown.thread;
     const at = turnOfMessage(item, messages);
-    if (at >= 0 && isTurnOver(messages, at, latestRunId)) {
+    matchedRunId = at < 0 ? null : messages[at]!.runId;
+    if (isIdle && at >= 0 && isTurnOver(messages, at, latestRunId)) {
       const runId = messages[at]!.runId;
       const reply = messages.findLast((m) => m.role === "assistant" && m.runId === runId && m.text !== "")?.text ?? null;
       const isFailed = latestRunId === runId && status !== "completed";
@@ -159,7 +162,7 @@ export const turnVerdict = (item: ChatItem, shown: ThreadShowResult, isIdle: boo
     }
   }
   if (!shown.ok && shown.isMissing) return { kind: "reply", outcome: "failed", text: GONE_TEXT, runId: null };
-  return nowMs - Date.parse(item.sentAt ?? item.receivedAt) > TURN_LIMIT_MS ? { kind: "reply", outcome: "timed-out", text: TIMED_OUT_TEXT, runId: null } : { kind: "waiting" };
+  return nowMs - Date.parse(item.sentAt ?? item.receivedAt) > TURN_LIMIT_MS ? { kind: "reply", outcome: "timed-out", text: TIMED_OUT_TEXT, runId: null } : { kind: "waiting", runId: matchedRunId };
 };
 
 export type ReplyFailure = { readonly kind: "retry"; readonly item: ChatItem } | { readonly kind: "abandon"; readonly attempts: number };

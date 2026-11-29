@@ -108,7 +108,7 @@ const shown = (messages: ReadonlyArray<Message>, over: Partial<Extract<ThreadSho
 const sent = (over: Partial<tg.ChatItem> = {}): tg.ChatItem => item({ phase: "awaiting-turn", threadId: "t-1", baselineRunId: "run-1", sentAt: NOW, ...over });
 const answered = (text: string, runId = "run-3"): tg.TurnVerdict => ({ kind: "reply", outcome: "answered", text, runId });
 const failed = (text: string, runId: string | null = "run-3"): tg.TurnVerdict => ({ kind: "reply", outcome: "failed", text, runId });
-const WAITING: tg.TurnVerdict = { kind: "waiting" };
+const waiting = (runId: string | null = null): tg.TurnVerdict => ({ kind: "waiting", runId });
 const LATER = NOW_MS + 1000;
 const RUNNING = { status: "running", hasActiveRun: true };
 
@@ -117,11 +117,11 @@ test("the turn that answers a message is the one of its own user message in the 
     ["finished with a reply", sent(), shown([...OLD_TURN, ours(), assistant("run-3", "T-0001 is in review.")]), true, LATER, answered("T-0001 is in review.")],
     ["a wake turn started between the show and the send and ran first: its reply is not the answer", sent(),
       shown([...OLD_TURN, ...WAKE_TURN, ours(), assistant("run-3", "T-0001 is in review.")]), true, LATER, answered("T-0001 is in review.")],
-    ["the wake turn ended and the operator's turn has not started: no answer yet", sent(), shown([...OLD_TURN, ...WAKE_TURN], { latestRunId: "run-2" }), true, LATER, WAITING],
-    ["the operator's turn is queued behind the running wake turn", sent(), shown([...OLD_TURN, user("run-2", "wake: tick")], { latestRunId: "run-2", ...RUNNING }), false, LATER, WAITING],
-    ["the operator's turn is running", sent(), shown([...OLD_TURN, ours(), assistant("run-3", "half")], RUNNING), false, LATER, WAITING],
+    ["the wake turn ended and the operator's turn has not started: no answer yet", sent(), shown([...OLD_TURN, ...WAKE_TURN], { latestRunId: "run-2" }), true, LATER, waiting()],
+    ["the operator's turn is queued behind the running wake turn", sent(), shown([...OLD_TURN, user("run-2", "wake: tick")], { latestRunId: "run-2", ...RUNNING }), false, LATER, waiting()],
+    ["the operator's turn is running", sent(), shown([...OLD_TURN, ours(), assistant("run-3", "half")], RUNNING), false, LATER, waiting("run-3")],
     ["the thread says idle but its latest run is still an older one: the turn has not begun", sent(),
-      shown([...OLD_TURN, ours(), assistant("run-3", "half")], { latestRunId: "run-2" }), true, LATER, WAITING],
+      shown([...OLD_TURN, ours(), assistant("run-3", "half")], { latestRunId: "run-2" }), true, LATER, waiting("run-3")],
     ["a later turn has written messages, so the operator's turn is over", sent(),
       shown([...OLD_TURN, ours(), assistant("run-3", "done"), user("run-4", "wake: tick"), assistant("run-4", "later")], { latestRunId: "run-4" }), true, LATER, answered("done")],
     ["the reply is the assistant text of the operator's turn only, the last one when there are several", sent(),
@@ -129,13 +129,13 @@ test("the turn that answers a message is the one of its own user message in the 
     ["an identical earlier message before the baseline is not this one", sent({ baselineRunId: "run-2" }),
       shown([ours("run-1"), assistant("run-1", "old answer"), ...WAKE_TURN, ours("run-3"), assistant("run-3", "new answer")]), true, LATER, answered("new answer")],
     ["an identical earlier message and the new one not recorded yet", sent({ baselineRunId: "run-2" }),
-      shown([ours("run-1"), assistant("run-1", "old answer"), ...WAKE_TURN], { latestRunId: "run-2" }), true, LATER, WAITING],
+      shown([ours("run-1"), assistant("run-1", "old answer"), ...WAKE_TURN], { latestRunId: "run-2" }), true, LATER, waiting()],
     ["a thread that never ran before", sent({ baselineRunId: null }), shown([ours("run-1"), assistant("run-1", "hi")], { latestRunId: "run-1" }), true, LATER, answered("hi", "run-1")],
     ["the text is matched without surrounding blanks", sent(), shown([...OLD_TURN, user("run-3", "[telegram] approve it \n"), assistant("run-3", "ok")]), true, LATER, answered("ok")],
-    ["another message's text is not ours", sent(), shown([...OLD_TURN, user("run-3", "[telegram] something else"), assistant("run-3", "ok")]), true, LATER, WAITING],
-    ["an assistant message with our text is not our user message", sent(), shown([...OLD_TURN, assistant("run-3", "[telegram] approve it")]), true, LATER, WAITING],
-    ["our message without a run id cannot be attributed yet", sent(), shown([...OLD_TURN, ours(null), assistant(null, "ok")]), true, LATER, WAITING],
-    ["the thread cannot be read now", sent(), { ok: false, reason: "timed out", isMissing: false }, false, LATER, WAITING],
+    ["another message's text is not ours", sent(), shown([...OLD_TURN, user("run-3", "[telegram] something else"), assistant("run-3", "ok")]), true, LATER, waiting()],
+    ["an assistant message with our text is not our user message", sent(), shown([...OLD_TURN, assistant("run-3", "[telegram] approve it")]), true, LATER, waiting()],
+    ["our message without a run id cannot be attributed yet", sent(), shown([...OLD_TURN, ours(null), assistant(null, "ok")]), true, LATER, waiting()],
+    ["the thread cannot be read now", sent(), { ok: false, reason: "timed out", isMissing: false }, false, LATER, waiting()],
     ["a failed turn", sent(), shown([...OLD_TURN, ours(), assistant("run-3", "partial")], { status: "failed" }), true, LATER, failed(tg.FAILED_TEXT)],
     ["an interrupted turn", sent(), shown([...OLD_TURN, ours(), assistant("run-3", "partial")], { status: "interrupted" }), true, LATER, failed(tg.FAILED_TEXT)],
     ["a finished turn with no assistant text", sent(), shown([...OLD_TURN, ours()]), true, LATER, failed(tg.FAILED_TEXT)],
@@ -144,7 +144,7 @@ test("the turn that answers a message is the one of its own user message in the 
       shown([...OLD_TURN, ours(), user("run-4", "wake: tick"), assistant("run-4", "later")], { latestRunId: "run-4" }), true, LATER, failed(tg.FAILED_TEXT)],
     ["the thread is gone", sent(), { ok: false, reason: "not found", isMissing: true }, false, LATER, failed(tg.GONE_TEXT, null)],
     ["a turn that never ends", sent(), shown(OLD_TURN, RUNNING), false, NOW_MS + tg.TURN_LIMIT_MS + 1, { kind: "reply", outcome: "timed-out", text: tg.TIMED_OUT_TEXT, runId: null }],
-    ["at the limit it still waits", sent(), shown(OLD_TURN, RUNNING), false, NOW_MS + tg.TURN_LIMIT_MS, WAITING],
+    ["at the limit it still waits", sent(), shown(OLD_TURN, RUNNING), false, NOW_MS + tg.TURN_LIMIT_MS, waiting()],
     ["an unreadable thread past the limit", sent(), { ok: false, reason: "down", isMissing: false }, false, NOW_MS + tg.TURN_LIMIT_MS + 1, { kind: "reply", outcome: "timed-out", text: tg.TIMED_OUT_TEXT, runId: null }],
     ["no send time: counted from receipt", sent({ sentAt: null }), shown(OLD_TURN, RUNNING), false, NOW_MS + tg.TURN_LIMIT_MS + 1, { kind: "reply", outcome: "timed-out", text: tg.TIMED_OUT_TEXT, runId: null }],
   ];

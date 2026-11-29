@@ -149,7 +149,7 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
     const threadId = head.threadId!;
     const shown = yield* engine.promise(() => t3cli.showThread(threadId, tg.MESSAGE_WINDOW));
     const verdict = tg.turnVerdict(head, shown, shown.ok && policy.isThreadIdle(shown.thread), deps.now());
-    if (verdict.kind === "waiting") return;
+    if (verdict.kind === "waiting") return yield* engine.logInfo(`cf-tg: message ${head.messageId}: thread ${threadId} turn ${verdict.runId ?? "not found yet"}: waiting`);
     const outcome = verdict.runId === null ? verdict.outcome : `${verdict.outcome}, ${verdict.runId}`;
     yield* engine.logInfo(`cf-tg: message ${head.messageId}: thread ${threadId} turn ${verdict.runId ?? "none"} ended: ${verdict.outcome}`);
     yield* answerWith(head, verdict.text, outcome);
