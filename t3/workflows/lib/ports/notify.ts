@@ -31,7 +31,7 @@ export type NotifyConfig = {
   readonly log?: (line: string) => void;
 };
 
-const cutText = (text: string): string =>
+export const cutText = (text: string): string =>
   text.length > TELEGRAM_LIMIT ? `${text.slice(0, TELEGRAM_LIMIT - 1)}…` : text;
 
 // An error text can quote the request URL, and the URL carries the token.
