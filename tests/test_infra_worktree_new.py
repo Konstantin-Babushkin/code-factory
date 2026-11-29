@@ -48,7 +48,6 @@ class Repos:
         git(root, "init", "--bare", "-b", "main", str(self.origin))
         git(seed, "push", str(self.origin), "main")
         git(root, "clone", str(self.origin), str(self.clone))
-        git(self.clone, "config", "extensions.worktreeConfig", "true")
         self.fresh_main = commit(seed, "second")
         git(seed, "push", str(self.origin), "main")
 
@@ -69,11 +68,40 @@ def test_new_worktree_starts_at_fetched_origin_main_not_stale_local_main(repos: 
     assert "from origin/main" in result.stdout
 
 
-def test_worktree_base_stays_the_root_checkouts_local_branch(repos: Repos) -> None:
-    worktree_new(repos.clone, "SLUG=x")
+def test_new_worktree_records_no_landing_branch(repos: Repos) -> None:
+    result = worktree_new(repos.clone, "SLUG=x")
 
-    worktree = repos.clone / ".claude/worktrees/x"
-    assert git(worktree, "config", "--worktree", "worktree.base") == "main"
+    assert result.returncode == 0, result.stderr
+    assert "lands on" not in result.stdout
+    configured = run(
+        ("git", "config", "--get-regexp", "worktree.base"),
+        cwd=repos.clone / ".claude/worktrees/x",
+        env=GIT_ENV,
+        timeout=30,
+    )
+    assert configured.returncode == 1
+
+
+def test_new_worktree_works_when_the_root_is_on_a_detached_head(repos: Repos) -> None:
+    git(repos.clone, "checkout", "--detach")
+
+    result = worktree_new(repos.clone, "SLUG=x")
+
+    assert result.returncode == 0, result.stderr
+    assert git(repos.clone / ".claude/worktrees/x", "rev-parse", "HEAD") == repos.fresh_main
+
+
+@pytest.mark.parametrize("target", ["worktree.land", "worktree.bootstrap"])
+def test_removed_targets_are_not_defined(repos: Repos, target: str) -> None:
+    result = run(
+        ("make", "-s", "-f", str(MAKEFILE), target, "SLUG=x", "MSG=m"),
+        cwd=repos.clone,
+        env=GIT_ENV,
+        timeout=60,
+    )
+
+    assert result.returncode != 0
+    assert "No rule to make target" in result.stderr
 
 
 def test_base_argument_overrides_the_start_ref(repos: Repos) -> None:
