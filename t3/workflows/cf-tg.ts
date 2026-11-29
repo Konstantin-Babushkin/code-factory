@@ -29,7 +29,7 @@ const { workflow, every, Tick } = T3;
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 const log = (line: string): void => console.error(line);
 const host = createHost({ log });
-const t3cli = createT3Cli({ cwd: DIR, log });
+const t3cli = createT3Cli({ cwd: DIR, log, timeoutMs: tgModule.CALL_MS });
 
 const Item = Schema.Struct({
   updateId: Schema.Number, messageId: Schema.Number, receivedAt: Schema.String, text: Schema.String,
@@ -42,13 +42,14 @@ const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const tick = createChatTick({
   engine: t3Engine.engine,
   schemas: {
-    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "off", "broken", "poll-failed"]), text: Schema.String }),
+    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "off", "broken", "poll-failed", "busy"]), text: Schema.String }),
     state: Schema.Struct({ offset: Schema.NullOr(Schema.Number), queue: Schema.Array(Item) }),
     log: Schema.Array(Schema.Struct({
       at: Schema.String, item: Schema.String, action: Schema.String, outcome: Schema.String, source: Schema.Literals(["telegram"]),
     })),
     override: Schema.Struct({ until: Schema.optional(Schema.String), holder: Schema.String }),
     string: Schema.String,
+    lease: Schema.Struct({ holder: Schema.String, until: Schema.String }),
   },
   policy: policyModule,
   watch: watchModule,
@@ -56,11 +57,12 @@ const tick = createChatTick({
   thread: threadModule,
   host,
   t3cli,
-  telegramFor: (tokenFile) => createTelegram({ tokenFile, log }),
+  telegramFor: (tokenFile) => createTelegram({ tokenFile, log, callTimeoutMs: tgModule.CALL_MS }),
   configDir: `${DIR}config`,
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   digest: textDigest,
+  newHolder: () => crypto.randomUUID(),
 });
 
 workflow("cf-tg", { version: 1, payload: Tick, triggers: [every("1 minute")] },

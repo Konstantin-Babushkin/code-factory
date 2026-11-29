@@ -31,14 +31,17 @@ export interface TelegramPort {
 }
 
 const TELEGRAM_API = "https://api.telegram.org";
-const CALL_TIMEOUT_MS = 20_000;
+// Every call is bounded so that a cf-tg cycle (lib/tg.ts CALL_MS, HARD_MS) never runs into the next tick.
+export const TELEGRAM_CALL_TIMEOUT_MS = 8_000;
 // A long poll holds the connection for its whole timeout; the HTTP timeout is that and a margin.
-const POLL_MARGIN_MS = 15_000;
+const POLL_MARGIN_MS = 4_000;
 
 export type TelegramConfig = {
   readonly tokenFile: string;
-  // Tests only: a local server standing in for the Bot API. Never read from config or the environment.
+  // Tests only: a local server standing in for the Bot API, and shorter timeouts. Never read from config or the environment.
   readonly apiBaseUrl?: string;
+  readonly callTimeoutMs?: number;
+  readonly pollMarginMs?: number;
   readonly log?: (line: string) => void;
 };
 
@@ -74,6 +77,7 @@ type Answer = { readonly ok: true; readonly result: unknown } | { readonly ok: f
 
 export const createTelegram = (cfg: TelegramConfig): TelegramPort => {
   const log = cfg.log ?? ((line: string): void => console.error(line));
+  const callTimeoutMs = cfg.callTimeoutMs ?? TELEGRAM_CALL_TIMEOUT_MS;
 
   const call = async (method: string, body: object, timeoutMs: number): Promise<Answer> => {
     const token = readToken(cfg.tokenFile);
@@ -105,7 +109,7 @@ export const createTelegram = (cfg: TelegramConfig): TelegramPort => {
   return {
     getUpdates: async (offset, timeoutSeconds) => {
       const answered = await call("getUpdates", { ...(offset === null ? {} : { offset }), timeout: timeoutSeconds, allowed_updates: ["message"] },
-        timeoutSeconds * 1000 + POLL_MARGIN_MS);
+        timeoutSeconds * 1000 + (cfg.pollMarginMs ?? POLL_MARGIN_MS));
       if (!answered.ok) return answered;
       const list = Array.isArray(answered.result) ? answered.result : [];
       return { ok: true, updates: list.flatMap((item) => toUpdate(item) ?? []) };
@@ -114,11 +118,11 @@ export const createTelegram = (cfg: TelegramConfig): TelegramPort => {
       const answered = await call("sendMessage", {
         chat_id: chatId, text: cutText(text), disable_web_page_preview: true,
         ...(replyToMessageId === null ? {} : { reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true } }),
-      }, CALL_TIMEOUT_MS);
+      }, callTimeoutMs);
       return answered.ok ? { ok: true } : answered;
     },
     sendTyping: async (chatId) => {
-      const answered = await call("sendChatAction", { chat_id: chatId, action: "typing" }, CALL_TIMEOUT_MS);
+      const answered = await call("sendChatAction", { chat_id: chatId, action: "typing" }, callTimeoutMs);
       return answered.ok ? { ok: true } : answered;
     },
   };

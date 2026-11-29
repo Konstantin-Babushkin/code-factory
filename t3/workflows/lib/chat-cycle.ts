@@ -11,7 +11,7 @@ import type * as PolicyModule from "./policy.ts";
 import type * as TgModule from "./tg.ts";
 import type * as ThreadModule from "./watcher-thread.ts";
 import type { ActiveShift, ShiftSchedule } from "./policy.ts";
-import type { ChatItem, ChatLogEntry, ChatSettings, ChatState } from "./tg.ts";
+import type { ChatItem, ChatLease, ChatLogEntry, ChatSettings, ChatState } from "./tg.ts";
 import type { ShiftOverrideEntry } from "./watcher-tick.ts";
 
 export type ChatConfig = {
@@ -26,6 +26,7 @@ export type ChatCycleSchemas = {
   readonly log: Sch<ReadonlyArray<ChatLogEntry>>;
   readonly override: Sch<ShiftOverrideEntry>;
   readonly string: Sch<string>;
+  readonly lease: Sch<ChatLease>;
 };
 
 export type ChatCycleDeps = {
@@ -39,6 +40,8 @@ export type ChatCycleDeps = {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly digest: (text: string) => string;
+  // A new id for each cycle: who holds the lease.
+  readonly newHolder: () => string;
 };
 
 export type CycleReport = {
@@ -49,16 +52,32 @@ export type CycleReport = {
   replied: number;
   // The reason of the last poll when it failed, null when the cycle's last poll was answered.
   pollFailure: string | null;
+  // Set when another cycle holds the lease: this one did nothing, and says until when that one holds it.
+  busyUntil: string | null;
 };
 
 export const STATE_KEY = "cf/tg/state";
+export const LEASE_KEY = "cf/tg/lease";
 
 export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flow<CycleReport> {
   const { engine, policy, tg, telegram, t3cli } = deps;
   const stateEntry = engine.store.entry(STATE_KEY, deps.schemas.state);
   const overrideEntry = engine.store.entry("cf/shift/watcher", deps.schemas.override);
-  const report: CycleReport = { polls: 0, accepted: 0, dropped: 0, delivered: 0, replied: 0, pollFailure: null };
-  const deadline = deps.now() + tg.CYCLE_MS;
+  const report: CycleReport = { polls: 0, accepted: 0, dropped: 0, delivered: 0, replied: 0, pollFailure: null, busyUntil: null };
+  const holder = deps.newHolder();
+  const leaseEntry = engine.store.entry(LEASE_KEY, deps.schemas.lease);
+  const startedMs = deps.now();
+  // Two cycles must never act at once (they would both write the state and poll the same token): the later one stands down.
+  const lease = yield* leaseEntry.update((current) => tg.leaseAfter(current, holder, startedMs));
+  if (lease !== null && lease.holder !== holder) {
+    report.busyUntil = lease.until;
+    yield* engine.logInfo(`cf-tg: another cycle holds the lease until ${lease.until}; this one does nothing`);
+    return report;
+  }
+  const deadline = startedMs + tg.CYCLE_MS;
+  const hardDeadline = startedMs + tg.HARD_MS;
+  // No call is started that could end (at its timeout) after the hard deadline.
+  const hasTimeFor = (calls: number): boolean => deps.now() + calls * tg.CALL_MS <= hardDeadline;
   let state: ChatState = (yield* stateEntry.get) ?? tg.EMPTY_CHAT_STATE;
   let lastTypingMs: number | null = null;
 
@@ -85,8 +104,8 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
     yield* engine.logInfo(`cf-tg: ${entry.item}: ${action}: ${outcome}`);
   };
 
-  const typing = function* (): Flow<void> {
-    if (!tg.isTypingDue(lastTypingMs, deps.now())) return;
+  const typing = function* (callsAfter: number): Flow<void> {
+    if (!tg.isTypingDue(lastTypingMs, deps.now()) || !hasTimeFor(1 + callsAfter)) return;
     lastTypingMs = deps.now();
     const sent = yield* engine.promise(() => telegram.sendTyping(config.chat.chatId));
     if (!sent.ok) yield* engine.logInfo(`cf-tg: typing not sent: ${policy.tail(sent.reason, 200)}`);
@@ -152,7 +171,9 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
   const advance = function* (): Flow<void> {
     const head = state.queue[0];
     if (head === undefined) return;
-    yield* typing();
+    const callsNeeded = head.phase === "queued" ? 2 : 1;
+    yield* typing(callsNeeded);
+    if (!hasTimeFor(callsNeeded)) return;
     if (head.phase === "queued") yield* deliver(head);
     else if (head.phase === "awaiting-turn") yield* collect(head);
     else yield* reply(head);
@@ -193,5 +214,6 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
   }
   // A message that came in during the last seconds still gets its typing indicator and its delivery now, not a tick later.
   yield* advance();
+  yield* leaseEntry.set(tg.releasedLease(holder, deps.now()));
   return report;
 };

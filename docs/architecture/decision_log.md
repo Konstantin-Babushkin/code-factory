@@ -2138,8 +2138,13 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   (`timeout` = the seconds left of the 50, so the first poll of a tick asks for 50) in a loop, and every 4 s while it waits a pass over the queue. **Probed 2026-11-29 on a throwaway
   second T3 server (own `--base-dir`, T3 0.1.12; the live factory untouched, server stopped after):** a step that blocks 75 s inside `every("1 minute")` does
   not stall the trigger: the next tick started at +60 s while the first was still running, and the first ended `completed` after 75 s, so a step may block for
-  many seconds (no step timeout hit) **but ticks do overlap when a step outlasts the interval.** The cycle therefore ends before 60 s (the 50 s budget; ending
-  `stopped` when it cannot even read its config), and two cycles never run at once in normal operation. No separate daemon.
+  many seconds (no step timeout hit) **but ticks do overlap when a step outlasts the interval.** So the cycle is bounded, not just short: it polls for 50 s at most
+  (`CYCLE_MS`), every call it makes has a timeout of 8 s (`CALL_MS`: the Telegram port's call timeout, and `timeoutMs` of the t3 CLI port built in `cf-tg.ts`; a long poll's HTTP
+  timeout is its seconds and 4 s), and it starts no call that could end after 56 s (`HARD_MS`; typing needs time for the calls after it, a delivery for two): late in a cycle it only
+  polls, and the work waits for the next tick. A cycle that cannot be bounded for lack of a reply still ends at the timeouts, never past ~56 s. And because overlap is T3's, not ours, the
+  cycle holds a store lease `cf/tg/lease` = `{holder, until}` (62 s, taken with `update`, given back at the end): a cycle that finds another's live lease does nothing and its tick ends
+  `stopped`, so two cycles never write `cf/tg/state` or poll one token (a second `getUpdates` consumer gets 409) at once. A crashed cycle's lease runs out by itself and costs one tick.
+  Not probed: that `store.entry.update` is atomic on T3 (the bounds make a real overlap rare; the lease is the second line). No separate daemon.
 - **Who is heard.** Only a message whose `chat.id` is `chatId` and whose `from.id` is `telegramOperatorId` (alerts.json). Anything else (another chat or user, an edit, a message without text)
   is dropped and logged with the update id and the reason, never its text; its update is still confirmed. Keys: `telegramChatTokenFile` (the bridge's own bot: one `getUpdates`
   consumer per token, so never cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
@@ -2162,7 +2167,8 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   Between two ticks (the cycle ends a few seconds before the next starts) the indicator can lapse for a moment.
 - **Shift log.** Every accepted message, send, turn end and reply is an entry `{at, item, action, outcome, source: "telegram"}` with ids, thread and outcome and a digest of the text, never the text, at
   `cf/watcher/log/<shift>/<date>/telegram`, written only by cf-tg (the watcher agent rewrites its own array `cf/watcher/log/<shift>/<date>` by read-append-write, so a second writer there would lose entries).
-- **Known gaps (accepted, filed as debt).** cf-tg also writes `cf/watcher/thread/<shift>/<date>` when it starts a thread (the second writer of L64's key; the window is the few seconds of a `thread start`);
+- **Known gaps (accepted, filed as debt).** The reply is attributed by run id: the turn after the thread's `latestRunId` seen just before the send. A cf-watcher wake that starts a turn between that
+  `show` and the `send` makes the wake turn's reply the answer (seconds of window; the wake turn is the one in flight, and the operator's message runs as the next one). cf-tg also writes `cf/watcher/thread/<shift>/<date>` when it starts a thread (the second writer of L64's key; the window is the few seconds of a `thread start`);
   a crash between a send to the thread or to Telegram and the write of the state after it repeats that one send.
 - **Not chosen.** Inline buttons or commands (operator: free text only); a separate long-poll process (needs operator approval; the probe shows a step may block); one `getUpdates` per tick with a 4 s stall in typing
   (the cycle polls again with the time left); a webhook (no inbound port, L10).

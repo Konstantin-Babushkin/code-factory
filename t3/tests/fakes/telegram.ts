@@ -20,6 +20,9 @@ export class FakeTelegram implements TelegramPort, TelegramScene {
   private wakePoll: (() => void) | null = null;
   private answer: TelegramAnswer = { kind: "ok" };
   private count = 0;
+  private inFlightPolls = 0;
+  // The most `getUpdates` calls that were open at once: Telegram answers a second consumer of a token with 409.
+  maxConcurrentPolls = 0;
 
   holding(updates: ReadonlyArray<TelegramUpdate>): void {
     this.held = [...this.held, ...updates];
@@ -56,6 +59,16 @@ export class FakeTelegram implements TelegramPort, TelegramScene {
 
   async getUpdates(offset: number | null, timeoutSeconds: number): Promise<UpdatesResult> {
     this.polls.push({ offset, timeoutSeconds });
+    this.inFlightPolls += 1;
+    this.maxConcurrentPolls = Math.max(this.maxConcurrentPolls, this.inFlightPolls);
+    try {
+      return await this.poll(offset, timeoutSeconds);
+    } finally {
+      this.inFlightPolls -= 1;
+    }
+  }
+
+  private async poll(offset: number | null, timeoutSeconds: number): Promise<UpdatesResult> {
     const refused = this.refusal("getUpdates");
     if (refused !== null) return refused;
     if (offset !== null) this.held = this.held.filter((u) => u.updateId >= offset);

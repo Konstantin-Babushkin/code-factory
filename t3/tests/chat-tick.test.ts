@@ -8,6 +8,7 @@ import * as tg from "../workflows/lib/tg.ts";
 import * as watch from "../workflows/lib/watch.ts";
 import * as thread from "../workflows/lib/watcher-thread.ts";
 import { textDigest } from "../workflows/lib/chat-digest.ts";
+import { TELEGRAM_CALL_TIMEOUT_MS } from "../workflows/lib/ports/telegram.ts";
 import { createChatTick, type ChatTickSchemas } from "../workflows/lib/chat-tick.ts";
 import type { ThreadInfo } from "../workflows/lib/ports/t3cli.ts";
 import type { Flow, Sch } from "../workflows/lib/ports/engine.ts";
@@ -27,7 +28,7 @@ const DAY_LOG_KEY = "cf/watcher/log/day/2026-11-29/telegram";
 const NOON = Date.parse("2026-11-29T04:00:00.000Z");
 const DAY_AND_NIGHT = { instanceId: "claudeAgent", model: "claude-opus-5-5", shifts: [{ name: "night", from: "22:00", to: "08:00" }, { name: "day", from: "08:00", to: "22:00" }] };
 const NIGHT_ONLY = { ...DAY_AND_NIGHT, shifts: [{ name: "night", from: "22:00", to: "08:00" }] };
-const SCHEMAS = { cycled: {}, state: {}, log: {}, override: {}, string: {} } as unknown as ChatTickSchemas;
+const SCHEMAS = { cycled: {}, state: {}, log: {}, override: {}, string: {}, lease: {} } as unknown as ChatTickSchemas;
 const SECS = 1000;
 
 const idle = (latestRunId: string, lastReply: string | null, status = "completed"): ThreadInfo => ({
@@ -54,6 +55,10 @@ class World {
   // How long a turn of the watcher thread takes, and what the agent answers (null: the turn ends without a reply).
   turnMs = 20 * SECS;
   turnStatus = "completed";
+  // How long every call to T3 or Telegram takes (a slow server); a call is cut off by its own timeout, `tg.CALL_MS`, in real life.
+  callMs = 0;
+  private holders = 0;
+  engine2: ReturnType<typeof bareEngine> | null = null;
   agentReply = (message: string): string | null => `answer to ${message}`;
   private timers: Timer[] = [];
   private seq = 0;
@@ -71,14 +76,23 @@ class World {
       await Promise.race([this.sleep(seconds * SECS), woken]);
     };
     this.telegram.onSent = (kind) => { if (kind === "typing") this.typedAt.push(this.ms); };
+    const slow = async (): Promise<void> => { if (this.callMs > 0) await this.sleep(this.callMs); };
+    const showThread = this.t3.showThread.bind(this.t3);
+    this.t3.showThread = async (threadId) => { await slow(); return showThread(threadId); };
+    const sendMessage = this.telegram.sendMessage.bind(this.telegram);
+    this.telegram.sendMessage = async (chatId, text, replyTo) => { await slow(); return sendMessage(chatId, text, replyTo); };
+    const sendTyping = this.telegram.sendTyping.bind(this.telegram);
+    this.telegram.sendTyping = async (chatId) => { await slow(); return sendTyping(chatId); };
     const sendThread = this.t3.sendThread.bind(this.t3);
     this.t3.sendThread = async (threadId, message) => {
+      await slow();
       const sent = await sendThread(threadId, message);
       if (sent.ok) this.startTurn(threadId, this.agentReply(message));
       return sent;
     };
     const startThread = this.t3.startThread.bind(this.t3);
     this.t3.startThread = async (request) => {
+      await slow();
       const started = await startThread(request);
       if (started.ok) this.startTurn(started.threadId, "first pass done");
       return started;
@@ -139,12 +153,24 @@ class World {
     this.ms = Math.max(this.ms, target);
   }
 
-  tick(): Promise<RunOutcome> {
+  // A second tick on its own engine that shares this world's store, as a tick T3 starts while the first still runs.
+  overlappingEngine(): ReturnType<typeof bareEngine> {
+    const other = bareEngine();
+    Object.defineProperty(other, "store", { value: this.engine.store });
+    this.engine2 = other;
+    return other;
+  }
+
+  tick(on: ReturnType<typeof bareEngine> = this.engine): Promise<RunOutcome> {
+    return this.drive(this.startTick(on));
+  }
+
+  startTick(on: ReturnType<typeof bareEngine>): Promise<RunOutcome> {
     const body = createChatTick({
-      engine: this.engine.engine, schemas: SCHEMAS, policy, watch, tg, thread, host: this.host, t3cli: this.t3, telegramFor: () => this.telegram,
-      configDir: CONFIG, now: this.now, sleep: this.sleep, digest: textDigest, 
+      engine: on.engine, schemas: SCHEMAS, policy, watch, tg, thread, host: this.host, t3cli: this.t3, telegramFor: () => this.telegram,
+      configDir: CONFIG, now: this.now, sleep: this.sleep, digest: textDigest, newHolder: () => `cycle-${++this.holders}`,
     }).body;
-    return this.drive(this.engine.runWorkflow("run-1", body as () => Flow<unknown>, function* () {}));
+    return on.runWorkflow("run-1", body as () => Flow<unknown>, function* () {});
   }
 
   // Ticks start every minute; a tick that ends early leaves the rest of the minute to the clock.
@@ -498,4 +524,89 @@ test("an override that hands the shift to another thread still sends the message
   w.operatorWrites(2 * SECS, operator(1, "hi"));
   await w.ticks(1);
   assert.equal(w.t3.sentToThreads[0]?.threadId, "thread-9");
+});
+
+test("every call that can take as long as its timeout still ends the cycle before the next tick, and the message is answered over the next ticks", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  w.callMs = tg.CALL_MS;
+  w.turnMs = 5 * SECS;
+  w.operatorWrites(5 * SECS, operator(1, "slow world"));
+  const durations: number[] = [];
+  for (let n = 0; n < 6; n += 1) {
+    await w.passUntil(NOON + n * 60 * SECS);
+    const start = w.ms;
+    w.engine.journal.length = 0;
+    await w.tick();
+    durations.push(w.ms - start);
+  }
+  assert.ok(durations.every((d) => d <= tg.HARD_MS), `cycles took ${durations.join(", ")} ms`);
+  assert.equal(w.t3.sentToThreads.length, 1);
+  assert.equal(w.telegram.sentMessages.length, 1, "the message is still answered once");
+});
+
+test("a cycle starts no call it could not finish by the hard deadline: late in the cycle it only polls", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  w.callMs = tg.CALL_MS;
+  w.operatorWrites(tg.HARD_MS - tg.CALL_MS - 1 * SECS, operator(1, "late"));
+  const start = w.ms;
+  await w.tick();
+  assert.ok(w.ms - start <= tg.HARD_MS, `the cycle took ${w.ms - start} ms`);
+  assert.deepEqual(w.t3.sentToThreads, [], "no send to the thread was started in the last seconds");
+  assert.equal(w.stateOf().queue.length, 1, "the message is queued, and the next tick delivers it");
+  await w.ticks(3);
+  assert.equal(w.t3.sentToThreads.length, 1);
+  assert.equal(w.telegram.sentMessages.length, 1);
+});
+
+test("the cycle's bounds fit under the tick interval and the call timeouts agree", () => {
+  assert.ok(tg.CYCLE_MS < tg.HARD_MS && tg.HARD_MS < 60 * SECS);
+  assert.ok(tg.LEASE_MS > tg.HARD_MS, "the lease outlives a full cycle");
+  assert.ok(tg.CYCLE_MS + 4 * SECS <= tg.HARD_MS, "the last long poll and its HTTP margin end inside the hard deadline");
+  assert.equal(tg.CALL_MS, TELEGRAM_CALL_TIMEOUT_MS);
+});
+
+test("a cycle that finds another one's lease does nothing: no poll, no call, the tick ends stopped, and the lease is not touched", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  const until = new Date(NOON + 30 * SECS).toISOString();
+  w.engine.store.set("cf/tg/lease", { holder: "someone-else", until });
+  w.telegram.holding([operator(1, "hello")]);
+  const [outcome] = await w.ticks(1);
+  assert.deepEqual(outcome, { status: "stopped", reason: `another cf-tg cycle is running (lease until ${until})`, restarts: 0 });
+  assert.deepEqual(w.telegram.polls, []);
+  assert.equal(w.t3.calls, 0);
+  assert.deepEqual(w.engine.store.get("cf/tg/lease"), { holder: "someone-else", until });
+  assert.equal(w.engine.store.has(STATE_KEY), false);
+});
+
+test("an expired lease, even a crashed cycle's, is taken over, and the lease is given back when the cycle ends", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  w.engine.store.set("cf/tg/lease", { holder: "crashed", until: new Date(NOON - 1).toISOString() });
+  const [outcome] = await w.ticks(1);
+  assert.equal(outcome!.status, "completed");
+  const lease = w.engine.store.get("cf/tg/lease") as tg.ChatLease;
+  assert.equal(lease.holder, "cycle-1");
+  assert.ok(Date.parse(lease.until) <= w.ms, "released: it runs out at the end of the cycle");
+  const [next] = await w.ticks(1);
+  assert.equal(next!.status, "completed", "the next tick takes it at once");
+});
+
+test("a second tick that T3 starts while the first still runs stands down: one consumer of the token, one send to the thread, one reply", async () => {
+  const w = new World();
+  w.holdIdleThread();
+  w.operatorWrites(5 * SECS, operator(1, "once"));
+  const second = w.overlappingEngine();
+  const first = w.startTick(w.engine);
+  const later = new Promise<RunOutcome>((resolve) => w.at(w.ms + 30 * SECS, () => resolve(w.startTick(second))));
+  const [a, b] = await w.drive(Promise.all([first, later]));
+  assert.equal(a.status, "completed");
+  assert.deepEqual(b, { status: "stopped", reason: b.reason, restarts: 0 });
+  assert.match(b.reason ?? "", /^another cf-tg cycle is running \(lease until /);
+  assert.equal(w.telegram.maxConcurrentPolls, 1);
+  assert.equal(w.t3.sentToThreads.length, 1);
+  assert.equal(w.telegram.sentMessages.length, 1);
+  assert.deepEqual(w.stateOf(), { offset: 2, queue: [] });
 });

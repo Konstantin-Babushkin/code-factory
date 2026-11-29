@@ -446,7 +446,7 @@ thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with
 and typing: it answers and acts within the skill's limits. A bad `watcher.json` or a failed thread call ends the run `stopped` with the reason;
 the run never pauses for a person.
 
-**Talk to the watcher from the phone (L67).** `cf-tg@1` ticks every minute and runs one 50 s cycle: it long-polls its own bot and hands each
+**Talk to the watcher from the phone (L67).** `cf-tg@1` ticks every minute and runs one cycle of at most 56 s (a store lease `cf/tg/lease` keeps two cycles from acting at once): it long-polls its own bot and hands each
 message from the operator to the shift's thread as `[telegram] <text>`, one at a time, in order (a busy thread: the message waits; no open shift:
 the day's thread is started). The chat shows `typing` every 4 s until the thread's final reply is sent back as a reply to the message; a failed or
 timed-out turn gets one short error line. Set in `config/alerts.json`: `telegramChatTokenFile` (the bridge's own bot token, mode 0600, never the

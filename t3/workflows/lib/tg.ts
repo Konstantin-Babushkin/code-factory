@@ -53,12 +53,27 @@ export type ChatItem = {
 export type ChatState = { readonly offset: number | null; readonly queue: ReadonlyArray<ChatItem> };
 export const EMPTY_CHAT_STATE: ChatState = { offset: null, queue: [] };
 
+// A cycle must end before the next tick starts (every 60 s; ticks that overlap are not stopped by T3). It polls for CYCLE_MS at most,
+// and starts no call that could end after HARD_MS. Every call it makes (Telegram, `t3`) is bounded by CALL_MS, which is the call timeout of the
+// Telegram port and of the t3 CLI port in cf-tg.ts. The lease outlives a full cycle, and a cycle gives it back when it ends.
 export const CYCLE_MS = 50_000;
+export const HARD_MS = 56_000;
+export const CALL_MS = 8_000;
+export const LEASE_MS = 62_000;
 export const TYPING_EVERY_MS = 4_000;
 export const TURN_LIMIT_MS = 30 * 60_000;
 export const DELIVERY_LIMIT_MS = 30 * 60_000;
 export const MAX_REPLY_ATTEMPTS = 5;
 export const LOG_CAP = 200;
+
+// Held by the one cycle that may touch `cf/tg/state` and the Telegram token's `getUpdates`. A crashed cycle's lease runs out by itself.
+export type ChatLease = { readonly holder: string; readonly until: string };
+// The lease after `holder` asked for it: kept as it is when another holder's has not run out, else this holder's.
+export const leaseAfter = (current: ChatLease | null, holder: string, nowMs: number): ChatLease =>
+  current !== null && current.holder !== holder && Date.parse(current.until) > nowMs
+    ? current
+    : { holder, until: new Date(nowMs + LEASE_MS).toISOString() };
+export const releasedLease = (holder: string, nowMs: number): ChatLease => ({ holder, until: new Date(nowMs).toISOString() });
 
 export type Screened =
   | { readonly kind: "accept"; readonly messageId: number; readonly text: string }

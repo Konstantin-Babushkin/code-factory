@@ -214,4 +214,20 @@ describe("real telegram adapter: wire and secrecy", () => {
       assert.match(result.reason, /^telegram getUpdates refused: status 409, Conflict: \[token\]$/);
     });
   });
+
+  test("a server that never answers fails a call at its timeout, and a poll at its timeout and margin, with a reason and no token", async () => {
+    const server = createServer(() => {});
+    const port = await listen(server);
+    try {
+      const adapter = createTelegram({
+        tokenFile: tokenFile(TOKEN), apiBaseUrl: `http://127.0.0.1:${port}`, callTimeoutMs: 100, pollMarginMs: 100, log: () => {},
+      });
+      const started = Date.now();
+      const results = [await adapter.sendTyping("1"), await adapter.sendMessage("1", "x", null), await adapter.getUpdates(null, 0)];
+      for (const r of results) assert.ok(!r.ok && /^telegram \w+ failed: /.test(r.reason) && !r.reason.includes(TOKEN), JSON.stringify(r));
+      assert.ok(Date.now() - started < 5000, "each call gave up at its own timeout");
+    } finally {
+      await close(server);
+    }
+  });
 });

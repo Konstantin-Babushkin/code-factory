@@ -15,8 +15,8 @@ import type * as WatchModule from "./watch.ts";
 import { runCycle, type ChatConfig, type ChatCycleSchemas, type CycleReport } from "./chat-cycle.ts";
 
 // What the `cycle` step ended as: `ran` (the cycle ran to its end), `off` (a key is unset: the bridge is off), `broken` (a config file
-// is wrong), `poll-failed` (Telegram refused or did not answer the last poll).
-export type CycledChat = { readonly kind: "ran" | "off" | "broken" | "poll-failed"; readonly text: string };
+// is wrong), `poll-failed` (Telegram refused or did not answer the last poll), `busy` (another cycle holds the lease).
+export type CycledChat = { readonly kind: "ran" | "off" | "broken" | "poll-failed" | "busy"; readonly text: string };
 
 export type ChatTickSchemas = ChatCycleSchemas & { readonly cycled: Sch<CycledChat> };
 
@@ -36,6 +36,7 @@ export type ChatTickDeps = {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly digest: (text: string) => string;
+  readonly newHolder: () => string;
 };
 
 export type ChatTick = {
@@ -78,8 +79,9 @@ export const createChatTick = (deps: ChatTickDeps): ChatTick => {
     if (!read.ok) return read.ended;
     const report = yield* runCycle({
       engine, schemas: deps.schemas, policy, tg, thread: deps.thread, telegram: deps.telegramFor(read.config.chat.tokenFile), t3cli: deps.t3cli,
-      now: deps.now, sleep: deps.sleep, digest: deps.digest,
+      now: deps.now, sleep: deps.sleep, digest: deps.digest, newHolder: deps.newHolder,
     }, read.config);
+    if (report.busyUntil !== null) return { kind: "busy", text: `another cf-tg cycle is running (lease until ${report.busyUntil})` };
     const summary = summaryOf(report);
     return report.pollFailure === null ? { kind: "ran", text: summary } : { kind: "poll-failed", text: `${policy.tail(report.pollFailure, 200)}; ${summary}` };
   };
