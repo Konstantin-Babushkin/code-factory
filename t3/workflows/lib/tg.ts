@@ -66,15 +66,6 @@ export const DELIVERY_LIMIT_MS = 30 * 60_000;
 export const MAX_REPLY_ATTEMPTS = 5;
 export const LOG_CAP = 200;
 
-// Held by the one cycle that may touch `cf/tg/state` and the Telegram token's `getUpdates`. A crashed cycle's lease runs out by itself.
-export type ChatLease = { readonly holder: string; readonly until: string };
-// The lease after `holder` asked for it: kept as it is when another holder's has not run out, else this holder's.
-export const leaseAfter = (current: ChatLease | null, holder: string, nowMs: number): ChatLease =>
-  current !== null && current.holder !== holder && Date.parse(current.until) > nowMs
-    ? current
-    : { holder, until: new Date(nowMs + LEASE_MS).toISOString() };
-export const releasedLease = (holder: string, nowMs: number): ChatLease => ({ holder, until: new Date(nowMs).toISOString() });
-
 export type Screened =
   | { readonly kind: "accept"; readonly messageId: number; readonly text: string }
   | { readonly kind: "drop"; readonly reason: string };

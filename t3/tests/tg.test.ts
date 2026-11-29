@@ -186,15 +186,3 @@ test("the bridge-off alert fires once per distinct set of missing keys, and neve
   assert.equal(chatBridgeTransition("telegramOperatorId", []), "none");
   assert.equal(formatChatBridgeOff(["chatId", "telegramOperatorId"]), "[TG] cf-tg chat bridge is off\nalerts.json: chatId, telegramOperatorId not set");
 });
-
-test("the lease goes to a holder when it is free, expired or its own, and stays with another holder until it runs out", () => {
-  const now = Date.parse(NOW);
-  const other = (until: number): tg.ChatLease => ({ holder: "b", until: new Date(until).toISOString() });
-  const mine = { holder: "a", until: new Date(now + tg.LEASE_MS).toISOString() };
-  assert.deepEqual(tg.leaseAfter(null, "a", now), mine);
-  assert.deepEqual(tg.leaseAfter(other(now - 1), "a", now), mine);
-  assert.deepEqual(tg.leaseAfter(other(now), "a", now), mine);
-  assert.deepEqual(tg.leaseAfter({ holder: "a", until: new Date(now + 5).toISOString() }, "a", now), mine);
-  assert.deepEqual(tg.leaseAfter(other(now + 1), "a", now), other(now + 1));
-  assert.deepEqual(tg.releasedLease("a", now), { holder: "a", until: NOW });
-});

@@ -10,6 +10,7 @@ import * as thread from "../workflows/lib/watcher-thread.ts";
 import { textDigest } from "../workflows/lib/chat-digest.ts";
 import { TELEGRAM_CALL_TIMEOUT_MS } from "../workflows/lib/ports/telegram.ts";
 import { createChatTick, type ChatTickSchemas } from "../workflows/lib/chat-tick.ts";
+import { createWatcherTick, type WatcherTickSchemas } from "../workflows/lib/watcher-tick.ts";
 import type { ThreadInfo } from "../workflows/lib/ports/t3cli.ts";
 import type { Flow, Sch } from "../workflows/lib/ports/engine.ts";
 import type { TelegramUpdate } from "../workflows/lib/ports/telegram.ts";
@@ -587,7 +588,7 @@ test("an expired lease, even a crashed cycle's, is taken over, and the lease is 
   w.engine.store.set("cf/tg/lease", { holder: "crashed", until: new Date(NOON - 1).toISOString() });
   const [outcome] = await w.ticks(1);
   assert.equal(outcome!.status, "completed");
-  const lease = w.engine.store.get("cf/tg/lease") as tg.ChatLease;
+  const lease = w.engine.store.get("cf/tg/lease") as policy.Lease;
   assert.equal(lease.holder, "cycle-1");
   assert.ok(Date.parse(lease.until) <= w.ms, "released: it runs out at the end of the cycle");
   const [next] = await w.ticks(1);
@@ -609,4 +610,57 @@ test("a second tick that T3 starts while the first still runs stands down: one c
   assert.equal(w.t3.sentToThreads.length, 1);
   assert.equal(w.telegram.sentMessages.length, 1);
   assert.deepEqual(w.stateOf(), { offset: 2, queue: [] });
+});
+
+const DAY_LEASE_KEY = "cf/watcher/thread-lease/day/2026-11-29";
+
+test("a message that finds another run starting the shift's thread waits for it, and is delivered once the lease is gone, with no second thread", async () => {
+  const w = new World();
+  w.engine.store.set(DAY_LEASE_KEY, { holder: "cf-watcher", until: new Date(NOON + 10 * SECS).toISOString() });
+  w.operatorWrites(2 * SECS, operator(1, "anyone there?"));
+  await w.ticks(3);
+  assert.ok(w.engine.logs.some((l) => l.includes("cf-tg: no thread started for shift day 2026-11-29 (leased); the message waits")), w.engine.logs.join("\n"));
+  assert.equal(w.t3.startedThreads.length, 1);
+  assert.equal(w.engine.store.get(DAY_THREAD_KEY), "thread-1");
+  assert.deepEqual(w.t3.sentToThreads, [{ threadId: "thread-1", message: "[telegram] anyone there?" }]);
+  assert.equal(w.telegram.sentMessages.length, 1);
+});
+
+// The fix of T-0227 end to end: the watcher tick and the chat cycle both see no thread for the shift, and the start takes seconds.
+const watcherTick = (w: World, on: ReturnType<typeof bareEngine>): Promise<RunOutcome> => {
+  const schemas: WatcherTickSchemas = { found: {}, tended: {}, override: {}, string: {}, lease: {} } as unknown as WatcherTickSchemas;
+  const body = createWatcherTick({
+    engine: on.engine, schemas, policy, watch, thread, host: w.host, t3cli: w.t3, configDir: CONFIG, now: () => new Date(w.ms), log: (line) => w.logs.push(line),
+  }).body;
+  return on.runWorkflow("watcher-1", body as () => Flow<unknown>, function* () {});
+};
+
+test("a cf-watcher tick that starts the thread while the first message arrives: one thread, the message waits for it and is answered", async () => {
+  const w = new World();
+  w.callMs = 3 * SECS;
+  w.operatorWrites(1 * SECS, operator(1, "anyone there?"));
+  const other = w.overlappingEngine();
+  const [watcher, chat] = await w.drive(Promise.all([watcherTick(w, other), w.startTick(w.engine)]));
+  assert.equal(watcher.status, "completed");
+  assert.equal(chat.status, "completed");
+  assert.equal(w.t3.startedThreads.length, 1);
+  assert.equal(w.engine.store.get(DAY_THREAD_KEY), "thread-1");
+  await w.ticks(2);
+  assert.equal(w.t3.startedThreads.length, 1);
+  assert.equal(w.telegram.sentMessages.length, 1);
+});
+
+test("a cf-watcher tick that comes while the first message's thread is being started stands down: one thread", async () => {
+  const w = new World();
+  w.callMs = 3 * SECS;
+  w.telegram.holding([operator(1, "anyone there?")]);
+  const other = w.overlappingEngine();
+  const chat = w.startTick(w.engine);
+  const watcher = new Promise<RunOutcome>((resolve) => w.at(w.ms + 4 * SECS, () => resolve(watcherTick(w, other))));
+  const [chatOutcome, watcherOutcome] = await w.drive(Promise.all([chat, watcher]));
+  assert.equal(chatOutcome.status, "completed");
+  assert.equal(watcherOutcome.status, "stopped");
+  assert.match(watcherOutcome.reason ?? "", /^cf-tg is starting the thread of shift day 2026-11-29 \(lease until /);
+  assert.equal(w.t3.startedThreads.length, 1);
+  assert.equal(w.engine.store.get(DAY_THREAD_KEY), "thread-1");
 });

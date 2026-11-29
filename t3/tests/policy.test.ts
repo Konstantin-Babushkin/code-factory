@@ -7,6 +7,7 @@ import {
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, hasOneStepMerge, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
@@ -494,4 +495,24 @@ test("runtimeProblemText names what is missing for unavailable and passes the re
     ["refused gives the reason as is", { kind: "refused", reason: "project is not owned by cf" }, "project is not owned by cf"],
   ];
   for (const [name, result, want] of cases) assert.equal(runtimeProblemText(result), want, name);
+});
+
+test("a lease goes to a holder when it is free, expired or its own, and stays with another holder until it runs out", () => {
+  const at = "2026-11-29T10:00:00.000Z";
+  const now = Date.parse(at);
+  const other = (until: number): Lease => ({ holder: "b", until: new Date(until).toISOString() });
+  const mine = { holder: "a", until: new Date(now + 5000).toISOString() };
+  assert.deepEqual(leaseAfter(null, "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now - 1), "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now), "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter({ holder: "a", until: new Date(now + 5).toISOString() }, "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now + 1), "a", now, 5000), other(now + 1));
+  assert.deepEqual(releasedLease("a", now), { holder: "a", until: at });
+});
+
+test("the thread lease is per shift and date, outside the key prefix that lists thread ids, and outlives the slowest thread start", () => {
+  const key = watcherThreadLeaseKey({ name: "night", holder: "cron", date: "2026-11-29" });
+  assert.equal(key, "cf/watcher/thread-lease/night/2026-11-29");
+  assert.equal(key.startsWith("cf/watcher/thread/"), false);
+  assert.ok(THREAD_LEASE_MS > 2 * 60_000, "the t3 CLI port's default timeout is 2 min");
 });

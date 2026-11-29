@@ -437,7 +437,7 @@ Rollback: set both limits to `null`.
 with `no open shift` (never `skipped`, so the runs stay in `t3 workflow list`). Otherwise one `thread` step finds the shift's one
 thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with no agent step and no wait for the watcher's turn:
 
-- no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written;
+- no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written. cf-tg starts the thread the same way when a message finds none, so the start is under a lease (`cf/watcher/thread-lease/<shift>/<date>`, L69): a tick that finds the lease held ends `stopped` and wakes the thread next time;
 - thread idle: `t3 thread send <id> "wake: tick at <iso>"`; the watcher runs one pass of `.ai_skills/watcher/SKILL.md` and ends its turn;
 - thread in a turn (a human is chatting, or the last wake still runs): nothing sent, the run ends `completed` with `thread <id> is in a turn; no wake sent` (a normal tick, no alert);
 - thread gone (the server says so): a new thread, key overwritten; thread unreadable (server down): `stopped`, nothing started.

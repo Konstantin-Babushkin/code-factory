@@ -49,6 +49,7 @@ const tick = createWatcherTick({
     tended: Schema.Struct({ kind: Schema.String, text: Schema.String }),
     override: Schema.Struct({ until: Schema.optional(Schema.String), holder: Schema.String }),
     string: Schema.String,
+    lease: Schema.Struct({ holder: Schema.String, until: Schema.String }),
   },
   policy: policyModule,
   watch: watchModule,

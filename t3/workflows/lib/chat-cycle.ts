@@ -10,8 +10,8 @@ import type { TelegramPort, TelegramUpdate } from "./ports/telegram.ts";
 import type * as PolicyModule from "./policy.ts";
 import type * as TgModule from "./tg.ts";
 import type * as ThreadModule from "./watcher-thread.ts";
-import type { ActiveShift, ShiftSchedule } from "./policy.ts";
-import type { ChatItem, ChatLease, ChatLogEntry, ChatSettings, ChatState } from "./tg.ts";
+import type { ActiveShift, Lease, ShiftSchedule } from "./policy.ts";
+import type { ChatItem, ChatLogEntry, ChatSettings, ChatState } from "./tg.ts";
 import type { ShiftOverrideEntry } from "./watcher-tick.ts";
 
 export type ChatConfig = {
@@ -26,7 +26,7 @@ export type ChatCycleSchemas = {
   readonly log: Sch<ReadonlyArray<ChatLogEntry>>;
   readonly override: Sch<ShiftOverrideEntry>;
   readonly string: Sch<string>;
-  readonly lease: Sch<ChatLease>;
+  readonly lease: Sch<Lease>;
 };
 
 export type ChatCycleDeps = {
@@ -68,7 +68,7 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
   const leaseEntry = engine.store.entry(LEASE_KEY, deps.schemas.lease);
   const startedMs = deps.now();
   // Two cycles must never act at once (they would both write the state and poll the same token): the later one stands down.
-  const lease = yield* leaseEntry.update((current) => tg.leaseAfter(current, holder, startedMs));
+  const lease = yield* leaseEntry.update((current) => policy.leaseAfter(current, holder, startedMs, tg.LEASE_MS));
   if (lease !== null && lease.holder !== holder) {
     report.busyUntil = lease.until;
     yield* engine.logInfo(`cf-tg: another cycle holds the lease until ${lease.until}; this one does nothing`);
@@ -127,12 +127,13 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
     if (choice === "give-up") return yield* answerWith(head, tg.UNREACHABLE_TEXT, "undeliverable");
     if (choice === "wait") return;
     if (choice === "start") {
-      const started = yield* engine.promise(() => t3cli.startThread({
-        project: config.project, title: policy.watcherThreadTitle(shift), message: policy.watcherStartBrief(shift, nowIso()), model: config.model,
-      }));
-      if (!started.ok) return yield* engine.logInfo(`cf-tg: cannot start the thread of shift ${shift.name} ${shift.date}: ${policy.tail(started.reason, 200)}`);
-      yield* key.set(started.threadId);
-      return yield* engine.logInfo(`cf-tg: started thread ${started.threadId} for shift ${shift.name} ${shift.date}; the message waits for its first turn`);
+      const started = yield* deps.thread.startShiftThread({ engine, policy, t3cli, schemas: deps.schemas, now: deps.now }, {
+        shift, holder: "cf-tg", seen: stored, at: nowIso(), project: config.project, model: config.model,
+      });
+      const where = `shift ${shift.name} ${shift.date}`;
+      if (started.kind === "started") return yield* engine.logInfo(`cf-tg: started thread ${started.threadId} for ${where}; the message waits for its first turn`);
+      if (started.kind === "failed") return yield* engine.logInfo(`cf-tg: cannot start the thread of ${where}: ${policy.tail(started.reason, 200)}`);
+      return yield* engine.logInfo(`cf-tg: no thread started for ${where} (${started.kind}); the message waits`);
     }
     const threadId = stored!;
     const sent = yield* engine.promise(() => t3cli.sendThread(threadId, tg.markedFromTelegram(head.text)));
@@ -214,6 +215,6 @@ export const runCycle = function* (deps: ChatCycleDeps, config: ChatConfig): Flo
   }
   // A message that came in during the last seconds still gets its typing indicator and its delivery now, not a tick later.
   yield* advance();
-  yield* leaseEntry.set(tg.releasedLease(holder, deps.now()));
+  yield* leaseEntry.set(policy.releasedLease(holder, deps.now()));
   return report;
 };
