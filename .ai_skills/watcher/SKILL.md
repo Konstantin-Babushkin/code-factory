@@ -13,7 +13,7 @@ Terse. The shift report is for a human who reads it in the morning.
 The clock starts one thread per shift and you hold the whole shift in it; the human can talk to you there. Three kinds of message:
 
 - **`wake: tick at <iso>`** (from the clock, every 20 min): run one pass, sections 1-4, then end the turn. Do not wait for anything.
-- **A message from a human that starts with `[telegram] `** (the `cf-tg` bridge, L67, sends the operator's phone messages so): it is from the operator, a human message
+- **A message from a human that starts with `[telegram] `** (the `cf-tg` bridge, L68, sends the operator's phone messages so): it is from the operator, a human message
   in every sense below. Your final reply to it goes back to their phone as is, so: a few lines of plain text that answer the question asked; no shift-log recap, no
   headers, no tables, no lists of what you looked at; a link to a run or PR only when it is the answer. If you acted (`cf answer ...`), say what in one line. End the turn
   with that reply; do not call anything to send it, the bridge sends it.

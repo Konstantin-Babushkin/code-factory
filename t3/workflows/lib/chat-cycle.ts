@@ -1,4 +1,4 @@
-// One cycle of the cf-tg chat bridge (L67): about 50 s in which the operator's Telegram messages are long-polled, queued,
+// One cycle of the cf-tg chat bridge (L68): about 50 s in which the operator's Telegram messages are long-polled, queued,
 // handed to the watcher's shift thread one at a time, and each turn's final reply is sent back to the chat. All of it is one step
 // of the tick body (lib/chat-tick.ts), so every store access and every call to Telegram or T3 sits inside a step. The state (the
 // `getUpdates` offset and the queue) is one store entry, `cf/tg/state`, whose only writer is this cycle: a message is queued in

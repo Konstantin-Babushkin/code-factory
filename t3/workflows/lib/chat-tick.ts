@@ -1,4 +1,4 @@
-// The body of a cf-tg tick on the engine port (L67), so the fake engine can run it: one `cycle` step that reads the config and
+// The body of a cf-tg tick on the engine port (L68), so the fake engine can run it: one `cycle` step that reads the config and
 // runs lib/chat-cycle.ts for about 50 s. cf-tg.ts wires it to T3 (`every("1 minute")`: a cycle is shorter than the interval, so two
 // cycles never overlap; measured on T3 0.1.12, a step longer than the interval does overlap the next tick). A tick that
 // does nothing ends `stopped` with the reason, never `paused`: the bridge is off while a key is unset, and the failure of one

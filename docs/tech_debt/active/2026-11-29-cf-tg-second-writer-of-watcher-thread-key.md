@@ -5,7 +5,7 @@ Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
 Status: active
 Date: 2026-11-29
-Source: T-0223 (cf-tg, L67)
+Source: T-0223 (cf-tg, L68)
 Related files:
 - t3/workflows/lib/chat-cycle.ts (`deliver`, the `start` choice: `key.set(started.threadId)`)
 - t3/workflows/lib/watcher-tick.ts (`tendThread`: the other writer of `cf/watcher/thread/<shift>/<date>`)

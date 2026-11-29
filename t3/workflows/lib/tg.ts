@@ -1,4 +1,4 @@
-// The decisions of the cf-tg chat bridge (L67), pure: which Telegram updates are the operator's, what the queue of their
+// The decisions of the cf-tg chat bridge (L68), pure: which Telegram updates are the operator's, what the queue of their
 // messages looks like after an update batch, when the typing indicator is due, how a turn of the watcher thread ends, what is
 // logged. No I/O and no node:*; the cycle that acts on them is lib/chat-cycle.ts. Policy answers it needs (is a thread idle, what to do
 // with a thread) come in as arguments: a static runtime import of policy.ts would be served from the T3 module cache (see watch.ts).

@@ -1,4 +1,4 @@
-// The Telegram bot port of cf-tg (L67): the chat bridge's own bot, one `getUpdates` consumer per token. The token file is read
+// The Telegram bot port of cf-tg (L68): the chat bridge's own bot, one `getUpdates` consumer per token. The token file is read
 // here, at call time, and nowhere else, and only when its mode is 0600; the token and the bot URL (which contains it) never reach
 // a result, a log line or an error text. The port returns typed updates and `{ ok }` results, never an HTTP response or a Bot API
 // object. The real adapter and the fake (t3/tests/fakes/telegram.ts) run one contract suite (t3/tests/contract/telegram.contract.ts).

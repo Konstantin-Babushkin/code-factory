@@ -54,4 +54,4 @@ closes that loop without a desk.
 Set `Ready: yes` to have it turned into a cf task.
 
 ## Done
-2026-11-29: built as `cf-tg` (L67, T-0223). The runtime assumption held in part: a step may block, but ticks overlap when a step outlasts the interval, so a cycle is capped at 50 s.
+2026-11-29: built as `cf-tg` (L68, T-0223). The runtime assumption held in part: a step may block, but ticks overlap when a step outlasts the interval, so a cycle is capped at 50 s.

@@ -5,7 +5,7 @@ Effort: high
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
 Status: active
 Date: 2026-11-29
-Source: T-0223 (cf-tg, L67), review of the cycle
+Source: T-0223 (cf-tg, L68), review of the cycle
 Related files:
 - t3/workflows/lib/chat-cycle.ts (`deliver`: `baselineRunId` is read by `showThread`, then `sendThread` runs)
 - t3/workflows/lib/tg.ts (`turnVerdict`: the answering turn is the first run after the baseline)
