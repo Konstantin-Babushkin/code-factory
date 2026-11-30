@@ -257,14 +257,31 @@ type Ctx = {
 const POST_BASE_TRIES = 6;
 const POST_BASE_PAUSE_SECONDS = 10;
 
+// Step bodies made of one promise. Exported because the `engine` live scene (tests/live/engine-probe.ts) runs these very
+// bodies on the real runtime. An Effect's own iterator is single-shot and not itself iterable there (T-0238): a body never
+// `yield*`s `eff[Symbol.iterator]()`, it `yield*`s the effect, or goes through a generator of its own, as `flow` does.
+export const createStepBodies = (e: Pick<Engine, "promise">) => {
+  function* flow<A>(eff: Eff<A>): Flow<A> {
+    return yield* eff;
+  }
+  // A step body that runs `run`.
+  const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  // A step body that runs `run` and then says a line about its result.
+  const ioSaying = <A>(run: () => Promise<A>, say: (value: A) => Eff<void>) => function* (): Flow<A> {
+    const value = yield* e.promise(run);
+    yield* say(value);
+    return value;
+  };
+  return { io, ioSaying };
+};
+
 export const createPipeline = (d: PipelineDeps): Pipeline => {
   const e = d.engine;
   const S = d.schemas;
   const P = d.policy;
   const B = d.budget;
 
-  const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
-  const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  const { io, ioSaying } = createStepBodies(e);
   const specText = (s: Spec) => [`Goal: ${s.goal}`, "Acceptance:", P.bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
 
   // ---------- store layout (all under cf/): ids counter, pause switch, per-repo slot sets, hold ----------
@@ -488,13 +505,6 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const startLine = (started: RuntimeStart): string => `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`;
   const stopLine = (stopped: { outcome: RuntimeStop["outcome"]; detail: string }): string =>
     stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`;
-
-  // A step body that runs `run` and then says a line about its result.
-  const ioSaying = <A>(run: () => Promise<A>, say: (value: A) => Eff<void>) => function* (): Flow<A> {
-    const value = yield* flow(e.promise(run));
-    yield* flow(say(value));
-    return value;
-  };
 
   function* releaseRuntimeLock(repo: string, runId: string): Flow<boolean> {
     const holder = yield* runtimeLockEntry(repo).get;
@@ -809,7 +819,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
     };
     const base = yield* e.step("pm-base", S.postBase, function* (): Flow<PostBase> {
-      const found = yield* flow(e.promise(async (): Promise<PostBase> => {
+      const found = yield* e.promise(async (): Promise<PostBase> => {
         let tried = await tryBase();
         for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(tried.outcome); attempt++) {
           retries.push(`base try ${attempt} of ${POST_BASE_TRIES} was ${tried.outcome}: ${safe(tried.detail)}; trying again in ${POST_BASE_PAUSE_SECONDS}s`);
@@ -817,7 +827,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           tried = await tryBase();
         }
         return { ...tried, detail: safe(tried.detail) };
-      }));
+      });
       for (const line of retries) yield* say(line);
       at.sha = found.tip === "" ? "-" : found.tip;
       yield* say(`base ${found.outcome}${found.detail === "" ? "" : `: ${found.detail}`}; merge commit ${found.mergeCommit === "" ? "-" : found.mergeCommit}`);

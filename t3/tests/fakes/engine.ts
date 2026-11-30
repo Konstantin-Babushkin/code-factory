@@ -73,8 +73,22 @@ export class Fx<A> implements Eff<A> {
   constructor(exec: () => Promise<A>) {
     this.exec = exec;
   }
-  *[Symbol.iterator](): Generator<Eff<unknown>, A, unknown> {
-    return (yield this) as A;
+  // Like an Effect on the real runtime: the iterator is single-shot and not itself iterable, so `yield*` over it throws
+  // (T-0238); only `yield*` over the effect itself, or over a generator, works.
+  [Symbol.iterator](): Generator<Eff<unknown>, A, unknown> {
+    let isDone = false;
+    const single = {
+      next: (resume: unknown): IteratorResult<Eff<unknown>, A> => {
+        if (isDone) return { done: true, value: resume as A };
+        isDone = true;
+        return { done: false, value: this };
+      },
+      return: (value: A): IteratorResult<Eff<unknown>, A> => ({ done: true, value }),
+      throw: (error: unknown): IteratorResult<Eff<unknown>, A> => {
+        throw error;
+      },
+    };
+    return single as unknown as Generator<Eff<unknown>, A, unknown>;
   }
 }
 
