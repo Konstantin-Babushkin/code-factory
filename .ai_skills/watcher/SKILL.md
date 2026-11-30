@@ -101,7 +101,9 @@ One key per shift: `cf/watcher/log/<shift>/<date>`, value a JSON array of `{at, 
 [{"at":"2026-11-28T03:20:11Z","item":"T-0188 spec gate","action":"cf answer approve","outcome":"approved; run moved to plan"}]
 ```
 
-Read the array, append your entries, write it back (`t3 workflow store set <key> '<json array>'`). Telegram messages and their replies are logged by the `cf-tg` bridge in
+Read the array, append your entries, write it back (`t3 workflow store set <key> '<json array>'`). `t3 workflow store list <key>` lists every key
+that starts with `<key>`, the bridge's `.../telegram` key included, as `key` then `value` lines: take the value on the line right after the line equal to
+`<key>`, never the last line (a `tail -1` read writes the telegram array over your log, 2026-11-30). Telegram messages and their replies are logged by the `cf-tg` bridge in
 `cf/watcher/log/<shift>/<date>/telegram` (entries with `source: "telegram"`, text hashed): read it with the shift log, never write it; log what you did on such a message in your own array as for any human message. One entry per action, including
 "looked, nothing to do" and "report only (holder is X)". An unresolved item (waiting on a condition, retried once, needs
 the human) keeps `outcome` starting with `open:` so the next pass sees it. Write the log before you finish, even when you ran out of time.
