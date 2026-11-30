@@ -479,3 +479,34 @@ test("the thread lease is per shift and date, outside the key prefix that lists 
   assert.equal(key.startsWith("cf/watcher/thread/"), false);
   assert.ok(THREAD_LEASE_MS > 2 * 60_000, "the t3 CLI port's default timeout is 2 min");
 });
+
+test("firstSentence keeps the goal's first sentence, flattened and capped", async () => {
+  const { firstSentence } = await import("../workflows/lib/policy.ts");
+  const cases: ReadonlyArray<[string, string]> = [
+    ["A replay no longer resets state. Items in terminal are kept.", "A replay no longer resets state."],
+    ["Uses `a.b()` and\n  wraps lines. Rest.", "Uses `a.b()` and wraps lines."],
+    ["No full stop here", "No full stop here"],
+    ["x".repeat(300), `${"x".repeat(199)}…`],
+  ];
+  for (const [goal, want] of cases) assert.equal(firstSentence(goal), want);
+});
+
+test("prBody is short: goal line, summary, one checks line; lists only failed acceptance", async () => {
+  const { prBody } = await import("../workflows/lib/policy.ts");
+  const base = {
+    id: "T-0900", version: 8, goal: "Fix the replay. Long detail follows.", summary: "Guarded the UPDATE.\n",
+    verifyCommand: "make verify", commit: "0123456789abcdef", e2eCommand: null, reviewerModel: "opus", reviewVerdict: "approve", rounds: 1,
+    accept: { results: [{ criterion: "a", met: true }, { criterion: "b", met: true }] }, runtime: null,
+  };
+  const plain = prBody(base);
+  assert.ok(plain.startsWith("Fix the replay.\n\n## Summary\nGuarded the UPDATE.\n\nChecks: verify ✅ `make verify` at 0123456 · review approve (opus, 1 round) · acceptance 2/2\n"));
+  assert.doesNotMatch(plain, /Long detail|## Spec|Acceptance not met/);
+  assert.match(plain, /Task T-0900 \(`cf@8`\)/);
+  const full = prBody({
+    ...base, e2eCommand: "make e2e", rounds: 2, accept: { results: [{ criterion: "a", met: true }, { criterion: "b", met: false }] },
+    runtime: { commit: "c", project: "cf-t-0900", services: ["web"], verdict: "passed" },
+  });
+  assert.match(full, /· e2e ✅ `make e2e` · review approve \(opus, 2 rounds\) · acceptance 1\/2 · local stack ✅ \(cf-t-0900\)/);
+  assert.match(full, /Acceptance not met:\n- b\n/);
+  assert.equal(prBody({ ...base, accept: null }).includes("acceptance"), false);
+});
