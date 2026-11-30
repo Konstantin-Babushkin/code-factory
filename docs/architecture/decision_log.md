@@ -2214,3 +2214,25 @@ already sends the alerts, whose token is the Docker secret `/run/secrets/telegra
 - **Rollback.** Revert the change; point `telegramChatTokenFile` at a 0600 file of the bridge's own bot.
 
 Reason: operator decision (2026-11-30), use the radar alert bot for the watcher chat.
+
+## L72 — Only cf@8 is registered: cf@6 and cf@7 are deleted (amends L61, L62)
+
+L61 said "cf@6 keeps its steps" and L62 kept cf@6 and cf@7 registered, with the two-step merge and the `yolo-merge-state-<k>` reader, until `cf ls --all` showed
+no unfinished run of them. On 2026-11-30 `t3 workflow list` showed no cf@6 or cf@7 run running, waiting or paused; their stopped runs cannot be resumed.
+
+- **Options.** (a) Delete cf@6 and cf@7 now, the operator having checked that none is running, waiting or paused [chosen: one pipeline body, no dead branches]. (b) Keep
+  them registered until `cf ls --all` shows no run at all, stopped ones included [not chosen: stopped runs cannot be resumed, so they are no reason to keep a body].
+  (c) Keep the registrations and delete only the branches [not chosen: a registered version needs its body, so the branches would stay].
+- **Decision.** `cf.ts` registers `cf` only as version 8 (and `cf-debt`). `lib/pipeline.ts` has no `version` switch for the merge or the runtime check: the merge is
+  always the one step `yolo-merge-<k>` (`GitHubPort.mergeInOneStep`), and the runtime path is decided by the repo config alone (`runtime.enabled`, as in cf@8 before);
+  a repo without a Compose stack runs without it. cf@8's step names, kinds, order and result types are unchanged: `t3/tests/snapshots/cf@8.steps.json` is the same
+  file, the snapshots of cf@6 and cf@7 are deleted.
+- **Deleted.** `GitHubPort.merge` and `MergeSteps` (and the fake's), `policy.mergeOutcome` (the state-JSON reader), `policy.journaledMergeOutcome`,
+  `hasOneStepMerge`, `hasRuntimeCheck`, the cf@6 payload schema, and the tests that covered only cf@6 or cf@7. `mergeOutcomeOf` and `mergeVerdictText` stay: cf@8 uses them.
+  The `version` the pipeline gets (8) only names the workflow in the PR text.
+- **Supersedes** L61's "cf@6 keeps its steps" and L62's "cf@6 and cf@7 are unchanged" (and its rollback to cf@7); the rest of both stands. Debt item
+  `2026-11-27-yolo-merge-state-step-redundant.md` is resolved by it.
+- **Rollback.** Revert the change: cf@6 and cf@7 are registered again on the next `make t3.deploy`. A run of a deleted version cannot be resumed, so check `cf ls --all` for
+  unfinished cf@6 or cf@7 runs before deploying this change.
+
+Reason: operator decision (2026-11-30), one pipeline body with the runtime check always on its code path.
