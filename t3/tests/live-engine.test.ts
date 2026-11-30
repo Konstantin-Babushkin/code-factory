@@ -19,12 +19,12 @@ const RUN: T3Run = {
   runId: "r1", workflow: PROBE_WORKFLOW, version: 1, title: "engine probe", status: "completed", detail: null,
   startedAt: "2026-11-27T16:00:00.000Z", endedAt: "2026-11-27T16:00:03.000Z",
 };
-const STEP_NAMES = ["sum", "store", "refuses", "nobody-signals", "signal", "runs"];
+const STEP_NAMES = ["sum", "store", "refuses", "nobody-signals", "signal", "runs", "saying", "saying-effect"];
 const steps = (names: ReadonlyArray<string> = STEP_NAMES): ReadonlyArray<T3Step> =>
   names.map((name) => ({ name, kind: name === "nobody-signals" ? "wait" : "step", status: "completed", attempts: 1 }));
 const GOOD_RESULT = {
   sum: 42, store: { first: null, afterSet: 1, updated: 2, afterUpdate: 2 }, refused: { outcome: "failed", reason: "refused on purpose" },
-  woken: false, signalled: 0, own: { listed: true, tags: ["engine-probe"] },
+  woken: false, signalled: 0, own: { listed: true, tags: ["engine-probe"] }, saying: 7, sayingEffect: 8,
 };
 const shown = (over: Partial<Shown> = {}): Shown => ({ ok: true, run: RUN, steps: steps(), result: GOOD_RESULT, ...over });
 
@@ -48,6 +48,7 @@ describe("judgeProbe: what the real runtime must have done with the adapter", ()
     { name: "a wait that was woken although nobody signalled is a problem", run: shown({ result: { ...GOOD_RESULT, woken: true } }), problem: /result\.woken is true, expected false/ },
     { name: "a failed step.try without the reason is a problem", run: shown({ result: { ...GOOD_RESULT, refused: { outcome: "done" } } }), problem: /result\.refused/ },
     { name: "a run that cannot list itself is a problem", run: shown({ result: { ...GOOD_RESULT, own: { listed: false, tags: [] } } }), problem: /result\.own/ },
+    { name: "an ioSaying-shaped step that lost its value is a problem", run: shown({ result: { ...GOOD_RESULT, saying: null } }), problem: /result\.saying is null, expected 7/ },
     { name: "a title that did not reach T3 is a problem", run: shown({ run: { ...RUN, title: "cf-engine-probe k" } }), problem: /run title is "cf-engine-probe k"/ },
     { name: "no result at all is a problem for every field", run: shown({ result: null }), problem: /result\.sum is undefined/ },
   ];
@@ -277,7 +278,7 @@ describe("the engine scene", () => {
     const channel = /"channel":"(engine-restart-\d+)"/.exec(calls[3]!)![1];
     assert.deepEqual(calls.slice(4), ["show r2", "restart server", `signal ${RESTART_PROBE_WORKFLOW} ${channel}`, "show r2"]);
     assert.equal(stops.length, 1);
-    assert.match(logs[0]!, /^engine: run r1 completed through 6 steps/);
+    assert.match(logs[0]!, /^engine: run r1 completed through 8 steps/);
     assert.match(logs[1]!, /^engine: run r2 completed after the server restarted under its wait, result /);
   });
 
