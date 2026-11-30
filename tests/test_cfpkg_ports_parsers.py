@@ -26,10 +26,44 @@ def test_the_recorded_run_list_parses_into_typed_runs() -> None:
         title=runs[0].title,
         status="waiting",
         detail="agent implement",
+        repo="code-factory",
     )
     completed = next(r for r in runs if r.status == "completed" and r.workflow == "cf")
     assert completed.detail is None
     assert {r.workflow for r in runs} == {"cf", "cf-watch"}
+    assert {r.repo for r in runs if r.workflow == "cf"} == {"code-factory"}
+    assert {r.repo for r in runs if r.workflow == "cf-watch"} == {None}
+
+
+def run_with_tags(tags: object) -> str:
+    return json.dumps([{"runId": "r", "tags": tags}])
+
+
+@pytest.mark.parametrize(
+    ("tags", "repo"),
+    [
+        (["cf", "enji-guard-radar", "T-0235", "debt"], "enji-guard-radar"),
+        (["cf", "code-factory", "T-0146"], "code-factory"),
+        (["cf"], None),
+        ([], None),
+        (None, None),
+        (["cf-watch", "code-factory"], None),
+    ],
+)
+def test_the_repo_is_the_tag_after_the_leading_cf_tag(
+    tags: list[str] | None, repo: str | None
+) -> None:
+    assert parse_runs(run_with_tags(tags))[0].repo == repo
+
+
+def test_a_run_without_a_tags_key_has_no_repo() -> None:
+    assert parse_runs('[{"runId": "r"}]')[0].repo is None
+
+
+@pytest.mark.parametrize("tags", ["cf", {"0": "cf"}, ["cf", 7]])
+def test_malformed_tags_are_a_shape_error(tags: object) -> None:
+    with pytest.raises(ShapeError):
+        parse_runs(run_with_tags(tags))
 
 
 def test_the_recorded_run_detail_parses_run_steps_and_result() -> None:

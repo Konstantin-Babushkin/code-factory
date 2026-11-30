@@ -85,7 +85,7 @@ strengthen. A test that only greps source or asserts a mock was called kills no 
 export PATH="$HOME/.t3/workflows/bin:$PATH"
 cf init <repo-url> [<name>]   # new repo: clone to /factory/repos/<name>, t3 project add, config/repos/<name>.json
 cf add enji-guard-radar "Title" --brief brief.md [--set 'specGate="human"'] [--id T-0200]
-cf ls [--all]            # live tasks
+cf ls [--all]            # live tasks: id, version, repo, status, detail, title
 cf show T-0102           # steps, result
 cf answer T-0102 merge | changes "what to fix" | close "why"   # human gate
 cf answer T-0102 approve | revise "answers"                     # spec/plan gates
