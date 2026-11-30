@@ -54,6 +54,7 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
   `git -C <repo path> ls-tree -r --name-only origin/main docs/tech_debt/active/ docs/ideas/` and `git -C <repo path> show origin/main:<idea file>`. An idea is ready when
   that file has a line exactly `Ready: yes`.
 - Fed ideas: `t3 workflow store list cf/watcher/fed/`.
+- Stalled debt (L73): the latest `cf-debt` result (`t3 workflow list --json`, then `t3 workflow show <run> --json`) has `stalled: <repo>: <path> <task> <status>` lines for items still in `active/` whose run ended. Never restart one.
 - T3 server log: `~/.t3/userdata/logs/server.trace.ndjson` (grep `not loaded`, errors since the last pass).
 - The shift log of this and the previous shift (section 4): unresolved items carry over; do not redo what was done.
 
@@ -64,7 +65,7 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
 - **Retry a failed step once:** `cf answer <task> retry` (or `t3 workflow resume <run>`). Count earlier retries from the run's `pauses` in `t3 workflow list --json`, never from memory. A second failure: investigate the cause (`t3 workflow show <run> --json`, the thread, the log); fix what you may fix, otherwise `cf answer <task> stop` and list it for the human.
 - **A proven false red** (a live check red on a change it cannot affect, e.g. a docs-only diff): close the revert PR (`gh pr close <n> --comment "<evidence>"`), `cf unhold <repo>`, and file a task for the faulty check (`cf add <repo> "<title>" --brief <file>`). Prove it with the diff and the check's output first; a doubt is not proof.
 - **Restart a deferred item** once its condition holds (the blocker merged, the hold cleared): `cf add` it again with the same brief.
-- **Feeder empty** (L65), per repo (`code-factory`, `enji-guard-radar`; no other repo): the repo has no live run and none queued in `cf ls`. Then, in this order, and
+- **Feeder empty** (L65), per repo (`code-factory`, `enji-guard-radar`; no other repo): the repo has no live run and none queued in `cf ls`; an item in `active/` that is only `stalled` (L73) does not count as feedable. Then, in this order, and
   at most one fed task per pass (the first repo that has something to feed; the other waits for the next pass):
   1. **A ready idea not yet fed.** Pick an idea file on `origin/main` (`docs/ideas/*.md`, not `done/`, not `TEMPLATE.md`) with the line `Ready: yes` and no store key
      `cf/watcher/fed/<repo>/<idea file name>`; the oldest file name first. Save the file's text from `git show` to a scratch file in your worktree, then
@@ -113,5 +114,5 @@ the human) keeps `outcome` starting with `open:` so the next pass sees it. Write
 {"shift":"night","date":"2026-11-28","did":["..."],"open":["..."],"forTheHuman":["..."]}
 ```
 
-`forTheHuman` is only what you cannot do: host work, credentials, external blockers, a decision no log entry covers. A list, never a question.
+`forTheHuman` is only what you cannot do: each stalled debt item (path, task id, end status; L73), host work, credentials, external blockers, a decision no log entry covers. A list, never a question.
 Skip the report when you are not the holder.
