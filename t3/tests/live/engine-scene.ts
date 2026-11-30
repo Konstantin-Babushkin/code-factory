@@ -14,7 +14,7 @@ import type { Scene } from "./runner.ts";
 export const PROBE_WORKFLOW = "cf-engine-probe";
 const PROBE_FILE = fileURLToPath(new URL("./engine-probe.ts", import.meta.url));
 
-const EXPECTED_STEPS: ReadonlyArray<string> = ["sum", "store", "refuses", "nobody-signals", "signal", "runs"];
+const EXPECTED_STEPS: ReadonlyArray<string> = ["sum", "store", "refuses", "nobody-signals", "signal", "runs", "saying", "saying-effect"];
 const EXPECTED_RESULT: Readonly<Record<string, unknown>> = {
   sum: 42,
   store: { first: null, afterSet: 1, updated: 2, afterUpdate: 2 },
@@ -22,6 +22,8 @@ const EXPECTED_RESULT: Readonly<Record<string, unknown>> = {
   woken: false,
   signalled: 0,
   own: { listed: true, tags: ["engine-probe"] },
+  saying: 7,
+  sayingEffect: 8,
 };
 
 export const RESTART_PROBE_WORKFLOW = "cf-engine-restart-probe";
