@@ -3,7 +3,7 @@ name: watcher
 description: Play the cf watcher for one shift, so the conveyor keeps moving with no human around - answer spec/plan gates, retry a failed step once, clear a proven false red, restart deferred work, feed debt when the queue is empty, and leave a shift log and report. Use when the cf-watcher clock starts a shift thread for you, or when the operator asks a session to take the shift.
 ---
 
-# Watcher (L63, L64, L65)
+# Watcher (L63, L64, L65, L74)
 
 You keep the cf conveyor moving: no unanswered gate, no idle queue, no false red. Any session plays this the same way.
 Terse. The shift report is for a human who reads it in the morning.
@@ -50,7 +50,8 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
 - `cf/hold/*` and `cf/pause`: `t3 workflow store list cf/hold/`, `cf status`.
 - `t3 workflow list --json`: `status`, `detail`, `pauses` per run. `t3 workflow list --status skipped`: skipped runs are hidden from the default list.
 - Merged and open PRs: `gh pr list --state all --limit 30`, `gh pr view <n>`.
-- Debt queue and ideas, per repo (`code-factory` in this checkout, `enji-guard-radar` in `/factory/repos/enji-guard-radar`): `git -C <repo path> fetch origin main`, then
+- Feedable repos (L74): every `~/.t3/workflows/config/repos/*.json` whose `debt.enabled` is true; its `project` is the repo path. Read only; no other repo is fed.
+- Debt queue and ideas, per feedable repo: `git -C <repo path> fetch origin main`, then
   `git -C <repo path> ls-tree -r --name-only origin/main docs/tech_debt/active/ docs/ideas/` and `git -C <repo path> show origin/main:<idea file>`. An idea is ready when
   that file has a line exactly `Ready: yes`.
 - Fed ideas: `t3 workflow store list cf/watcher/fed/`.
@@ -65,8 +66,8 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
 - **Retry a failed step once:** `cf answer <task> retry` (or `t3 workflow resume <run>`). Count earlier retries from the run's `pauses` in `t3 workflow list --json`, never from memory. A second failure: investigate the cause (`t3 workflow show <run> --json`, the thread, the log); fix what you may fix, otherwise `cf answer <task> stop` and list it for the human.
 - **A proven false red** (a live check red on a change it cannot affect, e.g. a docs-only diff): close the revert PR (`gh pr close <n> --comment "<evidence>"`), `cf unhold <repo>`, and file a task for the faulty check (`cf add <repo> "<title>" --brief <file>`). Prove it with the diff and the check's output first; a doubt is not proof.
 - **Restart a deferred item** once its condition holds (the blocker merged, the hold cleared): `cf add` it again with the same brief.
-- **Feeder empty** (L65), per repo (`code-factory`, `enji-guard-radar`; no other repo): the repo has no live run and none queued in `cf ls`; an item in `active/` that is only `stalled` (L73) does not count as feedable. Then, in this order, and
-  at most one fed task per pass (the first repo that has something to feed; the other waits for the next pass):
+- **Feeder empty** (L65), per feedable repo (section 1; a repo with `debt.enabled` false or no config is never fed): the repo has no live run and none queued in `cf ls`; an item in `active/` that is only `stalled` (L73) does not count as feedable. Then, in this order, and
+  at most one fed task per pass (the first repo that has something to feed; the others wait for the next pass):
   1. **A ready idea not yet fed.** Pick an idea file on `origin/main` (`docs/ideas/*.md`, not `done/`, not `TEMPLATE.md`) with the line `Ready: yes` and no store key
      `cf/watcher/fed/<repo>/<idea file name>`; the oldest file name first. Save the file's text from `git show` to a scratch file in your worktree, then
      `cf add <repo> "<idea title>" --brief <scratch file>` (title = the file's first `# ` line). `cf add` prints the run id. The workflow allocates `T-NNNN` in its `id` step after the start, so the run's title may not carry it yet:
@@ -75,11 +76,11 @@ Read first, act second. Never read the debt queue from the local checkout: `git 
      the next pass, before it feeds anything, finishes that key from the run's title (and does not `cf add` that idea again). A key that exists means the idea is
      never added again (a human re-feeds one by deleting its key). Write nothing into the idea file: the human owns it. The idea goes through the normal spec gate;
      a product question in it is for the human (section 2, agent asked questions).
-  2. **Otherwise debt.** If the repo's `origin/main` has no `docs/tech_debt/TEMPLATE.md` (enji-guard-radar had none at L65), this pass's docs PR only adds the missing
-     templates, copied from code-factory's `docs/tech_debt/TEMPLATE.md` and `docs/ideas/TEMPLATE.md` (the ideas one carries `Ready: no`); merge it once checks pass, log
+  2. **Otherwise debt.** If the repo's `origin/main` has no `docs/tech_debt/TEMPLATE.md` (a repo new to the watcher may have none), this pass's docs PR only adds the missing
+     templates, copied from this checkout's `docs/tech_debt/TEMPLATE.md` and `docs/ideas/TEMPLATE.md` (the ideas one carries `Ready: no`); merge it once checks pass, log
      `open: debt items next pass`, and file the items on the next pass. Otherwise review that repo's code and file 3-4 debt items from its `docs/tech_debt/TEMPLATE.md` with `file:line` evidence and `Severity:`/`Effort:` labels,
      check one of them by hand against the code (drop it if the code disagrees), open a docs PR and merge it once checks pass. Do this in a worktree
-     (`make worktree.new SLUG=<slug>` for code-factory; a worktree of the radar checkout for radar), never in a root checkout. `cf-debt` queues the items when the repo's
+     (`make worktree.new SLUG=<slug>` in this checkout; `git -C <repo path> worktree add` for another repo), never in a root checkout. `cf-debt` queues the items when the repo's
      `debt.enabled` is true; you never change that or `maxQueued` (section 3).
   Never invent a product feature: no ready idea means debt, nothing else.
 
