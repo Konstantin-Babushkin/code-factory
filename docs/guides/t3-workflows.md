@@ -477,7 +477,7 @@ t3 workflow store delete cf/shift/watcher
 
 - **Read** the log and the report: `t3 workflow store list cf/watcher/log/` (entries `{at, item, action, outcome}`, one key per
   `<shift>/<date>`; `outcome` starting `open:` carries over to the next pass) and `t3 workflow store list cf/watcher/report/`
-  (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
+  (`did`, `open`, `forTheHuman`: only what the watcher cannot do). An ended shift whose thread never ran has no log; it still gets a report with `open: ["no watcher thread ran"]`. `t3 workflow list` shows the `cf-watcher` runs; a
   failed tick shows as `stopped` with its reason; a busy one (`... is in a turn; no wake sent`, normal while you chat) as `completed`.
 - **Feeding an empty repo (L65).** For each repo in this instance's `config/repos/*.json` with `debt.enabled: true` (L74; no other repo is fed), when the repo has no live or queued run, the watcher (one task per pass) first turns an idea
   on `origin/main` that has the line `Ready: yes` into one task (`cf add <repo> "<idea title>" --brief <idea file>`) and writes
