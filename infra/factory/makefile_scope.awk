@@ -8,8 +8,38 @@
 # `other` when the next line of the new Makefile after the hunk (blank and `#` lines skipped, a blank
 # line does not end a recipe) is a recipe line: the header was cut into the host recipe. `git diff -U0`
 # does not show that line, hence the new Makefile. Without it the hunk is `other`.
+# make expands prerequisites and immediate assignments while it reads the Makefile, so a host `make` runs
+# them: an added or removed line outside an indented recipe, before any `#` comment (`\#` is no comment),
+# that holds `$` or an `!=`, `:=` or `::=` assignment is `other`, whatever its target.
+# Only a leading tab makes a recipe line; any other indented line is ordinary makefile text, so it is `other`.
+# make joins a line ending in an odd number of backslashes with the next one: a changed line outside a recipe
+# that ends so is `other`, and so is an added recipe line that the new Makefile shows joined to a header.
 function is_t3_header(text) {
   return text ~ /^t3\.[A-Za-z0-9_-]+:/
+}
+
+function code_part(text,    i, previous) {
+  previous = ""
+  for (i = 1; i <= length(text); i++) {
+    if (substr(text, i, 1) == "#" && previous != "\\") return substr(text, 1, i - 1)
+    previous = substr(text, i, 1)
+  }
+  return text
+}
+
+function is_expanded_at_parse_time(text,    code) {
+  code = code_part(text)
+  return code ~ /\$/ || code ~ /!=|:=/
+}
+
+function ends_with_continuation(line) {
+  return match(line, /\\+$/) && RLENGTH % 2 == 1
+}
+
+function is_continuation_of_non_recipe_line(line_number,    first) {
+  first = line_number
+  while (first > 1 && ends_with_continuation(new_lines[first - 1])) first--
+  return first != line_number && new_lines[first] !~ /^\t/
 }
 
 function close_hunk() {
@@ -34,6 +64,8 @@ BEGIN {
   last_sign = ""
   header_balance = 0
   pending_count = 0
+  recipe_check_count = 0
+  new_line = 0
   has_new_makefile = 0
   new_count = 0
 }
@@ -54,6 +86,7 @@ has_new_makefile { new_lines[++new_count] = $0; next }
   match($0, /\+[0-9]+(,[0-9]+)?/)
   split(substr($0, RSTART + 1, RLENGTH - 1), new_span, ",")
   span_length = (new_span[2] == "" ? 1 : new_span[2] + 0)
+  new_line = new_span[1] + 0
   hunk_next = new_span[1] + (span_length == 0 ? 1 : span_length)
   sub(/^@@ [^@]* @@ ?/, "")
   ctx_t3 = is_t3_header($0)
@@ -68,11 +101,21 @@ is_in_hunk && /^[-+]/ {
   if (sign == "+" && last_sign == "-") in_t3 = ctx_t3
   last_sign = sign
   text = substr($0, 2)
+  if (sign == "+") added_line = new_line++
   if (text ~ /^[ \t]*$/) {
     next
   }
-  if (text ~ /^[ \t]/) {
+  if (text ~ /^\t/) {
     if (!in_t3) is_other = 1
+    if (sign == "+") recipe_checks[++recipe_check_count] = added_line
+    next
+  }
+  if (ends_with_continuation(text)) {
+    is_other = 1
+    next
+  }
+  if (is_expanded_at_parse_time(text)) {
+    is_other = 1
     next
   }
   if (text ~ /^\.PHONY:/) {
@@ -98,6 +141,12 @@ END {
   for (i = 1; i <= pending_count; i++) {
     if (!has_new_makefile || is_recipe_line_after(pending[i])) {
       print "makefile_scope: t3 header cut into a host target recipe; other" > "/dev/stderr"
+      is_other = 1
+    }
+  }
+  for (i = 1; i <= recipe_check_count; i++) {
+    if (!has_new_makefile || is_continuation_of_non_recipe_line(recipe_checks[i])) {
+      print "makefile_scope: recipe line joined to a non-recipe line; other" > "/dev/stderr"
       is_other = 1
     }
   }
