@@ -2236,3 +2236,21 @@ no unfinished run of them. On 2026-11-30 `t3 workflow list` showed no cf@6 or cf
   unfinished cf@6 or cf@7 runs before deploying this change.
 
 Reason: operator decision (2026-11-30), one pipeline body with the runtime check always on its code path.
+
+## L73 — An ended debt run that left its item in `active/` is reported, never restarted (amends L65)
+
+`cf-debt` starts each item once (run key `cf/<repo>/debt/<path>/`), so an item whose run stopped, was cancelled, failed or was closed at the spec gate stays in
+`active/` forever: `make debt.list` and the watcher read it as live debt while the feeder skips it silently (2026-11-30: all four code-factory items).
+
+- **Options.** (A) `cf-debt` reports such items in its run result and the watcher lists them in the shift report [chosen: no repo write, no new `onEnd` side effect]. (B) `onEnd` adds a
+  `Last run: T-NNNN <status>` line through a docs PR [not chosen: a second writer of repo docs, git/PR side effects in a replay-sensitive hook]. (C) `cf-debt` restarts a stopped item up to N times [not chosen: re-spends on work a human or reviewer stopped].
+- **Stalled.** An item listed under `debt.dir` at `origin/<base>` whose run key exists and whose run is not live (`isLiveStatus`): ended `stopped`, `cancelled`, `failed`, or `completed` with the file left in place.
+  A file moved to `resolved/` is no longer listed, so it drops out of the report.
+- **Report.** Each pass the `feed` step result of `cf-debt` has `started: <repo>: <path>` and `stalled: <repo>: <path> <T-NNNN|no task id> <status>` lines, and a stalled item is logged as a warning;
+  a pass with only stalled items is not `skipped`. Stalled items never count against `debt.maxQueued` (only live runs do) and are never started again. No alert (a separate task if wanted).
+- **Watcher.** `.ai_skills/watcher` reads the latest `cf-debt` result; an item that is only stalled does not make a repo "fed" (L65 feeder rule), and each one goes under `forTheHuman` in the shift report.
+- **Re-feed.** A human files a fresh item, or lets a run start again by changing the item's file name (the key follows the path).
+- **Where.** `lib/debt.ts` `debtStalled` / `debtReportLines` (pure, table tests in `t3/tests/debt.test.ts`); `cf.ts` only wires them.
+- **Rollback.** Revert the change and this entry; `cf-debt` goes back to skipping ended items silently. No store or repo state to clean.
+
+Reason: operator decision (2026-11-30), task T-0237.

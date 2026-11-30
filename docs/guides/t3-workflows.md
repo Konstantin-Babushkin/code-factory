@@ -429,7 +429,9 @@ Rollback: set both limits to `null`.
   like the Python feeder: `Severity:` (blocker, must, nice, missing), then `Effort:` (low, high,
   missing), then `Date:` (older first, missing last), then path. `debt.prefer: "effort"` swaps
   the first two keys (default `"severity"`). Run key `cf/<repo>/debt/<path>/` makes each item
-  start at most once.
+  start at most once. An item still listed whose run ended (stopped, cancelled, failed, or completed with the
+  file left in `active/`) is never restarted; the `feed` result carries a `stalled: <repo>: <path> <task> <status>`
+  line for it every pass and the watcher lists it for the human (L73).
 
 ## Watcher shifts (L63, L64)
 

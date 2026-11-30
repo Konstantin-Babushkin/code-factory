@@ -23,7 +23,7 @@ const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
 
 const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
-const { debtBrief, debtRunState, debtTitle, debtToStart, readConfig } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
+const { debtBrief, debtFeedPass, debtRunState, debtTitle, readConfig } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 // The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
@@ -307,7 +307,7 @@ const decodeDebtCfg = Schema.decodeUnknownSync(DebtCfg);
 const decodeRepoConfig = Schema.decodeUnknownSync(RepoConfig);
 
 const debtOnce = Effect.gen(function* () {
-  const started: string[] = [];
+  const report: string[] = [];
   const live = yield* liveCfRuns;
   const all = yield* runs({ workflow: "cf" });
   for (const { repo, raw } of yield* loadRepos) {
@@ -338,29 +338,30 @@ const debtOnce = Effect.gen(function* () {
     }
     const files = listed.files.filter((f) => f.endsWith(".md")).sort();
     const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
-    const { queued, startedKeys } = debtRunState(all, live, repo);
+    const { startedKeys } = debtRunState(all, live, repo);
     const texts = new Map<string, string>();
     for (const f of files.filter((f) => !startedKeys.has(keyOf(f)))) {
       const shown = yield* Effect.promise(() => git.showFile(cfgv.project, `origin/${cfgv.baseRef}`, f));
       if (shown.ok) texts.set(f, shown.text);
       else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.reason, 200)}`);
     }
-    for (const f of debtToStart({ files, texts, startedKeys, keyOf, queued, maxQueued: debt.maxQueued, prefer: debt.prefer })) {
-      const key = keyOf(f);
+    const pass = debtFeedPass({ repo, files, texts, runs: all, liveIds: live, maxQueued: debt.maxQueued, prefer: debt.prefer });
+    for (const f of pass.toStart) {
       const body = texts.get(f) ?? "";
       yield* start(cf, {
         repo, title: debtTitle(f, body), source: `debt:${f}`, config: cfgv,
         brief: debtBrief(f, body),
-      }, { key });
-      started.push(`${repo}: ${f}`);
+      }, { key: keyOf(f) });
     }
+    report.push(...pass.report);
+    for (const s of pass.stalled) yield* Effect.logWarning(`debt item stalled: ${repo}: ${s.path} ${s.task ?? "no task id"} ${s.status}`);
   }
-  return started;
+  return report;
 });
 
 workflow("cf-debt", { version: 1, payload: Tick, triggers: [every("1 hour")] },
   Effect.fn(function* () {
-    const started = yield* step("feed", { returns: Schema.Array(Schema.String) }, debtOnce);
-    if (started.length === 0) return yield* skip("nothing to feed");
-    return started;
+    const report = yield* step("feed", { returns: Schema.Array(Schema.String) }, debtOnce);
+    if (report.length === 0) return yield* skip("nothing to feed");
+    return report;
   }));
