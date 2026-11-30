@@ -803,6 +803,55 @@ def test_makefile_scope_flags_a_t3_header_cut_into_a_host_recipe(
     assert makefile_scope(diff) == expected
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("t3.x: $(shell echo C >> log)", "other"),
+        ("t3.x: ${VAR}", "other"),
+        ("t3.x: a\\# $(shell echo C >> log)", "other"),
+        ("t3.x: a # $(shell echo C >> log)", "t3-only"),
+        ("t3.x: ## see $(STRYKER_CACHE)", "t3-only"),
+        ("t3.x: V := 1", "other"),
+        ("t3.x: V ::= 1", "other"),
+        ("t3.x: V != echo C", "other"),
+        ("t3.x: V = 1", "t3-only"),
+        ("t3.x: t3.install", "t3-only"),
+        (".PHONY: t3.x $(shell echo C >> log)", "other"),
+        ("V := 1", "other"),
+        ("V != echo C", "other"),
+    ],
+)
+def test_makefile_scope_flags_parse_time_expansion_on_an_added_line(
+    tmp_path: Path, line: str, expected: str
+) -> None:
+    base = "factory.up: g\n\techo a\n"
+    diff = git_diff_of(tmp_path, base, f"{base}\n{line}\n\techo x\n")
+
+    assert f"+{line}" in diff.splitlines()
+    assert makefile_scope(diff) == expected
+
+
+def test_makefile_scope_flags_a_removed_line_that_expands_at_parse_time(tmp_path: Path) -> None:
+    base = "factory.up: g\n\techo a\n\nt3.x: $(shell echo C)\n\techo x\n"
+    diff = git_diff_of(tmp_path, base, "factory.up: g\n\techo a\n")
+
+    assert "-t3.x: $(shell echo C)" in diff.splitlines()
+    assert makefile_scope(diff) == "other"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("only mutants whose code", "only the mutants whose code"),
+        ("\t$(MAKE) --no-print-directory t3.mark", "\t$(MAKE) --no-print-directory -s t3.mark"),
+    ],
+)
+def test_makefile_scope_lets_a_comment_or_recipe_line_with_a_variable_reference_pass(
+    tmp_path: Path, old: str, new: str
+) -> None:
+    assert makefile_scope(git_diff_of_edit(tmp_path, old, new)) == "t3-only"
+
+
 def test_update_skips_when_a_t3_header_is_cut_into_a_host_recipe_of_the_new_makefile(
     host: Host,
 ) -> None:

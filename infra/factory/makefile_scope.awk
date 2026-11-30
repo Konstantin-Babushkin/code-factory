@@ -8,8 +8,25 @@
 # `other` when the next line of the new Makefile after the hunk (blank and `#` lines skipped, a blank
 # line does not end a recipe) is a recipe line: the header was cut into the host recipe. `git diff -U0`
 # does not show that line, hence the new Makefile. Without it the hunk is `other`.
+# make expands prerequisites and immediate assignments while it reads the Makefile, so a host `make` runs
+# them: an added or removed line outside an indented recipe, before any `#` comment (`\#` is no comment),
+# that holds `$` or an `!=`, `:=` or `::=` assignment is `other`, whatever its target.
 function is_t3_header(text) {
   return text ~ /^t3\.[A-Za-z0-9_-]+:/
+}
+
+function code_part(text,    i, previous) {
+  previous = ""
+  for (i = 1; i <= length(text); i++) {
+    if (substr(text, i, 1) == "#" && previous != "\\") return substr(text, 1, i - 1)
+    previous = substr(text, i, 1)
+  }
+  return text
+}
+
+function is_expanded_at_parse_time(text,    code) {
+  code = code_part(text)
+  return code ~ /\$/ || code ~ /!=|:=/
 }
 
 function close_hunk() {
@@ -73,6 +90,10 @@ is_in_hunk && /^[-+]/ {
   }
   if (text ~ /^[ \t]/) {
     if (!in_t3) is_other = 1
+    next
+  }
+  if (is_expanded_at_parse_time(text)) {
+    is_other = 1
     next
   }
   if (text ~ /^\.PHONY:/) {
