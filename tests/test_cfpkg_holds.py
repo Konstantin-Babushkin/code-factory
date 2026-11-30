@@ -101,9 +101,9 @@ PAUSE_NOW = datetime(2026, 11, 28, 17, 0, tzinfo=UTC)
     ("until", "expected"),
     [
         ("2026-11-28T17:30:00+00:00", "paused until 2026-11-28T17:30:00+00:00  deploy"),
-        ("2026-11-28T12:15:57+00:00", "pause expired 2026-11-28T12:15:57+00:00  deploy"),
-        ("2026-11-28T17:00:00+00:00", "pause expired 2026-11-28T17:00:00+00:00  deploy"),
-        ("2026-11-28T18:00:00+01:00", "pause expired 2026-11-28T18:00:00+01:00  deploy"),
+        ("2026-11-28T12:15:57+00:00", "not paused"),
+        ("2026-11-28T17:00:00+00:00", "not paused"),
+        ("2026-11-28T18:00:00+01:00", "not paused"),
         ("2026-11-28T17:30:00Z", "paused until 2026-11-28T17:30:00Z  deploy"),
     ],
 )
@@ -121,7 +121,13 @@ def test_no_pause_key_is_not_paused() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [{"reason": "deploy"}, {"until": "soon", "reason": "deploy"}, {"until": "2026-11-28T17:30:00"}],
+    [
+        {"reason": "deploy"},
+        {"until": "soon", "reason": "deploy"},
+        {"until": "2026-11-28T17:30:00"},
+        "x",
+        [1],
+    ],
 )
 def test_a_pause_without_a_usable_until_is_a_shape_error(value: Json) -> None:
     with pytest.raises(ShapeError):

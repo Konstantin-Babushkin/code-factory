@@ -46,6 +46,7 @@ def format_pause_line(entries: list[StoreEntry], now: datetime) -> str:
             raise ShapeError(f"pause {entry.key} is not an object")
         until = optional_str(entry.value, "until")
         reason = optional_str(entry.value, "reason")
-        label = "pause expired" if parse_pause_until(until) <= now else "paused until"
-        return f"{label} {until}  {reason}"
+        if parse_pause_until(until) <= now:
+            return "not paused"
+        return f"paused until {until}  {reason}"
     return "not paused"

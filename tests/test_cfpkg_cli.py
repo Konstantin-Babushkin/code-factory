@@ -267,16 +267,15 @@ def test_status_prints_the_pause_and_the_holds_not_the_rest_of_the_store(
     assert not any(call.startswith("store_text") for call in world.t3.calls)
 
 
-def test_status_marks_a_past_pause_expired_and_keeps_the_key(
+def test_status_reports_a_past_pause_as_not_paused_and_keeps_the_key(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.t3.store["cf/pause"] = {"until": "2026-11-26T09:00:00+00:00", "reason": "deploy"}
 
     assert world.cf("status") == 0
-    assert capsys.readouterr().out == (
-        "pause expired 2026-11-26T09:00:00+00:00  deploy\n\nholds: none\n"
-    )
+    assert capsys.readouterr().out == "not paused\n\nholds: none\n"
     assert "cf/pause" in world.t3.store
+    assert not any(call.startswith(("store_delete", "store_set")) for call in world.t3.calls)
 
 
 def test_status_ignores_a_key_that_only_starts_with_the_pause_key(
