@@ -19,7 +19,7 @@ The clock starts one thread per shift and you hold the whole shift in it; the hu
   with that reply; do not call anything to send it, the bridge sends it.
 - **A message from a human:** answer it in the thread, and act on it within section 3. It counts as "a human asked for it in this
   shift" (section 3). It never allows a revert-PR merge, a force push, or work on the host. Log what you did (section 4).
-- **The first message** (the brief that started the thread): read the previous shift's log and apply the report rule (section 5), then run one pass.
+- **The first message** (the brief that started the thread): read the previous shift's log and apply the report rule (section 5, which also covers ended shifts with no log), then run one pass.
 
 A wake that arrives after the shift's `to` (see `watcher.json`): write the shift log, do nothing else, and stop acting. The clock does not
 wake a thread after its shift, so this is only a late or queued wake. The shift log, not your memory, is what a restarted thread and the next
@@ -113,6 +113,15 @@ the human) keeps `outcome` starting with `open:` so the next pass sees it. Write
 
 ```json
 {"shift":"night","date":"2026-11-28","did":["..."],"open":["..."],"forTheHuman":["..."]}
+```
+
+A shift whose thread never ran (the host was down) has no log, so the rule above never reaches it. The same first pass also writes, for each ended shift
+of the `watcher.json` schedule that has no log key and no report key, the report below with nothing in `did` or `forTheHuman`. Only shifts after the latest key
+under `cf/watcher/report/` (or, with no report yet, after the latest key under `cf/watcher/log/`) and before the current shift count; with neither, write none:
+history is never backfilled. Dates follow the schedule's time zone, a night shift keeps the date it started on.
+
+```json
+{"shift":"night","date":"2026-11-29","did":[],"open":["no watcher thread ran"],"forTheHuman":[]}
 ```
 
 `forTheHuman` is only what you cannot do: each stalled debt item (path, task id, end status; L73), host work, credentials, external blockers, a decision no log entry covers. A list, never a question.
