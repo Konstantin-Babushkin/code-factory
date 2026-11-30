@@ -42,7 +42,8 @@ if printf '%s\n' "$changed" | grep -qE '^infra/factory/'; then
 fi
 if printf '%s\n' "$changed" | grep -qx Makefile; then
   makefile_diff=$(git diff -U0 "$head" "$target" -- Makefile) || skip "cannot diff Makefile $head..$target"
-  makefile_scope=$(printf '%s\n' "$makefile_diff" | awk -f "$scope_awk")
+  new_makefile=$(git show "$target:Makefile") || skip "cannot read Makefile at $target"
+  makefile_scope=$(printf '%s\n=== new Makefile ===\n%s\n' "$makefile_diff" "$new_makefile" | awk -f "$scope_awk")
   [ "$makefile_scope" = t3-only ] || skip "rule Makefile: diff changes more than the t3.* targets; pull the root by hand"
 fi
 

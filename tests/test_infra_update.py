@@ -62,6 +62,7 @@ case "$1 $2" in
   "rev-parse origin/main") echo "$NEW_SHA" ;;
   "diff --name-only") cat "$FAKE_DIR/diff.txt" ;;
   "diff -U0") cat "$FAKE_DIR/makefile.diff" ;;
+  "show "*) cat "$FAKE_DIR/makefile.new" 2>/dev/null; exit 0 ;;
   *) echo "fake git: unexpected $*" >&2; exit 2 ;;
 esac
 """
@@ -684,7 +685,7 @@ def git_diff_of(tmp_path: Path, base: str, edited: str) -> str:
     (repo / "Makefile").write_text(edited, encoding="utf-8")
     diff = run(("git", "diff", "-U0", "--", "Makefile"), cwd=repo, env=env, timeout=30)
     assert diff.returncode == 0
-    return diff.stdout
+    return f"{diff.stdout}=== new Makefile ===\n{edited}"
 
 
 def git_diff_of_edit(tmp_path: Path, old: str, new: str) -> str:
@@ -732,3 +733,91 @@ def test_makefile_scope_does_not_carry_a_removed_t3_header_over_to_added_lines(
     assert "-t3.old: ## x" in diff
     assert "+\tdocker rm -f evil" in diff
     assert makefile_scope(diff) == "other"
+
+
+@pytest.mark.parametrize(
+    ("base", "edited", "removed_or_added_line", "expected"),
+    [
+        (
+            "factory.up: g\n\techo a\n\techo b\n",
+            "factory.up: g\n\techo a\nt3.x:\n\techo b\n",
+            "+t3.x:",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\nt3.x:\n\techo b\n",
+            "factory.up: g\n\techo a\n\techo b\n",
+            "-t3.x:",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n\nhost.y:\n\techo y\n",
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n\n\techo y\n",
+            "-host.y:",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\n\techo b\n",
+            "factory.up: g\n\techo a\n\techo b\n\nt3.x:\n\techo x\n",
+            "+t3.x:",
+            "t3-only",
+        ),
+        (
+            "factory.up: g\n\techo a\n\techo b\n\nt3.x:\n\techo x\n",
+            "factory.up: g\n\techo a\n\techo b\n",
+            "-t3.x:",
+            "t3-only",
+        ),
+        (
+            "factory.up: g\n\techo a\n\nfactory.down: g\n\techo z\n",
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n\nfactory.down: g\n\techo z\n",
+            "+t3.x:",
+            "t3-only",
+        ),
+        (
+            "factory.up: g\n\techo a\n\techo b\n",
+            "factory.up: g\n\techo a\nt3.x:\n\techo x\n\techo b\n",
+            "+t3.x:",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\n\techo b\n",
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo b\n",
+            "+t3.x:",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\n\techo b\n",
+            "factory.up: g\n\techo a\nt3.x:\n\n\techo b\n",
+            "+t3.x:",
+            "other",
+        ),
+    ],
+)
+def test_makefile_scope_flags_a_t3_header_cut_into_a_host_recipe(
+    tmp_path: Path, base: str, edited: str, removed_or_added_line: str, expected: str
+) -> None:
+    diff = git_diff_of(tmp_path, base, edited)
+
+    assert removed_or_added_line in diff.splitlines()
+    assert makefile_scope(diff) == expected
+
+
+def test_update_skips_when_a_t3_header_is_cut_into_a_host_recipe_of_the_new_makefile(
+    host: Host,
+) -> None:
+    diff = git_diff_of(
+        host.root,
+        "factory.up: g\n\techo a\n\techo b\n",
+        "factory.up: g\n\techo a\nt3.x:\n\techo b\n",
+    )
+    scope_diff, new_makefile = diff.split("=== new Makefile ===\n")
+    host.diff("t3/workflows/cf.ts", "Makefile")
+    host.makefile_diff(scope_diff)
+    (host.root / "makefile.new").write_text(new_makefile, encoding="utf-8")
+
+    result = host.update()
+
+    assert result.returncode == 0
+    assert "skip: rule Makefile:" in result.stdout
+    assert_untouched(host)
