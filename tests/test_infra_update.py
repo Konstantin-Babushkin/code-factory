@@ -840,6 +840,47 @@ def test_makefile_scope_flags_a_removed_line_that_expands_at_parse_time(tmp_path
 
 
 @pytest.mark.parametrize(
+    ("base", "edited", "expected"),
+    [
+        (
+            "factory.up: g\n\techo a\n",
+            "factory.up: g\n\techo a\n\nt3.x: a \\\n\t$(shell echo C >> log)\n\techo x\n",
+            "other",
+        ),
+        (
+            "t3.a: x \\\n\ty\n",
+            "t3.a: x \\\n\ty \\\n\t$(shell echo C >> log)\n",
+            "other",
+        ),
+        (
+            "t3.a: x \\\n\ty \\\n\tz\n",
+            "t3.a: x \\\n\ty \\\n\t$(shell echo C >> log) \\\n\tz\n",
+            "other",
+        ),
+        (
+            "t3.a:\n\techo a\n",
+            "t3.a:\n\techo a \\\n\t&& echo $(CURDIR)\n",
+            "t3-only",
+        ),
+        (
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n",
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n  X := $(shell echo S >> log)\n",
+            "other",
+        ),
+        (
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n",
+            "factory.up: g\n\techo a\n\nt3.x:\n\techo x\n  echo y\n",
+            "other",
+        ),
+    ],
+)
+def test_makefile_scope_flags_a_line_make_joins_or_reads_as_makefile_text(
+    tmp_path: Path, base: str, edited: str, expected: str
+) -> None:
+    assert makefile_scope(git_diff_of(tmp_path, base, edited)) == expected
+
+
+@pytest.mark.parametrize(
     ("old", "new"),
     [
         ("only mutants whose code", "only the mutants whose code"),
