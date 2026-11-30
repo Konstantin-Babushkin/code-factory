@@ -17,7 +17,8 @@ const nonEmptyText = (v: unknown): string | null => (typeof v === "string" && v.
 const userIdText = (v: unknown): string | null =>
   typeof v === "number" && Number.isInteger(v) && v > 0 ? String(v) : typeof v === "string" && /^\d+$/.test(v.trim()) ? v.trim() : null;
 
-// The bot token is its own key (one `getUpdates` consumer per token, so not cf-watch's `telegramTokenFile`); `chatId` is shared.
+// The bot token is its own key; it may name the same file as cf-watch's `telegramTokenFile` (L71): cf-watch only sends, and the
+// bridge is the token's one `getUpdates` consumer. `chatId` is shared.
 export const chatSettings = (raw: unknown): ChatSettingsResult => {
   const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const tokenFile = nonEmptyText(o.telegramChatTokenFile);

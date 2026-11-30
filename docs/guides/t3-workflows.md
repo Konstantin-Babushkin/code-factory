@@ -449,8 +449,8 @@ the run never pauses for a person.
 **Talk to the watcher from the phone (L68).** `cf-tg@1` ticks every minute and runs one cycle of at most 56 s (a store lease `cf/tg/lease` keeps two cycles from acting at once): it long-polls its own bot and hands each
 message from the operator to the shift's thread as `[telegram] <text>`, one at a time, in order (a busy thread: the message waits; no open shift:
 the day's thread is started). The chat shows `typing` every 4 s until the thread's final reply is sent back as a reply to the message; a failed or
-timed-out turn gets one short error line. Set in `config/alerts.json`: `telegramChatTokenFile` (the bridge's own bot token, mode 0600, never the
-alert bot's file), `chatId` (shared with cf-watch) and `telegramOperatorId` (your Telegram user id); until all three are set the tick ends `skipped`
+timed-out turn gets one short error line. Set in `config/alerts.json`: `telegramChatTokenFile` (a bot token file, mode 0600 or a read-only root file such as
+the Docker secret `/run/secrets/telegram_token`; the alert bot is fine, one poller per token, so one bot per instance, L71), `chatId` (shared with cf-watch) and `telegramOperatorId` (your Telegram user id); until all three are set the tick ends `skipped`
 (`chat bridge off: <key> not set`; skipped runs stay out of `t3 workflow list`) and cf-watch alerts once. A broken config, a failed poll or a held lease still end `stopped`. State: `cf/tg/state` (`{offset, queue}`); Telegram traffic of a shift:
 `t3 workflow store list cf/watcher/log/<shift>/<date>/telegram` (ids and a text digest only).
 `cf-watch` alerts (`[WATCHER] tick stopped`) on any `stopped` tick except `no open shift`, once per reason per local day, not per tick.
