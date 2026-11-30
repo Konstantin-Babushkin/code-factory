@@ -155,7 +155,9 @@ test("debtBrief tells the agent to move the item to the sibling resolved dir, ne
   for (const [path, resolved] of cases) {
     const brief = debtBrief(path, "# T\nBody");
     assert.ok(brief.includes(`(${path})`), path);
-    assert.ok(brief.includes("`Status: resolved`") && brief.includes("`Resolved in:`"), path);
+    assert.ok(brief.includes("`Status: resolved`") && brief.includes("`Resolved in: <task id>`"), path);
+    assert.ok(brief.includes("T-NNNN") && brief.includes("squash merge has no commit sha"), path);
+    assert.ok(!brief.includes("line with the commit"), path);
     assert.ok(brief.includes(`\`git mv\` the file into \`${resolved}\``), path);
     assert.ok(brief.includes("`Status: wontfix`") && brief.includes("`Closed:"), path);
     assert.ok(!/remove the file/i.test(brief), path);

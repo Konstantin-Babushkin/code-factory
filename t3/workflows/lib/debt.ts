@@ -152,7 +152,7 @@ export const debtBrief = (path: string, body: string): string => {
   const resolved = `${parent}resolved/`;
   return [
     `Fix this tech-debt item (${path}).`,
-    `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in:\` line with the commit, and \`git mv\` the file into \`${resolved}\`.`,
+    `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in: <task id>\` line with this run's own task id (T-NNNN; a squash merge has no commit sha before it lands, and the task's merge carries the fix), and \`git mv\` the file into \`${resolved}\`.`,
     "If it is not worth fixing or duplicates another item, set `Status: wontfix` and a `Closed: <date>, <reason>` line instead, and move it the same way. Never delete the file.",
     "",
     body,

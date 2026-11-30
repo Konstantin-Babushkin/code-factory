@@ -132,7 +132,7 @@ directories are the index (L35); list with `make debt.list` / `make ideas.list`.
   (rubric in TEMPLATE.md). The filing agent sets both; a human never assigns
   labels. `make verify` fails on a missing or invalid label.
 - Blocker → fix it now or stop and ask; never just file it and move on.
-- On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
+- On fixing debt: flip `Status: resolved`, add `Resolved in:` with the task id (T-NNNN, for a squash-merged cf task) or a commit sha, `git mv` into
   `docs/tech_debt/resolved/` — in the same commit as the fix.
 - Not worth fixing or a duplicate: `Status: wontfix` + `Closed:` reason, same move
   (L32). Never for a blocker.
