@@ -4,7 +4,7 @@
 // were tried). The contract suite (tests/contract/github.contract.ts) runs on this fake and on the real adapter.
 import * as policy from "../../workflows/lib/policy.ts";
 import type {
-  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, JournaledMerge, MergeRefusal, MergeResult, Mergeability, MergeStatus, MergeSteps,
+  CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, JournaledMerge, MergeRefusal, MergeResult, Mergeability, MergeStatus,
   MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadPrResult, ReadyResult, RevertResult,
 } from "../../workflows/lib/ports/github.ts";
 import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "../../workflows/lib/ports/engine.ts";
@@ -242,17 +242,6 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     pr.mergeMethod = mergeMethod;
     pr.mergeCommit = MERGE_SHA;
     return { kind: "merged" };
-  }
-
-  *merge(ref: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult> {
-    const engine = this.engine();
-    const tried = yield* engine.stepTry(steps.attempt, NO_SCHEMA as Sch<void>, () => this.attempt(ref, mergeMethod));
-    if (tried.outcome === "done") return { kind: "merged" };
-    const verdict = yield* engine.step(steps.verdict, NO_SCHEMA as Sch<string>, function* (this: FakeGitHub) {
-      return policy.mergeVerdictText(yield* engine.promise(() => this.explainMergeRefusal(ref, tried.reason)));
-    }.bind(this));
-    if (verdict === "merged") return { kind: "merged" };
-    return { kind: verdict === "conflict" ? "conflict" : "failed", reason: tried.reason };
   }
 
   *mergeInOneStep(ref: PullRequestRef, mergeMethod: string, step: string): Flow<MergeResult> {

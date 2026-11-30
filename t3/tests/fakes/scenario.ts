@@ -1,4 +1,4 @@
-// Runs the cf pipeline (cf@6, or cf@7 with `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// Runs the cf pipeline (cf@8) on the fake engine and the fake world. A scenario is the repo config, what the agents,
 // the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
@@ -67,8 +67,6 @@ export type ScenarioOptions = {
   readonly asks?: ReadonlyArray<AskRule>;
   readonly waits?: ReadonlyArray<WaitRule>;
   readonly crash?: CrashPoint;
-  // The cf version whose body runs (default 6; the runtime check is cf@7).
-  readonly version?: number;
   // The product runtime of the fake world (the instance, docker, up outcomes, the model, foreign projects).
   readonly runtime?: Partial<RuntimeWorld>;
   readonly cancelWhenBlocked?: boolean;
@@ -144,7 +142,7 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
 
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
-    version: opts.version ?? 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    version: 8, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     pause: async (seconds) => { world.pauses.push(seconds); },
     prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend,
   });

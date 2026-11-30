@@ -83,31 +83,9 @@ export const mergeOutcomeOf = (view: MergeView, refusal: string): MergeOutcome =
   return ["dirty", "behind"].includes(view.mergeStatus) ? "conflict" : "other";
 };
 
-// The same decision from the JSON `gh pr view --json mergeable,mergeStateStatus,state` that cf@5 and cf@6 runs journaled
-// in `yolo-merge-state-<k>` before the GitHub port: a run replayed from such a journal still reads it.
-export const mergeOutcome = (prJson: string, refusal: string): MergeOutcome => {
-  let d: { state?: unknown; mergeable?: unknown; mergeStateStatus?: unknown };
-  try {
-    d = JSON.parse(prJson) as typeof d;
-  } catch {
-    return "other";
-  }
-  if (d === null || typeof d !== "object") return "other";
-  const lower = (v: unknown): string => String(v ?? "").toLowerCase();
-  return mergeOutcomeOf({ state: lower(d.state), mergeability: lower(d.mergeable), mergeStatus: lower(d.mergeStateStatus) }, refusal);
-};
-
-// What `yolo-merge-state-<k>` journals now: the GitHub port's verdict on the refused merge, as one word.
+// What `yolo-merge-<k>` journals for a refused merge: the GitHub port's verdict, as one word.
 export const mergeVerdictText = (refusal: { readonly kind: string }): MergeOutcome =>
   refusal.kind === "merged" ? "merged" : refusal.kind === "conflict" ? "conflict" : "other";
-
-// The step's journaled string: a verdict word (new runs) or the old state JSON (runs journaled before the port).
-export const journaledMergeOutcome = (journaled: string, refusal: string): MergeOutcome =>
-  journaled === "merged" || journaled === "conflict" || journaled === "other" ? journaled : mergeOutcome(journaled, refusal);
-
-// cf@8: the merge and what GitHub's refusal meant are one step (`yolo-merge-<k>`); cf@6 and cf@7 keep `yolo-merge-state-<k>` after it.
-export const ONE_STEP_MERGE_FIRST_VERSION = 8;
-export const hasOneStepMerge = (version: number): boolean => version >= ONE_STEP_MERGE_FIRST_VERSION;
 
 export type PrFailure = { readonly kind: "not-found" } | { readonly kind: "failed"; readonly reason: string };
 export const prFailureText = (failure: PrFailure): string => (failure.kind === "failed" ? failure.reason : "pull request not found");
@@ -273,7 +251,7 @@ export const pauseRemainingMinutes = (pause: Pause, now: number): number =>
 export const PAUSE_RECHECK_MINUTES = 10;
 export const pauseWaitMinutes = (remaining: number): number => Math.min(remaining, PAUSE_RECHECK_MINUTES);
 
-// ---------- red-first check (cf@6, cf-ports task 3b): a fix must come with a test that fails on the base ----------
+// ---------- red-first check (cf-ports task 3b): a fix must come with a test that fails on the base ----------
 
 // What the spec says the task is: `fix` repairs a bug. A spec of an older journal has no `kind`: it is a `change`.
 export type SpecKind = "fix" | "change";
@@ -509,11 +487,8 @@ export const dotenvValues = (text: string): ReadonlyArray<string> =>
     return value === "" ? [] : [value];
   });
 
-// --- cf@7 runtime check (L61 task 3): the product's own stack is started before the acceptance agent and stopped after it ---
+// --- runtime check (L61 task 3): the product's own stack is started before the acceptance agent and stopped after it ---
 // The block `runtime` of a repo config, what a start or a plan means for the run, and the lock of setups that cannot run side by side.
-
-export const RUNTIME_FIRST_VERSION = 7;
-export const hasRuntimeCheck = (version: number): boolean => version >= RUNTIME_FIRST_VERSION;
 
 export type RuntimeReadiness = "healthcheck" | "running";
 export type RuntimeSettings = {
@@ -685,7 +660,7 @@ export const runtimeLockReleased = (current: string | null, runId: string): stri
 export const runtimeProblemText = (result: { readonly kind: "unavailable"; readonly missing: string } | { readonly kind: "failed" | "refused"; readonly reason: string }): string =>
   result.kind === "unavailable" ? `${result.missing} is missing` : result.reason;
 
-// --- cf@7 post-merge live check (L61 task 4): the product runs on the commit that is really on the base after the merge ---
+// --- post-merge live check (L61 task 4): the product runs on the commit that is really on the base after the merge ---
 // One check after every merge path. Its end is one of three verdicts; only `broken` shows the base is wrong, so only it opens a revert PR.
 
 // How far the merged base could be put in front of the check: `ready` is the one good end.

@@ -2,7 +2,8 @@
 
 Severity: nice
 Effort: low
-Status: active
+Status: resolved
+Resolved in: refactor(cf): keep only cf@8, drop cf@6 and cf@7 and their legacy merge path (T-0232, L72)
 Date: 2026-11-27
 Source: T-0154 (cf-ports task 6, L59)
 Related files:

@@ -1,4 +1,4 @@
-// Scenarios of the cf@7 post-merge live check (L61 task 4) on the fake engine, the fake git, GitHub and product runtime. Each one
+// Scenarios of the post-merge live check (L61 task 4) on the fake engine, the fake git, GitHub and product runtime. Each one
 // scripts the outside world and asserts only what is observable: what the fake daemon, git and GitHub saw, the run result and the
 // hold in the store. The real Docker lifecycle and a real revert after a human merge are the operator's live test on `spike`.
 import assert from "node:assert/strict";
@@ -24,7 +24,7 @@ const FIXED_PORT = { publishedPorts: [{ hostPort: "8080", containerPort: 8080, p
 type Hold = { since: string; reason: string; pr: string | null; revertPr: string | null; runId: string | null };
 type RunResult = { pr: string; outcome: string; changes: number; commit?: string };
 
-const run = (over: ScenarioOptions = {}): Promise<ScenarioResult> => runScenario({ version: 7, config: yoloRuntime, ...over });
+const run = (over: ScenarioOptions = {}): Promise<ScenarioResult> => runScenario({ config: yoloRuntime, ...over });
 const names = (r: ScenarioResult): string[] => r.steps.map((s) => s.split(":")[0]);
 const holdOf = (r: ScenarioResult): Hold | undefined => r.engine.store.get(HOLD) as Hold | undefined;
 const resultOf = (r: ScenarioResult): RunResult => r.outcome.result as RunResult;

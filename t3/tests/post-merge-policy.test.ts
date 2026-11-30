@@ -1,4 +1,4 @@
-// The pure decisions of the cf@7 post-merge live check (L61 task 4): what ended the check, and what that means for the base.
+// The pure decisions of the post-merge live check (L61 task 4): what ended the check, and what that means for the base.
 // Only `broken` shows the base is wrong (a revert PR); `cannot-judge` is never a pass and never a revert.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";

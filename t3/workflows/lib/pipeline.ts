@@ -4,15 +4,15 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@6, cf@7 and cf@8 (L59, L60, L61, L62); `version` is the only switch. Do not rename, reorder or re-type a
+// This is the body of cf@8, the only registered version (L59, L60, L61, L62, L72). Do not rename, reorder or re-type a
 // step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
 // follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
 // needs one that fails there, else the cycle sends it back like a failed verify.
-// cf@7 (L61 task 3) adds steps only on the runtime path (a repo whose config switches `runtime` on): orphans after the
+// The runtime path (L61 task 3) adds steps only for a repo whose config switches `runtime` on: orphans after the
 // start slot, then around each acceptance round plan → lock (only for a setup that cannot run beside another) → start →
-// agent → stop. With the switch off a cf@7 run has exactly the steps of cf@6.
-// cf@8 (L62) merges in one step `yolo-merge-<k>` (the refusal is read inside it); cf@6 and cf@7 journal `yolo-merge-state-<k>` after a refusal.
-// cf@7 (L61 task 4), runtime on: after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
+// agent → stop. With the switch off the run has none of those steps.
+// The merge is one step `yolo-merge-<k>` (L62): the refusal is read inside it.
+// Runtime on (L61 task 4): after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
 // post-merge check (`pm-*` steps) runs the product on the tip of the base and ends pass, broken (revert PR + hold) or
 // cannot-judge (hold only); it replaces `yolo-live` on that path.
 //
@@ -63,7 +63,7 @@ export type Cfg = {
   readonly testCommand?: string | null;
   readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
   readonly budgetUsd?: { readonly perTask?: number | null; readonly perDay?: number | null };
-  // cf@7 only (L61): start the product's Compose stack before the acceptance agent.
+  // L61: start the product's Compose stack before the acceptance agent.
   readonly runtime?: RuntimeBlock;
 };
 export type Task = {
@@ -249,7 +249,7 @@ type RunName = { readonly id: string; readonly runId: string };
 type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
 type Ctx = {
   task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts;
-  // null: no runtime check in this run (cf@6, or the repo did not switch it on).
+  // null: no runtime check in this run (the repo did not switch it on).
   runtime: PolicyModule.RuntimeSettings | null;
 };
 
@@ -262,7 +262,6 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const S = d.schemas;
   const P = d.policy;
   const B = d.budget;
-  const OFF: PolicyModule.RuntimeConfig = { kind: "off" };
 
   const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
   const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
@@ -275,7 +274,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
   const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
   const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
-  // cf@7: the run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
+  // The run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
   const runtimeLockEntry = (repo: string) => e.store.entry(`cf/runtime-lock/${repo}`, S.string);
   const orEmpty = (cur: ReadonlyArray<string> | null): ReadonlyArray<string> => cur ?? [];
   const without = (id: string) => (cur: ReadonlyArray<string> | null) => P.withoutId(orEmpty(cur), id);
@@ -453,7 +452,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop(`${stage} gate: no approval after 5 rounds`);
   }
 
-  // cf@6: the branch's test files run on the base. A fix with none failing there is a failed gate, so the cycle
+  // The branch's test files run on the base. A fix with none failing there is a failed gate, so the cycle
   // hands it to the implementer like a failed verify (same cap); null = go on to the review.
   function* redCheck(ctx: Ctx, at: Handoff, k: string, head: string): Flow<Check | null> {
     const { cfg, spec } = ctx;
@@ -469,7 +468,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { ok: false, reason: P.NO_RED_TEST_REASON, head, tail };
   }
 
-  // ---------- cf@7 runtime check (L61 task 3) ----------
+  // ---------- runtime check (L61 task 3) ----------
   // Docker is touched only inside the steps below and in `onEnd`. The project name is a function of the run, so a replay
   // names the stack it already started, and a start that was journaled is never repeated. Every text cf writes here goes
   // through the port's `redact` inside the step that produces it, so the journal holds only redacted copies.
@@ -685,7 +684,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
   }
 
-  // ---------- cf@7 post-merge live check (L61 task 4) ----------
+  // ---------- post-merge live check (L61 task 4) ----------
   // One flow for every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub): the product runs on the commit
   // that is really on the base now. Every step name starts with `pm-`; the lock steps are `rt-lock-pm-<i>`. Docker, git and GitHub
   // are touched only inside steps, so a replay names the stack and the worktree it has and never opens a second revert PR.
@@ -774,7 +773,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   }
 
   // L54: the revert PR by GitHub's own act, else `git revert` of the merge commit; then the repo hold. The workflow never
-  // merges the revert PR. `step` prefixes the step names (`yolo` keeps the names of cf@6). Returns what the stop message says of it.
+  // merges the revert PR. `step` prefixes the step names. Returns what the stop message says of it.
   function* revertAndHold(ctx: Ctx, pr: PullRequestRef, step: string, reason: string): Flow<string> {
     const viaAct = yield* d.github.revert(pr, `${step}-revert`);
     const isRequested = viaAct.kind === "requested";
@@ -945,7 +944,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* e.title(label);
     yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
     if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");
-    const runtimeConfig = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(cfg) : OFF;
+    const runtimeConfig = P.runtimeConfig(cfg);
     if (runtimeConfig.kind === "invalid") {
       const reason = P.runtimeProblemsReason(runtimeConfig.problems);
       yield* e.logInfo(`${id} runtime (run ${runId}): ${reason}`);
@@ -1039,11 +1038,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
         if (verdict.kind === "ask") return null;
         if (verdict.kind === "merge") {
-          // A refused merge is data. cf@8: one step `yolo-merge-<k>`; cf@6 and cf@7: the attempt as a try and, after a
-          // refusal, `yolo-merge-state-<k>` (their journals hold both).
-          const merged = P.hasOneStepMerge(d.version)
-            ? yield* d.github.mergeInOneStep(prRef, cfg.mergeMethod, `yolo-merge-${k}`)
-            : yield* d.github.merge(prRef, cfg.mergeMethod, { attempt: `yolo-merge-${k}`, verdict: `yolo-merge-state-${k}` });
+          // A refused merge is data: one step `yolo-merge-<k>` journals the verdict.
+          const merged = yield* d.github.mergeInOneStep(prRef, cfg.mergeMethod, `yolo-merge-${k}`);
           if (merged.kind === "merged") break;
           if (merged.kind === "failed") {
             mergeRefusal = merged.reason;
@@ -1156,7 +1152,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop("human gate: too many polls");
   }
 
-  // cf@7: whatever ended the run (done, stop, error, cancel), this run's `pre` and `post` projects go and its runtime lock is given
+  // Whatever ended the run (done, stop, error, cancel), this run's `pre` and `post` projects go and its runtime lock is given
   // back. Safe when the run never started anything: a stack that is already gone is a success, a lock it does not hold is left.
   function* endRuntime(task: Task, rt: PolicyModule.RuntimeSettings, runId: string): Flow<void> {
     const say = (line: string): Eff<void> => e.logInfo(`${task.id ?? task.title} runtime (run ${runId}): ${line}`);
@@ -1183,7 +1179,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* runningEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* e.signalAll("cf-slot");
-    const runtime = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(task.config) : OFF;
+    const runtime = P.runtimeConfig(task.config);
     if (runtime.kind === "on") yield* endRuntime(task, runtime.settings, end.id);
     // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
     const me = (yield* e.runs("cf")).find((r) => r.id === end.id);

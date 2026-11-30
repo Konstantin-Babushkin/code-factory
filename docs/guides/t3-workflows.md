@@ -19,12 +19,12 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 
 | Path | What |
 |---|---|
-| `cf.ts` | wiring only for `cf@6`, `cf@7` and `cf@8` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
+| `cf.ts` | wiring only for `cf@8` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
 | `cf-tg.ts` | `cf-tg@1` (the operator's Telegram chat with the watcher thread, L68); its pure decisions are `lib/tg.ts` and `chatShift` in `lib/policy.ts`, the cycle `lib/chat-cycle.ts`, the tick body `lib/chat-tick.ts` on the engine port, the bot `lib/ports/telegram.ts`, all tested on the fakes |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6/cf@7/cf@8 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@8 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -96,7 +96,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@6, cf@7, cf@8)
+## Pipeline (cf@8)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -108,7 +108,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
   reviewer model (must differ from implementer) → acceptance agent checks each spec criterion
   (if `acceptance`). Any failure → fix in the implementer thread → next attempt. Limits:
   `maxVerifyFixes` per round, `maxReviewRounds` rounds; past them the run stops.
-- **Red check (cf@6, L60):** after verify (and e2e) the test files the branch added or changed
+- **Red check (L60):** after verify (and e2e) the test files the branch added or changed
   (`*.test.ts`, `test_*.py` and the like) run one by one on the base's code: a temporary worktree of
   `origin/<base>` with only those files copied in. The spec has `kind: fix | change` (a spec without
   it is a `change`). A `fix` needs one file that fails there (an error counts only for a new file, which
@@ -130,11 +130,11 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **End:** slots released; reviewer/acceptance worktrees removed; the implementer worktree and
   branch are removed only when the run completed (merged).
 
-## Runtime check (cf@7, L61 task 3)
+## Runtime check (L61 task 3)
 
 For a repo whose config switches `runtime` on, the acceptance agent judges the product's own Compose stack
-running at the verified commit instead of the code alone. Default off: a cf@7 run of a config without the
-block (or with `enabled: false`) has exactly the steps of cf@6. cf@6 ignores the block. Decision: L61.
+running at the verified commit instead of the code alone. Default off: a run of a config without the
+block (or with `enabled: false`) has none of the runtime steps. Decision: L61.
 
 ```
 "runtime": {
@@ -199,11 +199,11 @@ rules in the prompt and the redaction are accident guards, not access control (L
 runtime (`t3/tests/pipeline-runtime.test.ts`). The real Docker lifecycle is the operator's live test on the
 `spike` instance. ASSUMPTION, not exercised against a real T3 here: `onEnd` runs on a cancel and waits for a
 step that is in flight (`.ai_skills/t3-workflows/SKILL.md`), so a cancel during `rt-start` stops the stack
-only after the start returns. Rollback: `enabled: false`, or no `runtime` block; cf@7 then runs as cf@6.
+only after the start returns. Rollback: `enabled: false`, or no `runtime` block; the run then has no runtime steps.
 
-## Post-merge live check (cf@7, L61 task 4)
+## Post-merge live check (L61 task 4)
 
-For a repo with `runtime.enabled`, a cf@7 run checks the product running on the commit that is really on the base branch after the
+For a repo with `runtime.enabled`, a run checks the product running on the commit that is really on the base branch after the
 merge, whatever merged it: the YOLO merge, a person's `merge` answer at the human gate, or a merge the run only sees on GitHub (the
 YOLO checks wait, or the human gate's poll). It replaces `yolo-live` and its revert steps on that path. A run that ended before the
 merge, or a merge after the run ended, is not checked. With the runtime off nothing changes: YOLO still runs `yolo-live`, the L54
@@ -253,7 +253,7 @@ yet); a merge queue slower than about a minute is still `cannot-judge`. ASSUMPTI
 merge GitHub's `mergeCommit` is the last rebased commit, which is on the base; T3 accepts a commit SHA as the `baseRef` of an agent's
 worktree; `onEnd` runs on a cancel and waits for the step in flight (as for the runtime check). The live-check agent is not
 held by the spend limit (a merged PR must not stay unchecked), only by the global pause. Rollback: `enabled: false`, or no `runtime`
-block; cf@7 then runs as cf@6.
+block; the run then has no post-merge check.
 
 ## Live test of the runtime on a Docker host (L61)
 
@@ -282,7 +282,7 @@ here. Keep `runtime.enabled` off for every real repo until steps 1 to 5 pass; re
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@8 (`cf add` and `cf-debt`); cf@6 and cf@7 stay registered for their unfinished runs; cf@2 to cf@5 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
+questions. New runs start on cf@8 (`cf add` and `cf-debt`), the only registered version (L72); cf@2 to cf@7 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -292,8 +292,8 @@ questions. New runs start on cf@8 (`cf add` and `cf-debt`); cf@6 and cf@7 stay r
   names and links, fixes, full cycle, force-with-lease push, wait again (at most
   `maxReviewRounds` rounds, then the run stops); `pending` or timeout: the normal human PR gate;
   merged elsewhere: completed; closed: stopped.
-- **Conflict at merge:** if GitHub refuses the merge (cf@8, L62: the refusal is caught and read inside the one step `yolo-merge-N`, so the run does
-  not pause and the step's journaled value is the verdict; cf@6 and cf@7: step `yolo-merge-N`, a try, and then `yolo-merge-state-N`) the run reads the PR's `mergeable`/`mergeStateStatus` (GitHub computes
+- **Conflict at merge:** if GitHub refuses the merge (L62: the refusal is caught and read inside the one step `yolo-merge-N`, so the run does
+  not pause and the step's journaled value is the verdict) the run reads the PR's `mergeable`/`mergeStateStatus` (GitHub computes
   this lazily, so it reads up to 6 times, 10 s apart, until `mergeable` is known, and a read still `UNKNOWN`
   counts as a conflict when the refusal says "merge conflicts"). A conflict
   with the base, or a base that moved (`BEHIND`), is a fix round: the cycle rebases first and hands
@@ -499,7 +499,7 @@ t3 workflow store delete cf/shift/watcher
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@6, cf@7 and cf@8 are one body in `lib/pipeline.ts`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
+  shows none of its runs unfinished (cf@8 is the only version, its body is `lib/pipeline.ts`; keep the `version` literal in the `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
@@ -587,7 +587,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
 
 ## Testing the pipeline: scenarios on the fake engine
 
-`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@6/cf@7/cf@8 body in memory
+`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@8 body in memory
 (`t3/tests/pipeline.test.ts`, `pipeline-requests.test.ts`, `yolo-bugs.test.ts`):
 
 - `t3/tests/fakes/engine.ts` is the fake engine: it runs the body like T3 does, journals every step
@@ -601,7 +601,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
   (outcome `waiting`, `waitingOn` = its name). Assert only what is observable: the run outcome,
   the PRs in `world`, the store (hold, pause, slots), what was asked, what an agent was told.
   Never which function ran, never the text of a source file.
-- `t3/tests/snapshots/cf@<version>.steps.json` (one per registered version) holds the ordered step names and kinds of three paths. A
+- `t3/tests/snapshots/cf@<version>.steps.json` (one per registered version) holds the ordered step names and kinds of the recorded paths. A
   change to a live version's steps fails `step-names.test.ts`; `UPDATE_SNAPSHOT=1 node --test
   t3/tests/step-names.test.ts` rewrites it and the diff is the review.
 - A bug found live gets a scenario that fails without its fix (`yolo-bugs.test.ts` has the four of
