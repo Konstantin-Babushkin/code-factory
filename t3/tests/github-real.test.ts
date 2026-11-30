@@ -222,12 +222,12 @@ test("marking ready, merging and closing read the PR first and act only when nee
   await driveFlow(draft.port.markReady(PR));
   assert.deepEqual(draft.acts, ["ready https://github.com/acme/app/pull/7"]);
   const open = setup(byVerb({ "pr view": ok(VIEW()) }));
-  await driveFlow(open.port.merge(PR, "rebase", { attempt: "m", verdict: "v" }));
+  await driveFlow(open.port.mergeInOneStep(PR, "rebase", "m"));
   await driveFlow(open.port.close(PR));
   assert.deepEqual(open.acts, ["merge https://github.com/acme/app/pull/7 rebase", "close https://github.com/acme/app/pull/7"]);
   const gone = setup(() => fail("network down"));
   assert.equal((await driveFlow(gone.port.markReady(PR))).kind, "failed");
-  assert.equal((await driveFlow(gone.port.merge(PR, "squash", { attempt: "m", verdict: "v" }))).kind, "failed");
+  assert.equal((await driveFlow(gone.port.mergeInOneStep(PR, "squash", "m"))).kind, "failed");
   assert.equal((await driveFlow(gone.port.close(PR))).kind, "failed");
   assert.deepEqual(gone.acts, []);
 });
@@ -244,38 +244,7 @@ test("execGh reports a command that fails as a non-zero code with its output, ne
   assert.equal(typeof run.stderr, "string");
 });
 
-const MERGE_STEPS = { attempt: "yolo-merge-1", verdict: "yolo-merge-state-1" };
-
-test("a merge journals its attempt, and its verdict only after a refusal, as the steps the pipeline names", async () => {
-  const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
-  await driveFlow(merged.port.merge(PR, "squash", MERGE_STEPS));
-  assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
-  const refused = setup(byVerb({ "pr view": ok(VIEW({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })) }), "not mergeable");
-  assert.deepEqual(await driveFlow(refused.port.merge(PR, "squash", MERGE_STEPS)), { kind: "conflict", reason: "not mergeable" });
-  assert.deepEqual(refused.engine.stepNames(), ["yolo-merge-1:step", "yolo-merge-state-1:step"]);
-  assert.equal(refused.engine.journal[1].value, "conflict");
-  assert.deepEqual(refused.engine.journal[0].value, { outcome: "failed", reason: "not mergeable" });
-});
-
-test("a merge replayed from a journal does not ask GitHub again: the journaled verdict stands, a state JSON journaled before the port included", async () => {
-  const replay = (verdict: string) => {
-    const s = setup(() => fail("must not be called"));
-    s.engine.journal.push({ name: "yolo-merge-1", kind: "step", value: { outcome: "failed", reason: "Pull request has merge conflicts" } });
-    s.engine.journal.push({ name: "yolo-merge-state-1", kind: "step", value: verdict });
-    return s;
-  };
-  for (const [verdict, want] of [
-    ["conflict", "conflict"], ["other", "failed"], ["merged", "merged"],
-    ['{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', "conflict"],
-    ['{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","state":"OPEN"}', "failed"],
-  ] as const) {
-    const s = replay(verdict);
-    assert.equal((await driveFlow(s.port.merge(PR, "squash", MERGE_STEPS))).kind, want, verdict);
-    assert.equal(s.calls.length, 0);
-  }
-});
-
-test("cf@8: a merge is one journaled step that holds the verdict; a refusal is read inside it, no second step", async () => {
+test("a merge is one journaled step that holds the verdict; a refusal is read inside it, no second step", async () => {
   const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
   assert.deepEqual(await driveFlow(merged.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "merged" });
   assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
@@ -294,7 +263,7 @@ test("cf@8: a merge is one journaled step that holds the verdict; a refusal is r
   assert.deepEqual(meanwhile.acts, [], "a PR merged already is not merged again");
 });
 
-test("cf@8: a merge whose PR cannot be read is a failed merge with the read failure as the reason", async () => {
+test("a merge whose PR cannot be read is a failed merge with the read failure as the reason", async () => {
   const s = setup(() => fail("HTTP 502"));
   const result = await driveFlow(s.port.mergeInOneStep(PR, "squash", "yolo-merge-1"));
   assert.equal(result.kind, "failed");
@@ -302,7 +271,7 @@ test("cf@8: a merge whose PR cannot be read is a failed merge with the read fail
   assert.deepEqual(s.acts, []);
 });
 
-test("cf@8: a merge replayed from its journaled verdict does not ask GitHub or T3 again", async () => {
+test("a merge replayed from its journaled verdict does not ask GitHub or T3 again", async () => {
   for (const [journaled, want] of [
     [{ kind: "merged", reason: "" }, { kind: "merged" }],
     [{ kind: "conflict", reason: "merge conflicts" }, { kind: "conflict", reason: "merge conflicts" }],

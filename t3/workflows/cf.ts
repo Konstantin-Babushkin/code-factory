@@ -1,8 +1,8 @@
-// code-factory on T3 workflows: cf@6, cf@7 and cf@8, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
-// and registers all three. cf@8 (L62) merges in one step; cf@7 (L61 task 3) starts the product's Compose stack before the acceptance agent for a repo that
-// switches `runtime` on, and checks the product running on the merged base after every merge path (L61 task 4); with the switch
-// off it runs as cf@6. cf@2 to cf@5 were removed once no run of them was unfinished
-// (cf-ports tasks 1 and 3b, L59). Design, plan, status: docs/design/t3-workflows.md.
+// code-factory on T3 workflows: cf@8, the only registered version; the body is in lib/pipeline.ts, this file only wires it
+// (real engine, real I/O) and registers it. cf@8 merges in one step (L62), starts the product's Compose stack before the acceptance
+// agent for a repo that switches `runtime` on, and checks the product running on the merged base after every merge path (L61);
+// with the switch off it has none of those steps. cf@2 to cf@7 were removed once no run of them was unfinished
+// (cf-ports tasks 1 and 3b, L59; L72). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
@@ -83,7 +83,7 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// The optional fields of the repo config of every live version (yolo, postMerge, budgetUsd, testCommand).
+// The optional fields of the repo config (yolo, postMerge, budgetUsd, testCommand).
 const optionalRepoFields = {
   yolo: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
@@ -96,8 +96,7 @@ const optionalRepoFields = {
     perDay: Schema.optional(Schema.NullOr(Schema.Number)),
   })),
 };
-const RepoConfigV3 = Schema.Struct({ ...repoFields, ...optionalRepoFields });
-// cf@7 adds the `runtime` block (L61). `readiness` is any text here so an unknown value reaches policy.runtimeConfig, which
+// The `runtime` block (L61). `readiness` is any text here so an unknown value reaches policy.runtimeConfig, which
 // names it; a payload that fails to decode would only say that something is wrong.
 const RuntimeBlock = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
@@ -110,7 +109,7 @@ const RuntimeBlock = Schema.Struct({
   stopTimeoutMinutes: Schema.optional(Schema.Number),
   baseline: Schema.optional(Schema.Array(Schema.String)),
 });
-const RepoConfigV7 = Schema.Struct({ ...repoFields, ...optionalRepoFields, runtime: Schema.optional(RuntimeBlock) });
+const RepoConfig = Schema.Struct({ ...repoFields, ...optionalRepoFields, runtime: Schema.optional(RuntimeBlock) });
 
 // The payload carries the full repo config, so a run keeps the settings it started with.
 const taskFields = {
@@ -120,9 +119,8 @@ const taskFields = {
   brief: Schema.String,
   source: Schema.optional(Schema.String), // "debt:<path>" for fed tasks
 };
-const TaskV3 = Schema.Struct({ ...taskFields, config: RepoConfigV3 });
-const TaskV7 = Schema.Struct({ ...taskFields, config: RepoConfigV7 });
-type TaskT = typeof TaskV7.Type;
+const Task = Schema.Struct({ ...taskFields, config: RepoConfig });
+type TaskT = typeof Task.Type;
 
 const Spec = Schema.Struct({
   goal: Schema.String,
@@ -243,18 +241,17 @@ const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// ---------- cf@6 and cf@7: lib/pipeline.ts on the real engine ----------
+// ---------- cf@8: lib/pipeline.ts on the real engine ----------
 
 const MergeVerdict = Schema.Struct({ kind: Schema.Literals(["merged", "conflict", "failed"]), reason: Schema.String });
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
 const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const github = createGitHub({
-  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, string: Schema.String, mergeVerdict: MergeVerdict },
+  policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, mergeVerdict: MergeVerdict },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-// One body for every live version; `version` is the only switch inside it (cf@7 adds the runtime check).
-const pipelineFor = (version: number) => createPipeline({
-  version,
+const cf8 = createPipeline({
+  version: 8,
   engine: t3Engine.engine,
   schemas: {
     string: Schema.String, stringOrNull: Schema.NullOr(Schema.String), number: Schema.Number, boolean: Schema.Boolean,
@@ -287,23 +284,15 @@ const pipelineFor = (version: number) => createPipeline({
     },
   },
 });
-type CfPipeline = ReturnType<typeof pipelineFor>;
-const bodyOf = (pipeline: CfPipeline) => Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
-  return yield* t3Engine.effectOf(() => pipeline.body(task, run));
+const body = Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
+  return yield* t3Engine.effectOf(() => cf8.body(task, run));
 });
-const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string; readonly outcome: string }) =>
-  t3Engine.effectOf(() => pipeline.onEnd(task, end));
+const onEnd = (task: TaskT, end: { readonly id: string; readonly outcome: string }) =>
+  t3Engine.effectOf(() => cf8.onEnd(task, end));
 
 // The version stays a literal in the `workflow(` call: live-check reads the expected name@version from the source.
-// cf@6 keeps its payload and its steps while runs of it are unfinished (`cf ls`).
-const cf6 = pipelineFor(6);
-workflow("cf", { version: 6, payload: TaskV3, asks: cfAsks, onEnd: endOf(cf6) }, bodyOf(cf6));
-// cf@7 keeps `yolo-merge-state-<k>` and its legacy state-JSON reader while runs of it are unfinished (`cf ls`).
-const cf7 = pipelineFor(7);
-workflow("cf", { version: 7, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf7) }, bodyOf(cf7));
-// `cf` is the version-8 definition: new runs, also the fed ones, start on v8. A refused merge is read inside `yolo-merge-<k>` (L62).
-const cf8 = pipelineFor(8);
-const cf = workflow("cf", { version: 8, payload: TaskV7, asks: cfAsks, onEnd: endOf(cf8) }, bodyOf(cf8));
+// New runs, also the fed ones, start on v8. A refused merge is read inside `yolo-merge-<k>` (L62).
+const cf = workflow("cf", { version: 8, payload: Task, asks: cfAsks, onEnd }, body);
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
@@ -315,7 +304,7 @@ const DebtCfg = Schema.Struct({
   prefer: Schema.optional(Schema.Literals(["severity", "effort"])),
 });
 const decodeDebtCfg = Schema.decodeUnknownSync(DebtCfg);
-const decodeRepoConfig = Schema.decodeUnknownSync(RepoConfigV7);
+const decodeRepoConfig = Schema.decodeUnknownSync(RepoConfig);
 
 const debtOnce = Effect.gen(function* () {
   const started: string[] = [];

@@ -6,7 +6,7 @@ import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
   isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
-  mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, hasOneStepMerge, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
@@ -218,34 +218,6 @@ test("pickRevertPr: by the Reverts line in the body, else by title", () => {
   assert.equal(pickRevertPr(list, "7|.*", "t"), null);
 });
 
-test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {
-  const pr = (state: string, mergeable: string, mergeStateStatus: string) => JSON.stringify({ state, mergeable, mergeStateStatus });
-  const conflictText = "Pull Request has merge conflicts";
-  const cases: ReadonlyArray<[string, string, string, string]> = [
-    [pr("MERGED", "UNKNOWN", "UNKNOWN"), "", "merged", "merged elsewhere"],
-    [pr("OPEN", "CONFLICTING", "DIRTY"), "", "conflict", "conflicts with the base"],
-    [pr("OPEN", "CONFLICTING", "BLOCKED"), "", "conflict", "mergeable alone decides"],
-    [pr("OPEN", "MERGEABLE", "DIRTY"), "", "conflict", "dirty alone decides"],
-    [pr("OPEN", "MERGEABLE", "BEHIND"), "", "conflict", "base moved"],
-    [pr("open", "conflicting", "dirty"), "", "conflict", "case does not matter"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), conflictText, "conflict", "still unknown, refusal says merge conflicts"],
-    [pr("open", "unknown", "unknown"), "Merge Conflicts!", "conflict", "refusal text case does not matter"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "base branch policy prohibits the merge", "other", "unknown, other refusal"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "", "other", "unknown, no refusal text"],
-    [pr("OPEN", "MERGEABLE", "BLOCKED"), "", "other", "blocked by a rule"],
-    [pr("OPEN", "MERGEABLE", "BLOCKED"), conflictText, "other", "conflict text only counts while mergeable is unknown"],
-    [pr("OPEN", "MERGEABLE", "UNSTABLE"), "", "other", "unstable"],
-    [pr("OPEN", "MERGEABLE", "CLEAN"), "", "other", "refused though clean"],
-    [pr("CLOSED", "CONFLICTING", "DIRTY"), "", "other", "closed PR"],
-    [pr("CLOSED", "UNKNOWN", "UNKNOWN"), conflictText, "other", "closed PR with conflict text"],
-    [JSON.stringify({}), conflictText, "other", "no fields"],
-    ["null", "", "other", "null"],
-    ["", conflictText, "other", "empty output"],
-    ["not json", conflictText, "other", "gh error text"],
-  ];
-  for (const [json, refusal, want, why] of cases) assert.equal(mergeOutcome(json, refusal), want, why);
-});
-
 test("shellArgs puts the server PATH back in front of a login shell's PATH", () => {
   assert.deepEqual(shellArgs("make verify", undefined), ["-lc", "make verify"]);
   assert.deepEqual(shellArgs("make verify", ""), ["-lc", "make verify"]);
@@ -413,20 +385,11 @@ test("mergeOutcomeOf: the typed decision the GitHub port makes after a refused m
   for (const [v, refusal, want, why] of cases) assert.equal(mergeOutcomeOf(v, refusal), want, why);
 });
 
-test("the merge verdict is journaled as one word; a state JSON journaled before the port is still read", () => {
+test("the merge verdict is journaled as one word", () => {
   assert.equal(mergeVerdictText({ kind: "merged" }), "merged");
   assert.equal(mergeVerdictText({ kind: "conflict" }), "conflict");
   assert.equal(mergeVerdictText({ kind: "failed" }), "other");
   assert.equal(mergeVerdictText({ kind: "not-found" }), "other");
-  assert.equal(journaledMergeOutcome("conflict", ""), "conflict");
-  assert.equal(journaledMergeOutcome("merged", ""), "merged");
-  assert.equal(journaledMergeOutcome("other", "merge conflicts"), "other");
-  assert.equal(journaledMergeOutcome('{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', ""), "conflict");
-  assert.equal(journaledMergeOutcome('{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","state":"OPEN"}', "merge conflicts"), "conflict");
-});
-
-test("the merge is one step from cf@8; cf@6 and cf@7 journal the verdict step after the attempt", () => {
-  for (const [version, expected] of [[5, false], [6, false], [7, false], [8, true], [9, true]] as const) assert.equal(hasOneStepMerge(version), expected, String(version));
 });
 
 test("prFailureText says why, or that the PR is gone", () => {
