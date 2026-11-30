@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  runtimeCheckLine, runtimeConfig, runtimeLockDecision, runtimeLockReleased, runtimeModelProblems, runtimeProblemsReason,
+  runtimeConfig, runtimeLockDecision, runtimeLockReleased, runtimeModelProblems, runtimeProblemsReason,
   runtimeServicesText, runtimeSetup, runtimeVerdict, startFailureResult, RUNTIME_MAX_MINUTES,
   type ComposeModel, type RuntimeOutcome, type RuntimeSettings,
 } from "../workflows/lib/policy.ts";
@@ -163,13 +163,6 @@ describe("how the acceptance agent and the PR see the stack", () => {
     );
   });
 
-  test("the PR line names the commit, the project, the services and the verdict", () => {
-    assert.equal(
-      runtimeCheckLine({ commit: "abc", project: "cf-spike-pre-x", services: ["web", "db"], verdict: "passed" }),
-      "Runtime check: commit abc, project cf-spike-pre-x, services web, db: acceptance passed against the running product.",
-    );
-    assert.match(runtimeCheckLine({ commit: "abc", project: "p", services: [], verdict: "failed" }), /services none: acceptance failed/);
-  });
 });
 
 describe("the runtime lock of setups that cannot run side by side", () => {

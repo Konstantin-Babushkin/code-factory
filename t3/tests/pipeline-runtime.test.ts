@@ -42,7 +42,7 @@ test("happy path: the stack starts at the verified commit, the agent is told whe
   assert.match(brief, /listening on 8080/);
   assert.match(brief, /docker compose -p cf-spike-pre-\w+ logs/);
   for (const rule of ["Never open an env file", "/run/secrets", "docker inspect", "docker compose config", "prune", "outside the project"]) assert.ok(brief.includes(rule), rule);
-  assert.ok(r.world.prs[0].body.includes(`Runtime check: commit head0, project ${PROJECT}, services web: acceptance passed against the running product.`), r.world.prs[0].body);
+  assert.ok(r.world.prs[0].body.includes(`local stack ✅ (${PROJECT})`), r.world.prs[0].body);
 });
 
 test("every branch of the check logs one line with the run id and the project name", async () => {

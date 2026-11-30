@@ -1008,14 +1008,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const existing = yield* e.promise(() => d.github.findPrForBranch(h.worktreePath, branch));
       if (existing.kind === "found") return { url: existing.url, created: false };
       if (existing.kind === "failed") throw new Error(`looking for the PR of ${branch} failed: ${existing.reason}`);
-      const acc = done.accept
-        ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${P.bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}`
-        : "";
-      const text = [`code-factory task ${id} (T3 workflow \`cf@${d.version}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
-        `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
-        `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc,
-        ...(done.runtime === null ? [] : [P.runtimeCheckLine(done.runtime)]), "",
-        "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
+      const text = P.prBody({
+        id, version: d.version, goal: spec.goal, summary: h.summary, verifyCommand: cfg.verifyCommand, commit: h.commit,
+        e2eCommand: cfg.e2eCommand, reviewerModel: cfg.reviewer.model, reviewVerdict: done.review.verdict, rounds: done.rounds,
+        accept: done.accept, runtime: done.runtime,
+      });
       const created = yield* e.promise(() => d.github.createPr({
         cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`,
         body: runtime === null ? text : d.runtime.redact(text, runtime.envFile), isDraft: true,

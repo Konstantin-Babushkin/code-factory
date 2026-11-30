@@ -643,8 +643,6 @@ export const runtimeServicesText = (services: ReadonlyArray<StartedService>): st
   services.map((s) => `- ${s.name}: ${s.containerPorts.length === 0 ? `${s.dnsName} (no port declared)` : s.containerPorts.map((p) => `${s.dnsName}:${p}`).join(", ")}`).join("\n");
 
 export type RuntimeCheck = { readonly commit: string; readonly project: string; readonly services: ReadonlyArray<string>; readonly verdict: "passed" | "failed" };
-export const runtimeCheckLine = (c: RuntimeCheck): string =>
-  `Runtime check: commit ${c.commit}, project ${c.project}, services ${c.services.join(", ") || "none"}: acceptance ${c.verdict} against the running product.`;
 
 // The lock of one repo's runtime (store value: the holder's run id, "" when free). Only setups whose isolationConflicts
 // is not empty take it. A holder that is not live any more is dropped, so a crashed run cannot keep it.
@@ -917,3 +915,34 @@ export const watcherStartBrief = (shift: ActiveShift, nowIso: string): string =>
   ].join("\n");
 
 export const watcherWakeMessage = (nowIso: string): string => `wake: tick at ${nowIso}`;
+
+// The PR body a human reads before merging: goal in one sentence, the implementer's summary, one line of checks.
+// The full spec stays in the run (`cf show`); only failed acceptance criteria are listed.
+export type PrBodyInput = {
+  readonly id: string; readonly version: number; readonly goal: string; readonly summary: string;
+  readonly verifyCommand: string; readonly commit: string; readonly e2eCommand: string | null;
+  readonly reviewerModel: string; readonly reviewVerdict: string; readonly rounds: number;
+  readonly accept: { readonly results: ReadonlyArray<{ readonly criterion: string; readonly met: boolean }> } | null;
+  readonly runtime: RuntimeCheck | null;
+};
+export const firstSentence = (s: string): string => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  const m = /^(.+?[.!?])(?:\s|$)/.exec(flat);
+  return cut(m === null ? flat : m[1], 200);
+};
+export const prBody = (b: PrBodyInput): string => {
+  const failed = b.accept === null ? [] : b.accept.results.filter((x) => !x.met);
+  const checks = [
+    `verify ✅ \`${b.verifyCommand}\` at ${b.commit.slice(0, 7)}`,
+    ...(b.e2eCommand === null ? [] : [`e2e ✅ \`${b.e2eCommand}\``]),
+    `review ${b.reviewVerdict} (${b.reviewerModel}, ${b.rounds} round${b.rounds === 1 ? "" : "s"})`,
+    ...(b.accept === null ? [] : [`acceptance ${b.accept.results.length - failed.length}/${b.accept.results.length}`]),
+    ...(b.runtime === null ? [] : [`local stack ${b.runtime.verdict === "passed" ? "✅" : "❌"} (${b.runtime.project})`]),
+  ];
+  return [
+    firstSentence(b.goal), "", "## Summary", b.summary.trim(), "",
+    `Checks: ${checks.join(" · ")}`,
+    ...(failed.length === 0 ? [] : ["", "Acceptance not met:", bullets(failed.map((x) => x.criterion))]),
+    "", `Task ${b.id} (\`cf@${b.version}\`)`, "", "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n");
+};
