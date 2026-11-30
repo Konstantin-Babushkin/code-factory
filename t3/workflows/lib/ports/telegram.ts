@@ -1,5 +1,5 @@
 // The Telegram bot port of cf-tg (L68): the chat bridge's own bot, one `getUpdates` consumer per token. The token file is read
-// here, at call time, and nowhere else, and only when its mode is 0600; the token and the bot URL (which contains it) never reach
+// here, at call time, and nowhere else, and only when `tokenFileRefusal` passes it; the token and the bot URL (which contains it) never reach
 // a result, a log line or an error text. The port returns typed updates and `{ ok }` results, never an HTTP response or a Bot API
 // object. The real adapter and the fake (t3/tests/fakes/telegram.ts) run one contract suite (t3/tests/contract/telegram.contract.ts).
 import { readFileSync, statSync } from "node:fs";
@@ -61,11 +61,22 @@ const toUpdate = (item: unknown): TelegramUpdate | null => {
 
 type Token = { readonly ok: true; readonly value: string } | { readonly ok: false; readonly reason: string };
 
-// A token another user can read is refused before it is used: the bridge acts on the operator's word.
+export type TokenFileStat = { readonly mode: number; readonly uid: number };
+
+// A token another user can read is refused before it is used: the bridge acts on the operator's word. A root-owned file no one can
+// write is let through: that is a Docker secret (`/run/secrets/*`, mode 0444), and in the single-uid container 0600 would hide it from
+// no process that 0444 shows it to (L71).
+export const tokenFileRefusal = (file: string, stat: TokenFileStat): string | null => {
+  const mode = stat.mode & 0o777;
+  if ((mode & 0o077) === 0) return null;
+  if (stat.uid === 0 && (mode & 0o222) === 0) return null;
+  return `token file ${file} must be mode 0600 or a read-only file owned by root, it is ${mode.toString(8)}`;
+};
+
 const readToken = (file: string): Token => {
   try {
-    const mode = statSync(file).mode & 0o777;
-    if ((mode & 0o077) !== 0) return { ok: false, reason: `token file ${file} must be mode 0600, it is ${mode.toString(8)}` };
+    const refusal = tokenFileRefusal(file, statSync(file));
+    if (refusal !== null) return { ok: false, reason: refusal };
     const value = readFileSync(file, "utf8").trim();
     return value === "" ? { ok: false, reason: `token file ${file} is empty` } : { ok: true, value };
   } catch (error) {

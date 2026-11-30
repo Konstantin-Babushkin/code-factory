@@ -2147,7 +2147,7 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   Not probed: that `store.entry.update` is atomic on T3 (the bounds make a real overlap rare; the lease is the second line). No separate daemon.
 - **Who is heard.** Only a message whose `chat.id` is `chatId` and whose `from.id` is `telegramOperatorId` (alerts.json). Anything else (another chat or user, an edit, a message without text)
   is dropped and logged with the update id and the reason, never its text; its update is still confirmed. Keys: `telegramChatTokenFile` (the bridge's own bot: one `getUpdates`
-  consumer per token, so never cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
+  consumer per token; L71 lets it be cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
   the three unset the tick ends `skipped` naming the key (T-0229: skipped runs stay out of `t3 workflow list`; a `stopped` tick every minute flooded it) and calls neither Telegram nor T3, and `cf-watch` alerts once per distinct set of missing keys
   (`chat-bridge` ledger key; there is no `doctor` command, this alert is the report). The token file must be mode 0600: the adapter refuses another mode before
   any request, and reads the file at every call.
@@ -2198,3 +2198,19 @@ seconds started two threads for one shift, and the later write won (the other th
 - **Rollback.** Revert the change: cf-watcher and cf-tg go back to starting the thread on their own. The lease keys `cf/watcher/thread-lease/*` are read by nobody else.
 
 Reason: tech debt T-0227 (2026-11-29); builds on L64 (one thread per shift) and L68 (cf-tg).
+
+## L71 — cf-tg may poll the alert bot, and takes a read-only root token file (amends L68)
+
+L68 gave the bridge its own bot and refused any token file other users can read. On instance `radar` the operator wants to chat with the bot that
+already sends the alerts, whose token is the Docker secret `/run/secrets/telegram_token` (root, 0444), which the 0600 check refuses.
+
+- **One bot per instance.** The bridge may use cf-watch's token: cf-watch only calls `sendMessage`, so the bridge is still the token's one `getUpdates` consumer.
+  What must hold is one poller per token: a second instance needs its own bot (and its own chat, or both bridges hear every message).
+- **Token file.** `tokenFileRefusal` (`lib/ports/telegram.ts`) passes a file no group or other can read (0600, as before) or a root-owned file no one can write
+  (a Docker secret). Every process in the factory container runs as the one uid `factory`, so 0600 would hide the token from no process that 0444 shows it to;
+  the check still refuses a file another uid could write or a group-readable file of a user.
+- **Options.** (a) Accept a read-only root file [chosen: one rule, no infra change]. (b) Compose long-syntax secret with `mode`/`uid` [not chosen: unverified for
+  `environment:` secrets outside swarm]. (c) Entrypoint copies the secret to a 0600 file [not chosen: a second copy of the token].
+- **Rollback.** Revert the change; point `telegramChatTokenFile` at a 0600 file of the bridge's own bot.
+
+Reason: operator decision (2026-11-30), use the radar alert bot for the watcher chat.

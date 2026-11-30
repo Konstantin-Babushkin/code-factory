@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import { TELEGRAM_LIMIT } from "../workflows/lib/ports/notify.ts";
-import { createTelegram, type TelegramPort, type TelegramUpdate } from "../workflows/lib/ports/telegram.ts";
+import { createTelegram, tokenFileRefusal, type TelegramPort, type TelegramUpdate } from "../workflows/lib/ports/telegram.ts";
 import { telegramContract, TOKEN, type TelegramAnswer, type TelegramScene } from "./contract/telegram.contract.ts";
 import { FakeTelegram } from "./fakes/telegram.ts";
 import { makeTempDir, removeTempDirs } from "./fakes/temp-dirs.ts";
@@ -185,11 +185,29 @@ describe("real telegram adapter: wire and secrecy", () => {
         const logs: string[] = [];
         const port = make(tokenFile(TOKEN, mode), { log: (l) => logs.push(l) });
         const result = await port.getUpdates(null, 1);
-        assert.ok(!result.ok && /must be mode 0600, it is /.test(result.reason), JSON.stringify(result));
+        assert.ok(!result.ok && /must be mode 0600 or a read-only file owned by root, it is /.test(result.reason), JSON.stringify(result));
         assert.equal(api.seen.length, 0);
         assert.ok(!logs.join("\n").includes(TOKEN));
         assert.equal(logs.length, 1);
       });
+    });
+  }
+
+  const ROOT = 0;
+  const FACTORY = 1000;
+  for (const [mode, uid, isAccepted, why] of [
+    [0o600, FACTORY, true, "the owner alone can read it"],
+    [0o400, FACTORY, true, "the owner alone can read it"],
+    [0o444, ROOT, true, "a Docker secret: root's, and no one can write it"],
+    [0o400, ROOT, true, "root's, read-only"],
+    [0o444, FACTORY, false, "others can read a user's file"],
+    [0o644, ROOT, false, "root can write it"],
+    [0o664, ROOT, false, "its group can write it"],
+    [0o666, ROOT, false, "anyone can write it"],
+  ] as const) {
+    test(`tokenFileRefusal: mode ${mode.toString(8)} uid ${uid} is ${isAccepted ? "accepted" : "refused"} (${why})`, () => {
+      const refusal = tokenFileRefusal("/t", { mode: 0o100000 | mode, uid });
+      assert.equal(refusal === null, isAccepted, String(refusal));
     });
   }
 
