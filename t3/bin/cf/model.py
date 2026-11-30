@@ -11,6 +11,7 @@ class Run:
     title: str
     status: str
     detail: str | None
+    repo: str | None
 
 
 @dataclass(frozen=True, slots=True)

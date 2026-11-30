@@ -26,6 +26,20 @@ PROJECT_EXISTS_MARKER = "ProjectAlreadyExistsError"
 T3_TIMEOUT_SECONDS = 60.0
 
 
+def parse_repo(obj: dict[str, Json]) -> str | None:
+    raw_tags = obj.get("tags")
+    if raw_tags is None:
+        return None
+    tags: list[str] = []
+    for tag in as_list(raw_tags, "tags"):
+        if not isinstance(tag, str):
+            raise ShapeError("tag is not a string")
+        tags.append(tag)
+    if tags[:1] != ["cf"] or len(tags) == 1:
+        return None
+    return tags[1]
+
+
 def parse_run(raw: Json) -> Run:
     obj = as_object(raw, "run")
     return Run(
@@ -35,6 +49,7 @@ def parse_run(raw: Json) -> Run:
         title=optional_str(obj, "title") or "",
         status=optional_str(obj, "status") or "",
         detail=optional_str(obj, "detail"),
+        repo=parse_repo(obj),
     )
 
 

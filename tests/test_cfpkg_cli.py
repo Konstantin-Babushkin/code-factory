@@ -11,8 +11,14 @@ from cf_fakes import FakeGit, FakeSpend, FakeT3
 NOW = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
 
 
-def run(run_id: str, title: str, status: str = "running", workflow: str = "cf") -> Run:
-    return Run(run_id, workflow, 4, title, status, None)
+def run(
+    run_id: str,
+    title: str,
+    status: str = "running",
+    workflow: str = "cf",
+    repo: str | None = "code-factory",
+) -> Run:
+    return Run(run_id, workflow, 4, title, status, None, repo)
 
 
 class World:
@@ -68,7 +74,9 @@ def test_ls_shows_live_cf_runs_and_all_shows_ended_ones(
     world.t3.runs = [run("r1", "T-1 live", "waiting"), run("r2", "T-2 done", "completed")]
 
     assert world.cf("ls") == 0
-    assert capsys.readouterr().out.splitlines() == [f"r1  v4  waiting    {'':28}  T-1 live"]
+    assert capsys.readouterr().out.splitlines() == [
+        f"r1  v4  {'code-factory':16}  waiting    {'':28}  T-1 live"
+    ]
     assert world.cf("ls", "--all") == 0
     assert len(capsys.readouterr().out.splitlines()) == 2
 
