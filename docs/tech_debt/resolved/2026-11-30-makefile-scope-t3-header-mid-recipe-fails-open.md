@@ -3,7 +3,8 @@
 Severity: must
 Effort: low
 <!-- Effort low = one focused change finishable in one run (a few files, existing patterns, no new decision, no operator action); high = anything else (a design choice or decision-log entry, several modules, infra or the container, an external account or an operator step). The filing agent sets both labels, never a human. -->
-Status: active
+Status: resolved
+Resolved in: fix(infra): read the new Makefile so a t3 header cut into a host recipe is told from an appended t3 target (T-0242)
 Date: 2026-11-30
 Source: cf watcher day shift 2026-11-30 (feeder empty; same class as the T-0230 review finding)
 Related files:

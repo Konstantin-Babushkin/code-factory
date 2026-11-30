@@ -206,7 +206,11 @@ if printf '%s\n' "$changed" | grep -qx Makefile; then
     log decide "error: cannot diff Makefile $pin..$new"
     exit 1
   fi
-  makefile_scope=$(printf '%s\n' "$makefile_diff" | awk -f infra/factory/makefile_scope.awk)
+  if ! new_makefile=$(git show "$new:Makefile"); then
+    log decide "error: cannot read Makefile at $new"
+    exit 1
+  fi
+  makefile_scope=$(printf '%s\n=== new Makefile ===\n%s\n' "$makefile_diff" "$new_makefile" | awk -f infra/factory/makefile_scope.awk)
   if [ "$makefile_scope" != t3-only ]; then
     log decide "skip: rule Makefile: diff changes more than the t3.* targets; update by hand"
     exit 0

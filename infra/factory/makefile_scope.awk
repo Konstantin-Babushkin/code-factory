@@ -1,10 +1,28 @@
-# Reads `git diff -U0 <pin> <new> -- Makefile` on stdin and prints `t3-only` when every changed line
-# belongs to a t3.* target (its header, recipe or .PHONY name), else `other` (L52). Fails closed:
-# an empty, garbled or unlocatable diff is `other`. The target of a recipe line comes from the
-# hunk header's function context (restored when the hunk's added lines start, as they sit in the new file), the last unindented line above the hunk that starts with a
+# Reads `git diff -U0 <pin> <new> -- Makefile` on stdin, then a `=== new Makefile ===` line and the new
+# Makefile, and prints `t3-only` when every changed line belongs to a t3.* target (its header, recipe or
+# .PHONY name), else `other` (L52). Fails closed: an empty, garbled or unlocatable diff is `other`. The
+# target of a recipe line comes from the hunk header's function context (restored when the hunk's added
+# lines start, as they sit in the new file), the last unindented line above the hunk that starts with a
 # letter, `_` or `$` (git's default funcname rule).
+# A t3.* header added or removed without a counterpart in a hunk whose context is a host target is
+# `other` when the next line of the new Makefile after the hunk (blank and `#` lines skipped, a blank
+# line does not end a recipe) is a recipe line: the header was cut into the host recipe. `git diff -U0`
+# does not show that line, hence the new Makefile. Without it the hunk is `other`.
 function is_t3_header(text) {
   return text ~ /^t3\.[A-Za-z0-9_-]+:/
+}
+
+function close_hunk() {
+  if (is_in_hunk && !ctx_t3 && header_balance != 0) pending[++pending_count] = hunk_next
+  header_balance = 0
+}
+
+function is_recipe_line_after(line_number,    i) {
+  for (i = line_number; i <= new_count; i++) {
+    if (new_lines[i] ~ /^[ \t]*$/ || new_lines[i] ~ /^#/) continue
+    return new_lines[i] ~ /^\t/
+  }
+  return 0
 }
 
 BEGIN {
@@ -14,12 +32,29 @@ BEGIN {
   in_t3 = 0
   ctx_t3 = 0
   last_sign = ""
+  header_balance = 0
+  pending_count = 0
+  has_new_makefile = 0
+  new_count = 0
 }
+
+/^=== new Makefile ===$/ {
+  close_hunk()
+  has_new_makefile = 1
+  next
+}
+
+has_new_makefile { new_lines[++new_count] = $0; next }
 
 !is_in_hunk && /^(diff --git |index |--- |\+\+\+ )/ { next }
 
 /^@@ -[0-9][0-9,]* \+[0-9][0-9,]* @@/ {
+  close_hunk()
   is_in_hunk = 1
+  match($0, /\+[0-9]+(,[0-9]+)?/)
+  split(substr($0, RSTART + 1, RLENGTH - 1), new_span, ",")
+  span_length = (new_span[2] == "" ? 1 : new_span[2] + 0)
+  hunk_next = new_span[1] + (span_length == 0 ? 1 : span_length)
   sub(/^@@ [^@]* @@ ?/, "")
   ctx_t3 = is_t3_header($0)
   in_t3 = ctx_t3
@@ -48,6 +83,7 @@ is_in_hunk && /^[-+]/ {
     next
   }
   if (is_t3_header(text)) {
+    header_balance += (sign == "+" ? 1 : -1)
     in_t3 = 1
     next
   }
@@ -58,6 +94,13 @@ is_in_hunk && /^[-+]/ {
 { is_other = 1 }
 
 END {
+  close_hunk()
+  for (i = 1; i <= pending_count; i++) {
+    if (!has_new_makefile || is_recipe_line_after(pending[i])) {
+      print "makefile_scope: t3 header cut into a host target recipe; other" > "/dev/stderr"
+      is_other = 1
+    }
+  }
   for (name in phony) {
     if (phony[name] != 0 && name !~ /^t3\./) is_other = 1
   }

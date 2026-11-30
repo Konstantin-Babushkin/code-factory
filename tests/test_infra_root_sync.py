@@ -29,6 +29,8 @@ t3.test:
 """
 T3_ONLY_MAKEFILE = MAKEFILE_BODY.replace("echo one", "echo two")
 FACTORY_MAKEFILE = MAKEFILE_BODY.replace("echo verify", "echo verify twice")
+HOST_RECIPE_MAKEFILE = "factory.up: g\n\techo a\n\techo b\n"
+T3_HEADER_CUT_INTO_HOST_RECIPE = "factory.up: g\n\techo a\nt3.x:\n\techo b\n"
 SKIPPED_LINE = re.compile(r"factory-update root: skip: (.*)")
 
 
@@ -181,6 +183,35 @@ def test_sync_goes_on_when_the_makefile_diff_touches_only_t3_targets(hosts: Host
     hosts.sync()
 
     assert hosts.head() == new
+
+
+def test_sync_leaves_the_root_when_a_t3_header_is_cut_into_a_host_recipe(hosts: Hosts) -> None:
+    base = hosts.publish(Makefile=HOST_RECIPE_MAKEFILE)
+    git(hosts.root, "merge", "--ff-only", "-q", "origin/main")
+    hosts.publish(Makefile=T3_HEADER_CUT_INTO_HOST_RECIPE)
+
+    result = hosts.sync()
+
+    assert skip_reason(result).startswith("rule Makefile:")
+    assert hosts.head() == base
+
+
+def test_sync_leaves_the_root_when_the_new_makefile_cannot_be_read(hosts: Hosts) -> None:
+    hosts.publish(Makefile=T3_ONLY_MAKEFILE)
+    fake_bin = hosts.root.parent / "bin"
+    fake_bin.mkdir()
+    real_git = run(("which", "git"), cwd=hosts.root, env=GIT_ENV, timeout=30).stdout.strip()
+    write_script(fake_bin / "git", f'[ "$1" = show ] && exit 1\nexec {real_git} "$@"')
+
+    result = run(
+        ("sh", str(SYNC)),
+        cwd=hosts.root,
+        env={**GIT_ENV, "PATH": f"{fake_bin}:{GIT_ENV['PATH']}"},
+        timeout=30,
+    )
+
+    assert skip_reason(result).startswith("cannot read Makefile at")
+    assert hosts.head() == hosts.first
 
 
 def test_sync_leaves_the_root_when_origin_main_is_unknown(tmp_path: Path) -> None:
