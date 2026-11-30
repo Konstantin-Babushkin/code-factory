@@ -512,11 +512,11 @@ test("a stored state that does not fit its schema ends the tick stopped, never p
   assert.match(outcome!.reason ?? "", /^cf-tg cycle failed: state does not fit its schema/);
 });
 
-test("the bridge stays off with no operator user id: the tick ends stopped, naming the key, and calls neither Telegram nor T3", async () => {
+test("the bridge stays off with no operator user id: the tick ends skipped, naming the key, and calls neither Telegram nor T3", async () => {
   const alerts = { timezone: "Asia/Singapore", chatId: CHAT, telegramChatTokenFile: "/secrets/chat-bot", telegramTokenFile: "/secrets/alerts-bot" };
   const w = new World({ alerts });
   const [outcome] = await w.ticks(1);
-  assert.deepEqual(outcome, { status: "stopped", reason: "chat bridge off: telegramOperatorId not set in alerts.json", restarts: 0 });
+  assert.deepEqual(outcome, { status: "skipped", reason: "chat bridge off: telegramOperatorId not set in alerts.json", restarts: 0 });
   assert.deepEqual(w.telegram.polls, []);
   assert.equal(w.t3.calls, 0);
 });
@@ -524,7 +524,7 @@ test("the bridge stays off with no operator user id: the tick ends stopped, nami
 test("the bridge needs its own bot token: cf-watch's telegramTokenFile does not count", async () => {
   const w = new World({ alerts: { chatId: CHAT, telegramTokenFile: "/secrets/alerts-bot", telegramOperatorId: OPERATOR } });
   const [outcome] = await w.ticks(1);
-  assert.equal(outcome!.reason, "chat bridge off: telegramChatTokenFile not set in alerts.json");
+  assert.deepEqual(outcome, { status: "skipped", reason: "chat bridge off: telegramChatTokenFile not set in alerts.json", restarts: 0 });
 });
 
 test("a broken config ends the tick stopped with the reason and calls neither Telegram nor T3", async () => {

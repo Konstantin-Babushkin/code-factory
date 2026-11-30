@@ -1,8 +1,9 @@
 // The body of a cf-tg tick on the engine port (L68), so the fake engine can run it: one `cycle` step that reads the config and
 // runs lib/chat-cycle.ts for about 50 s. cf-tg.ts wires it to T3 (`every("1 minute")`: a cycle is shorter than the interval, so two
 // cycles never overlap; measured on T3 0.1.12, a step longer than the interval does overlap the next tick). A tick that
-// does nothing ends `stopped` with the reason, never `paused`: the bridge is off while a key is unset, and the failure of one
-// cycle (Telegram down, a bad config file) is data for the next tick. Policy, tg and the thread module come in as arguments (a static
+// does nothing ends with the reason, never `paused`. A tick that finds the bridge off (a key is unset, a state that does not change
+// and that cf-watch alerts on once) ends `skipped`, so the 1440 runs a day stay out of `t3 workflow list`; the failure of one cycle
+// (Telegram down, a bad config file, another cycle's lease) ends `stopped`, so it stays visible and is data for the next tick. Policy, tg and the thread module come in as arguments (a static
 // runtime import of a lib file would be served from the T3 module cache, see watch.ts).
 import type { Engine, Flow, Sch } from "./ports/engine.ts";
 import type { HostPort } from "./ports/host.ts";
@@ -90,6 +91,7 @@ export const createChatTick = (deps: ChatTickDeps): ChatTick => {
     // stepTry: a state entry that does not fit its schema, or a store that fails, ends the tick instead of pausing it.
     const cycled = yield* engine.stepTry("cycle", deps.schemas.cycled, cycle);
     if (cycled.outcome === "failed") return yield* engine.stop(`cf-tg cycle failed: ${policy.tail(cycled.reason, 300)}`);
+    if (cycled.value.kind === "off") return yield* engine.skip(cycled.value.text);
     if (cycled.value.kind !== "ran") return yield* engine.stop(cycled.value.text);
     return cycled.value.text;
   };
