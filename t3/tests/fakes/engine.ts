@@ -13,6 +13,8 @@ export type JournalEntry = { readonly name: string; readonly kind: JournalKind; 
 
 // Ends the run as T3's `stop` does.
 export class Stopped extends Error {}
+// Ends the run as T3's `skip` does.
+export class Skipped extends Error {}
 // The script gave no answer: the run waits there (a person has not answered yet).
 export class Blocked extends Error {}
 // A simulated restart of the server.
@@ -56,7 +58,7 @@ export const minutesOf = (duration: string): number => {
 };
 
 export type RunOutcome = {
-  readonly status: "completed" | "stopped" | "failed" | "waiting" | "cancelled";
+  readonly status: "completed" | "stopped" | "skipped" | "failed" | "waiting" | "cancelled";
   readonly result?: unknown;
   readonly reason?: string;
   readonly waitingOn?: string;
@@ -64,7 +66,7 @@ export type RunOutcome = {
 };
 
 const MAX_JOURNAL = 2000;
-const isSentinel = (err: unknown): boolean => err instanceof Stopped || err instanceof Blocked || err instanceof Crash;
+const isSentinel = (err: unknown): boolean => err instanceof Stopped || err instanceof Skipped || err instanceof Blocked || err instanceof Crash;
 
 export class Fx<A> implements Eff<A> {
   readonly exec: () => Promise<A>;
@@ -194,6 +196,9 @@ export class FakeEngine {
     stop: (reason) => new Fx<never>(async () => {
       throw new Stopped(reason);
     }),
+    skip: (reason) => new Fx<never>(async () => {
+      throw new Skipped(reason);
+    }),
     logInfo: (message) => new Fx(async () => {
       this.logs.push(message);
     }),
@@ -254,6 +259,10 @@ export class FakeEngine {
         if (err instanceof Stopped) {
           await this.end("stopped", onEnd);
           return { status: "stopped", reason: err.message, restarts: this.restarts };
+        }
+        if (err instanceof Skipped) {
+          await this.end("skipped", onEnd);
+          return { status: "skipped", reason: err.message, restarts: this.restarts };
         }
         await this.end("failed", onEnd);
         return { status: "failed", reason: err instanceof Error ? err.message : String(err), restarts: this.restarts };

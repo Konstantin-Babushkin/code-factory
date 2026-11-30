@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { Eff, Sch } from "../workflows/lib/ports/engine.ts";
 import { createT3Engine } from "../workflows/lib/ports/engine-t3.ts";
-import { createFakeT3, none, NULL_SCHEMA, runEffect, some, StoppedRun } from "./fakes/t3-globals.ts";
+import { createFakeT3, none, NULL_SCHEMA, runEffect, SkippedRun, some, StoppedRun } from "./fakes/t3-globals.ts";
 
 const setup = () => {
   const fake = createFakeT3();
@@ -104,6 +104,12 @@ test("stop ends the run with its reason", async () => {
   const { fake, engine, run } = setup();
   await assert.rejects(run(engine.stop("held")), (e: unknown) => e instanceof StoppedRun && e.message === "held");
   assert.deepEqual(fake.calls, [{ op: "T3.stop", args: ["held"] }]);
+});
+
+test("skip ends the run as skipped with its reason", async () => {
+  const { fake, engine, run } = setup();
+  await assert.rejects(run(engine.skip("idle")), (e: unknown) => e instanceof SkippedRun && e.message === "idle");
+  assert.deepEqual(fake.calls, [{ op: "T3.skip", args: ["idle"] }]);
 });
 
 test("promise: the dependency runs when the effect runs, not before, and its value comes back", async () => {
