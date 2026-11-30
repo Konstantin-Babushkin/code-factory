@@ -2065,6 +2065,8 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
 
 ## L65 — Watcher feeds code-factory and enji-guard-radar: debt it files, and ideas the human marked `Ready: yes` (amends the feeder rule of L63, L64)
 
+> Amended by L74: the repos fed are the ones with `debt.enabled: true` in the instance's repo configs, not the two named here.
+
 The human wants cf to keep working on enji-guard-radar with nobody around (decided 2026-11-28). The "feeder empty" rule of L63 filed debt for
 code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two ideas and `debt.enabled: false`.
 
@@ -2254,3 +2256,17 @@ Reason: operator decision (2026-11-30), one pipeline body with the runtime check
 - **Rollback.** Revert the change and this entry; `cf-debt` goes back to skipping ended items silently. No store or repo state to clean.
 
 Reason: operator decision (2026-11-30), task T-0237.
+
+## L74 — The watcher feeds the repos with `debt.enabled: true`, not a named list (amends L65)
+
+L65 and the watcher skill named `code-factory` and `enji-guard-radar`. On 2026-11-30 the operator stopped radar (`debt.enabled: false`) and created an instance
+for another project; the skill still told every watcher to feed radar and had no rule for the new repo.
+
+- **Feeder set.** Every `~/.t3/workflows/config/repos/*.json` of the instance whose `debt.enabled` is true, read on each pass; its `project` is the repo path.
+  `debt.enabled` is the operator's opt-in: a repo with it false (or without a config) is not fed, ideas included. Radar's ready ideas are no longer fed while it is false.
+- **Unchanged from L65.** Empty repo, ready idea first then debt, the once-only `cf/watcher/fed/<repo>/<idea file>` key, one fed task per pass across all repos, no invented features.
+- **Where.** The skill alone (`.ai_skills/watcher/SKILL.md` sections 1 and 2), as for L65: the set is a directory read and a field check; no code in `lib/policy.ts`.
+- **Not chosen.** A repo list in `watcher.json` (a second place to keep in step with the repo configs).
+- **Rollback.** Revert this entry and the skill edit; the skill goes back to the two named repos. Fed keys stay as they are.
+
+Reason: operator decision (2026-11-30), task T-0247.
