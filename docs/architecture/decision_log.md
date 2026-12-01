@@ -2270,3 +2270,27 @@ for another project; the skill still told every watcher to feed radar and had no
 - **Rollback.** Revert this entry and the skill edit; the skill goes back to the two named repos. Fed keys stay as they are.
 
 Reason: operator decision (2026-11-30), task T-0247.
+
+## L75 — cf@9: a run frees its slot while it waits on a person at the spec gate, the plan gate or a failed-step ask (amends L59)
+
+Until now a run gave its running slot back only at the human PR review gate (`slot-release-0`, counted as reviewing against `wipReviewCap`). At the spec gate
+(up to 7 days), the plan gate (7 days) and the retry/stop ask after a failed agent step (3 days) it kept the slot, so a slot of `maxRunning` sat idle while a human was away
+and the repo's other tasks waited for it.
+
+- **Options.** (a) Free the slot at those three asks, switchable per repo, freeing by default [chosen: the idle slot is the problem; a repo can still keep today's behaviour]. (b) Free it always, no switch [not
+  chosen: no way back for a repo whose people answer within minutes and whose slot is scarce for another reason]. (c) Count these runs as reviewing too [not chosen: they are not in review; the cap
+  would then block new tasks for runs that have no PR].
+- **Decision.** New repo config field `holdSlotWhenBlocked: boolean`, default `false` (a config without it is `false`). cf@9 with it `false` releases the run's running slot in a step right
+  before each of those asks (`slot-release-spec-<k>`, `slot-release-plan-<k>`, `slot-release-failed-<step>`) and, when the answer lets the run go on (`approve`, `revise`, `retry`), takes
+  a slot again (`slot-<ask>-<k>-<i>`, waits on `cf-slot` like a start slot) with no review cap check, as the `h<k>` re-acquire after the review gate does. On `close`, `stop` or no
+  answer the run takes none. The run is never marked reviewing. With `true` cf@9 keeps the slot through the asks and has the steps of cf@8. A usage-limit failure asks nobody and keeps the slot.
+- **Pure decision.** `policy.releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask })`, table-tested; cf@8 never frees (its steps cannot change while runs of it are live).
+- **Amends** the slot rules of the review gate only by adding asks: the review gate itself (`slot-release-0`, reviewing, `h<k>` re-acquire, the cap) is unchanged. `onEnd` still frees whatever slot the run holds; it is idempotent, so a run that ends while waiting at an ask (holding none) is fine.
+- **Cost.** After the answer a run may wait for a slot (up to the ten-minute re-check or a `cf-slot` signal) with its worktree and agent thread idle; a repo at `maxRunning` can thus have more
+  started-but-waiting runs than slots. That is the point of the change; set `holdSlotWhenBlocked: true` to keep a run's place.
+- **Versions.** cf@8 stays registered, with its snapshot untouched, until `cf ls --all` shows none of its runs unfinished; `cf add` and `cf-debt` start cf@9. One body in `lib/pipeline.ts`, switched on `version`
+  (as cf@6 to cf@8 were); `t3/tests/step-names.test.ts` pins both versions.
+- **Rollback.** Set `holdSlotWhenBlocked: true` in a repo's config for cf@8's behaviour on new runs (runs in flight keep the payload they started with), or revert this change and register only cf@8 again
+  once no cf@9 run is unfinished (a run of a deleted version cannot be resumed; check `cf ls --all`).
+
+Reason: operator decision (2026-12-01), task T-0250.
