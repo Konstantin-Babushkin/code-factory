@@ -146,11 +146,14 @@ test("debtRunState startedKeys has every run key, a keyless run as the empty str
   assert.deepEqual([...debtRunState([], new Set(), "r").startedKeys], []);
 });
 
-test("debtBrief tells the agent to move the item to the sibling resolved dir, never to delete it", () => {
+test("debtBrief tells the agent to move the item to the resolved dir next to the top active dir, never to delete it", () => {
   const cases: ReadonlyArray<[string, string]> = [
     ["docs/tech_debt/active/a.md", "docs/tech_debt/resolved/"],
     ["debt/active/a.md", "debt/resolved/"],
     ["active/a.md", "resolved/"],
+    ["docs/tech_debt/active/ready/a.md", "docs/tech_debt/resolved/"],
+    ["docs/tech_debt/active/ready/deep/a.md", "docs/tech_debt/resolved/"],
+    ["docs/tech_debt/open/a.md", "docs/tech_debt/resolved/"],
   ];
   for (const [path, resolved] of cases) {
     const brief = debtBrief(path, "# T\nBody");
