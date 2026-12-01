@@ -368,9 +368,17 @@ const debtOnce = Effect.gen(function* () {
       if (shown.ok) texts.set(f, shown.text);
       else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.reason, 200)}`);
     }
-    const reviewing = yield* store.entry(`cf/slots/${repo}/reviewing`, Schema.Array(Schema.String)).get;
+    const reviewingKey = `cf/slots/${repo}/reviewing`;
+    const read = yield* Effect.match(store.entry(reviewingKey, Schema.Array(Schema.String)).get, {
+      onFailure: (error) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }),
+      onSuccess: (value) => ({ ok: true as const, ids: Option.getOrElse(value, () => [] as ReadonlyArray<string>) }),
+    });
+    if (!read.ok) {
+      yield* Effect.logWarning(`debt feed skipped: ${repo}: reading ${reviewingKey} failed: ${tail(read.reason, 200)}`);
+      continue;
+    }
     const pass = debtFeedPass({
-      repo, files, texts, runs: all, liveIds: live, reviewingIds: new Set(Option.getOrElse(reviewing, () => [])), maxQueued: debt.maxQueued, prefer: debt.prefer,
+      repo, files, texts, runs: all, liveIds: live, reviewingIds: new Set(read.ids), maxQueued: debt.maxQueued, prefer: debt.prefer,
     });
     yield* Effect.logInfo(debtFeedLine(repo, pass.queued, pass.inReview, debt.maxQueued));
     for (const f of pass.toStart) {
