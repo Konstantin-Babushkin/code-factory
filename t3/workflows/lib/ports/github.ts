@@ -37,13 +37,13 @@ export type PrView = {
   readonly mergeability: Mergeability;
   readonly mergeStatus: MergeStatus;
   readonly mergeCommit: string | null;
-  readonly checks: ReadonlyArray<PrCheck>;
   readonly reviews: ReadonlyArray<PrReview>;
   readonly comments: ReadonlyArray<PrComment>;
 };
 
 export type PrFailure = PolicyModule.PrFailure;
 export type ReadPrResult = { readonly kind: "read"; readonly pr: PrView } | PrFailure;
+export type ReadChecksResult = { readonly kind: "read"; readonly checks: ReadonlyArray<PrCheck> } | PrFailure;
 export type CreatePrResult = { readonly kind: "created"; readonly url: string } | { readonly kind: "failed"; readonly reason: string };
 export type FindPrResult = { readonly kind: "found"; readonly url: string } | PrFailure;
 export type ReadyResult = { readonly kind: "ready" } | PrFailure;
@@ -73,7 +73,9 @@ export interface GitHubPort {
   // The PR of a branch (any state gh finds for it), read from the repository at `cwd`.
   findPrForBranch(cwd: string, branch: string): Promise<FindPrResult>;
   // With `since` (ISO time), only the reviews and comments written after it.
+  // No checks: a token that cannot read them (statusCheckRollup) still reads the state, reviews and comments.
   readPr(pr: PullRequestRef, options?: { readonly since?: string }): Promise<ReadPrResult>;
+  readChecks(pr: PullRequestRef): Promise<ReadChecksResult>;
   // GitHub creates the revert PR asynchronously: looks a few times for the open one that reverts `pr`.
   findRevertPr(pr: PullRequestRef, prTitle: string): Promise<FindPrResult>;
   // After a refused merge: what the refusal means (re-reads until GitHub knows the mergeability).
@@ -231,7 +233,7 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return base === null ? { kind: "failed", reason: `gh pr view gave an unreadable answer: ${P.tail(run.stdout, REASON_LIMIT)}` } : { kind: "read", base };
   };
 
-  const readChecks = async (pr: PullRequestRef): Promise<{ readonly kind: "read"; readonly checks: ReadonlyArray<PrCheck> } | PrFailure> => {
+  const readChecks = async (pr: PullRequestRef): Promise<ReadChecksResult> => {
     const run = await gh(["pr", "checks", pr.url, "--json", CHECK_FIELDS], pr.project);
     const checks = parseChecks(run.stdout);
     if (checks !== null) return { kind: "read", checks };
@@ -249,9 +251,8 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
   };
 
   const readPr = async (pr: PullRequestRef, options: { readonly since?: string } = {}): Promise<ReadPrResult> => {
-    const [base, checks, inline] = await Promise.all([readBase(pr), readChecks(pr), readInline(pr)]);
+    const [base, inline] = await Promise.all([readBase(pr), readInline(pr)]);
     if (base.kind !== "read") return base;
-    if (checks.kind !== "read") return checks;
     if (inline.kind !== "read") return inline;
     const since = options.since;
     const isNew = (at: string): boolean => since === undefined || at > since;
@@ -260,7 +261,6 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
       kind: "read",
       pr: {
         ...rest,
-        checks: checks.checks,
         reviews: rest.reviews.filter((r) => isNew(r.submittedAt)),
         comments: [...conversation, ...inline.comments].filter((c) => isNew(c.createdAt)),
       },
@@ -360,5 +360,5 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return yield* cfg.effects.waitForChecks(name, pr, timeout);
   }
 
-  return { createPr, findPrForBranch, readPr, findRevertPr, explainMergeRefusal, markReady, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks };
+  return { createPr, findPrForBranch, readPr, readChecks, findRevertPr, explainMergeRefusal, markReady, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks };
 };

@@ -94,6 +94,17 @@ test("human gate: no answer polls GitHub, a PR merged elsewhere ends the run", a
   assert.equal((r.outcome.result as { outcome: string }).outcome, "merged on GitHub");
 });
 
+test("human gate: a poll that cannot read the PR logs GitHub's reason and polls again; a later merge still ends the run", async () => {
+  const denied = "gh pr view failed (exit 1): Resource not accessible by personal access token";
+  const r = await runScenario({
+    config: baseConfig, asks: [[/^human-/, () => null]],
+    setup: (w) => { w.github.pollFailures = [denied]; w.github.polls = [{ state: "merged", changesRequested: null }]; },
+  });
+  assert.equal((r.outcome.result as { outcome: string }).outcome, "merged on GitHub");
+  const line = r.engine.logs.find((l) => l.includes("pr-poll-1: could not read"));
+  assert.ok(line?.endsWith(`state unknown until the next poll: ${denied}`), r.engine.logs.join("\n"));
+});
+
 test("human gate: no answer, a PR closed on GitHub stops the run", async () => {
   const r = await runScenario({
     config: baseConfig, asks: [[/^human-/, () => null]], setup: (w) => { w.github.polls = [{ state: "closed", changesRequested: null }]; },

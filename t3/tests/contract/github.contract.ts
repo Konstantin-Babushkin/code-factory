@@ -10,11 +10,14 @@ import type { Flow, PullRequestRef, PullRequestStanding } from "../../workflows/
 import { driveFlow } from "../fakes/engine.ts";
 import type { GhScene } from "../fakes/gh-fixtures.ts";
 
+// A PR as the contract seeds it: what readPr reports, plus what readChecks reports.
+export type SeedPr = PrView & { readonly checks: ReadonlyArray<PrCheck> };
+
 export type Scene = {
   readonly name: string;
   readonly files: GhScene;
   // The PR as the port reports it. A number as a body stands for a long text of that length (only its length is compared).
-  readonly seed: PrView;
+  readonly seed: SeedPr;
   readonly hasExactBodies: boolean;
 };
 
@@ -54,7 +57,7 @@ const checks = (counts: { passing: number; skipped: number }, failing: ReadonlyA
   ...Array.from({ length: counts.skipped }, (_, i): PrCheck => ({ name: `skipped ${i}`, state: "skipped", link: `https://ci.example/s${i}` })),
   ...failing.map((f): PrCheck => ({ ...f, state: "failing" })),
 ];
-const view = (v: Omit<PrView, "checks" | "reviews" | "comments"> & Partial<Pick<PrView, "checks" | "reviews" | "comments">>): PrView =>
+const view = (v: Omit<SeedPr, "checks" | "reviews" | "comments"> & Partial<Pick<SeedPr, "checks" | "reviews" | "comments">>): SeedPr =>
   ({ checks: [], reviews: [], comments: [], ...v });
 
 const FAILING_CHECK = { name: "fail", link: "https://github.com/Konstantin-Babushkin/code-factory-smoke/actions/runs/45964581207/job/140390101460" };
@@ -137,13 +140,15 @@ const GONE = ref(`${REPO}/pull/99999`);
 // What of a PR the contract compares: structure everywhere, long texts by their length.
 const shape = (pr: PrView, hasExactBodies: boolean) => {
   const text = (body: string): string | number => (hasExactBodies ? body : body.length);
-  const count = (state: PrCheck["state"]): number => pr.checks.filter((c) => c.state === state).length;
   return {
     state: pr.state, isDraft: pr.isDraft, mergeability: pr.mergeability, mergeStatus: pr.mergeStatus, mergeCommit: pr.mergeCommit,
     reviews: pr.reviews.map((r) => [r.state, r.author, r.submittedAt, text(r.body)]),
     comments: pr.comments.map((c) => [c.author, c.createdAt, c.path, c.line, text(c.body)]),
-    checks: { passing: count("passing"), pending: count("pending"), skipped: count("skipped"), failing: pr.checks.filter((c) => c.state === "failing").map((c) => ({ name: c.name, link: c.link })) },
   };
+};
+const checksShape = (checks: ReadonlyArray<PrCheck>) => {
+  const count = (state: PrCheck["state"]): number => checks.filter((c) => c.state === state).length;
+  return { passing: count("passing"), pending: count("pending"), skipped: count("skipped"), failing: checks.filter((c) => c.state === "failing").map((c) => ({ name: c.name, link: c.link })) };
 };
 
 export const githubContract = (subject: GitHubSubject): void => {
@@ -151,17 +156,24 @@ export const githubContract = (subject: GitHubSubject): void => {
 
   describe(`github port: ${subject.name}`, () => {
     for (const scene of ALL_SCENES) {
-      test(`reading a PR that is ${scene.name} gives its state, mergeability, checks, reviews and comments`, async () => {
+      test(`reading a PR that is ${scene.name} gives its state, mergeability, reviews and comments`, async () => {
         const read = await use().port.readPr(ref(scene.seed.url));
         assert.equal(read.kind, "read");
         if (read.kind !== "read") return;
         assert.deepEqual(shape(read.pr, scene.hasExactBodies), shape(scene.seed, scene.hasExactBodies));
         assert.equal(read.pr.url, scene.seed.url);
       });
+      test(`reading the checks of a PR that is ${scene.name} gives them by state, the failing ones with their links`, async () => {
+        const read = await use().port.readChecks(ref(scene.seed.url));
+        assert.equal(read.kind, "read");
+        if (read.kind !== "read") return;
+        assert.deepEqual(checksShape(read.checks), checksShape(scene.seed.checks));
+      });
     }
 
     test("a PR that does not exist is not-found, not an error", async () => {
       assert.deepEqual(await use().port.readPr(GONE), { kind: "not-found" });
+      assert.deepEqual(await use().port.readChecks(GONE), { kind: "not-found" });
     });
 
     test("with `since`, only the reviews and comments written after it are returned", async () => {
