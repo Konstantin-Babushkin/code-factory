@@ -4,7 +4,9 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@8, the only registered version (L59, L60, L61, L62, L72). Do not rename, reorder or re-type a
+// This is the body of cf@8 and cf@9, the registered versions (L59, L60, L61, L62, L72, L75): `d.version` is the only switch inside it.
+// cf@9 adds the steps `slot-release-<ask>-<k>` and `slot-<ask>-<k>-<i>` around the spec gate, the plan gate and the failed-step ask
+// (`askPerson`), unless the repo config sets `holdSlotWhenBlocked`; cf@8 has none of them. Do not rename, reorder or re-type a
 // step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
 // follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
 // needs one that fails there, else the cycle sends it back like a failed verify.
@@ -20,7 +22,7 @@
 //     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
-import type { AgentOptions, AgentTry, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
+import type { AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
 import type { GitHubPort } from "./ports/github.ts";
 import type { ProductRuntimePort } from "./ports/runtime.ts";
 import type * as BudgetModule from "./budget.ts";
@@ -57,6 +59,8 @@ export type Cfg = {
   readonly maxHumanRounds: number;
   readonly maxRunning: number;
   readonly wipReviewCap: number;
+  // cf@9 (L75): true keeps the run slot while the run waits on a person at the spec gate, the plan gate or a failed-step ask.
+  readonly holdSlotWhenBlocked?: boolean;
   readonly mergeMethod: "squash" | "merge" | "rebase";
   readonly yolo?: boolean;
   // Runs one test file of the red check; `{{file}}` is its quoted path. null: the built-in runner of the file's kind.
@@ -246,7 +250,7 @@ export type Pipeline = {
 
 // What the log lines of a run name.
 type RunName = { readonly id: string; readonly runId: string };
-type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
+type Who = { label: string; id: string; budget: BudgetModule.Budget | null; task: Task; runId: string };
 type Ctx = {
   task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts;
   // null: no runtime check in this run (the repo did not switch it on).
@@ -384,6 +388,24 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* awaitPauseEnd(n);
   }
 
+  // An ask that waits on a person. cf@9 (L75), unless the repo sets `holdSlotWhenBlocked`, gives the run slot back for the
+  // wait and takes it again (no review cap check, not counted as reviewing) when `isGoingOn` says the run goes on.
+  // `tag` is unique per ask, so the slot steps are too.
+  function* askPerson(
+    who: Who, kind: PolicyModule.BlockedAsk, tag: string, name: string, options: AskOptions, isGoingOn: (answer: Answer) => boolean,
+  ): Flow<Answer | null> {
+    const { task, runId } = who;
+    const holdSlotWhenBlocked = task.config.holdSlotWhenBlocked ?? false;
+    if (!P.releasesSlotAtAsk({ version: d.version, holdSlotWhenBlocked, ask: kind })) return yield* e.ask(name, options);
+    yield* e.step(`slot-release-${tag}`, S.void, function* () {
+      yield* releaseSlot(task.repo, runId);
+      yield* e.logInfo(`${who.id} slot released while waiting at the ${kind} ask ${name} (run ${runId})`);
+    });
+    const answer = yield* e.ask(name, options);
+    if (answer !== null && isGoingOn(answer)) yield* acquire(task, runId, tag, false, `after the ${kind} ask ${name}`);
+    return answer;
+  }
+
   // After a failed attempt: a usage limit becomes a global pause (the caller tries again); any other failure asks a
   // person (retry / stop) and stops the task on stop.
   function* settleFailure(who: Who, name: string, n: string, reason: string): Flow<void> {
@@ -391,13 +413,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       yield* e.step(`${n}/limit`, S.void, () => setPause(60, `${who.label}: ${reason}`.slice(0, 300)));
       return;
     }
-    const ans = yield* e.ask(`${n}/failed`, {
+    const ans = yield* askPerson(who, "failure", `failed-${n}`, `${n}/failed`, {
       title: `${who.label}: agent step ${name} failed`,
       kind: "failure",
       choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
       data: { reason },
       timeout: "3 days",
-    });
+    }, (answer) => answer.choice !== "stop");
     if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${reason}`);
   }
 
@@ -416,9 +438,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
   }
 
-  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean): Flow<void> {
+  // `taken` names the line said, inside the step that got the slot, when it does.
+  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean, taken: string | null = null): Flow<void> {
     for (let i = 1; ; i++) {
-      const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, () => tryAcquire(task.repo, runId, task.config, checkReview));
+      const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, function* () {
+        const isGot = yield* tryAcquire(task.repo, runId, task.config, checkReview);
+        if (isGot && taken !== null) yield* e.logInfo(`${task.id ?? task.title} slot taken again (run ${runId}): ${taken}`);
+        return isGot;
+      });
       if (got) return;
       yield* e.wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes" });
     }
@@ -438,14 +465,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // A gate on a stage's output: auto passes when ambiguity is low and nothing is asked; otherwise a person
   // approves, answers (revise), or closes. Returns the final value and the answers given.
   function* gate<A extends { ambiguity: number; questions?: ReadonlyArray<string> }>(
-    who: Who, stage: string, mode: GateKind, maxAmbiguity: number,
+    who: Who, stage: "spec" | "plan", mode: GateKind, maxAmbiguity: number,
     first: A, thread: Thread, returns: Sch<A>, show: (a: A) => string,
   ): Flow<{ value: A; answers: ReadonlyArray<string> }> {
     let value = first;
     const answers: string[] = [];
     for (let n = 1; n <= 5; n++) {
       if (P.gateDecision(mode, value.ambiguity, value.questions ?? [], maxAmbiguity) === "pass") return { value, answers };
-      const ans = yield* e.ask(`${stage}-gate-${n}`, {
+      const ans = yield* askPerson(who, stage, `${stage}-${n}`, `${stage}-gate-${n}`, {
         title: `${who.label}: approve the ${stage}?`,
         kind: stage,
         choices: [
@@ -455,7 +482,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         ],
         data: { [stage]: value, text: show(value) },
         timeout: "7 days",
-      });
+      }, (answer) => answer.choice !== "close");
       if (ans === null) return yield* e.stop(`${stage} gate: no answer in 7 days`);
       if (ans.choice === "approve") return { value, answers };
       if (ans.choice === "close") return yield* e.stop(`closed at the ${stage} gate: ${ans.reason ?? ""}`);
@@ -950,7 +977,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const id = task.id ?? (yield* e.step("id", S.string, allocateId));
     const label = `${id} ${task.title}`;
     const budget = B.budgetSettings(cfg);
-    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null };
+    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null, task, runId };
     yield* e.title(label);
     yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
     if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");

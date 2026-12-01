@@ -1,7 +1,9 @@
-// code-factory on T3 workflows: cf@8, the only registered version; the body is in lib/pipeline.ts, this file only wires it
-// (real engine, real I/O) and registers it. cf@8 merges in one step (L62), starts the product's Compose stack before the acceptance
-// agent for a repo that switches `runtime` on, and checks the product running on the merged base after every merge path (L61);
-// with the switch off it has none of those steps. cf@2 to cf@7 were removed once no run of them was unfinished
+// code-factory on T3 workflows: cf@8 and cf@9, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
+// and registers both. cf@9 (L75) frees the run slot while the run waits on a person at the spec gate, the plan gate or a
+// failed-step ask, unless the repo config sets `holdSlotWhenBlocked`; cf@8 keeps its steps while runs of it are unfinished.
+// Both merge in one step (L62), start the product's Compose stack before the acceptance
+// agent for a repo that switches `runtime` on, and check the product running on the merged base after every merge path (L61);
+// with the switch off they have none of those steps. cf@2 to cf@7 were removed once no run of them was unfinished
 // (cf-ports tasks 1 and 3b, L59; L72). Design, plan, status: docs/design/t3-workflows.md.
 // Operator guide: docs/guides/t3-workflows.md. Deployed to ~/.t3/workflows by `make t3.deploy`.
 //
@@ -83,9 +85,10 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// The optional fields of the repo config (yolo, postMerge, budgetUsd, testCommand).
+// The optional fields of the repo config (yolo, holdSlotWhenBlocked, postMerge, budgetUsd, testCommand).
 const optionalRepoFields = {
   yolo: Schema.optional(Schema.Boolean),
+  holdSlotWhenBlocked: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   postMerge: Schema.optional(Schema.Struct({
     command: Schema.optional(Schema.NullOr(Schema.String)),
@@ -241,7 +244,7 @@ const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// ---------- cf@8: lib/pipeline.ts on the real engine ----------
+// ---------- cf@8 and cf@9: lib/pipeline.ts on the real engine ----------
 
 const MergeVerdict = Schema.Struct({ kind: Schema.Literals(["merged", "conflict", "failed"]), reason: Schema.String });
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
@@ -250,8 +253,9 @@ const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, mergeVerdict: MergeVerdict },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-const cf8 = createPipeline({
-  version: 8,
+// One body for every live version; `version` is the only switch inside it (cf@9 frees the slot at the asks, L75).
+const pipelineFor = (version: number) => createPipeline({
+  version,
   engine: t3Engine.engine,
   schemas: {
     string: Schema.String, stringOrNull: Schema.NullOr(Schema.String), number: Schema.Number, boolean: Schema.Boolean,
@@ -284,15 +288,20 @@ const cf8 = createPipeline({
     },
   },
 });
-const body = Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
-  return yield* t3Engine.effectOf(() => cf8.body(task, run));
+type CfPipeline = ReturnType<typeof pipelineFor>;
+const bodyOf = (pipeline: CfPipeline) => Effect.fn(function* (task: TaskT, run: { readonly id: string }) {
+  return yield* t3Engine.effectOf(() => pipeline.body(task, run));
 });
-const onEnd = (task: TaskT, end: { readonly id: string; readonly outcome: string }) =>
-  t3Engine.effectOf(() => cf8.onEnd(task, end));
+const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string; readonly outcome: string }) =>
+  t3Engine.effectOf(() => pipeline.onEnd(task, end));
 
 // The version stays a literal in the `workflow(` call: live-check reads the expected name@version from the source.
-// New runs, also the fed ones, start on v8. A refused merge is read inside `yolo-merge-<k>` (L62).
-const cf = workflow("cf", { version: 8, payload: Task, asks: cfAsks, onEnd }, body);
+// cf@8 keeps its steps while runs of it are unfinished (`cf ls`); delete it with its snapshot once none is (as L72 did for cf@6/cf@7).
+const cf8 = pipelineFor(8);
+workflow("cf", { version: 8, payload: Task, asks: cfAsks, onEnd: endOf(cf8) }, bodyOf(cf8));
+// `cf` is the version-9 definition: new runs, also the fed ones, start on v9. A refused merge is read inside `yolo-merge-<k>` (L62).
+const cf9 = pipelineFor(9);
+const cf = workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endOf(cf9) }, bodyOf(cf9));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while

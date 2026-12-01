@@ -22,6 +22,7 @@
   "wipReviewCap": 5,
   "mergeMethod": "squash",
   "yolo": false,
+  "holdSlotWhenBlocked": false,
   "postMerge": {
     "command": null,
     "timeoutMinutes": 30
