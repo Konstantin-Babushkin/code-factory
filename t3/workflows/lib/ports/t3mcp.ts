@@ -5,8 +5,9 @@
 // The bearer token comes from T3's own MCP OAuth flow, run headless (register, a pairing code from `t3 auth pairing create`,
 // decision, token), and is kept in a mode-600 file read and written here only. The token, the pairing code, the
 // authorization code and the PKCE verifier never reach a result, a log line or an error text.
-// The pipeline sees one of four outcomes, never an HTTP response or an MCP shape. The real adapter and the fake
-// (t3/tests/fakes/t3mcp.ts) run one contract suite (t3/tests/contract/t3mcp.contract.ts).
+// The pipeline sees one of four outcomes, never an HTTP response or an MCP shape. The real adapter is tested against a local
+// server that answers like T3 (t3/tests/t3mcp.test.ts) and live (`make contract.live SCENES=threads`, t3/tests/live/threads-scene.ts);
+// scenarios use FakeThreadEnder (t3/tests/fakes/threads.ts). There is no shared contract suite for the fake and the real port.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
