@@ -2326,3 +2326,19 @@ overwrote the gate log. There is no `cf stop`; a run stops through `e.stop` in t
   sessions in `t3 auth session list`.
 
 Reason: operator decision (2026-12-01), task T-0251.
+
+## L77 — `debt.maxQueued` does not count fed runs waiting at the PR review gate (amends L65)
+
+Live on 2026-12-01: miracare_monorepo had `maxRunning` 3, `debt.maxQueued` 3 and three debt runs at the PR review gate. `debtRunState` counted them as queued, every cf-debt pass reported
+"nothing to feed" and 0 of 3 slots were busy for hours. A run at review holds no running slot (`slot-release-0`) and is listed in `cf/slots/<repo>/reviewing`; `wipReviewCap`
+(`policy.isReviewCapReached` at the start slot) already bounds unreviewed PRs, so `maxQueued` was a second, tighter bound on the same thing.
+
+- **Options.** (A) Exclude runs at the PR review gate [chosen]. (B) Exclude every human wait, spec and plan gates and failed-step asks too [not chosen: specs waiting for the human would be
+  unbounded]. (C) Leave as is and raise `maxQueued` [not chosen: the limit stays unclear, it would mean "in work plus waiting for review" under another number].
+- **Decision.** `debt.maxQueued` is the number of fed debt runs in work: live runs with a `cf/<repo>/debt/` key that are not in `cf/slots/<repo>/reviewing`. A run at a spec gate, a plan
+  gate or a failed-step ask still counts. An ended run does not count. `wipReviewCap` stays the only bound on PRs waiting for review. `startedKeys` is unchanged: a started item is never restarted.
+- **Where.** cf-debt reads `cf/slots/<repo>/reviewing` (the store key `pipeline.ts` writes) inside its `feed` step and passes the ids to `debtFeedPass`/`debtRunState` (pure, `lib/debt.ts`,
+  table tests in `t3/tests/debt.test.ts`). Each repo's pass logs `debt feed: <repo>: queued <n> (review <m> not counted), maxQueued <k>`. No step name, store key or cf version changes.
+- **Rollback.** Revert the commit; the store key is only read.
+
+Reason: operator decision (2026-12-01), task T-0121.

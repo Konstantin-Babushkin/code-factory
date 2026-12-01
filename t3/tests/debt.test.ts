@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import * as debt from "../workflows/lib/debt.ts";
 
-const { debtBrief, debtFeedPass, debtReportLines, debtRunState, debtStalled, debtTitle, debtToStart, parseDebtItem, readConfig } = debt;
+const { debtBrief, debtFeedLine, debtFeedPass, debtReportLines, debtRunState, debtStalled, debtTitle, debtToStart, parseDebtItem, readConfig } = debt;
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
@@ -144,6 +144,49 @@ test("debtRunState startedKeys has every run key, a keyless run as the empty str
   const state = debtRunState([{ id: "1", key: "cf/r/debt/d/a.md/" }, { id: "2" }, { id: "3", key: null }], new Set(), "r");
   assert.deepEqual([...state.startedKeys].sort(), ["", "cf/r/debt/d/a.md/"]);
   assert.deepEqual([...debtRunState([], new Set(), "r").startedKeys], []);
+});
+
+test("debtRunState: a live run at the PR review gate is not queued, one at another wait or ended is as before", () => {
+  const runs = [
+    { id: "1", key: "cf/r/debt/d/a.md/" },
+    { id: "2", key: "cf/r/debt/d/b.md/" },
+    { id: "3", key: "cf/r/debt/d/c.md/" },
+    { id: "4", key: "cf/other/debt/d/a.md/" },
+    { id: "5", key: "cf/r/T-1/" },
+  ];
+  const cases: ReadonlyArray<[string, ReadonlyArray<string>, ReadonlyArray<string>, number, number]> = [
+    ["a live run at review does not count", ["1", "2"], ["1"], 1, 1],
+    ["a live run not at review (spec, plan or failed ask) counts", ["1", "2"], [], 2, 0],
+    ["an ended run at review is neither queued nor in review", ["1", "2"], ["3"], 2, 0],
+    ["another repo's and a non-debt run in the reviewing set change nothing", ["1", "4", "5"], ["4", "5"], 1, 0],
+    ["every live run at review", ["1", "2", "3"], ["1", "2", "3"], 0, 3],
+  ];
+  for (const [name, live, reviewing, queued, inReview] of cases) {
+    const state = debtRunState(runs, new Set(live), "r", new Set(reviewing));
+    assert.deepEqual([state.queued, state.inReview], [queued, inReview], name);
+  }
+});
+
+test("debtRunState: startedKeys include a run at review", () => {
+  const runs = [{ id: "1", key: "cf/r/debt/d/a.md/" }];
+  assert.deepEqual([...debtRunState(runs, new Set(["1"]), "r", new Set(["1"])).startedKeys], ["cf/r/debt/d/a.md/"]);
+});
+
+test("debtFeedPass: three runs at review do not block feeding up to maxQueued, the same runs not at review do", () => {
+  const files = ["d/a.md", "d/b.md", "d/c.md", "d/d.md", "d/e.md", "d/f.md"];
+  const texts = new Map(files.map((f) => [f, item("must", "low")] as const));
+  const runs = [run("1", "d/a.md", "waiting"), run("2", "d/b.md", "waiting"), run("3", "d/c.md", "waiting")];
+  const base = { repo: "r", files, texts, runs, liveIds: new Set(["1", "2", "3"]), maxQueued: 3 };
+  const atReview = debtFeedPass({ ...base, reviewingIds: new Set(["1", "2", "3"]) });
+  assert.deepEqual(atReview.toStart, ["d/d.md", "d/e.md", "d/f.md"]);
+  assert.deepEqual([atReview.queued, atReview.inReview], [0, 3]);
+  const inWork = debtFeedPass(base);
+  assert.deepEqual(inWork.toStart, []);
+  assert.deepEqual([inWork.queued, inWork.inReview], [3, 0]);
+});
+
+test("debtFeedLine", () => {
+  assert.equal(debtFeedLine("r", 1, 2, 3), "debt feed: r: queued 1 (review 2 not counted), maxQueued 3");
 });
 
 test("debtBrief tells the agent to move the item to the resolved dir next to the top active dir, never to delete it", () => {

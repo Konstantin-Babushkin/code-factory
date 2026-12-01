@@ -27,7 +27,7 @@ const BUDGET = fileURLToPath(new URL("./lib/budget.ts", import.meta.url));
 const budgetModule = (await import(`./lib/budget.ts?v=${statSync(BUDGET).mtimeMs}`)) as typeof import("./lib/budget.ts");
 
 const DEBT = fileURLToPath(new URL("./lib/debt.ts", import.meta.url));
-const { debtBrief, debtFeedPass, debtRunState, debtTitle, readConfig } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
+const { debtBrief, debtFeedLine, debtFeedPass, debtRunState, debtTitle, readConfig } = (await import(`./lib/debt.ts?v=${statSync(DEBT).mtimeMs}`)) as typeof import("./lib/debt.ts");
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 // The spend composition gets the budget and watch modules and the transcripts port as arguments, so one reload covers all of them.
@@ -67,7 +67,7 @@ const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
 
-const { workflow, step, skip, runs, start, every, Tick } = T3;
+const { workflow, step, skip, runs, start, every, Tick, store } = T3;
 
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -319,7 +319,7 @@ const cf = workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endO
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
-// fewer than debt.maxQueued fed runs are live, best-ranked first (Severity, Effort, filed date, path;
+// fewer than debt.maxQueued fed runs are in work (live, not at the PR review gate: L77), best-ranked first (Severity, Effort, filed date, path;
 // debt.prefer: "effort" swaps the first two). The run key makes each item start at most once.
 
 const DebtCfg = Schema.Struct({
@@ -368,7 +368,11 @@ const debtOnce = Effect.gen(function* () {
       if (shown.ok) texts.set(f, shown.text);
       else yield* Effect.logWarning(`debt item skipped: ${f}: ${tail(shown.reason, 200)}`);
     }
-    const pass = debtFeedPass({ repo, files, texts, runs: all, liveIds: live, maxQueued: debt.maxQueued, prefer: debt.prefer });
+    const reviewing = yield* store.entry(`cf/slots/${repo}/reviewing`, Schema.Array(Schema.String)).get;
+    const pass = debtFeedPass({
+      repo, files, texts, runs: all, liveIds: live, reviewingIds: new Set(Option.getOrElse(reviewing, () => [])), maxQueued: debt.maxQueued, prefer: debt.prefer,
+    });
+    yield* Effect.logInfo(debtFeedLine(repo, pass.queued, pass.inReview, debt.maxQueued));
     for (const f of pass.toStart) {
       const body = texts.get(f) ?? "";
       yield* start(cf, {
