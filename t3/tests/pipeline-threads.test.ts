@@ -109,3 +109,20 @@ test("a failed agent step with no thread has nothing to end", async () => {
   assert.equal(r.outcome.status, "stopped");
   assert.deepEqual(r.threads.ender.ended, []);
 });
+
+test("a refused interrupt is logged with run, thread and reason; the slot is released, the worktree cleaned and the run still ends stopped", async () => {
+  const r = await runScenario({
+    config: yoloConfig,
+    agents: [[/^implement$/, () => timedOut("implement")]],
+    asks: [[/implement\/failed$/, () => answer("stop")]],
+    threadStatuses: { implement: "waiting" },
+    setup: (_world, _engine, threads) => {
+      threads.ender.answers = [{ kind: "failed", reason: "T3 refused the MCP token" }];
+    },
+  });
+  assert.equal(r.outcome.status, "stopped");
+  assert.deepEqual(r.threads.ender.ended.map((e) => e.threadId), ["implement"]);
+  assert.ok(r.engine.logs.some((l) => l.includes(`thread implement of run ${RUN_ID} (waiting): end failed: T3 refused the MCP token`)), r.engine.logs.join("\n"));
+  assert.equal(r.world.cleaned.length, 1);
+  assert.ok(r.engine.signals.includes("cf-slot"));
+});
