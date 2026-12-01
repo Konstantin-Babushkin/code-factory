@@ -2294,3 +2294,35 @@ and the repo's other tasks waited for it.
   once no cf@9 run is unfinished (a run of a deleted version cannot be resumed; check `cf ls --all`).
 
 Reason: operator decision (2026-12-01), task T-0250.
+
+## L76 — A run that ends ends its agent threads through T3's MCP endpoint (amends L59)
+
+Report (another instance, T-0102): after the run was `stopped`, its implementer kept running `make verify` on the shared test stack for about 40 minutes and
+overwrote the gate log. There is no `cf stop`; a run stops through `e.stop` in the body, mostly after a failed agent step.
+
+- **Evidence (T3 0.1.12, a throwaway second server, 2026-12-01, haiku and sonnet probe agents).** An `agent.try` that hits its `timeout` sets the thread `interrupted` and kills its
+  foreground and `run_in_background` Bash children; a `setsid nohup` child survives (reparented to init). `t3 workflow cancel` does the same to an in-flight agent step. A body `stop` after
+  the agent step has ended does nothing to the thread: a thread whose agent started a background task stays `waiting`, and when the task exits it starts a new turn on its own (observed:
+  the stopped run's thread wrote a new reply). That is the T-0102 mechanism. The `T3` globals of a workflow (`Object.keys(T3)`) and the `t3 thread` CLI (list, start, send, show) have no
+  interrupt; continuing the thread with a short-timeout `agent` turn ends only the new turn and leaves the background task running.
+- **Probe of the route.** The server answers `/mcp` locally (401 without a token; origin in `~/.t3/userdata/server-runtime.json`). No credential for it exists under `~/.t3/secrets`.
+  `t3_thread_interrupt` without `stop` on a `waiting` thread answers `no_active_run` and changes nothing; with `stop: true` it answers `interrupt_requested`, the background child dies and the
+  thread leaves `waiting` (T3 then reports `completed`, not `interrupted`). `make contract.live SCENES=threads` repeats this on a throwaway server.
+- **Options.** (A) Report only: this entry, a prompt rule, a debt item [not chosen: the probe passed, the leak stays]. (B) Persist thread ids in the store from the body [not chosen: new steps,
+  hence a new body version]. (C) `onEnd` ends the threads of the run's own agent steps through the MCP endpoint, reading the thread ids from the run's journal [chosen].
+- **Decision.** `onEnd`, right after the slot is released and before the runtime stack and the worktree go, reads `t3 workflow show <run>` (steps of kind `agent` with a `threadId`), reads each
+  thread's state (`t3 thread show`), and ends every thread in a turn (`running`, `waiting`, `starting`, `queued`, `preparing`) with `t3_thread_interrupt` `{ stop: true }`. Idle threads are left alone,
+  so a second `onEnd` (T3 retries it) does nothing. Every failure (journal unreadable, state unreadable, interrupt refused) is a log line; `onEnd` never fails on it and the rest of the cleanup runs.
+  No step, no step name and no store key is added, so cf@8 and cf@9 get the same `onEnd` and their step snapshots are unchanged.
+- **Token.** T3's own MCP OAuth flow, run headless by the port (register, a pairing code from `t3 auth pairing create`, decision `full-access`, PKCE token), as the removed v1 runner did (L29).
+  The token is kept in `~/.t3/secrets/cf-mcp-token.json`, mode 600, read and written only inside `lib/ports/t3mcp.ts`, never logged, replaced three days before it ends or when T3 refuses it.
+  Old OAuth clients and sessions are not revoked (one per month).
+- **Where.** Pure `policy.agentThreadIds`, `isThreadWorking`, `threadsToEnd` (table tests in `t3/tests/policy.test.ts`); `lib/run-threads.ts` composes the t3 CLI port and the new
+  `lib/ports/t3mcp.ts` (tests: `run-threads.test.ts`, `t3mcp.test.ts` against a local server that answers like T3, `pipeline-threads.test.ts` for the end hook of a stopped, completed and
+  cancelled run on both versions); `cf.ts` only wires them. The `t3cli` port's `T3Step` now carries `threadId`.
+- **Not fixed.** A process the agent detached with `setsid`/`nohup` survives (probe above); `prompts/rules.md` forbids it and `docs/tech_debt/active/2026-12-01-detached-agent-process-survives-thread-end.md`
+  records it. cf never kills a pid.
+- **Rollback.** Remove the `d.threads.end` call in `onEnd` (and the `threads` dep); nothing else to clean. Delete `~/.t3/secrets/cf-mcp-token.json` and, if wanted, the `code-factory-*`
+  sessions in `t3 auth session list`.
+
+Reason: operator decision (2026-12-01), task T-0251.
