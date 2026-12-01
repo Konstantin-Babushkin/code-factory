@@ -259,7 +259,7 @@ test("redCheck: a worktree that is not a repository stops the step", async () =>
 
 const MERGED_VIEW: PrView = {
   url: "https://github.com/acme/app/pull/7", state: "merged", isDraft: false, mergeability: "mergeable", mergeStatus: "clean",
-  mergeCommit: null, checks: [], reviews: [], comments: [],
+  mergeCommit: null, reviews: [], comments: [],
 };
 
 // A mutant of liveDirName / redDirName made the directory `<tempDir>/`; the real host would then remove tempDir.

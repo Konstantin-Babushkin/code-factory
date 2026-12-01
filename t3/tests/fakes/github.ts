@@ -5,7 +5,7 @@
 import * as policy from "../../workflows/lib/policy.ts";
 import type {
   CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, JournaledMerge, MergeRefusal, MergeResult, Mergeability, MergeStatus,
-  MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadPrResult, ReadyResult, RevertResult,
+  MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadChecksResult, ReadPrResult, ReadyResult, RevertResult,
 } from "../../workflows/lib/ports/github.ts";
 import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "../../workflows/lib/ports/engine.ts";
 import { BLOCK, type ChecksScript, type FakeClock } from "./engine.ts";
@@ -102,11 +102,11 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     this.prs.push(pr);
     return pr;
   }
-  // A PR exactly as GitHub shows it (the contract's scenes).
-  seed(view: PrView, head = "feature"): FakePr {
+  // A PR exactly as GitHub shows it, with its checks (none when not given; the contract's scenes).
+  seed(view: PrView & { readonly checks?: ReadonlyArray<PrCheck> }, head = "feature"): FakePr {
     const pr = this.newPr(head, "seeded", "", false, view.isDraft && view.state === "open" ? "draft" : view.state);
     const seeded: FakePr = { ...pr, url: view.url, mergeability: view.mergeability, mergeStatus: view.mergeStatus,
-      mergeCommit: view.mergeCommit, checks: view.checks, reviews: view.reviews, comments: view.comments };
+      mergeCommit: view.mergeCommit, checks: view.checks ?? [], reviews: view.reviews, comments: view.comments };
     this.prs[this.prs.length - 1] = seeded;
     return seeded;
   }
@@ -128,6 +128,9 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     return found;
   }
 
+  // The next polls (reads with `since`) fail with these reasons, in order (a scenario's seam).
+  pollFailures: string[] = [];
+
   // GitHub shows no merge commit for the merged PRs (a scenario's seam).
   noMergeCommit = false;
   // The next reads of a merged PR show no merge commit yet (GitHub sets it a moment after the merge returns).
@@ -146,7 +149,7 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     const isNew = (at: string): boolean => since === undefined || at > since;
     return {
       url: pr.url, state: viewState(pr.state), isDraft: pr.state === "draft", mergeability: pr.mergeability,
-      mergeStatus: pr.mergeStatus, mergeCommit: pr.mergeCommit, checks: pr.checks,
+      mergeStatus: pr.mergeStatus, mergeCommit: pr.mergeCommit,
       reviews: pr.reviews.filter((r) => isNew(r.submittedAt)), comments: pr.comments.filter((c) => isNew(c.createdAt)),
     };
   }
@@ -186,6 +189,8 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     if (!pr) return { kind: "not-found" };
     if (options.since !== undefined) {
       this.pollsSince.push(options.since);
+      const failure = this.pollFailures.shift();
+      if (failure !== undefined) return { kind: "failed", reason: failure };
       const seed = nth<PollSeed>(this.polls, this.calls.poll++, { state: "open", changesRequested: null });
       this.applyPoll(pr, seed);
     }
@@ -195,6 +200,11 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
       return { kind: "read", pr: { ...view, mergeCommit: null } };
     }
     return { kind: "read", pr: view };
+  }
+
+  async readChecks(ref: PullRequestRef): Promise<ReadChecksResult> {
+    const pr = this.byUrl(ref.url);
+    return pr ? { kind: "read", checks: pr.checks } : { kind: "not-found" };
   }
 
   async findRevertPr(ref: PullRequestRef, prTitle: string): Promise<FindPrResult> {

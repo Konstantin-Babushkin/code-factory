@@ -1063,8 +1063,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         fixes++;
         if (fixes > cfg.maxReviewRounds) return yield* e.stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
         const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(async () => {
-          const read = await d.github.readPr(prRef);
-          return read.kind === "read" ? P.failingChecksText(read.pr.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
+          const read = await d.github.readChecks(prRef);
+          return read.kind === "read" ? P.failingChecksText(read.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
         }));
         const fixed = yield* runAgent(who, `fix-checks-${k}`, {
           thread, returns: S.handoff, timeout: "2 hours",
@@ -1119,11 +1119,12 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       });
       let feedback: string;
       if (answer === null) {
-        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, io(async (): Promise<PrPoll> => {
-          const read = await d.github.readPr(prRef, { since });
-          if (read.kind !== "read") return { state: "unknown", changesRequested: null };
-          return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
-        }));
+        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, function* (): Flow<PrPoll> {
+          const read = yield* e.promise(() => d.github.readPr(prRef, { since }));
+          if (read.kind === "read") return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
+          yield* e.logInfo(`${label} pr-poll-${k}: could not read ${pr.url}, state unknown until the next poll: ${P.prFailureText(read)}`);
+          return { state: "unknown", changesRequested: null };
+        });
         if (p.state === "merged") return yield* mergedOnGitHub({ pr: pr.url, outcome: "merged on GitHub", changes });
         if (p.state === "closed") return yield* e.stop("PR closed on GitHub");
         if (!p.changesRequested) continue;

@@ -249,7 +249,7 @@ test("redCheck: a test file that cannot be written into the base worktree stops 
 
 const MERGED_VIEW: PrView = {
   url: "https://github.com/acme/app/pull/7", state: "merged", isDraft: false, mergeability: "mergeable", mergeStatus: "clean",
-  mergeCommit: null, checks: [], reviews: [], comments: [],
+  mergeCommit: null, reviews: [], comments: [],
 };
 const revertSetup = async (mergeCommit: string | null = null) => {
   const s = await setup({ tempDir: "/work" });

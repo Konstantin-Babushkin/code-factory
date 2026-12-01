@@ -92,7 +92,8 @@ export const roundTrip = (deps: RoundTripDeps): RoundTrip => {
 
     const draft = await read("draft read", url);
     expect("a new draft PR reads as open and draft", draft.state === "open" && draft.isDraft, { state: draft.state, isDraft: draft.isDraft });
-    expect("a PR of a repo without CI has no checks", draft.checks.length === 0, draft.checks);
+    const checks = await deps.github.readChecks(ref(url));
+    expect("a PR of a repo without CI has no checks", checks.kind === "read" && checks.checks.length === 0, checks);
 
     await deps.pr.ready(url);
     const ready = await read("ready read", url);
