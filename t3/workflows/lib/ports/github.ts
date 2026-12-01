@@ -75,6 +75,7 @@ export interface GitHubPort {
   // With `since` (ISO time), only the reviews and comments written after it.
   // No checks: a token that cannot read them (statusCheckRollup) still reads the state, reviews and comments.
   readPr(pr: PullRequestRef, options?: { readonly since?: string }): Promise<ReadPrResult>;
+  // A token refused the checks reads the head commit's Actions runs instead (only those, one per workflow).
   readChecks(pr: PullRequestRef): Promise<ReadChecksResult>;
   // GitHub creates the revert PR asynchronously: looks a few times for the open one that reverts `pr`.
   findRevertPr(pr: PullRequestRef, prTitle: string): Promise<FindPrResult>;
@@ -123,6 +124,8 @@ export type GitHubConfig = {
 
 const VIEW_FIELDS = "state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url";
 const CHECK_FIELDS = "name,state,link,bucket";
+const RUN_FIELDS = "workflowName,status,conclusion,url";
+const RUN_LIMIT = "100";
 const REVERT_SEARCH_FIELDS = "url,title,body";
 const READS_UNTIL_MERGEABILITY_KNOWN = 6;
 const REVERT_LOOKUPS = 6;
@@ -133,6 +136,8 @@ const REASON_LIMIT = 800;
 
 const NOT_FOUND = /no pull requests found|could not resolve to a pullrequest/i;
 const NO_CHECKS = /no checks reported/i;
+// A fine-grained token without Checks read access: `gh pr checks` is refused, the Actions runs are still readable.
+const CHECKS_DENIED = /resource not accessible by personal access token/i;
 const PR_URL = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/;
 
 type Json = Record<string, unknown>;
@@ -191,6 +196,25 @@ const parseChecks = (raw: string): ReadonlyArray<PrCheck> | null => {
   }));
 };
 
+// A workflow run as a check: a run not completed yet is pending. `gh run list` lists newest first, so the first run of a
+// workflow is its latest attempt and the older ones are left out.
+const RUN_CONCLUSION: Readonly<Record<string, CheckState>> = {
+  success: "passing", skipped: "skipped", neutral: "skipped",
+  failure: "failing", cancelled: "failing", timed_out: "failing", startup_failure: "failing", action_required: "failing", stale: "failing",
+};
+const parseRuns = (raw: string): ReadonlyArray<PrCheck> | null => {
+  const list = parseJson(raw);
+  if (!Array.isArray(list)) return null;
+  const latest = new Map<string, PrCheck>();
+  for (const r of list.map(asRecord)) {
+    const name = text(r.workflowName);
+    if (latest.has(name)) continue;
+    const state = text(r.status) === "completed" ? RUN_CONCLUSION[text(r.conclusion)] ?? "failing" : "pending";
+    latest.set(name, { name, state, link: text(r.url) });
+  }
+  return [...latest.values()];
+};
+
 // `gh api --paginate --slurp` answers one array holding each page's array of comments.
 const parseInline = (raw: string): ReadonlyArray<PrComment> | null => {
   const pages = parseJson(raw);
@@ -233,11 +257,26 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return base === null ? { kind: "failed", reason: `gh pr view gave an unreadable answer: ${P.tail(run.stdout, REASON_LIMIT)}` } : { kind: "read", base };
   };
 
+  // The PR head's Actions runs, for a token that may not read checks. Checks that are not Actions runs are not seen.
+  const readRuns = async (pr: PullRequestRef): Promise<ReadChecksResult> => {
+    const match = PR_URL.exec(pr.url);
+    if (match === null) return { kind: "failed", reason: `not a pull request URL: ${pr.url}` };
+    const view = await gh(["pr", "view", pr.url, "--json", "headRefOid"], pr.project);
+    if (view.code !== 0) return isNotFound(view) ? { kind: "not-found" } : failed("gh pr view", view);
+    const head = text(asRecord(parseJson(view.stdout)).headRefOid);
+    if (head === "") return { kind: "failed", reason: `gh pr view gave no head commit: ${P.tail(view.stdout, REASON_LIMIT)}` };
+    const runs = await gh(["run", "list", "-R", `${match[1]}/${match[2]}`, "--commit", head, "--limit", RUN_LIMIT, "--json", RUN_FIELDS], pr.project);
+    if (runs.code !== 0) return failed("gh run list", runs);
+    const checks = parseRuns(runs.stdout);
+    return checks === null ? { kind: "failed", reason: `gh run list gave an unreadable answer: ${P.tail(runs.stdout, REASON_LIMIT)}` } : { kind: "read", checks };
+  };
+
   const readChecks = async (pr: PullRequestRef): Promise<ReadChecksResult> => {
     const run = await gh(["pr", "checks", pr.url, "--json", CHECK_FIELDS], pr.project);
     const checks = parseChecks(run.stdout);
     if (checks !== null) return { kind: "read", checks };
     if (NO_CHECKS.test(run.stderr) || NO_CHECKS.test(run.stdout)) return { kind: "read", checks: [] };
+    if (CHECKS_DENIED.test(run.stderr) || CHECKS_DENIED.test(run.stdout)) return readRuns(pr);
     return isNotFound(run) ? { kind: "not-found" } : failed("gh pr checks", run);
   };
 

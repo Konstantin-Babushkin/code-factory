@@ -93,13 +93,49 @@ test("gh pr checks that exits non-zero but printed the checks (some failed) stil
   assert.equal(r.checks.length, 1);
 });
 
-test("a token that cannot read the checks still reads the PR; only the checks read fails, with GitHub's words", async () => {
+test("a token that cannot read the checks still reads the PR", async () => {
   const denied = fail("GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)");
   const s = setup(byVerb({ "pr view": ok(VIEW({ state: "MERGED" })), "pr checks": denied, api: ok("[[]]") }));
   const read = await s.port.readPr(PR);
   assert.ok(read.kind === "read" && read.pr.state === "merged");
-  const checks = await s.port.readChecks(PR);
-  assert.match(checks.kind === "failed" ? checks.reason : "", /gh pr checks failed \(exit 1\): .*statusCheckRollup/);
+});
+
+const DENIED = fail("GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)");
+const run = (workflowName: string, status: string, conclusion: string, n: number) =>
+  ({ workflowName, status, conclusion, url: `https://github.com/acme/app/actions/runs/${n}` });
+const deniedWith = (runs: GhRun, view: GhRun = ok(JSON.stringify({ headRefOid: "abc123" }))) =>
+  setup(byVerb({ "pr checks": DENIED, "pr view": view, "run list": runs }));
+
+test("a token refused the checks reads the Actions runs of the PR head instead: the latest run of each workflow, by its conclusion", async () => {
+  const runs = [
+    run("ci", "completed", "failure", 9), run("ci", "completed", "success", 8),
+    run("lint", "completed", "success", 7), run("e2e", "in_progress", "", 6), run("docs", "completed", "skipped", 5),
+    run("deploy", "completed", "timed_out", 4), run("odd", "completed", "new-conclusion", 3),
+  ];
+  const s = deniedWith(ok(JSON.stringify(runs)));
+  const r = await s.port.readChecks(PR);
+  assert.ok(r.kind === "read");
+  assert.deepEqual(r.checks.map((c) => [c.name, c.state]),
+    [["ci", "failing"], ["lint", "passing"], ["e2e", "pending"], ["docs", "skipped"], ["deploy", "failing"], ["odd", "failing"]]);
+  assert.equal(r.checks[0]?.link, "https://github.com/acme/app/actions/runs/9");
+  assert.deepEqual(s.calls.find((c) => c[1] === "run")?.slice(1), ["run", "list", "-R", "acme/app", "--commit", "abc123", "--limit", "100", "--json", "workflowName,status,conclusion,url"]);
+});
+
+test("the Actions runs fallback: no runs is no checks; a failed or unreadable read is a failure naming the command", async () => {
+  const none = await deniedWith(ok("[]")).port.readChecks(PR);
+  assert.deepEqual(none, { kind: "read", checks: [] });
+  const down = await deniedWith(fail("HTTP 502")).port.readChecks(PR);
+  assert.match(down.kind === "failed" ? down.reason : "", /gh run list failed \(exit 1\): HTTP 502/);
+  const garbage = await deniedWith(ok("{}")).port.readChecks(PR);
+  assert.match(garbage.kind === "failed" ? garbage.reason : "", /gh run list gave an unreadable answer/);
+  const noHead = await deniedWith(ok("[]"), ok("{}")).port.readChecks(PR);
+  assert.match(noHead.kind === "failed" ? noHead.reason : "", /no head commit/);
+  const gone = await deniedWith(ok("[]"), fail("no pull requests found for branch")).port.readChecks(PR);
+  assert.deepEqual(gone, { kind: "not-found" });
+  const viewDown = await deniedWith(ok("[]"), fail("HTTP 500")).port.readChecks(PR);
+  assert.match(viewDown.kind === "failed" ? viewDown.reason : "", /gh pr view failed/);
+  const notPr = await deniedWith(ok("[]")).port.readChecks({ project: "/repos/app", url: "https://example.com/x" });
+  assert.deepEqual(notPr, { kind: "failed", reason: "not a pull request URL: https://example.com/x" });
 });
 
 test("an inline comment on an outdated diff keeps its original line; a comment with no line at all has none", async () => {
