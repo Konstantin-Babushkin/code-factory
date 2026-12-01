@@ -145,11 +145,17 @@ export const debtFeedPass = (
 export const debtTitle = (path: string, body: string): string =>
   (/^#\s+(.+)$/m.exec(body)?.[1] ?? path.split("/").pop()?.replace(/\.md$/, "") ?? path).slice(0, 80);
 
-// A closed item moves to the `resolved` directory next to its `active` one (AGENTS.md, L32); it is never deleted.
+// A closed item moves to the `resolved` directory next to the top `active` one (AGENTS.md, L32), even when it sits in a
+// subdirectory of `active/`; it is never deleted. A path without an `active` segment falls back to its parent's sibling.
+export const debtResolvedDir = (path: string): string => {
+  const dirs = path.split("/").slice(0, -1);
+  const active = dirs.indexOf("active");
+  const base = active >= 0 ? dirs.slice(0, active) : dirs.slice(0, -1);
+  return [...base, "resolved"].join("/") + "/";
+};
+
 export const debtBrief = (path: string, body: string): string => {
-  const slash = path.lastIndexOf("/");
-  const parent = slash < 0 ? "" : path.slice(0, slash).replace(/[^/]*$/, "");
-  const resolved = `${parent}resolved/`;
+  const resolved = debtResolvedDir(path);
   return [
     `Fix this tech-debt item (${path}).`,
     `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in: <task id>\` line with this run's own task id (T-NNNN; a squash merge has no commit sha before it lands, and the task's merge carries the fix), and \`git mv\` the file into \`${resolved}\`.`,
