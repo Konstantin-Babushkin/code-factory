@@ -228,6 +228,8 @@ export type SpendReader = {
   }>;
 };
 
+export type RunThreads = { end(runId: string): Promise<{ readonly lines: ReadonlyArray<string> }> };
+
 export type PipelineDeps = {
   readonly version: number;
   readonly engine: Engine;
@@ -241,6 +243,8 @@ export type PipelineDeps = {
   readonly github: GitHubPort;
   readonly runtime: ProductRuntimePort;
   readonly spend: SpendReader;
+  // Ends the agent threads the run opened (L76). Never rejects: a failure is a line of the report.
+  readonly threads: RunThreads;
 };
 
 export type Pipeline = {
@@ -1214,6 +1218,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* runningEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* e.signalAll("cf-slot");
+    // Before the worktree and the stack go: an agent still running would work in them.
+    const threads = yield* e.promise(() => d.threads.end(end.id));
+    for (const line of threads.lines) yield* e.logInfo(`${task.id ?? task.title} ${line}`);
     const runtime = P.runtimeConfig(task.config);
     if (runtime.kind === "on") yield* endRuntime(task, runtime.settings, end.id);
     // The id is not in the payload when it was allocated; find the branch by the run's tag instead.

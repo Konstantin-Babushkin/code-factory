@@ -21,7 +21,7 @@ const RUN: T3Run = {
 };
 const STEP_NAMES = ["sum", "store", "refuses", "nobody-signals", "signal", "runs", "saying", "saying-effect"];
 const steps = (names: ReadonlyArray<string> = STEP_NAMES): ReadonlyArray<T3Step> =>
-  names.map((name) => ({ name, kind: name === "nobody-signals" ? "wait" : "step", status: "completed", attempts: 1 }));
+  names.map((name) => ({ name, kind: name === "nobody-signals" ? "wait" : "step", status: "completed", attempts: 1, threadId: null }));
 const GOOD_RESULT = {
   sum: 42, store: { first: null, afterSet: 1, updated: 2, afterUpdate: 2 }, refused: { outcome: "failed", reason: "refused on purpose" },
   woken: false, signalled: 0, own: { listed: true, tags: ["engine-probe"] }, saying: 7, sayingEffect: 8,
@@ -31,7 +31,7 @@ const shown = (over: Partial<Shown> = {}): Shown => ({ ok: true, run: RUN, steps
 const RESTART_RUN: T3Run = { ...RUN, runId: "r2", workflow: RESTART_PROBE_WORKFLOW, title: "cf-engine-restart-probe k" };
 const RESTART_STEP_NAMES = ["first", "tried", "written", "hold", "after"];
 const restartSteps = (names: ReadonlyArray<string> = RESTART_STEP_NAMES): ReadonlyArray<T3Step> =>
-  names.map((name) => ({ name, kind: name === "hold" ? "wait" : "step", status: "completed", attempts: 1 }));
+  names.map((name) => ({ name, kind: name === "hold" ? "wait" : "step", status: "completed", attempts: 1, threadId: null }));
 const GOOD_RESTART_RESULT = { first: 1, tried: { outcome: "done", value: 1 }, written: 11, woken: true, executed: { first: 1, tried: 1, written: 1, value: 11 } };
 const restartShown = (over: Partial<Shown> = {}): Shown => ({ ok: true, run: RESTART_RUN, steps: restartSteps(), result: GOOD_RESTART_RESULT, ...over });
 // The two runs of a good scene, as the CLI answers them in order: the probe run is polled twice, the restart run once until it waits and once after the signal.

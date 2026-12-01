@@ -87,7 +87,7 @@ const openRealRuns = (): RunsScene => {
     },
     holding: (held) => {
       const showCase = held.map((h) => {
-        writeFileSync(join(dir, `show-${h.run.runId}`), JSON.stringify({ run: vendor(h.run), steps: h.steps.map((st) => ({ ...st, detail: null, threadId: null, result: null })) }));
+        writeFileSync(join(dir, `show-${h.run.runId}`), JSON.stringify({ run: vendor(h.run), steps: h.steps.map((st) => ({ detail: null, result: null, ...st })) }));
         return `  "workflow show ${h.run.runId} --json") cat '${join(dir, `show-${h.run.runId}`)}' ;;`;
       }).join("\n");
       writeFileSync(join(dir, "list"), JSON.stringify(held.map((h) => vendor(h.run))));
@@ -421,7 +421,7 @@ describe("recorded outputs of the pinned T3", () => {
     const shown = parseRunShow(fixture("workflow-show.json"));
     assert.deepEqual(shown?.result, ["sent: [IMG] origin/main 3a3c8f9"]);
     assert.equal(shown?.run.runId, "7a9e6022e0243b02e3e0fae10fa84f90");
-    assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1 }]);
+    assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1, threadId: null }]);
   });
 
   test("the real `show` of a run that does not exist is not a run: exit 1 and a sentence on stderr", () => {
@@ -456,7 +456,7 @@ describe("parseRuns and parseRunShow", () => {
   test("a shown run has its steps; a step without a name is skipped and attempts default to 1", () => {
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry(), steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { kind: "step" }, { name: "b" }] })), {
       run: { runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null },
-      steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { name: "b", kind: "", status: "", attempts: 1 }],
+      steps: [{ name: "a", kind: "step", status: "completed", attempts: 3, threadId: null }, { name: "b", kind: "", status: "", attempts: 1, threadId: null }],
       result: null,
     });
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry() }))?.steps, []);

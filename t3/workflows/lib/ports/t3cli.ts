@@ -37,7 +37,8 @@ export type T3Run = {
   readonly endedAt: string | null;
 };
 
-export type T3Step = { readonly name: string; readonly kind: string; readonly status: string; readonly attempts: number };
+// `threadId`: the thread of an agent step once it has one, null for any other step.
+export type T3Step = { readonly name: string; readonly kind: string; readonly status: string; readonly attempts: number; readonly threadId: string | null };
 
 export type RunsResult =
   | { readonly ok: true; readonly runs: ReadonlyArray<T3Run> }
@@ -174,7 +175,7 @@ export const parseRunShow = (output: string): { readonly run: T3Run; readonly st
   if (run === null) return null;
   const steps = (Array.isArray(shown.steps) ? shown.steps : []).map(asRecord).flatMap((s) => {
     const name = str(s.name);
-    return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1) }];
+    return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1), threadId: str(s.threadId) }];
   });
   return { run, steps, result: asRecord(shown.run).result ?? null };
 };

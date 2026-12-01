@@ -10,6 +10,7 @@ import {
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
+  agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -523,4 +524,35 @@ test("prBody is short: goal line, summary, one checks line; lists only failed ac
   assert.match(full, /· e2e ✅ `make e2e` · review approve \(opus, 2 rounds\) · acceptance 1\/2 · local stack ✅ \(cf-t-0900\)/);
   assert.match(full, /Acceptance not met:\n- b\n/);
   assert.equal(prBody({ ...base, accept: null }).includes("acceptance"), false);
+});
+
+test("agentThreadIds lists the threads of the run's own agent steps, each once, in step order", () => {
+  const cases: ReadonlyArray<[string, ReadonlyArray<JournalStep>, ReadonlyArray<string>]> = [
+    ["no steps", [], []],
+    ["an agent step with a thread", [{ kind: "agent", threadId: "t1" }], ["t1"]],
+    ["an agent step that never got a thread", [{ kind: "agent", threadId: null }], []],
+    ["a thread of a step that is not an agent step", [{ kind: "step", threadId: "t9" }, { kind: "ask", threadId: "t8" }], []],
+    ["a thread used by two agent steps (a continued thread)", [{ kind: "agent", threadId: "t1" }, { kind: "agent", threadId: "t2" }, { kind: "agent", threadId: "t1" }], ["t1", "t2"]],
+  ];
+  for (const [name, steps, expected] of cases) assert.deepEqual(agentThreadIds(steps), expected, name);
+});
+
+test("threadsToEnd picks the threads in a turn, including one held open by a background task, and no idle or unknown one", () => {
+  const cases: ReadonlyArray<[string, string | null, boolean]> = [
+    ["running", "running", true],
+    ["waiting on a background task", "waiting", true],
+    ["starting", "starting", true],
+    ["queued", "queued", true],
+    ["preparing", "preparing", true],
+    ["completed", "completed", false],
+    ["failed", "failed", false],
+    ["interrupted", "interrupted", false],
+    ["a state T3 may add later", "archived", false],
+    ["no state (the thread is gone or unreadable)", null, false],
+  ];
+  for (const [name, status, isEnded] of cases) {
+    assert.equal(isThreadWorking(status), isEnded, name);
+    assert.deepEqual(threadsToEnd([{ threadId: "t", status }]), isEnded ? ["t"] : [], name);
+  }
+  assert.deepEqual(threadsToEnd([{ threadId: "a", status: "completed" }, { threadId: "b", status: "waiting" }, { threadId: "c", status: "running" }]), ["b", "c"]);
 });

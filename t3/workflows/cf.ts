@@ -12,6 +12,8 @@
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
 //
+// `onEnd` (both versions) ends the agent threads the run opened (L76: lib/run-threads.ts over lib/ports/t3mcp.ts).
+//
 // Also here: cf-debt (debt feeder). cf-watch (alerts and reminders) is cf-watch.ts.
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -55,6 +57,12 @@ const { createGitHub } =
 const RUNTIME_PORT = fileURLToPath(new URL("./lib/ports/runtime.ts", import.meta.url));
 const { createRuntime, execDocker } =
   (await import(`./lib/ports/runtime.ts?v=${statSync(RUNTIME_PORT).mtimeMs}`)) as typeof import("./lib/ports/runtime.ts");
+const T3CLI = fileURLToPath(new URL("./lib/ports/t3cli.ts", import.meta.url));
+const { createT3Cli } = (await import(`./lib/ports/t3cli.ts?v=${statSync(T3CLI).mtimeMs}`)) as typeof import("./lib/ports/t3cli.ts");
+const T3MCP = fileURLToPath(new URL("./lib/ports/t3mcp.ts", import.meta.url));
+const { createThreadEnder } = (await import(`./lib/ports/t3mcp.ts?v=${statSync(T3MCP).mtimeMs}`)) as typeof import("./lib/ports/t3mcp.ts");
+const RUN_THREADS = fileURLToPath(new URL("./lib/run-threads.ts", import.meta.url));
+const { endRunThreads } = (await import(`./lib/run-threads.ts?v=${statSync(RUN_THREADS).mtimeMs}`)) as typeof import("./lib/run-threads.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } =
   (await import(`./lib/ports/engine-t3.ts?v=${statSync(ENGINE_T3).mtimeMs}`)) as typeof import("./lib/ports/engine-t3.ts");
@@ -231,6 +239,11 @@ const host = createHost({ log: (line) => console.error(line) });
 const shell = createShell({ policy: policyModule, serverPath: host.env("PATH") ?? undefined });
 const git = createGitPort({ log: (line) => console.error(line) });
 const runtime = createRuntime({ policy: policyModule, host, runner: execDocker, log: (line) => console.error(line) });
+const runThreads = {
+  policy: policyModule,
+  t3cli: createT3Cli({ cwd: DIR, log: (line) => console.error(line) }),
+  ender: createThreadEnder({ log: (line) => console.error(line) }),
+};
 const loadRepos = Effect.sync(() => {
   const read = host.repoConfigs(`${DIR}config/repos/`);
   if (!read.ok) throw new Error(read.reason);
@@ -267,6 +280,7 @@ const pipelineFor = (version: number) => createPipeline({
   },
   policy: policyModule,
   budget: budgetModule,
+  threads: { end: (runId) => endRunThreads(runThreads, runId) },
   clock: { now: Date.now },
   pause: (seconds) => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); }),
   prompts: {

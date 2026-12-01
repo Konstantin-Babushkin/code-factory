@@ -98,10 +98,10 @@ const CF_RUN: T3Run = {
   runId: "bde03370fac942d52f57976057326e29", workflow: "cf", version: 6, title: "T-0157 the task",
   status: "waiting", detail: "agent implement", startedAt: "2026-11-27T07:39:49.729Z", endedAt: null,
 };
-const WATCH_STEPS: ReadonlyArray<T3Step> = [{ name: "watch", kind: "step", status: "completed", attempts: 1 }];
+const WATCH_STEPS: ReadonlyArray<T3Step> = [{ name: "watch", kind: "step", status: "completed", attempts: 1, threadId: null }];
 const CF_STEPS: ReadonlyArray<T3Step> = [
-  { name: "slot", kind: "step", status: "completed", attempts: 1 },
-  { name: "implement", kind: "agent", status: "running", attempts: 2 },
+  { name: "slot", kind: "step", status: "completed", attempts: 1, threadId: null },
+  { name: "implement", kind: "agent", status: "running", attempts: 2, threadId: "workflow:abc" },
 ];
 
 export const runsContract = (subject: RunsSubject): void => {
