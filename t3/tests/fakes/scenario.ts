@@ -8,6 +8,7 @@ import * as policy from "../../workflows/lib/policy.ts";
 import type { LiveReport } from "../../workflows/lib/policy.ts";
 import { createHost, PROMPTS_DIR } from "../../workflows/lib/ports/host.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
+import { FakeRunThreads } from "./threads.ts";
 import { FakeWorld, type RuntimeWorld } from "./world.ts";
 
 export const RUN_ID = "run:test0000000000000001";
@@ -73,8 +74,10 @@ export type ScenarioOptions = {
   // The product runtime of the fake world (the instance, docker, up outcomes, the model, foreign projects).
   readonly runtime?: Partial<RuntimeWorld>;
   readonly cancelWhenBlocked?: boolean;
+  // The state T3 reports for the thread of the agent step with this name; `completed` when missing.
+  readonly threadStatuses?: Readonly<Record<string, string>>;
   readonly prompts?: Readonly<Record<string, string>>;
-  readonly setup?: (world: FakeWorld, engine: FakeEngine) => void;
+  readonly setup?: (world: FakeWorld, engine: FakeEngine, threads: FakeRunThreads) => void;
 };
 
 export type ScenarioResult = {
@@ -82,6 +85,8 @@ export type ScenarioResult = {
   readonly world: FakeWorld;
   readonly engine: FakeEngine;
   readonly steps: ReadonlyArray<string>;
+  // The agent threads of the run, as the end hook saw and left them.
+  readonly threads: FakeRunThreads;
 };
 
 const dummySchemas = new Proxy({}, { get: () => ({}) }) as StepSchemas;
@@ -141,13 +146,14 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   world.github.attach(engine.engine, engine.pullRequests);
   if (opts.crash) engine.crash = opts.crash;
   engine.cancelWhenBlocked = opts.cancelWhenBlocked ?? false;
-  opts.setup?.(world, engine);
+  const threads = new FakeRunThreads(() => engine.journal, (name) => opts.threadStatuses?.[name] ?? "completed");
+  opts.setup?.(world, engine, threads);
 
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
     version: opts.version ?? 8, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     pause: async (seconds) => { world.pauses.push(seconds); },
-    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend,
+    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend, threads,
   });
   const runId = opts.runId ?? RUN_ID;
   try {
@@ -156,7 +162,7 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
       () => pipeline.body(task, { id: runId }),
       (end) => pipeline.onEnd(task, { id: runId, outcome: end }),
     );
-    return { outcome, world, engine, steps: engine.stepNames() };
+    return { outcome, world, engine, steps: engine.stepNames(), threads };
   } finally {
     world.dispose();
   }

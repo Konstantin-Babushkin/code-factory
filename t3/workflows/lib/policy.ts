@@ -241,6 +241,28 @@ export const changesRequestedSince = (reviews: ReadonlyArray<PrReview>, since: s
 // A run that has not ended; liveCfRuns and cf-watch's question-state prune use the same set.
 export const isLiveStatus = (status: unknown): boolean => ["running", "waiting", "paused"].includes(String(status));
 
+// ---------- ending the agent threads of a run (L76) ----------
+
+// A step of a run as `t3 workflow show` lists it: `threadId` is set on an agent step that has started a thread.
+export type JournalStep = { readonly kind: string; readonly threadId: string | null };
+// null: T3 does not say (the thread is gone, or the read failed).
+export type ThreadStanding = { readonly threadId: string; readonly status: string | null };
+
+// The threads of the run's own agent steps, each once, in step order.
+export const agentThreadIds = (steps: ReadonlyArray<JournalStep>): ReadonlyArray<string> => {
+  const ids = steps.flatMap((s) => (s.kind === "agent" && s.threadId !== null ? [s.threadId] : []));
+  return [...new Set(ids)];
+};
+
+// T3 0.1.12 thread states: `running` is in a turn, `waiting` is a turn held open by a background task (it starts a new turn
+// when the task exits); `completed`, `failed` and `interrupted` threads are idle. `starting`, `queued` and `preparing` are
+// the in-flight states T3 0.1.9 named (v1 runner), ended too.
+const WORKING_THREAD_STATUSES = ["running", "waiting", "starting", "queued", "preparing"];
+export const isThreadWorking = (status: string | null): boolean => status !== null && WORKING_THREAD_STATUSES.includes(status);
+
+export const threadsToEnd = (standings: ReadonlyArray<ThreadStanding>): ReadonlyArray<string> =>
+  standings.filter((t) => isThreadWorking(t.status)).map((t) => t.threadId);
+
 export const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export const isSha = (s: string | null): s is string => s !== null && /^[0-9a-f]{40}$/.test(s);
