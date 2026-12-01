@@ -4,13 +4,13 @@ import { test } from "node:test";
 
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
-  isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
+  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
-  type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
+  type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
 test("slugify and branchFor", () => {
@@ -82,6 +82,20 @@ test("nextRunning: joins when there is room, drops ended runs, idempotent", () =
     [["a", "b"], 2, ["a", "b"]],
   ];
   for (const [current, max, want] of cases) assert.deepEqual(nextRunning(current, live, "me", max), want);
+});
+
+test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks", () => {
+  const asks: ReadonlyArray<BlockedAsk> = ["spec", "plan", "failure"];
+  const cases: ReadonlyArray<[number, boolean, boolean]> = [
+    [8, false, false],
+    [8, true, false],
+    [9, false, true],
+    [9, true, false],
+    [10, false, true],
+  ];
+  for (const [version, holdSlotWhenBlocked, want] of cases) {
+    for (const ask of asks) assert.equal(releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask }), want, `cf@${version} hold ${holdSlotWhenBlocked} ${ask}`);
+  }
 });
 
 test("isReviewCapReached counts only other live runs", () => {

@@ -205,6 +205,15 @@ export const isReviewCapReached = (
   reviewing: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, cap: number,
 ): boolean => reviewing.filter((x) => live.has(x) && x !== runId).length >= cap;
 
+// cf@9 (L75): an ask that waits on a person frees the run's running slot unless the repo keeps it (`holdSlotWhenBlocked`).
+// cf@8 never frees it here, whatever the flag says. The review gate has its own rule (it also counts as reviewing).
+export type BlockedAsk = "spec" | "plan" | "failure";
+export const FIRST_VERSION_FREEING_SLOT_AT_ASK = 9;
+const SLOT_FREEING_ASKS: ReadonlySet<BlockedAsk> = new Set<BlockedAsk>(["spec", "plan", "failure"]);
+export const releasesSlotAtAsk = (
+  args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
+): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
+
 export const withoutId = (xs: ReadonlyArray<string>, id: string): ReadonlyArray<string> =>
   xs.filter((x) => x !== id);
 
