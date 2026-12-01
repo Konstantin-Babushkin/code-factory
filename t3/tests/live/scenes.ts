@@ -23,6 +23,7 @@ import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
 import { bareEngine, Fx, NO_SCHEMAS } from "../fakes/engine.ts";
 import { dockerSkipReason, runDockerRoundTrip, type DockerSceneDeps } from "./docker-scene.ts";
 import { engineScene } from "./engine-scene.ts";
+import { threadsScene } from "./threads-scene.ts";
 import { roundTrip, type RevertByGit } from "./github-round-trip.ts";
 import { createPrEffectsProbe, type PrEffectsProbe } from "./pr-effects-probe.ts";
 import type { Scene } from "./runner.ts";
@@ -273,6 +274,21 @@ export const smokeProductScene = (env: LiveEnv, runner: DockerRunner = execDocke
 export const liveEngineScene = (env: LiveEnv): Scene =>
   engineScene({ ...probeServerDeps(env), loadTimeoutMs: PROBE_LOAD_TIMEOUT_MS, runTimeoutMs: PROBE_RUN_TIMEOUT_MS });
 
+// The thread-ending port against a waiting thread of a throwaway second T3 server (threads-scene.ts).
+export const liveThreadsScene = (env: LiveEnv): Scene =>
+  threadsScene({
+    ...probeServerDeps(env),
+    hasProviderCredential: () => env.host.env("CLAUDE_CODE_OAUTH_TOKEN") !== null,
+    isProcessAlive: (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+
 export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   hostScene(env),
   t3cliScene(env, createT3Cli({ cwd: env.t3Dir, log: () => {} })),
@@ -284,4 +300,5 @@ export const allScenes = (env: LiveEnv): ReadonlyArray<Scene> => [
   dockerScene(env),
   smokeProductScene(env),
   liveEngineScene(env),
+  liveThreadsScene(env),
 ];
