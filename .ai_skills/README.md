@@ -21,3 +21,8 @@ sibling file.
 Tool-neutral on purpose. Agents read the relevant `SKILL.md` as plain
 instructions. A CLI with native skill auto-loading can point at this dir, e.g.
 `ln -s ../.ai_skills .claude/skills`.
+
+## Shipped to served repos
+
+`pr-walkthrough/` is not code-factory-only: `make t3.deploy` installs it at
+`~/.t3/workflows/skills/pr-walkthrough/` for agents in every repo cf serves (L77).
