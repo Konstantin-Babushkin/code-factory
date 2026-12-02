@@ -31,3 +31,6 @@ t3/.stryker-tmp/
 
 # make py.mutation workspace (mutmut needs a src/ layout copy)
 .mutation/
+
+# pr-walkthrough pages (L77), shared by every worktree
+/.pr-walkthroughs/

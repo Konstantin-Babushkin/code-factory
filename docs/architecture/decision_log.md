@@ -2327,6 +2327,29 @@ overwrote the gate log. There is no `cf stop`; a run stops through `e.stop` in t
 
 Reason: operator decision (2026-12-01), task T-0251.
 
+## L77 — cf ships a `pr-walkthrough` skill to every repo it serves
+
+Need: a reviewer of a big cf PR (miracare_monorepo #264, #267) gets a diff and a PR body that says "verify ✅" with no
+artifact behind it. A one-page orientation (context, before/after, proofs with a readiness verdict, file tree, steps)
+cut the time to understand those PRs; the procedure is not specific to one repo.
+
+- **Options.** (a) The skill lives in cf `.ai_skills/pr-walkthrough/` and `make t3.deploy` installs it at
+  `~/.t3/workflows/skills/pr-walkthrough/` [chosen: one copy, every served repo, no repo change except one gitignore line].
+  (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
+  (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
+  cf@9 runs are live; a follow-up decision once the page format settles].
+- **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
+  loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
+  Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
+  127.0.0.1 by default: the pages show private code and the server has no auth.
+  Output goes to the repo's main checkout `.pr-walkthroughs/` (gitignored by the repo), shared by its worktrees; UI
+  language per machine in `.pr-walkthroughs/config.json`, default `en`. No workflow, policy or step changes.
+- **Tests.** `tests/test_pr_walkthrough.py` (verdict, diff stats, validation errors by name, render in two languages, CLI exit codes).
+- **Rollback.** Revert the change, `rm -rf ~/.t3/workflows/skills/pr-walkthrough` and
+  `rm ~/.claude/skills/pr-walkthrough`; nothing else reads it.
+
+Reason: operator decision (2026-12-02).
+
 ## L78 — `debt.maxQueued` does not count fed runs waiting at the PR review gate (amends L65)
 
 Live on 2026-12-01: miracare_monorepo had `maxRunning` 3, `debt.maxQueued` 3 and three debt runs at the PR review gate. `debtRunState` counted them as queued, every cf-debt pass reported
