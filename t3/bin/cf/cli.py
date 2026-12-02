@@ -73,7 +73,9 @@ def cmd_add(ctx: Context, argv: list[str]) -> None:
 
 def cmd_ls(ctx: Context, argv: list[str]) -> None:
     is_all_requested = "--all" in argv
-    listed = runs.cf_runs(ctx.t3.list_runs(), include_ended=is_all_requested)
+    listed = runs.cf_runs(
+        ctx.t3.list_runs(include_ended=is_all_requested), include_ended=is_all_requested
+    )
     if not listed:
         print(runs.empty_ls_message(is_all_requested=is_all_requested))
     for run in listed:
@@ -82,7 +84,9 @@ def cmd_ls(ctx: Context, argv: list[str]) -> None:
 
 def cmd_show(ctx: Context, argv: list[str]) -> None:
     need_args(argv, 1)
-    detail = ctx.t3.show_run(runs.find_run_id(argv[0], ctx.t3.list_runs))
+    detail = ctx.t3.show_run(
+        runs.find_run_id(argv[0], lambda: ctx.t3.list_runs(include_ended=True))
+    )
     print(runs.format_show_header(detail))
     for step in detail.steps:
         print(runs.format_step_line(step))
@@ -92,7 +96,10 @@ def cmd_show(ctx: Context, argv: list[str]) -> None:
 
 def cmd_answer(ctx: Context, argv: list[str]) -> None:
     need_args(argv, 2)
-    run_id, choice = runs.find_run_id(argv[0], ctx.t3.list_runs), argv[1]
+    run_id, choice = (
+        runs.find_run_id(argv[0], lambda: ctx.t3.list_runs(include_ended=True)),
+        argv[1],
+    )
     reason = " ".join(argv[2:]) or None
     open_asks = runs.open_ask_names(ctx.t3.show_run(run_id).steps)
     if not open_asks:
@@ -110,7 +117,7 @@ def cmd_pause(ctx: Context, argv: list[str]) -> None:
 
 def pause_waits(ctx: Context) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
-    for run in runs.waiting_cf_runs(ctx.t3.list_runs()):
+    for run in runs.waiting_cf_runs(ctx.t3.list_runs(include_ended=False)):
         names = runs.open_pause_wait_names(ctx.t3.show_run(run.run_id).steps)
         found += [(run.run_id, name) for name in names]
     return found
@@ -160,7 +167,7 @@ def cmd_status(ctx: Context, _: list[str]) -> None:
 
 
 def cmd_spend(ctx: Context, argv: list[str]) -> None:
-    task_ids = argv or runs.live_task_ids(ctx.t3.list_runs())
+    task_ids = argv or runs.live_task_ids(ctx.t3.list_runs(include_ended=False))
     if not all(runs.is_task_id(i) for i in task_ids):
         raise UsageError
     try:

@@ -12,6 +12,7 @@ class Run:
     status: str
     detail: str | None
     repo: str | None
+    started_at: str = ""
 
 
 @dataclass(frozen=True, slots=True)

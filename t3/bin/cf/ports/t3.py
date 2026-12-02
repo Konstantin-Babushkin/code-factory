@@ -24,6 +24,10 @@ from cf.model import Run, RunDetail, StartedRun, Step, StoreEntry
 
 PROJECT_EXISTS_MARKER = "ProjectAlreadyExistsError"
 T3_TIMEOUT_SECONDS = 60.0
+# t3 caps every run list at its newest 500 rows, and cf-tg alone starts a run a minute.
+# Live runs are few, so one query per live status sees them all; ended cf runs come by tag.
+LIVE_STATUSES = ("running", "waiting", "paused")
+CF_TAG = "cf"
 
 
 def parse_repo(obj: dict[str, Json]) -> str | None:
@@ -50,6 +54,7 @@ def parse_run(raw: Json) -> Run:
         status=optional_str(obj, "status") or "",
         detail=optional_str(obj, "detail"),
         repo=parse_repo(obj),
+        started_at=optional_str(obj, "startedAt") or "",
     )
 
 
@@ -64,6 +69,11 @@ def parse_step(raw: Json) -> Step:
 
 def parse_runs(text: str) -> list[Run]:
     return [parse_run(row) for row in as_list(parse_json(text), "run list")]
+
+
+def newest_first(batches: list[list[Run]]) -> list[Run]:
+    unique = {run.run_id: run for batch in batches for run in batch}
+    return sorted(unique.values(), key=lambda run: run.started_at, reverse=True)
 
 
 def parse_run_detail(text: str) -> RunDetail:
@@ -93,8 +103,14 @@ class T3Cli:
         self._binary = binary
         self._timeout_seconds = timeout_seconds
 
-    def list_runs(self) -> list[Run]:
-        return self._parsed("list", self._workflow("list", "--json"), parse_runs)
+    def list_runs(self, *, include_ended: bool) -> list[Run]:
+        batches = [self._list_where("--status", status) for status in LIVE_STATUSES]
+        if include_ended:
+            batches.append(self._list_where("--tag", CF_TAG))
+        return newest_first(batches)
+
+    def _list_where(self, flag: str, value: str) -> list[Run]:
+        return self._parsed("list", self._workflow("list", flag, value, "--json"), parse_runs)
 
     def show_run(self, run_id: str) -> RunDetail:
         return self._parsed("show", self._workflow("show", run_id, "--json"), parse_run_detail)

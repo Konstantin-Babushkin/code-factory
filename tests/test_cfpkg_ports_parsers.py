@@ -27,6 +27,7 @@ def test_the_recorded_run_list_parses_into_typed_runs() -> None:
         status="waiting",
         detail="agent implement",
         repo="code-factory",
+        started_at="2026-11-27T02:09:32.799Z",
     )
     completed = next(r for r in runs if r.status == "completed" and r.workflow == "cf")
     assert completed.detail is None
