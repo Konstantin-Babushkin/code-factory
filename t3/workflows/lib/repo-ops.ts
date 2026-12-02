@@ -165,7 +165,7 @@ export const createRepoOps = (cfg: RepoOpsConfig): RepoOps => {
     }
   };
 
-  // cf@6 red check. The branch's added and changed test files (committed content, verify proved the tree clean)
+  // Red check. The branch's added and changed test files (committed content, verify proved the tree clean)
   // are copied into a fresh detached worktree of origin/<base> and run there one by one. Safe to run twice: the
   // directory comes from the run id and is removed first and last.
   const redCheck = async (a: { worktree: string; project: string; baseRef: string; runId: string; testCommand: string | null }): Promise<RedCheck> => {

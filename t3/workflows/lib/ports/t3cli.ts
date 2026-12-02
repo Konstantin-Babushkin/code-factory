@@ -37,7 +37,8 @@ export type T3Run = {
   readonly endedAt: string | null;
 };
 
-export type T3Step = { readonly name: string; readonly kind: string; readonly status: string; readonly attempts: number };
+// `threadId`: the thread of an agent step once it has one, null for any other step.
+export type T3Step = { readonly name: string; readonly kind: string; readonly status: string; readonly attempts: number; readonly threadId: string | null };
 
 export type RunsResult =
   | { readonly ok: true; readonly runs: ReadonlyArray<T3Run> }
@@ -65,7 +66,13 @@ export type ThreadInfo = {
   readonly hasActiveRun: boolean;
   readonly pendingRequests: number;
   readonly runtimeMode: string;
+  // The id of the thread's latest turn (it changes when a new turn starts), null when it has none.
+  readonly latestRunId: string | null;
+  // The thread's latest messages, oldest first, as many as `showThread` was asked for (cf-tg finds the turn of its message in them).
+  readonly messages: ReadonlyArray<ThreadMessage>;
 };
+// `runId` is the turn the message belongs to: a user message and the assistant's reply to it share one (T3 0.1.12), null when T3 gives none.
+export type ThreadMessage = { readonly role: string; readonly runId: string | null; readonly text: string };
 export type ThreadShowResult =
   | { readonly ok: true; readonly thread: ThreadInfo }
   // isMissing: the server says the thread does not exist (any other failure leaves it unknown).
@@ -85,7 +92,8 @@ export interface T3CliPort {
   signalChannel(workflow: string, channel: string): Promise<SignalResult>;
   // A new thread in the project folder (no worktree), its first turn is `message`; the thread's runtime mode is the server's (full-access on the factory).
   startThread(request: ThreadStart): Promise<ThreadStartResult>;
-  showThread(threadId: string): Promise<ThreadShowResult>;
+  // `recentMessages`: how many of the latest messages come back in `messages`.
+  showThread(threadId: string, recentMessages?: number): Promise<ThreadShowResult>;
   // Does not wait for the turn: a busy thread takes the message as its next turn.
   sendThread(threadId: string, message: string): Promise<ThreadSendResult>;
 }
@@ -167,7 +175,7 @@ export const parseRunShow = (output: string): { readonly run: T3Run; readonly st
   if (run === null) return null;
   const steps = (Array.isArray(shown.steps) ? shown.steps : []).map(asRecord).flatMap((s) => {
     const name = str(s.name);
-    return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1) }];
+    return name === null ? [] : [{ name, kind: str(s.kind) ?? "", status: str(s.status) ?? "", attempts: num(s.attempts, 1), threadId: str(s.threadId) }];
   });
   return { run, steps, result: asRecord(shown.run).result ?? null };
 };
@@ -192,8 +200,11 @@ export const parseThreadShow = (output: string): ThreadInfo | null => {
   const thread = asRecord(asRecord(value).thread);
   const status = str(thread.status);
   if (status === null) return null;
+  const listed = asRecord(value).messages;
+  const messages = (Array.isArray(listed) ? listed : []).map(asRecord).map((m) => ({ role: str(m.role) ?? "", runId: str(m.runId), text: str(m.text) ?? "" }));
   return {
     status, hasActiveRun: str(thread.activeRunId) !== null, pendingRequests: num(thread.pendingRequestCount, 0), runtimeMode: str(thread.runtimeMode) ?? "",
+    latestRunId: str(thread.latestRunId), messages,
   };
 };
 
@@ -280,8 +291,8 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
       const asked = await ask(`start thread ${request.title}`, args, parseThreadStart, "output is not a started thread");
       return asked.ok ? { ok: true, threadId: asked.value } : asked;
     },
-    showThread: async (threadId) => {
-      const asked = await ask(`show thread ${threadId}`, ["thread", "show", threadId, "--json", "--messages", "1"], parseThreadShow, "output is not a thread");
+    showThread: async (threadId, recentMessages = 1) => {
+      const asked = await ask(`show thread ${threadId}`, ["thread", "show", threadId, "--json", "--messages", String(recentMessages)], parseThreadShow, "output is not a thread");
       return asked.ok ? { ok: true, thread: asked.value } : { ok: false, reason: asked.reason, isMissing: isMissingThread(asked.reason) };
     },
     sendThread: async (threadId, message) => {

@@ -1,4 +1,4 @@
-// Scenarios of the cf pipeline (cf@6) on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
+// Scenarios of the cf pipeline (cf@8) on the fake engine (docs/design/cf-ports.md 4a.2): each one scripts what the
 // outside world answers and asserts only what is observable from outside: the run outcome, the pull requests, the
 // hold, what a person was asked, what an agent was told. Never which function was called.
 import assert from "node:assert/strict";
@@ -92,6 +92,17 @@ test("human gate: no answer polls GitHub, a PR merged elsewhere ends the run", a
   });
   assert.equal(r.outcome.status, "completed");
   assert.equal((r.outcome.result as { outcome: string }).outcome, "merged on GitHub");
+});
+
+test("human gate: a poll that cannot read the PR logs GitHub's reason and polls again; a later merge still ends the run", async () => {
+  const denied = "gh pr view failed (exit 1): Resource not accessible by personal access token";
+  const r = await runScenario({
+    config: baseConfig, asks: [[/^human-/, () => null]],
+    setup: (w) => { w.github.pollFailures = [denied]; w.github.polls = [{ state: "merged", changesRequested: null }]; },
+  });
+  assert.equal((r.outcome.result as { outcome: string }).outcome, "merged on GitHub");
+  const line = r.engine.logs.find((l) => l.includes("pr-poll-1: could not read"));
+  assert.ok(line?.endsWith(`state unknown until the next poll: ${denied}`), r.engine.logs.join("\n"));
 });
 
 test("human gate: no answer, a PR closed on GitHub stops the run", async () => {
@@ -680,11 +691,12 @@ test("the example repo config ships with YOLO, the post-merge command and both s
 test("an approved review and a passing acceptance are what the PR body reports", async () => {
   const r = await runScenario({ config: yoloConfig, agents: [[/^review-/, () => done(approve)]] });
   const body = r.world.prs[0].body;
-  assert.match(body, /code-factory task T-0900 \(T3 workflow `cf@6`\)/);
-  assert.match(body, /AI review \(claude-opus-5-5\): approve after 1 round\(s\)\./);
-  assert.match(body, /Acceptance \(claude-opus-5-5\): all met\n- ✅ the thing works/);
-  assert.match(body, /Verify: `make verify` passed at 0{39}1\./);
+  assert.match(body, /Task T-0900 \(`cf@8`\)/);
+  assert.match(body, /review approve \(claude-opus-5-5, 1 round\)/);
+  assert.match(body, /acceptance 1\/1/);
+  assert.match(body, /verify ✅ `make verify` at 0000000/);
+  assert.doesNotMatch(body, /## Spec/);
   const noAcceptance = await runScenario({ config: { ...yoloConfig, acceptance: false, e2eCommand: "make e2e" } });
-  assert.doesNotMatch(noAcceptance.world.prs[0].body, /Acceptance \(/);
-  assert.match(noAcceptance.world.prs[0].body, / E2E: `make e2e` passed\./);
+  assert.doesNotMatch(noAcceptance.world.prs[0].body, /acceptance/);
+  assert.match(noAcceptance.world.prs[0].body, /e2e ✅ `make e2e`/);
 });

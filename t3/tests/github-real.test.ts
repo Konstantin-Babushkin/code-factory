@@ -42,17 +42,17 @@ const setup = (answer: (args: ReadonlyArray<string>, cwd: string) => GhRun | Pro
 const byVerb = (views: Record<string, GhRun>) => (args: ReadonlyArray<string>): GhRun =>
   views[args[0] === "api" ? "api" : `${args[0]} ${args[1]}`] ?? fail(`unexpected gh ${args.join(" ")}`);
 
-test("a PR is read with one view, one checks and one comments call, all from the project directory", async () => {
-  const s = setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]"), api: ok("[[]]") }));
+test("a PR is read with one view and one comments call, both from the project directory, and never asks for its checks", async () => {
+  const s = setup(byVerb({ "pr view": ok(VIEW()), api: ok("[[]]") }));
   const read = await s.port.readPr(PR);
   assert.equal(read.kind, "read");
-  assert.deepEqual(s.calls.map((c) => c.slice(0, 3)).sort(), [["/repos/app", "api", "--paginate"], ["/repos/app", "pr", "checks"], ["/repos/app", "pr", "view"]].sort());
+  assert.deepEqual(s.calls.map((c) => c.slice(0, 3)).sort(), [["/repos/app", "api", "--paginate"], ["/repos/app", "pr", "view"]].sort());
   assert.deepEqual(s.calls.find((c) => c[1] === "api")?.slice(1), ["api", "--paginate", "--slurp", "repos/acme/app/pulls/7/comments?per_page=100"]);
 });
 
 test("states, mergeability and merge status that GitHub names are mapped; an unknown merge status is 'other'", async () => {
   const read = async (over: Record<string, unknown>) => {
-    const r = await setup(byVerb({ "pr view": ok(VIEW(over)), "pr checks": ok("[]"), api: ok("[[]]") })).port.readPr(PR);
+    const r = await setup(byVerb({ "pr view": ok(VIEW(over)), api: ok("[[]]") })).port.readPr(PR);
     assert.equal(r.kind, "read");
     return r.kind === "read" ? r.pr : (undefined as never);
   };
@@ -72,7 +72,7 @@ test("review states are mapped, and an unknown review state counts as a plain co
   const reviews = ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING", "FROM_THE_FUTURE"].map((state, i) => ({
     state, body: `b${i}`, submittedAt: `2026-01-0${i + 1}T00:00:00Z`, author: { login: `u${i}` },
   }));
-  const r = await setup(byVerb({ "pr view": ok(VIEW({ reviews })), "pr checks": ok("[]"), api: ok("[[]]") })).port.readPr(PR);
+  const r = await setup(byVerb({ "pr view": ok(VIEW({ reviews })), api: ok("[[]]") })).port.readPr(PR);
   assert.ok(r.kind === "read");
   assert.deepEqual(r.pr.reviews.map((x) => x.state), ["approved", "changes-requested", "commented", "dismissed", "pending", "commented"]);
   assert.deepEqual(r.pr.reviews[1], { state: "changes-requested", author: "u1", body: "b1", submittedAt: "2026-01-02T00:00:00Z" });
@@ -80,17 +80,26 @@ test("review states are mapped, and an unknown review state counts as a plain co
 
 test("check buckets are mapped: pass, fail and cancel, pending, skipping; an unknown bucket is pending", async () => {
   const list = ["pass", "fail", "cancel", "pending", "skipping", "new-bucket"].map((bucket) => ({ name: bucket, state: "X", link: `https://ci/${bucket}`, bucket }));
-  const r = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok(JSON.stringify(list)), api: ok("[[]]") })).port.readPr(PR);
+  const r = await setup(byVerb({ "pr checks": ok(JSON.stringify(list)) })).port.readChecks(PR);
   assert.ok(r.kind === "read");
-  assert.deepEqual(r.pr.checks.map((c) => c.state), ["passing", "failing", "failing", "pending", "skipped", "pending"]);
-  assert.deepEqual(r.pr.checks[1], { name: "fail", state: "failing", link: "https://ci/fail" });
+  assert.deepEqual(r.checks.map((c) => c.state), ["passing", "failing", "failing", "pending", "skipped", "pending"]);
+  assert.deepEqual(r.checks[1], { name: "fail", state: "failing", link: "https://ci/fail" });
 });
 
 test("gh pr checks that exits non-zero but printed the checks (some failed) still gives the checks", async () => {
   const list = JSON.stringify([{ name: "build", state: "FAILURE", link: "https://ci/b", bucket: "fail" }]);
-  const r = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": fail("", 1, list), api: ok("[[]]") })).port.readPr(PR);
+  const r = await setup(byVerb({ "pr checks": fail("", 1, list) })).port.readChecks(PR);
   assert.ok(r.kind === "read");
-  assert.equal(r.pr.checks.length, 1);
+  assert.equal(r.checks.length, 1);
+});
+
+test("a token that cannot read the checks still reads the PR; only the checks read fails, with GitHub's words", async () => {
+  const denied = fail("GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)");
+  const s = setup(byVerb({ "pr view": ok(VIEW({ state: "MERGED" })), "pr checks": denied, api: ok("[[]]") }));
+  const read = await s.port.readPr(PR);
+  assert.ok(read.kind === "read" && read.pr.state === "merged");
+  const checks = await s.port.readChecks(PR);
+  assert.match(checks.kind === "failed" ? checks.reason : "", /gh pr checks failed \(exit 1\): .*statusCheckRollup/);
 });
 
 test("an inline comment on an outdated diff keeps its original line; a comment with no line at all has none", async () => {
@@ -99,7 +108,7 @@ test("an inline comment on an outdated diff keeps its original line; a comment w
     { user: { login: "b" }, body: "y", created_at: "t2", path: "q.ts", line: null, original_line: 9 },
     { user: { login: "c" }, body: "z", created_at: "t3", path: "r.ts", line: null },
   ]);
-  const r = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]"), api: ok(`[${inline}]`) })).port.readPr(PR);
+  const r = await setup(byVerb({ "pr view": ok(VIEW()), api: ok(`[${inline}]`) })).port.readPr(PR);
   assert.ok(r.kind === "read");
   assert.deepEqual(r.pr.comments.map((c) => [c.author, c.path, c.line]), [["a", "p.ts", 5], ["b", "q.ts", 9], ["c", "r.ts", null]]);
 });
@@ -108,7 +117,7 @@ test("inline comments from every page are read: the comment after `since` that s
   const comment = (n: number) => ({ user: { login: "r" }, body: `c${n}`, created_at: `2026-02-01T00:00:${String(n % 60).padStart(2, "0")}Z`, path: "p.ts", line: n });
   const page1 = Array.from({ length: 100 }, (_, i) => ({ ...comment(i), created_at: "2026-01-01T00:00:00Z" }));
   const page2 = [{ ...comment(100), created_at: "2026-03-01T00:00:00Z" }];
-  const s = setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]"), api: ok(JSON.stringify([page1, page2])) }));
+  const s = setup(byVerb({ "pr view": ok(VIEW()), api: ok(JSON.stringify([page1, page2])) }));
   const all = await s.port.readPr(PR);
   assert.ok(all.kind === "read");
   assert.deepEqual(all.pr.comments.map((c) => c.body), [...page1, ...page2].map((c) => c.body));
@@ -122,7 +131,7 @@ test("`since` is exclusive: a review or comment written exactly at it is not new
     reviews: [{ state: "COMMENTED", body: "", submittedAt: "2026-01-01T00:00:00Z", author: { login: "r" } }],
     comments: [{ body: "c", createdAt: "2026-01-01T00:00:00Z", author: { login: "c" } }],
   });
-  const s = setup(byVerb({ "pr view": ok(view), "pr checks": ok("[]"), api: ok("[[]]") }));
+  const s = setup(byVerb({ "pr view": ok(view), api: ok("[[]]") }));
   const r = await s.port.readPr(PR, { since: "2026-01-01T00:00:00Z" });
   assert.ok(r.kind === "read" && r.pr.reviews.length === 0 && r.pr.comments.length === 0);
   const all = await s.port.readPr(PR);
@@ -136,22 +145,22 @@ test("a gh failure that is not 'not found' is a failure with gh's words, and say
 });
 
 test("a gh answer that is not JSON, or has an unknown state, is a failure, not a guess", async () => {
-  const garbage = await setup(byVerb({ "pr view": ok("<html>"), "pr checks": ok("[]"), api: ok("[[]]") })).port.readPr(PR);
+  const garbage = await setup(byVerb({ "pr view": ok("<html>"), api: ok("[[]]") })).port.readPr(PR);
   assert.equal(garbage.kind, "failed");
-  const noState = await setup(byVerb({ "pr view": ok(VIEW({ state: "WEIRD" })), "pr checks": ok("[]"), api: ok("[[]]") })).port.readPr(PR);
+  const noState = await setup(byVerb({ "pr view": ok(VIEW({ state: "WEIRD" })), api: ok("[[]]") })).port.readPr(PR);
   assert.equal(noState.kind, "failed");
-  const badChecks = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": fail("boom"), api: ok("[[]]") })).port.readPr(PR);
+  const badChecks = await setup(byVerb({ "pr checks": fail("boom") })).port.readChecks(PR);
   assert.match(badChecks.kind === "failed" ? badChecks.reason : "", /gh pr checks failed/);
   for (const answer of ["{}", "[{}]", "[[],{}]"]) {
-    const badInline = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]"), api: ok(answer) })).port.readPr(PR);
+    const badInline = await setup(byVerb({ "pr view": ok(VIEW()), api: ok(answer) })).port.readPr(PR);
     assert.match(badInline.kind === "failed" ? badInline.reason : "", /unreadable/, answer);
   }
-  const apiDown = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]"), api: fail("HTTP 502") })).port.readPr(PR);
+  const apiDown = await setup(byVerb({ "pr view": ok(VIEW()), api: fail("HTTP 502") })).port.readPr(PR);
   assert.match(apiDown.kind === "failed" ? apiDown.reason : "", /gh api comments failed/);
 });
 
 test("a PR URL that is not a GitHub pull request URL cannot have its comments read", async () => {
-  const r = await setup(byVerb({ "pr view": ok(VIEW()), "pr checks": ok("[]") })).port.readPr({ project: "/repos/app", url: "https://example.com/x" });
+  const r = await setup(byVerb({ "pr view": ok(VIEW()) })).port.readPr({ project: "/repos/app", url: "https://example.com/x" });
   assert.deepEqual(r, { kind: "failed", reason: "not a pull request URL: https://example.com/x" });
 });
 
@@ -222,12 +231,12 @@ test("marking ready, merging and closing read the PR first and act only when nee
   await driveFlow(draft.port.markReady(PR));
   assert.deepEqual(draft.acts, ["ready https://github.com/acme/app/pull/7"]);
   const open = setup(byVerb({ "pr view": ok(VIEW()) }));
-  await driveFlow(open.port.merge(PR, "rebase", { attempt: "m", verdict: "v" }));
+  await driveFlow(open.port.mergeInOneStep(PR, "rebase", "m"));
   await driveFlow(open.port.close(PR));
   assert.deepEqual(open.acts, ["merge https://github.com/acme/app/pull/7 rebase", "close https://github.com/acme/app/pull/7"]);
   const gone = setup(() => fail("network down"));
   assert.equal((await driveFlow(gone.port.markReady(PR))).kind, "failed");
-  assert.equal((await driveFlow(gone.port.merge(PR, "squash", { attempt: "m", verdict: "v" }))).kind, "failed");
+  assert.equal((await driveFlow(gone.port.mergeInOneStep(PR, "squash", "m"))).kind, "failed");
   assert.equal((await driveFlow(gone.port.close(PR))).kind, "failed");
   assert.deepEqual(gone.acts, []);
 });
@@ -244,38 +253,7 @@ test("execGh reports a command that fails as a non-zero code with its output, ne
   assert.equal(typeof run.stderr, "string");
 });
 
-const MERGE_STEPS = { attempt: "yolo-merge-1", verdict: "yolo-merge-state-1" };
-
-test("a merge journals its attempt, and its verdict only after a refusal, as the steps the pipeline names", async () => {
-  const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
-  await driveFlow(merged.port.merge(PR, "squash", MERGE_STEPS));
-  assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
-  const refused = setup(byVerb({ "pr view": ok(VIEW({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })) }), "not mergeable");
-  assert.deepEqual(await driveFlow(refused.port.merge(PR, "squash", MERGE_STEPS)), { kind: "conflict", reason: "not mergeable" });
-  assert.deepEqual(refused.engine.stepNames(), ["yolo-merge-1:step", "yolo-merge-state-1:step"]);
-  assert.equal(refused.engine.journal[1].value, "conflict");
-  assert.deepEqual(refused.engine.journal[0].value, { outcome: "failed", reason: "not mergeable" });
-});
-
-test("a merge replayed from a journal does not ask GitHub again: the journaled verdict stands, a state JSON journaled before the port included", async () => {
-  const replay = (verdict: string) => {
-    const s = setup(() => fail("must not be called"));
-    s.engine.journal.push({ name: "yolo-merge-1", kind: "step", value: { outcome: "failed", reason: "Pull request has merge conflicts" } });
-    s.engine.journal.push({ name: "yolo-merge-state-1", kind: "step", value: verdict });
-    return s;
-  };
-  for (const [verdict, want] of [
-    ["conflict", "conflict"], ["other", "failed"], ["merged", "merged"],
-    ['{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', "conflict"],
-    ['{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","state":"OPEN"}', "failed"],
-  ] as const) {
-    const s = replay(verdict);
-    assert.equal((await driveFlow(s.port.merge(PR, "squash", MERGE_STEPS))).kind, want, verdict);
-    assert.equal(s.calls.length, 0);
-  }
-});
-
-test("cf@8: a merge is one journaled step that holds the verdict; a refusal is read inside it, no second step", async () => {
+test("a merge is one journaled step that holds the verdict; a refusal is read inside it, no second step", async () => {
   const merged = setup(byVerb({ "pr view": ok(VIEW()) }));
   assert.deepEqual(await driveFlow(merged.port.mergeInOneStep(PR, "squash", "yolo-merge-1")), { kind: "merged" });
   assert.deepEqual(merged.engine.stepNames(), ["yolo-merge-1:step"]);
@@ -294,7 +272,7 @@ test("cf@8: a merge is one journaled step that holds the verdict; a refusal is r
   assert.deepEqual(meanwhile.acts, [], "a PR merged already is not merged again");
 });
 
-test("cf@8: a merge whose PR cannot be read is a failed merge with the read failure as the reason", async () => {
+test("a merge whose PR cannot be read is a failed merge with the read failure as the reason", async () => {
   const s = setup(() => fail("HTTP 502"));
   const result = await driveFlow(s.port.mergeInOneStep(PR, "squash", "yolo-merge-1"));
   assert.equal(result.kind, "failed");
@@ -302,7 +280,7 @@ test("cf@8: a merge whose PR cannot be read is a failed merge with the read fail
   assert.deepEqual(s.acts, []);
 });
 
-test("cf@8: a merge replayed from its journaled verdict does not ask GitHub or T3 again", async () => {
+test("a merge replayed from its journaled verdict does not ask GitHub or T3 again", async () => {
   for (const [journaled, want] of [
     [{ kind: "merged", reason: "" }, { kind: "merged" }],
     [{ kind: "conflict", reason: "merge conflicts" }, { kind: "conflict", reason: "merge conflicts" }],

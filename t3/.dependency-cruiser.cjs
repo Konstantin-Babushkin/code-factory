@@ -11,8 +11,8 @@ module.exports = {
     {
       name: "pure-lib-imports-no-node",
       severity: "error",
-      comment: "policy, watch, budget, debt and livecheck are pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
-      from: { path: "^workflows/lib/(policy|watch|budget|debt|livecheck)\\.ts$" },
+      comment: "policy, watch, tg, budget, debt and livecheck are pure decision code: no node:* import, no I/O (AGENTS.md invariant).",
+      from: { path: "^workflows/lib/(policy|watch|tg|budget|debt|livecheck)\\.ts$" },
       to: { dependencyTypes: ["core"] },
     },
     {
@@ -125,6 +125,13 @@ module.exports = {
       severity: "error",
       comment: "The notify adapter holds the Telegram token: it reads the token file (node:fs) and does no other I/O import.",
       from: { path: "^workflows/lib/ports/notify\\.ts$" },
+      to: { dependencyTypes: ["core"], pathNot: "^(node:)?fs$" },
+    },
+    {
+      name: "telegram-adapter-reads-files-only",
+      severity: "error",
+      comment: "The chat bridge's Telegram adapter holds the bot token: it reads the token file and its mode (node:fs) and does no other I/O import.",
+      from: { path: "^workflows/lib/ports/telegram\\.ts$" },
       to: { dependencyTypes: ["core"], pathNot: "^(node:)?fs$" },
     },
     {

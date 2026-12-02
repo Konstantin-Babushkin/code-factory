@@ -26,7 +26,19 @@ def pause_value(until: str, reason_words: list[str]) -> Json:
     return {"until": until, "reason": " ".join(reason_words) or "manual"}
 
 
-def format_pause_line(entries: list[StoreEntry]) -> str:
+def parse_pause_until(text: str | None) -> datetime:
+    if text is None:
+        raise ShapeError("pause has no until")
+    try:
+        until = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise ShapeError(f"pause until {text!r} is not an ISO datetime") from error
+    if until.tzinfo is None:
+        raise ShapeError(f"pause until {text!r} has no timezone")
+    return until
+
+
+def format_pause_line(entries: list[StoreEntry], now: datetime) -> str:
     for entry in entries:
         if entry.key != PAUSE_KEY:
             continue
@@ -34,5 +46,7 @@ def format_pause_line(entries: list[StoreEntry]) -> str:
             raise ShapeError(f"pause {entry.key} is not an object")
         until = optional_str(entry.value, "until")
         reason = optional_str(entry.value, "reason")
+        if parse_pause_until(until) <= now:
+            return "not paused"
         return f"paused until {until}  {reason}"
     return "not paused"

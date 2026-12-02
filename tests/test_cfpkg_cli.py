@@ -11,8 +11,14 @@ from cf_fakes import FakeGit, FakeSpend, FakeT3
 NOW = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
 
 
-def run(run_id: str, title: str, status: str = "running", workflow: str = "cf") -> Run:
-    return Run(run_id, workflow, 4, title, status, None)
+def run(
+    run_id: str,
+    title: str,
+    status: str = "running",
+    workflow: str = "cf",
+    repo: str | None = "code-factory",
+) -> Run:
+    return Run(run_id, workflow, 4, title, status, None, repo)
 
 
 class World:
@@ -68,9 +74,30 @@ def test_ls_shows_live_cf_runs_and_all_shows_ended_ones(
     world.t3.runs = [run("r1", "T-1 live", "waiting"), run("r2", "T-2 done", "completed")]
 
     assert world.cf("ls") == 0
-    assert capsys.readouterr().out.splitlines() == [f"r1  v4  waiting    {'':28}  T-1 live"]
+    assert capsys.readouterr().out.splitlines() == [
+        f"r1  v4  {'code-factory':16}  waiting    {'':28}  T-1 live"
+    ]
     assert world.cf("ls", "--all") == 0
     assert len(capsys.readouterr().out.splitlines()) == 2
+
+
+def test_ls_says_so_when_no_cf_run_is_live(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hint = "no live cf runs (use --all to include ended runs)\n"
+
+    assert world.cf("ls") == 0
+    assert capsys.readouterr().out == hint
+    world.t3.runs = [run("r2", "T-2 done", "completed"), run("w1", "other", "running", "other")]
+    assert world.cf("ls") == 0
+    assert capsys.readouterr().out == hint
+
+
+def test_ls_all_says_so_when_there_is_no_cf_run_at_all(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("ls", "--all") == 0
+    assert capsys.readouterr().out == "no cf runs\n"
 
 
 def test_show_by_task_id_prints_header_steps_and_no_result_when_absent(
@@ -243,9 +270,20 @@ def test_status_prints_the_pause_and_the_holds_not_the_rest_of_the_store(
     assert world.cf("status") == 0
     assert capsys.readouterr().out == (
         "paused until 2026-11-26T11:00:00+00:00  deploy\n"
-        "\nholds:\n  radar  since s  why  pr=None  revert=u\n"
+        "\nholds:\n  radar  since s  why  revert=u\n"
     )
     assert not any(call.startswith("store_text") for call in world.t3.calls)
+
+
+def test_status_reports_a_past_pause_as_not_paused_and_keeps_the_key(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.t3.store["cf/pause"] = {"until": "2026-11-26T09:00:00+00:00", "reason": "deploy"}
+
+    assert world.cf("status") == 0
+    assert capsys.readouterr().out == "not paused\n\nholds: none\n"
+    assert "cf/pause" in world.t3.store
+    assert not any(call.startswith(("store_delete", "store_set")) for call in world.t3.calls)
 
 
 def test_status_ignores_a_key_that_only_starts_with_the_pause_key(

@@ -18,7 +18,8 @@ Impact if left unresolved.
 ## Next step
 Smallest useful follow-up action, or "revisit when <trigger>".
 
-<!-- On resolve: set Status: resolved, add `Resolved in: <commit sha>`,
+<!-- On resolve: set Status: resolved, add `Resolved in: <task id | commit sha>` (a cf task's id T-NNNN, since its
+     squash merge carries the fix; a sha only for a change made outside cf),
      git mv into resolved/ — same commit as the fix.
      Won't fix or merged (L32): set Status: wontfix, add `Closed: <date>, <reason>`,
      git mv into resolved/. -->

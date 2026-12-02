@@ -35,16 +35,17 @@ Mapping from the Python runner:
 | daemon + tick + jobguard (2-min poll) | T3 engine, event-driven waits, `every` triggers |
 | lifecycle reducer + `task.yaml`/journal | run journal; run states running/waiting/paused/… |
 | `clients/t3.py`, adopt/nudge | `agent()` (step-keyed thread ids, 2 correction prompts for typed output) |
-| `max_running`, WIP review cap (L37-style) | per-repo slots in the store, released at the human gate |
+| `max_running`, WIP review cap (L37-style) | per-repo slots in the store, released at the human gate; cf@9 also at the spec gate, the plan gate and the failed-step ask unless `holdSlotWhenBlocked` (L75) |
 | human / auto gates (ambiguity ≤ 0.2) | `ask()` / pure check on the spec's `ambiguity` + `questions` |
 | verifier must differ from implementer | same rule, checked at start |
 | rebase with conflict handoff | `rebase-*` step, conflicts → implementer thread |
 | `run_checks` / `run_e2e` (L48) | `verify-*` / `e2e-*` steps run by the pipeline, never trusted to the agent |
 | `publish_pr` + PR polling | `publish-pr` step (idempotent) + 2-hourly poll for merged/closed/changes requested |
 | usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
-| debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` |
+| debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued`; an item whose run ended but is still listed is reported as `stalled:` in the result, never restarted (L73) |
 | watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, a stopped `cf-watcher` tick other than `no open shift` (once per reason per day), usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
-| watcher (L63, L64) | `cf-watcher@2` every 20 min: the tick wakes one T3 thread per shift (`t3 thread start` once, then `t3 thread send "wake: tick at <iso>"`; id at `cf/watcher/thread/<shift>/<date>`), sends nothing while that thread is in a turn, and never runs an agent step; the agent in the thread plays `.ai_skills/watcher` and the human chats with it there |
+| watcher (L63, L64) | `cf-watcher@2` every 20 min: the tick wakes one T3 thread per shift (`t3 thread start` once, under the start lease shared with cf-tg (L69), then `t3 thread send "wake: tick at <iso>"`; id at `cf/watcher/thread/<shift>/<date>`), sends nothing while that thread is in a turn, and never runs an agent step; the agent in the thread plays `.ai_skills/watcher` and the human chats with it there |
+| watcher chat (L68) | `cf-tg@1` every minute: one `cycle` step of at most 50 s long-polls the operator's Telegram bot (`getUpdates`), queues messages from `telegramOperatorId` in `chatId` (state `cf/tg/state`), sends them one at a time to the shift's watcher thread as `[telegram] <text>`, repeats `typing` every 4 s, and mirrors the turn's final reply (or a short error line) back as a reply to the message; log at `cf/watcher/log/<shift>/<date>/telegram`; off until `telegramChatTokenFile`, `chatId` and `telegramOperatorId` are set |
 | dashboard | T3 app → Workflows |
 | `code-factory add/approve/reject` | `t3/bin/cf` (`add`, `ls`, `show`, `answer`, `pause`, `hold`, `unhold`) |
 | USD budgets (L24, L25) | cf@3 `budgetUsd: { perTask, perDay }` (L55), both null by default: `<n>/budget?` step before each agent step, `stop-task` stops the run, `pause-day` sets `cf/pause` until local midnight; pure `budgetVerdict`, `spendOf` (`lib/budget.ts`); `lib/spend.ts` reads the transcripts; `cf spend` |
@@ -98,9 +99,9 @@ Delete `~/.t3/workflows/cf.ts` (no new runs start; live runs keep the last loade
 the server restarts) and keep using the Python runner. Reverting this change also reverts the T3
 pin — do not rebuild with 0.1.9 against the migrated DB; restore the pre-upgrade backup instead.
 
-## cf@6 and the engine port (cf-ports task 3, L59)
+## The engine port (cf-ports task 3, L59)
 
-cf@6's body is cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/cf@3 branches, moved
+The body written in task 3 (cf@6) was cf@4's pipeline (steps, names, order, result types) minus the dead cf@2/cf@3 branches, moved
 from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports nothing at run time:
 
 - **Engine port** (`lib/ports/engine.ts`, types only): `step`, `stepTry`, `agentTry`, `ask`, `wait`,
@@ -109,17 +110,18 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   hands it as `PullRequestEffects` (`act`, `waitForChecks`) to the GitHub port, its only user. Results are plain values (no `Option`);
   an `Eff<A>` is what a flow `yield*`s, so the body is a generator the engine drives.
 - **Real adapter** (`lib/ports/engine-t3.ts`): takes `T3`, `Effect`, `Option`, `Schema` as arguments;
-  `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 6 ...`.
+  `cf.ts` is the only file that reads them, builds the adapter and registers `workflow("cf", { version: 8 ...` and version 9 (L72, L75).
 - **Dependencies** (`PipelineDeps`): policy and budget modules as arguments (a static import would be
   served stale from the T3 module cache), the clock, prompts, `git`/`github`/`spend` as promise-returning
   typed groups. The git composites are `lib/repo-ops.ts` over the git, shell and GitHub ports; `github` is the
   GitHub port itself (`lib/ports/github.ts`: promise methods for `gh` reads and create, flow methods for the
-  `T3.pullRequests` actions; `merge` and `revert` run their own journaled try steps, named by the pipeline, because
+  `T3.pullRequests` actions; `mergeInOneStep` (L62) and `revert` run in journaled steps named by the pipeline, because
   only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
   caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
-- **cf@6** is the only registered version: the body has the `red-check-<c>-<r>-<i>` step after
-  verify (cf-ports task 3b, L60). cf@4 and cf@5 were removed once each had no unfinished run (`cf ls`);
-  `cf add` and `cf-debt` start cf@6. A future version shares the store layout (`cf/slots/*`,
+- **cf@8 and cf@9** are the registered versions (L72, L75), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
+  verify (cf-ports task 3b, L60), the one-step merge (L62) and the runtime path (L61). cf@4 to cf@7 were removed once each had no
+  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@9, which adds the slot steps at the spec gate, the plan gate and the failed-step
+  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 keeps its steps until its runs end. A future version shares the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.

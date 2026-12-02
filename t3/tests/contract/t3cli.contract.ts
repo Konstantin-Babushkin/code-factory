@@ -98,10 +98,10 @@ const CF_RUN: T3Run = {
   runId: "bde03370fac942d52f57976057326e29", workflow: "cf", version: 6, title: "T-0157 the task",
   status: "waiting", detail: "agent implement", startedAt: "2026-11-27T07:39:49.729Z", endedAt: null,
 };
-const WATCH_STEPS: ReadonlyArray<T3Step> = [{ name: "watch", kind: "step", status: "completed", attempts: 1 }];
+const WATCH_STEPS: ReadonlyArray<T3Step> = [{ name: "watch", kind: "step", status: "completed", attempts: 1, threadId: null }];
 const CF_STEPS: ReadonlyArray<T3Step> = [
-  { name: "slot", kind: "step", status: "completed", attempts: 1 },
-  { name: "implement", kind: "agent", status: "running", attempts: 2 },
+  { name: "slot", kind: "step", status: "completed", attempts: 1, threadId: null },
+  { name: "implement", kind: "agent", status: "running", attempts: 2, threadId: "workflow:abc" },
 ];
 
 export const runsContract = (subject: RunsSubject): void => {
@@ -183,9 +183,9 @@ export type ThreadsScene = {
 
 export type ThreadsSubject = { readonly name: string; readonly open: () => ThreadsScene };
 
-const IDLE_THREAD: ThreadInfo = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" };
-const BUSY_THREAD: ThreadInfo = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" };
-const WAITING_THREAD: ThreadInfo = { status: "waiting", hasActiveRun: false, pendingRequests: 1, runtimeMode: "approval-required" };
+const IDLE_THREAD: ThreadInfo = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
+const BUSY_THREAD: ThreadInfo = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
+const WAITING_THREAD: ThreadInfo = { status: "waiting", hasActiveRun: false, pendingRequests: 1, runtimeMode: "approval-required", latestRunId: null, messages: [] };
 export const SHIFT_THREAD_START: ThreadStart = {
   project: "/factory/repos/code-factory", title: "cf-watcher: night 2026-11-28", message: "You are the cf watcher.\nSecond line.",
   model: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
@@ -208,6 +208,13 @@ export const threadsContract = (subject: ThreadsSubject): void => {
       assert.deepEqual(await scene.port.showThread("t-idle"), { ok: true, thread: IDLE_THREAD });
       assert.deepEqual(await scene.port.showThread("t-busy"), { ok: true, thread: BUSY_THREAD });
       assert.deepEqual(await scene.port.showThread("t-asked"), { ok: true, thread: WAITING_THREAD });
+    });
+
+    test("a held thread's messages come back oldest first with the turn each belongs to", async () => {
+      const scene = subject.open();
+      const messages = [{ role: "user", runId: "run-1", text: "[telegram] hi" }, { role: "assistant", runId: "run-1", text: "hello" }];
+      scene.holdingThread("t-talked", { ...IDLE_THREAD, latestRunId: "run-1", messages });
+      assert.deepEqual(await scene.port.showThread("t-talked", messages.length), { ok: true, thread: { ...IDLE_THREAD, latestRunId: "run-1", messages } });
     });
 
     test("a thread the server does not know is missing, not unreadable", async () => {

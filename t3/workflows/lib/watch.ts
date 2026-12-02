@@ -1,11 +1,14 @@
 // Pure decisions of cf-watch (alerts and reminders): no T3 globals, no I/O, so `node --test` covers
 // them (t3/tests/watch.test.ts). cf-watch.ts imports this file dynamically with its mtime in the URL.
 // It imports only types from policy.ts: a static runtime import would be served from the module cache
-// after a policy-only change, so the few helpers it needs from there are private copies below.
+// after a policy-only change, so the few helpers it needs from there are private copies below. The one allowed runtime
+// import is zone.ts (the shared zone fallback), and it has that cache problem: a zone.ts-only change reaches a running
+// T3 only after this file is touched or edited (cf.ts and cf-watch.ts key their dynamic import on its mtime).
 import type { Hold, Pause } from "./policy.ts";
 import type { NotifyResult } from "./ports/notify.ts";
 import type { T3Question } from "./ports/t3cli.ts";
 import type { T3LogEvent } from "./ports/t3log.ts";
+import { DEFAULT_TIMEZONE, isKnownZone, localDateFormatter, zoneFormatter } from "./zone.ts";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -13,7 +16,6 @@ const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 
 export const EXCERPT_LIMIT = 600;
 const DEFAULT_REMINDER_MS = 30 * 60000;
 const DEFAULT_WORK_HOURS = "09:00-21:00";
-const DEFAULT_TIMEZONE = "Asia/Singapore";
 // Passes run every 5 min and drift by seconds: a reminder that is 1 min early still counts as due.
 const REMINDER_SLACK_MS = 60000;
 
@@ -60,20 +62,22 @@ export const prunableLedgerKeys = (entries: ReadonlyArray<LedgerEntry>, ctx: Led
   }).map((e) => e.key);
 };
 
-const localDate = (at: number, timeZone: string): string => {
-  const on = (zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
-  try {
-    return on(timeZone);
-  } catch {
-    return on(DEFAULT_TIMEZONE);
-  }
-};
+const localDate = (at: number, timeZone: string): string => localDateFormatter(timeZone)(at);
 
 export type WatcherRun = { readonly status: string; readonly detail: string; readonly endedAt: unknown };
 export type WatcherAlert = { readonly key: string; readonly text: string };
 
+// FNV-1a 32-bit over the UTF-16 code units, as 8 hex digits: a stable short fingerprint, no node:* import.
+const fingerprint = (text: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+};
+
 // A cf-watcher tick that ended `stopped` for a reason other than "no open shift" means the watcher itself is broken
 // (bad config, bad model, failing agent). One alert per reason per local day, not per 20-min tick: the key carries both.
+// The key is the day, a readable slug cut to 40 characters, and a fingerprint of the whole reason: reasons that share
+// their first 40 characters (a common prefix plus a different cause) stay distinct.
 export const watcherStopAlerts = (
   watcherRuns: ReadonlyArray<WatcherRun>, now: number, windowMs: number, timeZone: string, idleReason: string,
 ): ReadonlyArray<WatcherAlert> => {
@@ -82,7 +86,7 @@ export const watcherStopAlerts = (
     const reason = r.detail.trim();
     if (r.status !== "stopped" || reason === "" || reason === idleReason || !isRecentlyEnded(r.endedAt, now, windowMs)) continue;
     const slug = reason.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-    const key = `watcher/${localDate(Date.parse(String(r.endedAt)), timeZone)}/${slug}`;
+    const key = `watcher/${localDate(Date.parse(String(r.endedAt)), timeZone)}/${slug}-${fingerprint(reason)}`;
     if (!alerts.has(key)) alerts.set(key, { key, text: formatWatcherStopped(reason) });
   }
   return [...alerts.values()];
@@ -108,15 +112,6 @@ export type AlertSettings = {
 };
 
 const num = (v: unknown, fallback: number): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback);
-
-const isKnownZone = (zone: string): boolean => {
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const IS_VALID: Readonly<Record<CheckedField, (text: string) => boolean>> = {
   timezone: isKnownZone,
@@ -189,17 +184,9 @@ const parseWorkHours = (text: string): readonly [number, number] =>
   workHoursRange(text) ?? parseWorkHours(DEFAULT_WORK_HOURS);
 
 const localMinutes = (now: Date, timeZone: string): number => {
-  const at = (zone: string) => {
-    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-      .formatToParts(now);
-    const part = (t: string) => Number(parts.find((p) => p.type === t)?.value);
-    return part("hour") * 60 + part("minute");
-  };
-  try {
-    return at(timeZone);
-  } catch {
-    return at(DEFAULT_TIMEZONE);
-  }
+  const parts = zoneFormatter("en-GB", timeZone, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const part = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  return part("hour") * 60 + part("minute");
 };
 
 // Start bound inclusive, end exclusive; a range with start after end crosses midnight.
@@ -273,6 +260,13 @@ export const settingsRecord = (rejected: ReadonlyArray<CheckedField>): string =>
 // An alert only for a rejected set that differs from the recorded one; clearing it only refreshes the record.
 export const settingsTransition = (prevRecorded: string | null, rejected: ReadonlyArray<CheckedField>): "rejected" | "none" =>
   rejected.length > 0 && prevRecorded !== settingsRecord(rejected) ? "rejected" : "none";
+
+// The cf-tg chat bridge stays off while an alerts.json key it needs is unset (L68): one alert for each distinct set of missing keys.
+export const chatBridgeRecord = (missing: ReadonlyArray<string>): string => (missing.length === 0 ? "on" : missing.join(","));
+export const chatBridgeTransition = (prevRecorded: string | null, missing: ReadonlyArray<string>): "off" | "none" =>
+  missing.length > 0 && prevRecorded !== chatBridgeRecord(missing) ? "off" : "none";
+export const formatChatBridgeOff = (missing: ReadonlyArray<string>): string =>
+  message("[TG] cf-tg chat bridge is off", fact(`alerts.json: ${missing.join(", ")} not set`));
 
 export type HomeRepo = { readonly project: string; readonly baseRef: string };
 // The checkout and base branch of the code-factory repo config (config/repos/<repo>.json); null when `project` is missing.

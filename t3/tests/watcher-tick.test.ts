@@ -17,9 +17,9 @@ const KEY = "cf/watcher/thread/night/2026-11-28";
 // 00:00 in Asia/Singapore: the night shift of 2026-11-28.
 const NIGHT_AT = "2026-11-28T16:00:00.000Z";
 const NIGHT_AND_DAY = { instanceId: "claudeAgent", model: "claude-opus-5-5", shifts: [{ name: "night", from: "22:00", to: "08:00" }, { name: "day", from: "08:00", to: "22:00" }] };
-const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" };
-const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access" };
-const SCHEMAS: WatcherTickSchemas = { found: {} as Sch<never>, tended: {} as Sch<never>, override: {} as Sch<never>, string: {} as Sch<string> };
+const IDLE = { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
+const BUSY = { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "full-access", latestRunId: null, messages: [] };
+const SCHEMAS: WatcherTickSchemas = { found: {} as Sch<never>, tended: {} as Sch<never>, override: {} as Sch<never>, string: {} as Sch<string>, lease: {} as Sch<never> };
 
 type Scene = { readonly engine: ReturnType<typeof bareEngine>; readonly t3: FakeT3Cli; readonly host: FakeHost; readonly logs: string[] };
 
@@ -31,13 +31,12 @@ const scene = (over: { readonly watcher?: unknown; readonly repo?: unknown; read
   return { engine: bareEngine(), t3: new FakeT3Cli(), host, logs: [] };
 };
 
-const run = (s: Scene, body: "body" | "openShift" = "body", at = NIGHT_AT): Promise<RunOutcome> => {
+const run = (s: Scene, at = NIGHT_AT, onLog: (line: string) => void = () => {}): Promise<RunOutcome> => {
   const tick = createWatcherTick({
     engine: s.engine.engine, schemas: SCHEMAS, policy, watch, thread, host: s.host, t3cli: s.t3, configDir: CONFIG,
-    now: () => new Date(at), log: (line) => s.logs.push(line),
+    now: () => new Date(at), log: (line) => { s.logs.push(line); onLog(line); },
   });
-  const flow = body === "body" ? tick.body : tick.openShift;
-  return s.engine.runWorkflow("run-1", flow as () => Flow<unknown>, function* () {});
+  return s.engine.runWorkflow("run-1", tick.body as () => Flow<unknown>, function* () {});
 };
 
 test("the first tick of an open cron shift starts the thread, keeps its id under the shift's key and ends at once", async () => {
@@ -157,20 +156,6 @@ test("a broken config ends the tick stopped with the reason and touches no threa
   }
 });
 
-test("openShift, the first step of cf-watcher@1 too, returns the open shift or stops the run", async () => {
-  const open = scene();
-  assert.deepEqual(await run(open, "openShift"), {
-    status: "completed", restarts: 0,
-    result: {
-      name: "night", holder: "cron", date: "2026-11-28", at: NIGHT_AT, project: "/factory/repos/code-factory",
-      instanceId: "claudeAgent", model: "claude-opus-5-5",
-    },
-  });
-  assert.equal(open.t3.calls, 0);
-  const closed = scene({ watcher: { ...NIGHT_AND_DAY, shifts: [{ name: "day", from: "08:00", to: "22:00" }] } });
-  assert.deepEqual(await run(closed, "openShift"), { status: "stopped", reason: "no open shift", restarts: 0 });
-});
-
 // The server dies after the thread was started and its key written, before the `thread` step was journaled: T3 runs the step again.
 test("a replay of the thread step reads the stored key first: the idle thread is woken, no second thread starts", async () => {
   const s = scene();
@@ -209,4 +194,32 @@ test("a replay after the shift step was journaled does not read the shift again"
   assert.equal(outcome.status, "completed");
   assert.equal(outcome.restarts, 1);
   assert.equal(s.engine.logs.filter((l) => l.includes("held by cron")).length, 1);
+});
+
+test("a tick that finds cf-tg starting the shift's thread starts nothing, leaves the key and the lease, and ends stopped", async () => {
+  const s = scene();
+  const until = new Date(Date.parse(NIGHT_AT) + 60_000).toISOString();
+  s.engine.store.set("cf/watcher/thread-lease/night/2026-11-28", { holder: "cf-tg", until });
+  const outcome = await run(s);
+  assert.deepEqual(outcome, {
+    status: "stopped", reason: `cf-tg is starting the thread of shift night 2026-11-28 (lease until ${until}); none started here`, restarts: 0,
+  });
+  assert.deepEqual(s.t3.startedThreads, []);
+  assert.equal(s.engine.store.has(KEY), false);
+  assert.deepEqual(s.engine.store.get("cf/watcher/thread-lease/night/2026-11-28"), { holder: "cf-tg", until });
+});
+
+test("a thread that cf-tg started between this tick's look and its start is not replaced: no second thread, no wake, the key stays", async () => {
+  const s = scene();
+  const outcome = await run(s, NIGHT_AT, (line) => { if (line.includes("action start")) s.engine.store.set(KEY, "thread-7"); });
+  assert.deepEqual(outcome, { status: "completed", result: "thread thread-7 of shift night 2026-11-28 was started by cf-tg meanwhile; no wake sent", restarts: 0 });
+  assert.deepEqual(s.t3.startedThreads, []);
+  assert.deepEqual(s.t3.sentToThreads, []);
+  assert.equal(s.engine.store.get(KEY), "thread-7");
+});
+
+test("the lease of a finished start is given back: the shift's key is written, the next tick wakes", async () => {
+  const s = scene();
+  await run(s);
+  assert.deepEqual(s.engine.store.get("cf/watcher/thread-lease/night/2026-11-28"), { holder: "cf-watcher", until: NIGHT_AT });
 });

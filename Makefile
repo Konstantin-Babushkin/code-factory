@@ -1,4 +1,4 @@
-.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.bootstrap worktree.new worktree.land factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
+.PHONY: verify test lint typecheck lint-imports py.mutation check-markers check-no-index fmt install hooks worktree.new factory.build factory.up factory.down factory.logs factory.shell factory.pair factory.codex-login factory.update instance.guard debt.list ideas.list t3.deploy t3.mark t3.test
 
 install:
 	uv sync
@@ -116,37 +116,14 @@ factory.update: instance.guard ## host timer, every 5 min: rebuild the pinned cf
 
 # --- Worktrees: isolated, parallel agent work ---
 
-worktree.bootstrap: ## once per clone: per-worktree config
-	git config extensions.worktreeConfig true
-
-worktree.new: ## make worktree.new SLUG=<slug> : branch agent/<slug> off current HEAD into .claude/worktrees/<slug>
+worktree.new: ## make worktree.new SLUG=<slug> [BASE=<ref>] : fetch origin, branch agent/<slug> off BASE (default origin/main) into .claude/worktrees/<slug>; land the branch through a GitHub PR
 	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
 	@echo "$(SLUG)" | grep -qE '^[a-zA-Z0-9_-]+$$' || { echo "Bad SLUG (alnum/_/- only)"; exit 1; }
-	@BASE=$$(git symbolic-ref --short HEAD); \
-	git worktree add .claude/worktrees/$(SLUG) -b agent/$(SLUG) $$BASE; \
-	git -C .claude/worktrees/$(SLUG) config --worktree worktree.base $$BASE; \
-	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (base $$BASE)"
-
-worktree.land: ## make worktree.land SLUG=<slug> MSG="<commit>" : verify, squash-merge, clean up
-	@test -n "$(SLUG)" || { echo "SLUG= required"; exit 1; }
-	@test -n "$(MSG)" || { echo 'MSG= required'; exit 1; }
-	@WT=$$(git rev-parse --show-toplevel)/.claude/worktrees/$(SLUG); \
-	test -d "$$WT" || { echo "No worktree at $$WT"; exit 1; }; \
-	BASE=$$(git -C $$WT config worktree.base); \
-	test -n "$$BASE" || { echo "worktree.base not set; run worktree.bootstrap then recreate"; exit 1; }; \
-	git -C $$WT diff --quiet && git -C $$WT diff --cached --quiet || { echo "Dirty worktree; commit/reset first"; exit 1; }; \
-	test "$$(git symbolic-ref --short HEAD)" = "$$BASE" || { echo "Switch main checkout to $$BASE first"; exit 1; }; \
-	LOCK=$$(git rev-parse --git-dir)/worktree-land.lock; \
-	until mkdir "$$LOCK" 2>/dev/null; do echo "another land in progress on $$BASE; waiting..."; sleep 1; done; \
-	trap 'rmdir "$$LOCK" 2>/dev/null' EXIT; \
-	git diff --quiet && git diff --cached --quiet || { echo "Dirty $$BASE; commit/reset first"; exit 1; }; \
-	: "reset --hard HEAD is safe: base verified clean just above, under the lock, so it only discards the failed squash"; \
-	git merge --squash agent/$(SLUG) || { git reset --hard HEAD; echo "CONFLICT - resolve in worktree, retry"; exit 1; }; \
-	$(MAKE) verify || { git reset --hard HEAD; echo "verify failed on merged result; not landing"; exit 1; }; \
-	git commit -m "$(MSG)"; \
-	git worktree remove --force $$WT; \
-	git branch -D agent/$(SLUG); \
-	echo "landed agent/$(SLUG) on $$BASE"
+	@START="$(or $(BASE),origin/main)"; \
+	git fetch origin || { echo "git fetch origin failed; no worktree created"; exit 1; }; \
+	git rev-parse --verify --quiet "$$START^{commit}" >/dev/null || { echo "No such start ref: $$START; no worktree created"; exit 1; }; \
+	git worktree add --no-track .claude/worktrees/$(SLUG) -b agent/$(SLUG) "$$START" || exit 1; \
+	echo "worktree .claude/worktrees/$(SLUG) on agent/$(SLUG) (from $$START)"
 
 T3_WORKFLOWS ?= $(HOME)/.t3/workflows
 T3_TOP_FILES = cf.ts $(filter-out cf.ts,$(notdir $(sort $(wildcard t3/workflows/*.ts))))
@@ -166,11 +143,20 @@ t3.lint: t3.install ## ESLint and dependency-cruiser over t3/
 	cd t3 && ./node_modules/.bin/eslint .
 	cd t3 && ./node_modules/.bin/depcruise workflows tests --config .dependency-cruiser.cjs
 
-t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed (what verify runs); fails below thresholds.break
-	cd t3 && ./node_modules/.bin/stryker run
+# One incremental file shared by every worktree, outside git: a fresh worktree seeds from it instead of a full pass
+# (~6,700 mutants), and every green run publishes back, so it stays fresh. Override: make STRYKER_CACHE=<file> ...
+STRYKER_CACHE ?= $(HOME)/.cache/code-factory/stryker-incremental.json
+STRYKER_LOCAL = t3/reports/stryker-incremental.json
+STRYKER_CACHE_TOOL = uv run python t3/mutation/incremental_cache.py
 
-t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file, survivors in t3/reports/mutation.json
+t3.mutation-incremental: t3.install ## Stryker over t3/workflows/lib, only mutants whose code or tests changed, seeded from $(STRYKER_CACHE) in a fresh worktree (what verify runs); fails below thresholds.break
+	$(STRYKER_CACHE_TOOL) seed $(STRYKER_CACHE) $(STRYKER_LOCAL)
+	cd t3 && ./node_modules/.bin/stryker run
+	$(STRYKER_CACHE_TOOL) publish $(STRYKER_CACHE) $(STRYKER_LOCAL)
+
+t3.mutation: t3.install ## full Stryker run of t3/workflows/lib: re-tests every mutant, refreshes the incremental file and $(STRYKER_CACHE), survivors in t3/reports/mutation.json
 	cd t3 && ./node_modules/.bin/stryker run --force
+	$(STRYKER_CACHE_TOOL) publish $(STRYKER_CACHE) $(STRYKER_LOCAL)
 
 t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts and CLI (configs there are kept)
 	mkdir -p $(T3_WORKFLOWS)/bin $(T3_WORKFLOWS)/lib/ports $(T3_WORKFLOWS)/prompts $(T3_WORKFLOWS)/config/repos $(T3_WORKFLOWS)/config.example/repos
@@ -179,6 +165,11 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	cp t3/workflows/lib/*.ts $(T3_WORKFLOWS)/lib/
 	cp t3/workflows/lib/ports/*.ts $(T3_WORKFLOWS)/lib/ports/
 	cp t3/workflows/prompts/*.md $(T3_WORKFLOWS)/prompts/
+	@# Skills cf ships to every repo it serves (read by agents from here, not from the repo).
+	rm -rf $(T3_WORKFLOWS)/skills/pr-walkthrough && mkdir -p $(T3_WORKFLOWS)/skills
+	cp -r .ai_skills/pr-walkthrough $(T3_WORKFLOWS)/skills/
+	@# Claude Code loads personal skills from ~/.claude/skills, so agents in every repo see it without a path.
+	mkdir -p $(HOME)/.claude/skills && ln -sfn $(T3_WORKFLOWS)/skills/pr-walkthrough $(HOME)/.claude/skills/pr-walkthrough
 	rm -rf $(T3_WORKFLOWS)/bin/cf_pkg.new
 	mkdir -p $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/ports
 	cp t3/bin/cf/*.py $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/
@@ -203,7 +194,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 
 # --- Contracts of the ports against the live systems (cf-ports task 10, docs/design/cf-ports.md section 4 level 2) ---
 
-contract.live: ## each port's contract against the live systems of this host (run by live-check.sh after every merge): make contract.live [SCENES="host t3cli t3log transcripts git notify github docker smoke-product engine"]. A scene whose token or system is absent prints `skipped: <what>` and passes; a failure exits 1. `notify` sends one [TEST] Telegram message, `github` opens, merges and reverts a PR on code-factory-smoke (ready, merge and the checks wait through `T3.pullRequests` in a probe run on a throwaway second T3 server), `docker` starts and stops a throwaway Compose stack on the host daemon, `smoke-product` checks out the smoke repo's base under CF_LIVE_ROOT and runs its own Compose product through the runtime port (HTTP to its service must return `code-factory-smoke: live`; needs docker, CF_INSTANCE, CF_LIVE_ROOT and the smoke repo config and checkout), `engine` runs the engine adapter in probe workflows on a throwaway second T3 server, one of them across a restart of that server (about 60 s)
+contract.live: ## each port's contract against the live systems of this host (run by live-check.sh after every merge): make contract.live [SCENES="host t3cli t3log transcripts git notify github docker smoke-product engine threads"]. A scene whose token or system is absent prints `skipped: <what>` and passes; a failure exits 1. `notify` sends one [TEST] Telegram message, `github` opens, merges and reverts a PR on code-factory-smoke (ready, merge and the checks wait through `T3.pullRequests` in a probe run on a throwaway second T3 server), `docker` starts and stops a throwaway Compose stack on the host daemon, `smoke-product` checks out the smoke repo's base under CF_LIVE_ROOT and runs its own Compose product through the runtime port (HTTP to its service must return `code-factory-smoke: live`; needs docker, CF_INSTANCE, CF_LIVE_ROOT and the smoke repo config and checkout), `engine` runs the engine adapter in probe workflows on a throwaway second T3 server, one of them across a restart of that server (about 60 s), `threads` ends a `waiting` agent thread with a background process through the thread-ending port on a throwaway second T3 server and checks the thread left its turn and the process is gone (needs CLAUDE_CODE_OAUTH_TOKEN for the server's agent; about 30 s)
 	node t3/tests/live/contract-live.ts --config $(T3_WORKFLOWS)/config $(SCENES)
 
 contract.record: ## re-record t3/tests/fixtures/{gh,t3,claude,docker} from the live systems of this host (read-only; T3, Claude, the Docker CLI and Compose must run the Dockerfile pins): make contract.record [RECORD="gh t3 claude"]; RECORD=docker re-records only `compose config` (needs no daemon), never the hand-written daemon outputs

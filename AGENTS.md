@@ -27,11 +27,11 @@ deployed (live versions in `t3/workflows/cf.ts`, L52); each task is one workflow
 Why this stack and every other locked choice: `docs/architecture/decision_log.md`
 (cite decisions by id, e.g. L01).
 
-## The T3 workflow pipeline (cf@8, L51)
+## The T3 workflow pipeline (cf@8 and cf@9, L51)
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
-`workflows/cf.ts` (wires and registers cf@6, cf@7, cf@8 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@6, cf@7 and cf@8 body on the
-engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), pure `workflows/lib/policy.ts` and
+`workflows/cf.ts` (wires and registers cf@8, cf@9 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@8 and cf@9 body on the
+engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), `workflows/cf-tg.ts` (`cf-tg`, the operator's Telegram chat with the watcher thread, L68), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table tests and fake-engine scenarios in `t3/tests/` (`make t3.test`), prompts,
 the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
 installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
@@ -44,9 +44,11 @@ is in `.ai_skills/t3-workflows/SKILL.md`.
   dynamically (mtime in the URL) and deploy stamps the deployed `cf.ts` with a lib hash, since the
   loader reloads a file only when its bytes change. A reload re-runs in-flight steps: deploy when no
   long step runs. An image update restarts T3 and redeploys `t3/` from that commit (L52).
-- cf@8 (L62) merges in one step `yolo-merge-<k>`; cf@6 and cf@7 keep `yolo-merge-state-<k>` for their unfinished runs.
-- cf@7 (L61) adds steps only on the runtime path (the repo config's `runtime.enabled`); with it off a cf@7 run has
-  the steps of cf@6 (`t3/tests/step-names.test.ts`). Docker is touched only inside those steps and `onEnd`.
+- cf@8 and cf@9 are the registered versions (L72, L75); `cf add` and `cf-debt` start cf@9, cf@8 stays until its runs end.
+  Both merge in one step `yolo-merge-<k>` (L62) and add steps only on the runtime path (the repo config's `runtime.enabled`,
+  L61); with it off a run has none of them. cf@9 also frees the run slot while a run waits on a person at the spec gate, the plan
+  gate or a failed-step ask, unless the repo config sets `holdSlotWhenBlocked` (L75). `t3/tests/step-names.test.ts` pins both
+  versions' steps. Docker is touched only inside those steps and `onEnd`.
 - New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.
 
 ## How to verify (the gate)
@@ -132,7 +134,7 @@ directories are the index (L35); list with `make debt.list` / `make ideas.list`.
   (rubric in TEMPLATE.md). The filing agent sets both; a human never assigns
   labels. `make verify` fails on a missing or invalid label.
 - Blocker → fix it now or stop and ask; never just file it and move on.
-- On fixing debt: flip `Status: resolved`, add the commit sha, `git mv` into
+- On fixing debt: flip `Status: resolved`, add `Resolved in:` with the task id (T-NNNN, for a squash-merged cf task) or a commit sha, `git mv` into
   `docs/tech_debt/resolved/` — in the same commit as the fix.
 - Not worth fixing or a duplicate: `Status: wontfix` + `Closed:` reason, same move
   (L32). Never for a blocker.
@@ -148,7 +150,7 @@ directories are the index (L35); list with `make debt.list` / `make ideas.list`.
 - Project-specific skills live in `.ai_skills/` (see its `README.md`). When a
   project workflow repeats, add a skill there (use `skill-creator`) instead of
   re-deriving it each session.
-- Parallel work: `make worktree.new SLUG=<slug>` / `make worktree.land SLUG=<slug> MSG="..."`.
+- Parallel work: `make worktree.new SLUG=<slug>`; land the branch through a GitHub PR, never by committing on the root checkout's `main` (L67).
 
 ## Code style
 

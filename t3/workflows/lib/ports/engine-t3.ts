@@ -60,6 +60,7 @@ export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Eng
     title: (text) => wrap(T3.title(text)),
     tags: (values) => wrap(T3.tags(values)),
     stop: (reason) => wrap(T3.stop(reason)),
+    skip: (reason) => wrap(T3.skip(reason)),
     logInfo: (message) => wrap(Effect.logInfo(message)),
     promise: (run) => wrap(Effect.promise(run)),
     store: { entry },

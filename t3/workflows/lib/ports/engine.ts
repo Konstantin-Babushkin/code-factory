@@ -94,6 +94,8 @@ export interface Engine {
   title(text: string): Eff<void>;
   tags(values: ReadonlyArray<string>): Eff<void>;
   stop(reason: string): Eff<never>;
+  // Ends the run as `skipped`: run lists leave it out unless asked. For a tick that has nothing to show and no reason to be seen.
+  skip(reason: string): Eff<never>;
   logInfo(message: string): Eff<void>;
   // Runs a promise-returning dependency inside the engine (only ever inside a step or the end hook).
   promise<A>(run: () => Promise<A>): Eff<A>;

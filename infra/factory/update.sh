@@ -1,7 +1,8 @@
 #!/bin/sh
 # Host-side auto-update of the pinned cf image (L31, L52). Run by a host timer every 5 minutes.
 # Usage: update.sh <instance>; `make factory.update` passes the Makefile's DEFAULT_INSTANCE (L46).
-# Never changes the host working tree or any workflow run; sends no Telegram (L27).
+# Changes no workflow run and sends no Telegram (L27). The one write to the host working tree is
+# sync_root.sh, a fast-forward of the root checkout's main under its guards (L66).
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -166,6 +167,10 @@ fi
 new=$(git rev-parse origin/main)
 log fetch "origin/main at $new"
 
+if ! sh infra/factory/sync_root.sh; then
+  log root "error: sync_root.sh failed; the root is left as is"
+fi
+
 running_image=$(docker inspect "$container" --format '{{.Image}}' 2>/dev/null || true)
 if [ -z "$running_image" ]; then
   log pin "error: container $container not found"
@@ -201,7 +206,11 @@ if printf '%s\n' "$changed" | grep -qx Makefile; then
     log decide "error: cannot diff Makefile $pin..$new"
     exit 1
   fi
-  makefile_scope=$(printf '%s\n' "$makefile_diff" | awk -f infra/factory/makefile_scope.awk)
+  if ! new_makefile=$(git show "$new:Makefile"); then
+    log decide "error: cannot read Makefile at $new"
+    exit 1
+  fi
+  makefile_scope=$(printf '%s\n=== new Makefile ===\n%s\n' "$makefile_diff" "$new_makefile" | awk -f infra/factory/makefile_scope.awk)
   if [ "$makefile_scope" != t3-only ]; then
     log decide "skip: rule Makefile: diff changes more than the t3.* targets; update by hand"
     exit 0

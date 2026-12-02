@@ -1,13 +1,13 @@
 // USD spend limits (cf@3, L55): config, price table, transcript usage lines, sums and verdicts.
 // Pure: no T3 globals, no I/O, no runtime import of another lib module (a static one would be served from the T3
 // module cache after a change there), so `node --test` covers it. cf.ts imports this file dynamically with its mtime in the URL.
+// The one allowed runtime import is zone.ts, and it has that cache problem: a zone.ts-only change reaches a running T3
+// only after this file is touched or edited (its mtime is the cache key).
+import { localDateFormatter } from "./zone.ts";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const asRecord = (v: unknown): Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-
-// Same default as alertSettings in watch.ts (a test keeps them equal).
-export const DEFAULT_TIMEZONE = "Asia/Singapore";
 
 export type Budget = { readonly perTask: number | null; readonly perDay: number | null };
 const limitOf = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
@@ -131,36 +131,25 @@ export type Spend = {
   readonly unknownModels: ReadonlyArray<string>;
 };
 
-const zoneCache = new Map<string, Intl.DateTimeFormat>();
-const dayFormat = (timeZone: string): Intl.DateTimeFormat => {
-  const hit = zoneCache.get(timeZone);
-  if (hit) return hit;
-  let f: Intl.DateTimeFormat;
-  try {
-    f = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-  } catch {
-    f = dayFormat(DEFAULT_TIMEZONE);
-  }
-  zoneCache.set(timeZone, f);
-  return f;
+export const isSameLocalDay = (a: number, b: number, timeZone: string): boolean => {
+  const dayKey = localDateFormatter(timeZone);
+  return dayKey(a) === dayKey(b);
 };
-const dayKey = (ms: number, timeZone: string): string => dayFormat(timeZone).format(ms);
-
-export const isSameLocalDay = (a: number, b: number, timeZone: string): boolean => dayKey(a, timeZone) === dayKey(b, timeZone);
 
 const MINUTE = 60000;
 const SEARCH_SPAN = 36 * 60 * MINUTE; // longer than any local day
 // First minute of the local day of `now` and of the next one (ms). Binary search on the date, so
 // DST and any offset work; the date changes once inside the span.
 export const dayBounds = (now: number, timeZone: string): { start: number; end: number } => {
-  const key = dayKey(now, timeZone);
+  const dayKey = localDateFormatter(timeZone);
+  const key = dayKey(now);
   const base = Math.floor(now / MINUTE) * MINUTE;
   // `inside` has today's date, `outside` has not; returns the first minute on the outside.
   const search = (outside: number): number => {
     let [i, o] = [base, outside];
     while (Math.abs(o - i) > MINUTE) {
       const mid = i + Math.trunc((o - i) / MINUTE / 2) * MINUTE;
-      if (dayKey(mid, timeZone) === key) i = mid;
+      if (dayKey(mid) === key) i = mid;
       else o = mid;
     }
     return o;
@@ -182,11 +171,13 @@ export const spendOf = (
   const tasks: Record<string, number> = Object.fromEntries(taskIds.map((id) => [id, 0]));
   const unknown = new Set<string>();
   let dayUsd = 0;
+  const dayKey = localDateFormatter(timeZone);
+  const today = dayKey(now);
   for (const u of dedupeUsage(usages)) {
     const { usd, isUnknown } = usageUsd(u, prices);
     if (isUnknown) unknown.add(u.model);
     if (u.task in tasks) tasks[u.task] += usd;
-    if (isSameLocalDay(u.at, now, timeZone)) dayUsd += usd;
+    if (dayKey(u.at) === today) dayUsd += usd;
   }
   return { tasks, dayUsd, unknownModels: [...unknown].sort() };
 };

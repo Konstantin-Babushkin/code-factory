@@ -2028,8 +2028,9 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
   archived). The skill's "a wake after `to`" rule only covers a late or queued wake. The next shift's thread writes the report of the ended one (L63).
 - **Human messages.** A message typed into the thread counts as "a human asked for it in this shift" (skill section 3: config changes). It never
   allows a revert-PR merge, a force push, or host work. The thread acts for `cron` only while no live override names someone else (skill section 0).
-- **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stays registered **without the trigger** until its
-  last run has ended (runs last under 15 minutes); then delete it with its two policy exports. Probed 2026-11-28 on a throwaway second T3 server
+- **cf-watcher@1.** Its body (one agent per tick, `WATCHER_AGENT_TIMEOUT`, `watcherBrief`) stayed registered **without the trigger** until its
+  last run had ended (runs last under 15 minutes). Deleted 2026-11-28 (T-0212), with its two policy exports, once `t3 workflow list` showed no
+  unfinished v1 run. Probed 2026-11-28 on a throwaway second T3 server
   (own `--base-dir`; one file with `cf-trig-probe@1` without a trigger and `cf-trig-probe@2` with `every("1 minute")`): over 3 minutes
   only version 2 ran, once per interval (`trigger:cf-trig-probe/every:60000:<time>`), version 1 never. Not probed: a trigger change under a v1 run
   that is still in flight (a run does not carry its trigger).
@@ -2064,6 +2065,8 @@ Shifts, the manual override (`cf/shift/watcher`), the shift log and the shift re
 
 ## L65 — Watcher feeds code-factory and enji-guard-radar: debt it files, and ideas the human marked `Ready: yes` (amends the feeder rule of L63, L64)
 
+> Amended by L74: the repos fed are the ones with `debt.enabled: true` in the instance's repo configs, not the two named here.
+
 The human wants cf to keep working on enji-guard-radar with nobody around (decided 2026-11-28). The "feeder empty" rule of L63 filed debt for
 code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two ideas and `debt.enabled: false`.
 
@@ -2089,6 +2092,263 @@ code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two 
 - **Rollback.** Revert this entry and the skill section; `cf/watcher/fed/*` keys are read only by the skill, delete them with `t3 workflow store delete`.
 
 Reason: operator decision (2026-11-28), task T-0209; builds on the one-thread-per-shift skill of L64.
+
+## L66 — The update timer fast-forwards the root checkout's `main` (amends L31)
+
+cf merges every PR on GitHub, so nothing advanced `/factory/repos/code-factory`'s local `main`: 12 commits behind on 2026-11-28, and `make` from the root,
+`AGENTS.md` and `.ai_skills/` read from it were stale (T-0220). L31 said the update never touches the host working tree; this is its one exception.
+
+- **Where.** `infra/factory/sync_root.sh`, run by `update.sh` right after its `git fetch origin main` and before every skip exit, so every 5-minute pass
+  syncs, also when the image is current or the diff has no cf change. It runs under the update lock.
+- **When.** Only when the root is on `main`, has no uncommitted tracked change (untracked files are ignored; `--ff-only` refuses to overwrite one), local `main` is an ancestor
+  of `origin/main`, and the `HEAD..origin/main` diff does not touch `infra/factory/` or change the `Makefile` beyond the `t3.*` targets
+  (`makefile_scope.awk`, fail closed). Then `git merge --ff-only origin/main`. Otherwise the root is left untouched and one line says why
+  (`factory-update root: skip: ...`: other branch, detached HEAD, dirty, diverged, infra/factory, Makefile, cannot read or compare).
+- **Why those skips.** The sync would otherwise rewrite the host's own `update.sh`, `compose.yaml` and `factory.*` targets with nobody looking, which is
+  what the L31/L52 "update by hand" rule exists to stop. The sync therefore never rewrites the running `update.sh`.
+- **Failure.** A sync problem never changes the rebuild, restart or rollback decisions or the exit code of the pass. No reset, merge commit, stash or force.
+- **Diverged root.** `make worktree.land` squash-merges into the root's current branch, so a root that landed work diverges and is skipped (`diverged`)
+  until a human resolves it. Closed by L67: `worktree.land` is removed.
+- **Not chosen.** `worktree.new` refusing a root behind origin (only that target is fixed; `AGENTS.md`, `.ai_skills/` and the other targets stay stale); the skills
+  reading origin's files (same).
+- **Operator step.** This change touches `infra/factory/`, so the sync skips it: pull the root by hand once after merge (`git -C /factory/repos/code-factory pull --ff-only`).
+- **Rollback.** Delete the call in `update.sh` (the `sync_root.sh` block) and revert this entry; a root already advanced is a plain `main` of `origin/main`, nothing to undo.
+
+Reason: operator decision (2026-11-29), task T-0220; amends L31 and builds on the L52 skip rules.
+
+## L67 — `make worktree.land` is removed; branches land through GitHub PRs (amends L66)
+
+`worktree.land` squash-merged `agent/<slug>` into the root checkout's current branch and committed there. cf merges every PR on GitHub, so a root that landed work this
+way had a local `main` with commits `origin/main` lacks, and the L66 root sync logged `skip: diverged` on every pass.
+
+- **Options.** (a) Remove `worktree.land` and what exists only for it. (b) Keep it, but make it push `agent/<slug>` and open a PR. (c) Leave it and document the divergence.
+- **Chosen: (a).** The operator does not use it and cf never calls it (operator decision 2026-11-29, watcher thread); (b) would duplicate the cf pipeline's PR flow; (c) keeps the trap.
+- **What goes.** The `worktree.land` and `worktree.bootstrap` targets, the `worktree.base` per-worktree config and the root-must-be-on-a-branch check in `worktree.new`
+  (all existed only to tell `worktree.land` where to commit). `worktree.new` is unchanged otherwise (T-0216: fetch, branch off `origin/main`).
+- **How work lands.** Push `agent/<slug>`, merge a GitHub PR, remove the worktree by hand (`docs/HOW_TO_DEVELOP.md` step 6, `AGENTS.md`).
+- **Rollback.** Revert the change; `git log -S'worktree.land' -- Makefile` has the old target. Worktrees made meanwhile carry no `worktree.base`, so recreate them if `worktree.land` returns.
+
+Reason: operator decision (2026-11-29), task T-0224; closes the L66 'Diverged root' debt item.
+
+## L68 — cf-tg: the operator chats with the watcher from Telegram, free text only (extends L64)
+
+The operator wants to answer from the phone in plain words and have the watcher agent act on it, as in the shift thread of L64. Operator decisions
+(2026-11-29, idea `2026-11-06-telegram-two-way-bot`, task T-0223): no buttons and no command syntax; the agent reads the text and acts within section 3 of the
+watcher skill (`cf answer` etc.), so task state keeps its one writer.
+
+- **Runtime.** A T3 workflow `cf-tg@1` (`t3/workflows/cf-tg.ts`) on `every("1 minute")`. A tick is one step, `cycle`, of at most 50 s: a long poll of `getUpdates`
+  (`timeout` = the seconds left of the 50, so the first poll of a tick asks for 50) in a loop, and every 4 s while it waits a pass over the queue. **Probed 2026-11-29 on a throwaway
+  second T3 server (own `--base-dir`, T3 0.1.12; the live factory untouched, server stopped after):** a step that blocks 75 s inside `every("1 minute")` does
+  not stall the trigger: the next tick started at +60 s while the first was still running, and the first ended `completed` after 75 s, so a step may block for
+  many seconds (no step timeout hit) **but ticks do overlap when a step outlasts the interval.** So the cycle is bounded, not just short: it polls for 50 s at most
+  (`CYCLE_MS`), every call it makes has a timeout of 8 s (`CALL_MS`: the Telegram port's call timeout, and `timeoutMs` of the t3 CLI port built in `cf-tg.ts`; a long poll's HTTP
+  timeout is its seconds and 4 s), and it starts no call that could end after 56 s (`HARD_MS`; typing needs time for the calls after it, a delivery for two): late in a cycle it only
+  polls, and the work waits for the next tick. A cycle that cannot be bounded for lack of a reply still ends at the timeouts, never past ~56 s. And because overlap is T3's, not ours, the
+  cycle holds a store lease `cf/tg/lease` = `{holder, until}` (62 s, taken with `update`, given back at the end): a cycle that finds another's live lease does nothing and its tick ends
+  `stopped`, so two cycles never write `cf/tg/state` or poll one token (a second `getUpdates` consumer gets 409) at once. A crashed cycle's lease runs out by itself and costs one tick.
+  Not probed: that `store.entry.update` is atomic on T3 (the bounds make a real overlap rare; the lease is the second line). No separate daemon.
+- **Who is heard.** Only a message whose `chat.id` is `chatId` and whose `from.id` is `telegramOperatorId` (alerts.json). Anything else (another chat or user, an edit, a message without text)
+  is dropped and logged with the update id and the reason, never its text; its update is still confirmed. Keys: `telegramChatTokenFile` (the bridge's own bot: one `getUpdates`
+  consumer per token; L71 lets it be cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
+  the three unset the tick ends `skipped` naming the key (T-0229: skipped runs stay out of `t3 workflow list`; a `stopped` tick every minute flooded it) and calls neither Telegram nor T3, and `cf-watch` alerts once per distinct set of missing keys
+  (`chat-bridge` ledger key; there is no `doctor` command, this alert is the report). The token file must be mode 0600: the adapter refuses another mode before
+  any request, and reads the file at every call.
+- **State.** One store entry, `cf/tg/state` = `{offset, queue}`, written only by the cycle. A batch of updates is queued and the offset moved past it in one write, so a
+  restart neither replays nor loses a message (Telegram re-sends an update it was not confirmed; one below the offset or already queued is ignored). The queue holds the
+  message text until it is answered (the T3 store is local, like the thread it goes to).
+- **Delivery.** The head of the queue only, one message at a time, in order. The target is the shift's thread, `cf/watcher/thread/<shift>/<date>`, of the shift open now
+  (whoever holds it); with no open shift, the shift `day` of today (the first shift of `watcher.json` when none is named `day`). No thread, or one the server no longer knows:
+  `t3 thread start` with the watcher brief (the message waits for that first turn); busy or unreadable: wait; idle: `t3 thread send "[telegram] <text>"`. The `[telegram] ` mark is what
+  the watcher skill keys its concise-reply rule on. A message that could not be delivered in 30 min is answered with an error line.
+- **Reply.** After the send the cycle watches the thread: the turn that answers the message is found in the thread, not from a run id read before the send (T-0226): `t3 thread show --messages 100` lists
+  every message with its `role` and `runId`, and a user message shares its `runId` with the assistant's reply (probed 2026-11-29 on T3 0.1.12, fixtures `thread-show-turns.json`, `thread-send.json`). The turn
+  is the one of the first user message whose text is the sent `[telegram] <text>` after the messages of the thread's latest run seen just before the send (that run id only bounds the search, so an earlier
+  identical message is not taken); a wake turn that started between that look and the send has other text and is skipped. `t3 thread send --json` prints the run it started on an idle thread, but what it prints for a busy thread
+  was not observed, so cf-tg does not use it. When that turn is over (the thread is idle and it is the latest run, or a later turn has written messages), its last assistant text is the reply (T3 gives no per-run status: `failed`/`interrupted` is read from the thread only while the operator's turn is still its latest run, so an interrupted turn that left partial assistant text and was followed by a wake turn is mirrored as its answer; and more than 100 messages after the operator's message push it out of the window, which ends as `did not answer in time`, never as another turn's text); a `failed`/`interrupted` turn or one with no assistant text
+  gives the line `The watcher's turn failed; see its thread.`; 30 min without an end gives `... did not answer in time ...`; a vanished thread gives its own line. Every accepted message gets
+  exactly one answer, sent as a reply to it, plain text, cut to 4096 characters, no dependence on the agent remembering a send step. A refused send is retried on the next pass, at most
+  5 times, then given up and logged.
+- **Typing.** `sendChatAction("typing")` right after a message is accepted and again every 4 s while any message waits (queued, behind a busy turn, or in its turn), until its reply is sent.
+  Between two ticks (the cycle ends a few seconds before the next starts) the indicator can lapse for a moment.
+- **Shift log.** Every accepted message, send, turn end and reply is an entry `{at, item, action, outcome, source: "telegram"}` with ids, thread and outcome and a digest of the text, never the text, at
+  `cf/watcher/log/<shift>/<date>/telegram`, written only by cf-tg (the watcher agent rewrites its own array `cf/watcher/log/<shift>/<date>` by read-append-write, so a second writer there would lose entries).
+- **Known gaps (accepted, filed as debt).** cf-tg also starts the thread when none exists (L69 puts that start and the key write under one lease shared with cf-watcher, so the second writer no longer races the first);
+  a crash between a send to the thread or to Telegram and the write of the state after it repeats that one send.
+- **Not chosen.** Inline buttons or commands (operator: free text only); a separate long-poll process (needs operator approval; the probe shows a step may block); one `getUpdates` per tick with a 4 s stall in typing
+  (the cycle polls again with the time left); a webhook (no inbound port, L10).
+- **Rollback.** Delete `t3/workflows/cf-tg.ts` from the deploy (`make t3.deploy` removes deployed files the tree lacks); `cf/tg/state` and `cf/watcher/log/*/*/telegram` are read by nobody else. The new alerts.json keys are ignored by every other workflow.
+
+Reason: operator decision (2026-11-29), task T-0223; builds on the one-thread-per-shift model of L64 and the Telegram alerts of L59 (`cf-watch`).
+
+## L69 — One leased start of the shift's thread, shared by cf-watcher and cf-tg (amends L64, L68)
+
+The key `cf/watcher/thread/<shift>/<date>` had one writer (L64); L68 gave it a second, because a message can arrive with no open cron shift, where cf-watcher starts
+nothing. Both read the key, ran `t3 thread start` and wrote the key in separate runs, so a tick and a first message of the shift that saw no thread in the same few
+seconds started two threads for one shift, and the later write won (the other thread stayed running, unreferenced). Debt item T-0227.
+
+- **Options.** (a) One function both workflows call under a store lease [chosen: smallest change, no new workflow, the lease pattern of L68's `cf/tg/lease`]. (b) cf-tg asks cf-watcher to
+  start (`t3 workflow start cf-watcher`) [not chosen: cf-watcher acts only on a cron-held shift, so it cannot serve a message outside one, and two cf-watcher runs would still race].
+- **Rule.** `startShiftThread` (`lib/watcher-thread.ts`) is the only code that calls `t3 thread start` for a shift's watcher thread and the only code that writes the key. It takes the
+  lease `cf/watcher/thread-lease/<shift>/<date>` = `{holder, until}` (`update`, pure `leaseAfter` in `lib/policy.ts`, `THREAD_LEASE_MS` = 150 s, longer than the t3 CLI port's 2 min
+  timeout; given back at the end, runs out by itself after a crash), then re-reads the key: an id other than the one the caller saw means another run started a thread (`already-started`,
+  nothing starts); else it starts the thread, writes the key and gives the lease back. A failed start writes no key.
+- **Callers.** cf-watcher's `thread` step (holder `cf-watcher`): a `must-start` outcome of `tendShiftThread` goes through `startShiftThread`; a held lease ends the tick `stopped` (the next tick, 20 min later,
+  wakes the thread), `already-started` ends it `completed` with no wake. cf-tg's delivery (holder `cf-tg`): a held lease or `already-started` leaves the message queued, and the next pass (4 s) finds the thread and
+  waits for its first turn like any busy thread. A holder asking again takes its own lease back, so a replayed step is not locked out by its first try.
+- **ASSUMPTION (unprobed, as in L68).** `store.entry.update` is atomic on T3, so two runs cannot both be handed the lease. The lease and the re-read under it narrow the window to that;
+  if `update` is not atomic the old race remains, now one store write wide instead of one `thread start` wide.
+- **Rollback.** Revert the change: cf-watcher and cf-tg go back to starting the thread on their own. The lease keys `cf/watcher/thread-lease/*` are read by nobody else.
+
+Reason: tech debt T-0227 (2026-11-29); builds on L64 (one thread per shift) and L68 (cf-tg).
+
+## L71 — cf-tg may poll the alert bot, and takes a read-only root token file (amends L68)
+
+L68 gave the bridge its own bot and refused any token file other users can read. On instance `radar` the operator wants to chat with the bot that
+already sends the alerts, whose token is the Docker secret `/run/secrets/telegram_token` (root, 0444), which the 0600 check refuses.
+
+- **One bot per instance.** The bridge may use cf-watch's token: cf-watch only calls `sendMessage`, so the bridge is still the token's one `getUpdates` consumer.
+  What must hold is one poller per token: a second instance needs its own bot (and its own chat, or both bridges hear every message).
+- **Token file.** `tokenFileRefusal` (`lib/ports/telegram.ts`) passes a file no group or other can read (0600, as before) or a root-owned file no one can write
+  (a Docker secret). Every process in the factory container runs as the one uid `factory`, so 0600 would hide the token from no process that 0444 shows it to;
+  the check still refuses a file another uid could write or a group-readable file of a user.
+- **Options.** (a) Accept a read-only root file [chosen: one rule, no infra change]. (b) Compose long-syntax secret with `mode`/`uid` [not chosen: unverified for
+  `environment:` secrets outside swarm]. (c) Entrypoint copies the secret to a 0600 file [not chosen: a second copy of the token].
+- **Rollback.** Revert the change; point `telegramChatTokenFile` at a 0600 file of the bridge's own bot.
+
+Reason: operator decision (2026-11-30), use the radar alert bot for the watcher chat.
+
+## L72 — Only cf@8 is registered: cf@6 and cf@7 are deleted (amends L61, L62)
+
+L61 said "cf@6 keeps its steps" and L62 kept cf@6 and cf@7 registered, with the two-step merge and the `yolo-merge-state-<k>` reader, until `cf ls --all` showed
+no unfinished run of them. On 2026-11-30 `t3 workflow list` showed no cf@6 or cf@7 run running, waiting or paused; their stopped runs cannot be resumed.
+
+- **Options.** (a) Delete cf@6 and cf@7 now, the operator having checked that none is running, waiting or paused [chosen: one pipeline body, no dead branches]. (b) Keep
+  them registered until `cf ls --all` shows no run at all, stopped ones included [not chosen: stopped runs cannot be resumed, so they are no reason to keep a body].
+  (c) Keep the registrations and delete only the branches [not chosen: a registered version needs its body, so the branches would stay].
+- **Decision.** `cf.ts` registers `cf` only as version 8 (and `cf-debt`). `lib/pipeline.ts` has no `version` switch for the merge or the runtime check: the merge is
+  always the one step `yolo-merge-<k>` (`GitHubPort.mergeInOneStep`), and the runtime path is decided by the repo config alone (`runtime.enabled`, as in cf@8 before);
+  a repo without a Compose stack runs without it. cf@8's step names, kinds, order and result types are unchanged: `t3/tests/snapshots/cf@8.steps.json` is the same
+  file, the snapshots of cf@6 and cf@7 are deleted.
+- **Deleted.** `GitHubPort.merge` and `MergeSteps` (and the fake's), `policy.mergeOutcome` (the state-JSON reader), `policy.journaledMergeOutcome`,
+  `hasOneStepMerge`, `hasRuntimeCheck`, the cf@6 payload schema, and the tests that covered only cf@6 or cf@7. `mergeOutcomeOf` and `mergeVerdictText` stay: cf@8 uses them.
+  The `version` the pipeline gets (8) only names the workflow in the PR text.
+- **Supersedes** L61's "cf@6 keeps its steps" and L62's "cf@6 and cf@7 are unchanged" (and its rollback to cf@7); the rest of both stands. Debt item
+  `2026-11-27-yolo-merge-state-step-redundant.md` is resolved by it.
+- **Rollback.** Revert the change: cf@6 and cf@7 are registered again on the next `make t3.deploy`. A run of a deleted version cannot be resumed, so check `cf ls --all` for
+  unfinished cf@6 or cf@7 runs before deploying this change.
+
+Reason: operator decision (2026-11-30), one pipeline body with the runtime check always on its code path.
+
+## L73 — An ended debt run that left its item in `active/` is reported, never restarted (amends L65)
+
+`cf-debt` starts each item once (run key `cf/<repo>/debt/<path>/`), so an item whose run stopped, was cancelled, failed or was closed at the spec gate stays in
+`active/` forever: `make debt.list` and the watcher read it as live debt while the feeder skips it silently (2026-11-30: all four code-factory items).
+
+- **Options.** (A) `cf-debt` reports such items in its run result and the watcher lists them in the shift report [chosen: no repo write, no new `onEnd` side effect]. (B) `onEnd` adds a
+  `Last run: T-NNNN <status>` line through a docs PR [not chosen: a second writer of repo docs, git/PR side effects in a replay-sensitive hook]. (C) `cf-debt` restarts a stopped item up to N times [not chosen: re-spends on work a human or reviewer stopped].
+- **Stalled.** An item listed under `debt.dir` at `origin/<base>` whose run key exists and whose run is not live (`isLiveStatus`): ended `stopped`, `cancelled`, `failed`, or `completed` with the file left in place.
+  A file moved to `resolved/` is no longer listed, so it drops out of the report.
+- **Report.** Each pass the `feed` step result of `cf-debt` has `started: <repo>: <path>` and `stalled: <repo>: <path> <T-NNNN|no task id> <status>` lines, and a stalled item is logged as a warning;
+  a pass with only stalled items is not `skipped`. Stalled items never count against `debt.maxQueued` (only live runs do) and are never started again. No alert (a separate task if wanted).
+- **Watcher.** `.ai_skills/watcher` reads the latest `cf-debt` result; an item that is only stalled does not make a repo "fed" (L65 feeder rule), and each one goes under `forTheHuman` in the shift report.
+- **Re-feed.** A human files a fresh item, or lets a run start again by changing the item's file name (the key follows the path).
+- **Where.** `lib/debt.ts` `debtStalled` / `debtReportLines` (pure, table tests in `t3/tests/debt.test.ts`); `cf.ts` only wires them.
+- **Rollback.** Revert the change and this entry; `cf-debt` goes back to skipping ended items silently. No store or repo state to clean.
+
+Reason: operator decision (2026-11-30), task T-0237.
+
+## L74 — The watcher feeds the repos with `debt.enabled: true`, not a named list (amends L65)
+
+L65 and the watcher skill named `code-factory` and `enji-guard-radar`. On 2026-11-30 the operator stopped radar (`debt.enabled: false`) and created an instance
+for another project; the skill still told every watcher to feed radar and had no rule for the new repo.
+
+- **Feeder set.** Every `~/.t3/workflows/config/repos/*.json` of the instance whose `debt.enabled` is true, read on each pass; its `project` is the repo path.
+  `debt.enabled` is the operator's opt-in: a repo with it false (or without a config) is not fed, ideas included. Radar's ready ideas are no longer fed while it is false.
+- **Unchanged from L65.** Empty repo, ready idea first then debt, the once-only `cf/watcher/fed/<repo>/<idea file>` key, one fed task per pass across all repos, no invented features.
+- **Where.** The skill alone (`.ai_skills/watcher/SKILL.md` sections 1 and 2), as for L65: the set is a directory read and a field check; no code in `lib/policy.ts`.
+- **Not chosen.** A repo list in `watcher.json` (a second place to keep in step with the repo configs).
+- **Rollback.** Revert this entry and the skill edit; the skill goes back to the two named repos. Fed keys stay as they are.
+
+Reason: operator decision (2026-11-30), task T-0247.
+
+## L75 — cf@9: a run frees its slot while it waits on a person at the spec gate, the plan gate or a failed-step ask (amends L59)
+
+Until now a run gave its running slot back only at the human PR review gate (`slot-release-0`, counted as reviewing against `wipReviewCap`). At the spec gate
+(up to 7 days), the plan gate (7 days) and the retry/stop ask after a failed agent step (3 days) it kept the slot, so a slot of `maxRunning` sat idle while a human was away
+and the repo's other tasks waited for it.
+
+- **Options.** (a) Free the slot at those three asks, switchable per repo, freeing by default [chosen: the idle slot is the problem; a repo can still keep today's behaviour]. (b) Free it always, no switch [not
+  chosen: no way back for a repo whose people answer within minutes and whose slot is scarce for another reason]. (c) Count these runs as reviewing too [not chosen: they are not in review; the cap
+  would then block new tasks for runs that have no PR].
+- **Decision.** New repo config field `holdSlotWhenBlocked: boolean`, default `false` (a config without it is `false`). cf@9 with it `false` releases the run's running slot in a step right
+  before each of those asks (`slot-release-spec-<k>`, `slot-release-plan-<k>`, `slot-release-failed-<step>`) and, when the answer lets the run go on (`approve`, `revise`, `retry`), takes
+  a slot again (`slot-<ask>-<k>-<i>`, waits on `cf-slot` like a start slot) with no review cap check, as the `h<k>` re-acquire after the review gate does. On `close`, `stop` or no
+  answer the run takes none. The run is never marked reviewing. With `true` cf@9 keeps the slot through the asks and has the steps of cf@8. A usage-limit failure asks nobody and keeps the slot.
+- **Pure decision.** `policy.releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask })`, table-tested; cf@8 never frees (its steps cannot change while runs of it are live).
+- **Amends** the slot rules of the review gate only by adding asks: the review gate itself (`slot-release-0`, reviewing, `h<k>` re-acquire, the cap) is unchanged. `onEnd` still frees whatever slot the run holds; it is idempotent, so a run that ends while waiting at an ask (holding none) is fine.
+- **Cost.** After the answer a run may wait for a slot (up to the ten-minute re-check or a `cf-slot` signal) with its worktree and agent thread idle; a repo at `maxRunning` can thus have more
+  started-but-waiting runs than slots. That is the point of the change; set `holdSlotWhenBlocked: true` to keep a run's place.
+- **Versions.** cf@8 stays registered, with its snapshot untouched, until `cf ls --all` shows none of its runs unfinished; `cf add` and `cf-debt` start cf@9. One body in `lib/pipeline.ts`, switched on `version`
+  (as cf@6 to cf@8 were); `t3/tests/step-names.test.ts` pins both versions.
+- **Rollback.** Set `holdSlotWhenBlocked: true` in a repo's config for cf@8's behaviour on new runs (runs in flight keep the payload they started with), or revert this change and register only cf@8 again
+  once no cf@9 run is unfinished (a run of a deleted version cannot be resumed; check `cf ls --all`).
+
+Reason: operator decision (2026-12-01), task T-0250.
+
+## L76 — A run that ends ends its agent threads through T3's MCP endpoint (amends L59)
+
+Report (another instance, T-0102): after the run was `stopped`, its implementer kept running `make verify` on the shared test stack for about 40 minutes and
+overwrote the gate log. There is no `cf stop`; a run stops through `e.stop` in the body, mostly after a failed agent step.
+
+- **Evidence (T3 0.1.12, a throwaway second server, 2026-12-01, haiku and sonnet probe agents).** An `agent.try` that hits its `timeout` sets the thread `interrupted` and kills its
+  foreground and `run_in_background` Bash children; a `setsid nohup` child survives (reparented to init). `t3 workflow cancel` does the same to an in-flight agent step. A body `stop` after
+  the agent step has ended does nothing to the thread: a thread whose agent started a background task stays `waiting`, and when the task exits it starts a new turn on its own (observed:
+  the stopped run's thread wrote a new reply). That is the T-0102 mechanism. The `T3` globals of a workflow (`Object.keys(T3)`) and the `t3 thread` CLI (list, start, send, show) have no
+  interrupt; continuing the thread with a short-timeout `agent` turn ends only the new turn and leaves the background task running.
+- **Probe of the route.** The server answers `/mcp` locally (401 without a token; origin in `~/.t3/userdata/server-runtime.json`). No credential for it exists under `~/.t3/secrets`.
+  `t3_thread_interrupt` without `stop` on a `waiting` thread answers `no_active_run` and changes nothing; with `stop: true` it answers `interrupt_requested`, the background child dies and the
+  thread leaves `waiting` (T3 then reports `completed`, not `interrupted`). `make contract.live SCENES=threads` repeats this on a throwaway server.
+- **Options.** (A) Report only: this entry, a prompt rule, a debt item [not chosen: the probe passed, the leak stays]. (B) Persist thread ids in the store from the body [not chosen: new steps,
+  hence a new body version]. (C) `onEnd` ends the threads of the run's own agent steps through the MCP endpoint, reading the thread ids from the run's journal [chosen].
+- **Decision.** `onEnd`, right after the slot is released and before the runtime stack and the worktree go, reads `t3 workflow show <run>` (steps of kind `agent` with a `threadId`), reads each
+  thread's state (`t3 thread show`), and ends every thread in a turn (`running`, `waiting`, `starting`, `queued`, `preparing`) with `t3_thread_interrupt` `{ stop: true }`. Idle threads are left alone,
+  so a second `onEnd` (T3 retries it) does nothing. Every failure (journal unreadable, state unreadable, interrupt refused) is a log line; `onEnd` never fails on it and the rest of the cleanup runs.
+  No step, no step name and no store key is added, so cf@8 and cf@9 get the same `onEnd` and their step snapshots are unchanged.
+- **Token.** T3's own MCP OAuth flow, run headless by the port (register, a pairing code from `t3 auth pairing create`, decision `full-access`, PKCE token), as the removed v1 runner did (L29).
+  The token is kept in `~/.t3/secrets/cf-mcp-token.json`, mode 600, read and written only inside `lib/ports/t3mcp.ts`, never logged, replaced three days before it ends or when T3 refuses it.
+  Old OAuth clients and sessions are not revoked (one per month).
+- **Where.** Pure `policy.agentThreadIds`, `isThreadWorking`, `threadsToEnd` (table tests in `t3/tests/policy.test.ts`); `lib/run-threads.ts` composes the t3 CLI port and the new
+  `lib/ports/t3mcp.ts` (tests: `run-threads.test.ts`, `t3mcp.test.ts` against a local server that answers like T3, `pipeline-threads.test.ts` for the end hook of a stopped, completed and
+  cancelled run on both versions); `cf.ts` only wires them. The `t3cli` port's `T3Step` now carries `threadId`.
+- **Not fixed.** A process the agent detached with `setsid`/`nohup` survives (probe above); `prompts/rules.md` forbids it and `docs/tech_debt/active/2026-12-01-detached-agent-process-survives-thread-end.md`
+  records it. cf never kills a pid.
+- **Rollback.** Remove the `d.threads.end` call in `onEnd` (and the `threads` dep); nothing else to clean. Delete `~/.t3/secrets/cf-mcp-token.json` and, if wanted, the `code-factory-*`
+  sessions in `t3 auth session list`.
+
+Reason: operator decision (2026-12-01), task T-0251.
+
+## L77 — cf ships a `pr-walkthrough` skill to every repo it serves
+
+Need: a reviewer of a big cf PR (miracare_monorepo #264, #267) gets a diff and a PR body that says "verify ✅" with no
+artifact behind it. A one-page orientation (context, before/after, proofs with a readiness verdict, file tree, steps)
+cut the time to understand those PRs; the procedure is not specific to one repo.
+
+- **Options.** (a) The skill lives in cf `.ai_skills/pr-walkthrough/` and `make t3.deploy` installs it at
+  `~/.t3/workflows/skills/pr-walkthrough/` [chosen: one copy, every served repo, no repo change except one gitignore line].
+  (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
+  (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
+  cf@9 runs are live; a follow-up decision once the page format settles].
+- **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
+  loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
+  Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
+  127.0.0.1 by default: the pages show private code and the server has no auth.
+  Output goes to the repo's main checkout `.pr-walkthroughs/` (gitignored by the repo), shared by its worktrees; UI
+  language per machine in `.pr-walkthroughs/config.json`, default `en`. No workflow, policy or step changes.
+- **Tests.** `tests/test_pr_walkthrough.py` (verdict, diff stats, validation errors by name, render in two languages, CLI exit codes).
+- **Rollback.** Revert the change, `rm -rf ~/.t3/workflows/skills/pr-walkthrough` and
+  `rm ~/.claude/skills/pr-walkthrough`; nothing else reads it.
+
+Reason: operator decision (2026-12-02).
 
 ## L79 — Container scratch lives off the writable layer: `/tmp` on tmpfs, caches and run worktrees on volumes
 

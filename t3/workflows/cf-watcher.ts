@@ -9,13 +9,11 @@
 // A tick that does nothing ends `stopped`, never `skipped`, so the runs stay visible in `t3 workflow list`: no open
 // shift, a busy thread (no wake piles up behind a turn), a thread that cannot be read, a failed thread call. The tick
 // never runs an agent and never waits for the watcher's turn; a run ends as data, never pauses for a person.
-// cf-watcher@1 (one agent per tick, L63) keeps its body, without the trigger, until its last run has ended.
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const POLICY = fileURLToPath(new URL("./lib/policy.ts", import.meta.url));
 const policyModule = (await import(`./lib/policy.ts?v=${statSync(POLICY).mtimeMs}`)) as typeof import("./lib/policy.ts");
-const { WATCHER_AGENT_TIMEOUT, cut, tail, watcherBrief } = policyModule;
 const WATCH = fileURLToPath(new URL("./lib/watch.ts", import.meta.url));
 const watchModule = (await import(`./lib/watch.ts?v=${statSync(WATCH).mtimeMs}`)) as typeof import("./lib/watch.ts");
 const WATCHER_THREAD = fileURLToPath(new URL("./lib/watcher-thread.ts", import.meta.url));
@@ -32,7 +30,7 @@ const { createT3Cli } = (await import(`./lib/ports/t3cli.ts?v=${statSync(T3CLI).
 const HOST_PORT = fileURLToPath(new URL("./lib/ports/host.ts", import.meta.url));
 const { createHost } = (await import(`./lib/ports/host.ts?v=${statSync(HOST_PORT).mtimeMs}`)) as typeof import("./lib/ports/host.ts");
 
-const { workflow, agent, stop, every, Tick } = T3;
+const { workflow, every, Tick } = T3;
 
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 const host = createHost({ log: (line) => console.error(line) });
@@ -51,6 +49,7 @@ const tick = createWatcherTick({
     tended: Schema.Struct({ kind: Schema.String, text: Schema.String }),
     override: Schema.Struct({ until: Schema.optional(Schema.String), holder: Schema.String }),
     string: Schema.String,
+    lease: Schema.Struct({ holder: Schema.String, until: Schema.String }),
   },
   policy: policyModule,
   watch: watchModule,
@@ -61,22 +60,6 @@ const tick = createWatcherTick({
   now: () => new Date(),
   log: (line) => console.error(line),
 });
-
-// cf-watcher@1: one agent per tick. Live runs of it end within WATCHER_AGENT_TIMEOUT; delete this body after that.
-workflow("cf-watcher", { version: 1, payload: Tick },
-  Effect.fn(function* () {
-    const shift = yield* t3Engine.effectOf(tick.openShift);
-    const watched = yield* agent.try("watch", {
-      project: shift.project,
-      model: { instanceId: shift.instanceId, model: shift.model },
-      runtimeMode: "full-access",
-      timeout: WATCHER_AGENT_TIMEOUT,
-      title: `cf-watcher: ${shift.name} ${shift.date}`,
-      brief: watcherBrief(shift, shift.at),
-    });
-    if (watched.outcome === "failed") return yield* stop(`watcher agent failed: ${tail(watched.reason, 300)}`);
-    return cut(watched.value, 500);
-  }));
 
 workflow("cf-watcher", { version: 2, payload: Tick, triggers: [every("20 minutes")] },
   Effect.fn(function* () {

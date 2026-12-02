@@ -9,8 +9,12 @@ import { fileURLToPath } from "node:url";
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
 const { createT3Engine } = (await import(ENGINE_T3)) as typeof import("../../workflows/lib/ports/engine-t3.ts");
 
+const PIPELINE = fileURLToPath(new URL("./lib/pipeline.ts", import.meta.url));
+const { createStepBodies } = (await import(PIPELINE)) as typeof import("../../workflows/lib/pipeline.ts");
+
 const { workflow } = T3;
 const { engine, effectOf } = createT3Engine({ T3, Effect, Option, Schema });
+const { ioSaying } = createStepBodies(engine);
 
 const WORKFLOW = "cf-engine-probe";
 const Maybe = Schema.NullOr(Schema.Number);
@@ -45,7 +49,14 @@ workflow(WORKFLOW, { version: 1, payload: Schema.Struct({ channel: Schema.String
       const self = listed.find((r) => r.id === run.id);
       return { listed: self !== undefined, tags: self?.tags ?? [] };
     });
-    return { sum, store, refused, woken, signalled, own };
+    // The step bodies of the pipeline itself (`ioSaying`, T-0238): a promise through the engine, then a say that is a
+    // generator, or a plain effect. They failed with "is not iterable" on the real runtime while the fake passed.
+    const sayWith = function* (line: string) {
+      yield* engine.logInfo(line);
+    };
+    const saying = yield* engine.step("saying", Schema.Number, ioSaying(async () => 7, (value) => sayWith(`engine probe: said after ${value}`)));
+    const sayingEffect = yield* engine.step("saying-effect", Schema.Number, ioSaying(async () => 8, (value) => engine.logInfo(`engine probe: said as an effect after ${value}`)));
+    return { sum, store, refused, woken, signalled, own, saying, sayingEffect };
   }));
 
 // The restart probe: what the scene's server restart must not change. Each journaled unit (a step, a stepTry, a step that

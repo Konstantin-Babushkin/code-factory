@@ -72,7 +72,11 @@ def cmd_add(ctx: Context, argv: list[str]) -> None:
 
 
 def cmd_ls(ctx: Context, argv: list[str]) -> None:
-    for run in runs.cf_runs(ctx.t3.list_runs(), include_ended="--all" in argv):
+    is_all_requested = "--all" in argv
+    listed = runs.cf_runs(ctx.t3.list_runs(), include_ended=is_all_requested)
+    if not listed:
+        print(runs.empty_ls_message(is_all_requested=is_all_requested))
+    for run in listed:
         print(runs.format_run_line(run))
 
 
@@ -148,7 +152,7 @@ def cmd_unhold(ctx: Context, argv: list[str]) -> None:
 
 
 def cmd_status(ctx: Context, _: list[str]) -> None:
-    print(pause.format_pause_line(ctx.t3.store_entries(pause.PAUSE_KEY)))
+    print(pause.format_pause_line(ctx.t3.store_entries(pause.PAUSE_KEY), ctx.now()))
     current = holds.parse_holds(ctx.t3.store_entries(holds.HOLD_PREFIX))
     print("\nholds:" if current else "\nholds: none")
     for hold in current:

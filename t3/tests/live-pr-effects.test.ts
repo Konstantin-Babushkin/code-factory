@@ -22,7 +22,7 @@ const RUN: T3Run = {
   runId: "r1", workflow: PR_PROBE_WORKFLOW, version: 1, title: "cf-pr-probe k", status: "completed", detail: null,
   startedAt: "2026-11-27T16:00:00.000Z", endedAt: "2026-11-27T16:00:03.000Z",
 };
-const stepOf = (action: PrProbeAction, status = "completed"): T3Step => ({ name: action, kind: action === "checks" ? "wait" : "step", status, attempts: 1 });
+const stepOf = (action: PrProbeAction, status = "completed"): T3Step => ({ name: action, kind: action === "checks" ? "wait" : "step", status, attempts: 1, threadId: null });
 const shown = (action: PrProbeAction, over: Partial<Shown> = {}): Shown => ({
   ok: true, run: RUN, steps: [stepOf(action)], result: {
     action, standing: action === "checks" ? { state: "merged", checks: "none" } : null,

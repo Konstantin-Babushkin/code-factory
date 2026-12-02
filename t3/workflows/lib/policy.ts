@@ -83,31 +83,9 @@ export const mergeOutcomeOf = (view: MergeView, refusal: string): MergeOutcome =
   return ["dirty", "behind"].includes(view.mergeStatus) ? "conflict" : "other";
 };
 
-// The same decision from the JSON `gh pr view --json mergeable,mergeStateStatus,state` that cf@5 and cf@6 runs journaled
-// in `yolo-merge-state-<k>` before the GitHub port: a run replayed from such a journal still reads it.
-export const mergeOutcome = (prJson: string, refusal: string): MergeOutcome => {
-  let d: { state?: unknown; mergeable?: unknown; mergeStateStatus?: unknown };
-  try {
-    d = JSON.parse(prJson) as typeof d;
-  } catch {
-    return "other";
-  }
-  if (d === null || typeof d !== "object") return "other";
-  const lower = (v: unknown): string => String(v ?? "").toLowerCase();
-  return mergeOutcomeOf({ state: lower(d.state), mergeability: lower(d.mergeable), mergeStatus: lower(d.mergeStateStatus) }, refusal);
-};
-
-// What `yolo-merge-state-<k>` journals now: the GitHub port's verdict on the refused merge, as one word.
+// What `yolo-merge-<k>` journals for a refused merge: the GitHub port's verdict, as one word.
 export const mergeVerdictText = (refusal: { readonly kind: string }): MergeOutcome =>
   refusal.kind === "merged" ? "merged" : refusal.kind === "conflict" ? "conflict" : "other";
-
-// The step's journaled string: a verdict word (new runs) or the old state JSON (runs journaled before the port).
-export const journaledMergeOutcome = (journaled: string, refusal: string): MergeOutcome =>
-  journaled === "merged" || journaled === "conflict" || journaled === "other" ? journaled : mergeOutcome(journaled, refusal);
-
-// cf@8: the merge and what GitHub's refusal meant are one step (`yolo-merge-<k>`); cf@6 and cf@7 keep `yolo-merge-state-<k>` after it.
-export const ONE_STEP_MERGE_FIRST_VERSION = 8;
-export const hasOneStepMerge = (version: number): boolean => version >= ONE_STEP_MERGE_FIRST_VERSION;
 
 export type PrFailure = { readonly kind: "not-found" } | { readonly kind: "failed"; readonly reason: string };
 export const prFailureText = (failure: PrFailure): string => (failure.kind === "failed" ? failure.reason : "pull request not found");
@@ -227,6 +205,15 @@ export const isReviewCapReached = (
   reviewing: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, cap: number,
 ): boolean => reviewing.filter((x) => live.has(x) && x !== runId).length >= cap;
 
+// cf@9 (L75): an ask that waits on a person frees the run's running slot unless the repo keeps it (`holdSlotWhenBlocked`).
+// cf@8 never frees it here, whatever the flag says. The review gate has its own rule (it also counts as reviewing).
+export type BlockedAsk = "spec" | "plan" | "failure";
+export const FIRST_VERSION_FREEING_SLOT_AT_ASK = 9;
+const SLOT_FREEING_ASKS: ReadonlySet<BlockedAsk> = new Set<BlockedAsk>(["spec", "plan", "failure"]);
+export const releasesSlotAtAsk = (
+  args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
+): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
+
 export const withoutId = (xs: ReadonlyArray<string>, id: string): ReadonlyArray<string> =>
   xs.filter((x) => x !== id);
 
@@ -254,6 +241,28 @@ export const changesRequestedSince = (reviews: ReadonlyArray<PrReview>, since: s
 // A run that has not ended; liveCfRuns and cf-watch's question-state prune use the same set.
 export const isLiveStatus = (status: unknown): boolean => ["running", "waiting", "paused"].includes(String(status));
 
+// ---------- ending the agent threads of a run (L76) ----------
+
+// A step of a run as `t3 workflow show` lists it: `threadId` is set on an agent step that has started a thread.
+export type JournalStep = { readonly kind: string; readonly threadId: string | null };
+// null: T3 does not say (the thread is gone, or the read failed).
+export type ThreadStanding = { readonly threadId: string; readonly status: string | null };
+
+// The threads of the run's own agent steps, each once, in step order.
+export const agentThreadIds = (steps: ReadonlyArray<JournalStep>): ReadonlyArray<string> => {
+  const ids = steps.flatMap((s) => (s.kind === "agent" && s.threadId !== null ? [s.threadId] : []));
+  return [...new Set(ids)];
+};
+
+// T3 0.1.12 thread states: `running` is in a turn, `waiting` is a turn held open by a background task (it starts a new turn
+// when the task exits); `completed`, `failed` and `interrupted` threads are idle. `starting`, `queued` and `preparing` are
+// the in-flight states T3 0.1.9 named (v1 runner), ended too.
+const WORKING_THREAD_STATUSES = ["running", "waiting", "starting", "queued", "preparing"];
+export const isThreadWorking = (status: string | null): boolean => status !== null && WORKING_THREAD_STATUSES.includes(status);
+
+export const threadsToEnd = (standings: ReadonlyArray<ThreadStanding>): ReadonlyArray<string> =>
+  standings.filter((t) => isThreadWorking(t.status)).map((t) => t.threadId);
+
 export const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export const isSha = (s: string | null): s is string => s !== null && /^[0-9a-f]{40}$/.test(s);
@@ -273,7 +282,7 @@ export const pauseRemainingMinutes = (pause: Pause, now: number): number =>
 export const PAUSE_RECHECK_MINUTES = 10;
 export const pauseWaitMinutes = (remaining: number): number => Math.min(remaining, PAUSE_RECHECK_MINUTES);
 
-// ---------- red-first check (cf@6, cf-ports task 3b): a fix must come with a test that fails on the base ----------
+// ---------- red-first check (cf-ports task 3b): a fix must come with a test that fails on the base ----------
 
 // What the spec says the task is: `fix` repairs a bug. A spec of an older journal has no `kind`: it is a `change`.
 export type SpecKind = "fix" | "change";
@@ -509,11 +518,8 @@ export const dotenvValues = (text: string): ReadonlyArray<string> =>
     return value === "" ? [] : [value];
   });
 
-// --- cf@7 runtime check (L61 task 3): the product's own stack is started before the acceptance agent and stopped after it ---
+// --- runtime check (L61 task 3): the product's own stack is started before the acceptance agent and stopped after it ---
 // The block `runtime` of a repo config, what a start or a plan means for the run, and the lock of setups that cannot run side by side.
-
-export const RUNTIME_FIRST_VERSION = 7;
-export const hasRuntimeCheck = (version: number): boolean => version >= RUNTIME_FIRST_VERSION;
 
 export type RuntimeReadiness = "healthcheck" | "running";
 export type RuntimeSettings = {
@@ -668,8 +674,6 @@ export const runtimeServicesText = (services: ReadonlyArray<StartedService>): st
   services.map((s) => `- ${s.name}: ${s.containerPorts.length === 0 ? `${s.dnsName} (no port declared)` : s.containerPorts.map((p) => `${s.dnsName}:${p}`).join(", ")}`).join("\n");
 
 export type RuntimeCheck = { readonly commit: string; readonly project: string; readonly services: ReadonlyArray<string>; readonly verdict: "passed" | "failed" };
-export const runtimeCheckLine = (c: RuntimeCheck): string =>
-  `Runtime check: commit ${c.commit}, project ${c.project}, services ${c.services.join(", ") || "none"}: acceptance ${c.verdict} against the running product.`;
 
 // The lock of one repo's runtime (store value: the holder's run id, "" when free). Only setups whose isolationConflicts
 // is not empty take it. A holder that is not live any more is dropped, so a crashed run cannot keep it.
@@ -685,7 +689,7 @@ export const runtimeLockReleased = (current: string | null, runId: string): stri
 export const runtimeProblemText = (result: { readonly kind: "unavailable"; readonly missing: string } | { readonly kind: "failed" | "refused"; readonly reason: string }): string =>
   result.kind === "unavailable" ? `${result.missing} is missing` : result.reason;
 
-// --- cf@7 post-merge live check (L61 task 4): the product runs on the commit that is really on the base after the merge ---
+// --- post-merge live check (L61 task 4): the product runs on the commit that is really on the base after the merge ---
 // One check after every merge path. Its end is one of three verdicts; only `broken` shows the base is wrong, so only it opens a revert PR.
 
 // How far the merged base could be put in front of the check: `ready` is the one good end.
@@ -873,24 +877,37 @@ export const shiftAt = (now: Date, schedule: ShiftSchedule, override: ShiftOverr
   return scheduled === null ? null : { ...scheduled, holder: CRON_HOLDER };
 };
 
+// The shift an operator message from the chat bridge goes to: the open one (whoever holds it), else the shift `day` of today (the
+// first of the schedule when it has no `day`): a message from the operator always reaches a thread (L68).
+export const chatShift = (now: Date, schedule: ShiftSchedule, override: ShiftOverride | null): ActiveShift => {
+  const open = shiftAt(now, schedule, override);
+  if (open !== null) return open;
+  const window = schedule.shifts.find((s) => s.name === "day") ?? schedule.shifts[0]!;
+  return { name: window.name, holder: CRON_HOLDER, date: localTime(now, schedule.timeZone).date };
+};
+
 export const isCronShift = (shift: ActiveShift | null): boolean => shift !== null && shift.holder === CRON_HOLDER;
 
-// cf-watcher@1 (one agent per tick): kept with its body until the runs of that version have ended (L64); delete with it.
-export const WATCHER_AGENT_TIMEOUT = "15 minutes";
 export const NO_OPEN_SHIFT = "no open shift";
-
-export const watcherBrief = (shift: ActiveShift, nowIso: string): string =>
-  [
-    `You are the cf watcher on shift \`${shift.name}\` of ${shift.date}, holder \`cron\`, tick at ${nowIso}.`,
-    "Run `git fetch origin main`, read `.ai_skills/watcher/SKILL.md` with `git show origin/main:.ai_skills/watcher/SKILL.md`, and play it exactly.",
-    `Shift log key: \`cf/watcher/log/${shift.name}/${shift.date}\`; report key: \`cf/watcher/report/${shift.name}/${shift.date}\`.`,
-    `You have ${WATCHER_AGENT_TIMEOUT}; write every action to the shift log before you end.`,
-  ].join("\n");
 
 // ---------- the shift thread (L64) ----------
 
 // The one thread of a shift: its id is kept under this store key.
 export const watcherThreadKey = (shift: ActiveShift): string => `cf/watcher/thread/${shift.name}/${shift.date}`;
+
+// Starting the shift's thread is the one write of that key, and cf-watcher and cf-tg both do it (L69): whoever starts holds this
+// lease for the shift. It outlives the slowest `t3 thread start` (the t3 CLI port's 2 min timeout) and runs out by itself if its holder dies.
+export const watcherThreadLeaseKey = (shift: ActiveShift): string => `cf/watcher/thread-lease/${shift.name}/${shift.date}`;
+export const THREAD_LEASE_MS = 150_000;
+
+// A store lease: kept by one holder until `until`.
+export type Lease = { readonly holder: string; readonly until: string };
+// The lease after `holder` asked for it for `ttlMs`: kept as it is when another holder's has not run out, else this holder's.
+export const leaseAfter = (current: Lease | null, holder: string, nowMs: number, ttlMs: number): Lease =>
+  current !== null && current.holder !== holder && Date.parse(current.until) > nowMs
+    ? current
+    : { holder, until: new Date(nowMs + ttlMs).toISOString() };
+export const releasedLease = (holder: string, nowMs: number): Lease => ({ holder, until: new Date(nowMs).toISOString() });
 
 export const watcherThreadTitle = (shift: ActiveShift): string => `cf-watcher: ${shift.name} ${shift.date}`;
 
@@ -929,3 +946,34 @@ export const watcherStartBrief = (shift: ActiveShift, nowIso: string): string =>
   ].join("\n");
 
 export const watcherWakeMessage = (nowIso: string): string => `wake: tick at ${nowIso}`;
+
+// The PR body a human reads before merging: goal in one sentence, the implementer's summary, one line of checks.
+// The full spec stays in the run (`cf show`); only failed acceptance criteria are listed.
+export type PrBodyInput = {
+  readonly id: string; readonly version: number; readonly goal: string; readonly summary: string;
+  readonly verifyCommand: string; readonly commit: string; readonly e2eCommand: string | null;
+  readonly reviewerModel: string; readonly reviewVerdict: string; readonly rounds: number;
+  readonly accept: { readonly results: ReadonlyArray<{ readonly criterion: string; readonly met: boolean }> } | null;
+  readonly runtime: RuntimeCheck | null;
+};
+export const firstSentence = (s: string): string => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  const m = /^(.+?[.!?])(?:\s|$)/.exec(flat);
+  return cut(m === null ? flat : m[1], 200);
+};
+export const prBody = (b: PrBodyInput): string => {
+  const failed = b.accept === null ? [] : b.accept.results.filter((x) => !x.met);
+  const checks = [
+    `verify ✅ \`${b.verifyCommand}\` at ${b.commit.slice(0, 7)}`,
+    ...(b.e2eCommand === null ? [] : [`e2e ✅ \`${b.e2eCommand}\``]),
+    `review ${b.reviewVerdict} (${b.reviewerModel}, ${b.rounds} round${b.rounds === 1 ? "" : "s"})`,
+    ...(b.accept === null ? [] : [`acceptance ${b.accept.results.length - failed.length}/${b.accept.results.length}`]),
+    ...(b.runtime === null ? [] : [`local stack ${b.runtime.verdict === "passed" ? "✅" : "❌"} (${b.runtime.project})`]),
+  ];
+  return [
+    firstSentence(b.goal), "", "## Summary", b.summary.trim(), "",
+    `Checks: ${checks.join(" · ")}`,
+    ...(failed.length === 0 ? [] : ["", "Acceptance not met:", bullets(failed.map((x) => x.criterion))]),
+    "", `Task ${b.id} (\`cf@${b.version}\`)`, "", "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n");
+};

@@ -4,15 +4,17 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@6, cf@7 and cf@8 (L59, L60, L61, L62); `version` is the only switch. Do not rename, reorder or re-type a
+// This is the body of cf@8 and cf@9, the registered versions (L59, L60, L61, L62, L72, L75): `d.version` is the only switch inside it.
+// cf@9 adds the steps `slot-release-<ask>-<k>` and `slot-<ask>-<k>-<i>` around the spec gate, the plan gate and the failed-step ask
+// (`askPerson`), unless the repo config sets `holdSlotWhenBlocked`; cf@8 has none of them. Do not rename, reorder or re-type a
 // step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
 // follows verify: the test files the branch added or changed run on the base's code, and a spec of `kind: fix`
 // needs one that fails there, else the cycle sends it back like a failed verify.
-// cf@7 (L61 task 3) adds steps only on the runtime path (a repo whose config switches `runtime` on): orphans after the
+// The runtime path (L61 task 3) adds steps only for a repo whose config switches `runtime` on: orphans after the
 // start slot, then around each acceptance round plan → lock (only for a setup that cannot run beside another) → start →
-// agent → stop. With the switch off a cf@7 run has exactly the steps of cf@6.
-// cf@8 (L62) merges in one step `yolo-merge-<k>` (the refusal is read inside it); cf@6 and cf@7 journal `yolo-merge-state-<k>` after a refusal.
-// cf@7 (L61 task 4), runtime on: after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
+// agent → stop. With the switch off the run has none of those steps.
+// The merge is one step `yolo-merge-<k>` (L62): the refusal is read inside it.
+// Runtime on (L61 task 4): after every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub) the
 // post-merge check (`pm-*` steps) runs the product on the tip of the base and ends pass, broken (revert PR + hold) or
 // cannot-judge (hold only); it replaces `yolo-live` on that path.
 //
@@ -20,7 +22,7 @@
 //     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
 //                  or human gate: merge | changes (ask or GitHub "changes requested") | close
-import type { AgentOptions, AgentTry, Answer, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
+import type { AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
 import type { GitHubPort } from "./ports/github.ts";
 import type { ProductRuntimePort } from "./ports/runtime.ts";
 import type * as BudgetModule from "./budget.ts";
@@ -57,13 +59,15 @@ export type Cfg = {
   readonly maxHumanRounds: number;
   readonly maxRunning: number;
   readonly wipReviewCap: number;
+  // cf@9 (L75): true keeps the run slot while the run waits on a person at the spec gate, the plan gate or a failed-step ask.
+  readonly holdSlotWhenBlocked?: boolean;
   readonly mergeMethod: "squash" | "merge" | "rebase";
   readonly yolo?: boolean;
   // Runs one test file of the red check; `{{file}}` is its quoted path. null: the built-in runner of the file's kind.
   readonly testCommand?: string | null;
   readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
   readonly budgetUsd?: { readonly perTask?: number | null; readonly perDay?: number | null };
-  // cf@7 only (L61): start the product's Compose stack before the acceptance agent.
+  // L61: start the product's Compose stack before the acceptance agent.
   readonly runtime?: RuntimeBlock;
 };
 export type Task = {
@@ -224,6 +228,8 @@ export type SpendReader = {
   }>;
 };
 
+export type RunThreads = { end(runId: string): Promise<{ readonly lines: ReadonlyArray<string> }> };
+
 export type PipelineDeps = {
   readonly version: number;
   readonly engine: Engine;
@@ -237,6 +243,8 @@ export type PipelineDeps = {
   readonly github: GitHubPort;
   readonly runtime: ProductRuntimePort;
   readonly spend: SpendReader;
+  // Ends the agent threads the run opened (L76). Never rejects: a failure is a line of the report.
+  readonly threads: RunThreads;
 };
 
 export type Pipeline = {
@@ -246,10 +254,10 @@ export type Pipeline = {
 
 // What the log lines of a run name.
 type RunName = { readonly id: string; readonly runId: string };
-type Who = { label: string; id: string; budget: BudgetModule.Budget | null };
+type Who = { label: string; id: string; budget: BudgetModule.Budget | null; task: Task; runId: string };
 type Ctx = {
   task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts;
-  // null: no runtime check in this run (cf@6, or the repo did not switch it on).
+  // null: no runtime check in this run (the repo did not switch it on).
   runtime: PolicyModule.RuntimeSettings | null;
 };
 
@@ -257,15 +265,31 @@ type Ctx = {
 const POST_BASE_TRIES = 6;
 const POST_BASE_PAUSE_SECONDS = 10;
 
+// Step bodies made of one promise. Exported because the `engine` live scene (tests/live/engine-probe.ts) runs these very
+// bodies on the real runtime. An Effect's own iterator is single-shot and not itself iterable there (T-0238): a body never
+// `yield*`s `eff[Symbol.iterator]()`, it `yield*`s the effect, or goes through a generator of its own, as `flow` does.
+export const createStepBodies = (e: Pick<Engine, "promise">) => {
+  function* flow<A>(eff: Eff<A>): Flow<A> {
+    return yield* eff;
+  }
+  // A step body that runs `run`.
+  const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  // A step body that runs `run` and then says a line about its result.
+  const ioSaying = <A>(run: () => Promise<A>, say: (value: A) => Eff<void>) => function* (): Flow<A> {
+    const value = yield* e.promise(run);
+    yield* say(value);
+    return value;
+  };
+  return { io, ioSaying };
+};
+
 export const createPipeline = (d: PipelineDeps): Pipeline => {
   const e = d.engine;
   const S = d.schemas;
   const P = d.policy;
   const B = d.budget;
-  const OFF: PolicyModule.RuntimeConfig = { kind: "off" };
 
-  const flow = <A>(eff: Eff<A>): Flow<A> => eff[Symbol.iterator]();
-  const io = <A>(run: () => Promise<A>) => (): Flow<A> => flow(e.promise(run));
+  const { io, ioSaying } = createStepBodies(e);
   const specText = (s: Spec) => [`Goal: ${s.goal}`, "Acceptance:", P.bullets(s.acceptance), `E2E: ${s.e2e}`].join("\n");
 
   // ---------- store layout (all under cf/): ids counter, pause switch, per-repo slot sets, hold ----------
@@ -275,7 +299,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
   const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
   const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
-  // cf@7: the run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
+  // The run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
   const runtimeLockEntry = (repo: string) => e.store.entry(`cf/runtime-lock/${repo}`, S.string);
   const orEmpty = (cur: ReadonlyArray<string> | null): ReadonlyArray<string> => cur ?? [];
   const without = (id: string) => (cur: ReadonlyArray<string> | null) => P.withoutId(orEmpty(cur), id);
@@ -368,6 +392,24 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* awaitPauseEnd(n);
   }
 
+  // An ask that waits on a person. cf@9 (L75), unless the repo sets `holdSlotWhenBlocked`, gives the run slot back for the
+  // wait and takes it again (no review cap check, not counted as reviewing) when `isGoingOn` says the run goes on.
+  // `tag` is unique per ask, so the slot steps are too.
+  function* askPerson(
+    who: Who, kind: PolicyModule.BlockedAsk, tag: string, name: string, options: AskOptions, isGoingOn: (answer: Answer) => boolean,
+  ): Flow<Answer | null> {
+    const { task, runId } = who;
+    const holdSlotWhenBlocked = task.config.holdSlotWhenBlocked ?? false;
+    if (!P.releasesSlotAtAsk({ version: d.version, holdSlotWhenBlocked, ask: kind })) return yield* e.ask(name, options);
+    yield* e.step(`slot-release-${tag}`, S.void, function* () {
+      yield* releaseSlot(task.repo, runId);
+      yield* e.logInfo(`${who.id} slot released while waiting at the ${kind} ask ${name} (run ${runId})`);
+    });
+    const answer = yield* e.ask(name, options);
+    if (answer !== null && isGoingOn(answer)) yield* acquire(task, runId, tag, false, `after the ${kind} ask ${name}`);
+    return answer;
+  }
+
   // After a failed attempt: a usage limit becomes a global pause (the caller tries again); any other failure asks a
   // person (retry / stop) and stops the task on stop.
   function* settleFailure(who: Who, name: string, n: string, reason: string): Flow<void> {
@@ -375,13 +417,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       yield* e.step(`${n}/limit`, S.void, () => setPause(60, `${who.label}: ${reason}`.slice(0, 300)));
       return;
     }
-    const ans = yield* e.ask(`${n}/failed`, {
+    const ans = yield* askPerson(who, "failure", `failed-${n}`, `${n}/failed`, {
       title: `${who.label}: agent step ${name} failed`,
       kind: "failure",
       choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
       data: { reason },
       timeout: "3 days",
-    });
+    }, (answer) => answer.choice !== "stop");
     if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${reason}`);
   }
 
@@ -400,9 +442,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
   }
 
-  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean): Flow<void> {
+  // `taken` names the line said, inside the step that got the slot, when it does.
+  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean, taken: string | null = null): Flow<void> {
     for (let i = 1; ; i++) {
-      const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, () => tryAcquire(task.repo, runId, task.config, checkReview));
+      const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, function* () {
+        const isGot = yield* tryAcquire(task.repo, runId, task.config, checkReview);
+        if (isGot && taken !== null) yield* e.logInfo(`${task.id ?? task.title} slot taken again (run ${runId}): ${taken}`);
+        return isGot;
+      });
       if (got) return;
       yield* e.wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes" });
     }
@@ -422,14 +469,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // A gate on a stage's output: auto passes when ambiguity is low and nothing is asked; otherwise a person
   // approves, answers (revise), or closes. Returns the final value and the answers given.
   function* gate<A extends { ambiguity: number; questions?: ReadonlyArray<string> }>(
-    who: Who, stage: string, mode: GateKind, maxAmbiguity: number,
+    who: Who, stage: "spec" | "plan", mode: GateKind, maxAmbiguity: number,
     first: A, thread: Thread, returns: Sch<A>, show: (a: A) => string,
   ): Flow<{ value: A; answers: ReadonlyArray<string> }> {
     let value = first;
     const answers: string[] = [];
     for (let n = 1; n <= 5; n++) {
       if (P.gateDecision(mode, value.ambiguity, value.questions ?? [], maxAmbiguity) === "pass") return { value, answers };
-      const ans = yield* e.ask(`${stage}-gate-${n}`, {
+      const ans = yield* askPerson(who, stage, `${stage}-${n}`, `${stage}-gate-${n}`, {
         title: `${who.label}: approve the ${stage}?`,
         kind: stage,
         choices: [
@@ -439,7 +486,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         ],
         data: { [stage]: value, text: show(value) },
         timeout: "7 days",
-      });
+      }, (answer) => answer.choice !== "close");
       if (ans === null) return yield* e.stop(`${stage} gate: no answer in 7 days`);
       if (ans.choice === "approve") return { value, answers };
       if (ans.choice === "close") return yield* e.stop(`closed at the ${stage} gate: ${ans.reason ?? ""}`);
@@ -453,7 +500,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop(`${stage} gate: no approval after 5 rounds`);
   }
 
-  // cf@6: the branch's test files run on the base. A fix with none failing there is a failed gate, so the cycle
+  // The branch's test files run on the base. A fix with none failing there is a failed gate, so the cycle
   // hands it to the implementer like a failed verify (same cap); null = go on to the review.
   function* redCheck(ctx: Ctx, at: Handoff, k: string, head: string): Flow<Check | null> {
     const { cfg, spec } = ctx;
@@ -469,7 +516,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { ok: false, reason: P.NO_RED_TEST_REASON, head, tail };
   }
 
-  // ---------- cf@7 runtime check (L61 task 3) ----------
+  // ---------- runtime check (L61 task 3) ----------
   // Docker is touched only inside the steps below and in `onEnd`. The project name is a function of the run, so a replay
   // names the stack it already started, and a start that was journaled is never repeated. Every text cf writes here goes
   // through the port's `redact` inside the step that produces it, so the journal holds only redacted copies.
@@ -489,13 +536,6 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const startLine = (started: RuntimeStart): string => `start ${started.outcome}${started.detail === "" ? "" : `: ${started.detail}`}`;
   const stopLine = (stopped: { outcome: RuntimeStop["outcome"]; detail: string }): string =>
     stopped.outcome === "stopped" ? "stopped" : `stop ${stopped.outcome}: ${stopped.detail}`;
-
-  // A step body that runs `run` and then says a line about its result.
-  const ioSaying = <A>(run: () => Promise<A>, say: (value: A) => Eff<void>) => function* (): Flow<A> {
-    const value = yield* flow(e.promise(run));
-    yield* flow(say(value));
-    return value;
-  };
 
   function* releaseRuntimeLock(repo: string, runId: string): Flow<boolean> {
     const holder = yield* runtimeLockEntry(repo).get;
@@ -685,7 +725,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
   }
 
-  // ---------- cf@7 post-merge live check (L61 task 4) ----------
+  // ---------- post-merge live check (L61 task 4) ----------
   // One flow for every merge path (the YOLO merge, a person's `merge`, a merge seen on GitHub): the product runs on the commit
   // that is really on the base now. Every step name starts with `pm-`; the lock steps are `rt-lock-pm-<i>`. Docker, git and GitHub
   // are touched only inside steps, so a replay names the stack and the worktree it has and never opens a second revert PR.
@@ -774,7 +814,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   }
 
   // L54: the revert PR by GitHub's own act, else `git revert` of the merge commit; then the repo hold. The workflow never
-  // merges the revert PR. `step` prefixes the step names (`yolo` keeps the names of cf@6). Returns what the stop message says of it.
+  // merges the revert PR. `step` prefixes the step names. Returns what the stop message says of it.
   function* revertAndHold(ctx: Ctx, pr: PullRequestRef, step: string, reason: string): Flow<string> {
     const viaAct = yield* d.github.revert(pr, `${step}-revert`);
     const isRequested = viaAct.kind === "requested";
@@ -810,7 +850,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
     };
     const base = yield* e.step("pm-base", S.postBase, function* (): Flow<PostBase> {
-      const found = yield* flow(e.promise(async (): Promise<PostBase> => {
+      const found = yield* e.promise(async (): Promise<PostBase> => {
         let tried = await tryBase();
         for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(tried.outcome); attempt++) {
           retries.push(`base try ${attempt} of ${POST_BASE_TRIES} was ${tried.outcome}: ${safe(tried.detail)}; trying again in ${POST_BASE_PAUSE_SECONDS}s`);
@@ -818,7 +858,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           tried = await tryBase();
         }
         return { ...tried, detail: safe(tried.detail) };
-      }));
+      });
       for (const line of retries) yield* say(line);
       at.sha = found.tip === "" ? "-" : found.tip;
       yield* say(`base ${found.outcome}${found.detail === "" ? "" : `: ${found.detail}`}; merge commit ${found.mergeCommit === "" ? "-" : found.mergeCommit}`);
@@ -941,11 +981,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const id = task.id ?? (yield* e.step("id", S.string, allocateId));
     const label = `${id} ${task.title}`;
     const budget = B.budgetSettings(cfg);
-    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null };
+    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null, task, runId };
     yield* e.title(label);
     yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
     if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");
-    const runtimeConfig = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(cfg) : OFF;
+    const runtimeConfig = P.runtimeConfig(cfg);
     if (runtimeConfig.kind === "invalid") {
       const reason = P.runtimeProblemsReason(runtimeConfig.problems);
       yield* e.logInfo(`${id} runtime (run ${runId}): ${reason}`);
@@ -999,14 +1039,11 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const existing = yield* e.promise(() => d.github.findPrForBranch(h.worktreePath, branch));
       if (existing.kind === "found") return { url: existing.url, created: false };
       if (existing.kind === "failed") throw new Error(`looking for the PR of ${branch} failed: ${existing.reason}`);
-      const acc = done.accept
-        ? `Acceptance (${cfg.reviewer.model}): ${done.accept.passed ? "all met" : "FAILED"}\n${P.bullets(done.accept.results.map((x) => `${x.met ? "✅" : "❌"} ${x.criterion}`))}`
-        : "";
-      const text = [`code-factory task ${id} (T3 workflow \`cf@${d.version}\`).`, "", "## Spec", specText(spec), "", "## Summary", h.summary, "",
-        `Verify: \`${cfg.verifyCommand}\` passed at ${h.commit}.${cfg.e2eCommand ? ` E2E: \`${cfg.e2eCommand}\` passed.` : ""}`,
-        `AI review (${cfg.reviewer.model}): ${done.review.verdict} after ${done.rounds} round(s).`, acc,
-        ...(done.runtime === null ? [] : [P.runtimeCheckLine(done.runtime)]), "",
-        "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n");
+      const text = P.prBody({
+        id, version: d.version, goal: spec.goal, summary: h.summary, verifyCommand: cfg.verifyCommand, commit: h.commit,
+        e2eCommand: cfg.e2eCommand, reviewerModel: cfg.reviewer.model, reviewVerdict: done.review.verdict, rounds: done.rounds,
+        accept: done.accept, runtime: done.runtime,
+      });
       const created = yield* e.promise(() => d.github.createPr({
         cwd: h.worktreePath, base: cfg.baseRef, head: branch, title: `${id}: ${task.title}`,
         body: runtime === null ? text : d.runtime.redact(text, runtime.envFile), isDraft: true,
@@ -1039,11 +1076,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         if (verdict.kind === "closed") return yield* e.stop(verdict.reason);
         if (verdict.kind === "ask") return null;
         if (verdict.kind === "merge") {
-          // A refused merge is data. cf@8: one step `yolo-merge-<k>`; cf@6 and cf@7: the attempt as a try and, after a
-          // refusal, `yolo-merge-state-<k>` (their journals hold both).
-          const merged = P.hasOneStepMerge(d.version)
-            ? yield* d.github.mergeInOneStep(prRef, cfg.mergeMethod, `yolo-merge-${k}`)
-            : yield* d.github.merge(prRef, cfg.mergeMethod, { attempt: `yolo-merge-${k}`, verdict: `yolo-merge-state-${k}` });
+          // A refused merge is data: one step `yolo-merge-<k>` journals the verdict.
+          const merged = yield* d.github.mergeInOneStep(prRef, cfg.mergeMethod, `yolo-merge-${k}`);
           if (merged.kind === "merged") break;
           if (merged.kind === "failed") {
             mergeRefusal = merged.reason;
@@ -1060,8 +1094,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         fixes++;
         if (fixes > cfg.maxReviewRounds) return yield* e.stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
         const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(async () => {
-          const read = await d.github.readPr(prRef);
-          return read.kind === "read" ? P.failingChecksText(read.pr.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
+          const read = await d.github.readChecks(prRef);
+          return read.kind === "read" ? P.failingChecksText(read.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
         }));
         const fixed = yield* runAgent(who, `fix-checks-${k}`, {
           thread, returns: S.handoff, timeout: "2 hours",
@@ -1116,11 +1150,12 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       });
       let feedback: string;
       if (answer === null) {
-        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, io(async (): Promise<PrPoll> => {
-          const read = await d.github.readPr(prRef, { since });
-          if (read.kind !== "read") return { state: "unknown", changesRequested: null };
-          return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
-        }));
+        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, function* (): Flow<PrPoll> {
+          const read = yield* e.promise(() => d.github.readPr(prRef, { since }));
+          if (read.kind === "read") return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
+          yield* e.logInfo(`${label} pr-poll-${k}: could not read ${pr.url}, state unknown until the next poll: ${P.prFailureText(read)}`);
+          return { state: "unknown", changesRequested: null };
+        });
         if (p.state === "merged") return yield* mergedOnGitHub({ pr: pr.url, outcome: "merged on GitHub", changes });
         if (p.state === "closed") return yield* e.stop("PR closed on GitHub");
         if (!p.changesRequested) continue;
@@ -1156,7 +1191,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return yield* e.stop("human gate: too many polls");
   }
 
-  // cf@7: whatever ended the run (done, stop, error, cancel), this run's `pre` and `post` projects go and its runtime lock is given
+  // Whatever ended the run (done, stop, error, cancel), this run's `pre` and `post` projects go and its runtime lock is given
   // back. Safe when the run never started anything: a stack that is already gone is a success, a lock it does not hold is left.
   function* endRuntime(task: Task, rt: PolicyModule.RuntimeSettings, runId: string): Flow<void> {
     const say = (line: string): Eff<void> => e.logInfo(`${task.id ?? task.title} runtime (run ${runId}): ${line}`);
@@ -1183,7 +1218,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     yield* runningEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* e.signalAll("cf-slot");
-    const runtime = P.hasRuntimeCheck(d.version) ? P.runtimeConfig(task.config) : OFF;
+    // Before the worktree and the stack go: an agent still running would work in them.
+    const threads = yield* e.promise(() => d.threads.end(end.id));
+    for (const line of threads.lines) yield* e.logInfo(`${task.id ?? task.title} ${line}`);
+    const runtime = P.runtimeConfig(task.config);
     if (runtime.kind === "on") yield* endRuntime(task, runtime.settings, end.id);
     // The id is not in the payload when it was allocated; find the branch by the run's tag instead.
     const me = (yield* e.runs("cf")).find((r) => r.id === end.id);

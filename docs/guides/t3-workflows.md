@@ -19,11 +19,12 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 
 | Path | What |
 |---|---|
-| `cf.ts` | wiring only for `cf@6`, `cf@7` and `cf@8` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
+| `cf.ts` | wiring only for `cf@8` and `cf@9` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
-| `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64; `cf-watcher@1`, one agent per tick, keeps its body without the trigger until its runs have ended); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
+| `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
+| `cf-tg.ts` | `cf-tg@1` (the operator's Telegram chat with the watcher thread, L68); its pure decisions are `lib/tg.ts` and `chatShift` in `lib/policy.ts`, the cycle `lib/chat-cycle.ts`, the tick body `lib/chat-tick.ts` on the engine port, the bot `lib/ports/telegram.ts`, all tested on the fakes |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@6/cf@7/cf@8 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@8 and cf@9 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -57,8 +58,13 @@ For `t3/`, `make verify` runs:
   and the two workflow files keep `statSync` for the mtime of their dynamic imports; the `*-cli.ts` entry files build the host port and may read `process`);
 - `make t3.mutation-incremental`: Stryker over `t3/workflows/lib`, re-testing only mutants whose code or
   tests changed since the last run, failing below a mutation score of 80 (`thresholds.break` in
-  `t3/stryker.config.json`). The first run in a fresh worktree is cold, about a minute; the incremental
-  file is `t3/reports/stryker-incremental.json`, gitignored because it changes on every lib edit.
+  `t3/stryker.config.json`). The incremental file `t3/reports/stryker-incremental.json` is gitignored (it changes
+  on every lib edit), so a fresh worktree has none. A full pass is ~7,100 mutants and took 20 minutes on 2026-11-28,
+  so the target keeps one shared copy outside git, `STRYKER_CACHE` (default `~/.cache/code-factory/stryker-incremental.json`,
+  override with `make STRYKER_CACHE=<file> ...`): it seeds the local file when that is missing and publishes it back
+  atomically after a green run (`t3/mutation/incremental_cache.py`). Stryker keys results by file content, so a new
+  worktree re-tests only mutants of changed files; with nothing changed it finished in 42 s. A failed run publishes
+  nothing. Warm a new host once with `make t3.mutation`, which also publishes.
 
 For the Python `cf` package, `make verify` also runs:
 
@@ -79,7 +85,7 @@ strengthen. A test that only greps source or asserts a mock was called kills no 
 export PATH="$HOME/.t3/workflows/bin:$PATH"
 cf init <repo-url> [<name>]   # new repo: clone to /factory/repos/<name>, t3 project add, config/repos/<name>.json
 cf add enji-guard-radar "Title" --brief brief.md [--set 'specGate="human"'] [--id T-0200]
-cf ls [--all]            # live tasks
+cf ls [--all]            # live tasks: id, version, repo, status, detail, title
 cf show T-0102           # steps, result
 cf answer T-0102 merge | changes "what to fix" | close "why"   # human gate
 cf answer T-0102 approve | revise "answers"                     # spec/plan gates
@@ -90,7 +96,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@6, cf@7, cf@8)
+## Pipeline (cf@8 and cf@9)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -102,7 +108,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
   reviewer model (must differ from implementer) → acceptance agent checks each spec criterion
   (if `acceptance`). Any failure → fix in the implementer thread → next attempt. Limits:
   `maxVerifyFixes` per round, `maxReviewRounds` rounds; past them the run stops.
-- **Red check (cf@6, L60):** after verify (and e2e) the test files the branch added or changed
+- **Red check (L60):** after verify (and e2e) the test files the branch added or changed
   (`*.test.ts`, `test_*.py` and the like) run one by one on the base's code: a temporary worktree of
   `origin/<base>` with only those files copied in. The spec has `kind: fix | change` (a spec without
   it is a `change`). A `fix` needs one file that fails there (an error counts only for a new file, which
@@ -117,6 +123,13 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **Slots:** `maxRunning` runs per repo hold a slot while computing; a run at the human gate gives
   it back and counts toward `wipReviewCap` (new tasks wait while the cap is reached). Slots of runs
   that ended are dropped automatically.
+- **Slots at the other asks (cf@9, L75):** while a run waits on a person at the spec gate, the plan gate or the retry/stop ask of a
+  failed agent step, it gives its running slot back too (steps `slot-release-spec-<k>`, `slot-release-plan-<k>`,
+  `slot-release-failed-<step>`), logged with the run id and the ask. It is not counted as reviewing. When the answer lets the run go on
+  (`approve`, `revise`, `retry`) it takes a slot again (`slot-spec-<k>-<i>`, `slot-plan-<k>-<i>`, `slot-failed-<step>-<i>`; waits
+  on `cf-slot` like a start slot, but without the review cap check); on `close`, `stop` or no answer it ends holding none (`onEnd`
+  frees whatever it holds, also when it holds none). `"holdSlotWhenBlocked": true` in `config/repos/<repo>.json` (default `false`, a config
+  without the field is `false`) keeps the slot through those asks, as cf@8 does. cf@8 ignores the field.
 - **Pause:** every agent step checks `cf/pause` and sleeps until it expires. A failed agent step
   whose reason looks like a usage/rate limit sets a 60 min pause and retries (ASSUMPTION: the
   reason text contains "usage limit", "rate limit", 429, "overloaded" or "quota"). Any other
@@ -124,11 +137,11 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **End:** slots released; reviewer/acceptance worktrees removed; the implementer worktree and
   branch are removed only when the run completed (merged).
 
-## Runtime check (cf@7, L61 task 3)
+## Runtime check (L61 task 3)
 
 For a repo whose config switches `runtime` on, the acceptance agent judges the product's own Compose stack
-running at the verified commit instead of the code alone. Default off: a cf@7 run of a config without the
-block (or with `enabled: false`) has exactly the steps of cf@6. cf@6 ignores the block. Decision: L61.
+running at the verified commit instead of the code alone. Default off: a run of a config without the
+block (or with `enabled: false`) has none of the runtime steps. Decision: L61.
 
 ```
 "runtime": {
@@ -193,11 +206,11 @@ rules in the prompt and the redaction are accident guards, not access control (L
 runtime (`t3/tests/pipeline-runtime.test.ts`). The real Docker lifecycle is the operator's live test on the
 `spike` instance. ASSUMPTION, not exercised against a real T3 here: `onEnd` runs on a cancel and waits for a
 step that is in flight (`.ai_skills/t3-workflows/SKILL.md`), so a cancel during `rt-start` stops the stack
-only after the start returns. Rollback: `enabled: false`, or no `runtime` block; cf@7 then runs as cf@6.
+only after the start returns. Rollback: `enabled: false`, or no `runtime` block; the run then has no runtime steps.
 
-## Post-merge live check (cf@7, L61 task 4)
+## Post-merge live check (L61 task 4)
 
-For a repo with `runtime.enabled`, a cf@7 run checks the product running on the commit that is really on the base branch after the
+For a repo with `runtime.enabled`, a run checks the product running on the commit that is really on the base branch after the
 merge, whatever merged it: the YOLO merge, a person's `merge` answer at the human gate, or a merge the run only sees on GitHub (the
 YOLO checks wait, or the human gate's poll). It replaces `yolo-live` and its revert steps on that path. A run that ended before the
 merge, or a merge after the run ended, is not checked. With the runtime off nothing changes: YOLO still runs `yolo-live`, the L54
@@ -247,7 +260,7 @@ yet); a merge queue slower than about a minute is still `cannot-judge`. ASSUMPTI
 merge GitHub's `mergeCommit` is the last rebased commit, which is on the base; T3 accepts a commit SHA as the `baseRef` of an agent's
 worktree; `onEnd` runs on a cancel and waits for the step in flight (as for the runtime check). The live-check agent is not
 held by the spend limit (a merged PR must not stay unchecked), only by the global pause. Rollback: `enabled: false`, or no `runtime`
-block; cf@7 then runs as cf@6.
+block; the run then has no post-merge check.
 
 ## Live test of the runtime on a Docker host (L61)
 
@@ -276,7 +289,7 @@ here. Keep `runtime.enabled` off for every real repo until steps 1 to 5 pass; re
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@8 (`cf add` and `cf-debt`); cf@6 and cf@7 stay registered for their unfinished runs; cf@2 to cf@5 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
+questions. New runs start on cf@9 (`cf add` and `cf-debt`); cf@8 stays registered until its runs end (L75); cf@2 to cf@7 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -286,8 +299,8 @@ questions. New runs start on cf@8 (`cf add` and `cf-debt`); cf@6 and cf@7 stay r
   names and links, fixes, full cycle, force-with-lease push, wait again (at most
   `maxReviewRounds` rounds, then the run stops); `pending` or timeout: the normal human PR gate;
   merged elsewhere: completed; closed: stopped.
-- **Conflict at merge:** if GitHub refuses the merge (cf@8, L62: the refusal is caught and read inside the one step `yolo-merge-N`, so the run does
-  not pause and the step's journaled value is the verdict; cf@6 and cf@7: step `yolo-merge-N`, a try, and then `yolo-merge-state-N`) the run reads the PR's `mergeable`/`mergeStateStatus` (GitHub computes
+- **Conflict at merge:** if GitHub refuses the merge (L62: the refusal is caught and read inside the one step `yolo-merge-N`, so the run does
+  not pause and the step's journaled value is the verdict) the run reads the PR's `mergeable`/`mergeStateStatus` (GitHub computes
   this lazily, so it reads up to 6 times, 10 s apart, until `mergeable` is known, and a read still `UNKNOWN`
   counts as a conflict when the refusal says "merge conflicts"). A conflict
   with the base, or a base that moved (`BEHIND`), is a fix round: the cycle rebases first and hands
@@ -423,7 +436,9 @@ Rollback: set both limits to `null`.
   like the Python feeder: `Severity:` (blocker, must, nice, missing), then `Effort:` (low, high,
   missing), then `Date:` (older first, missing last), then path. `debt.prefer: "effort"` swaps
   the first two keys (default `"severity"`). Run key `cf/<repo>/debt/<path>/` makes each item
-  start at most once.
+  start at most once. An item still listed whose run ended (stopped, cancelled, failed, or completed with the
+  file left in `active/`) is never restarted; the `feed` result carries a `stalled: <repo>: <path> <task> <status>`
+  line for it every pass and the watcher lists it for the human (L73).
 
 ## Watcher shifts (L63, L64)
 
@@ -431,7 +446,7 @@ Rollback: set both limits to `null`.
 with `no open shift` (never `skipped`, so the runs stay in `t3 workflow list`). Otherwise one `thread` step finds the shift's one
 thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with no agent step and no wait for the watcher's turn:
 
-- no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written;
+- no key: `t3 thread start` in the code-factory checkout (model from `watcher.json`, title `cf-watcher: <shift> <date>`) with the full brief, key written. cf-tg starts the thread the same way when a message finds none, so the start is under a lease (`cf/watcher/thread-lease/<shift>/<date>`, L69): a tick that finds the lease held ends `stopped` and wakes the thread next time;
 - thread idle: `t3 thread send <id> "wake: tick at <iso>"`; the watcher runs one pass of `.ai_skills/watcher/SKILL.md` and ends its turn;
 - thread in a turn (a human is chatting, or the last wake still runs): nothing sent, the run ends `completed` with `thread <id> is in a turn; no wake sent` (a normal tick, no alert);
 - thread gone (the server says so): a new thread, key overwritten; thread unreadable (server down): `stopped`, nothing started.
@@ -439,6 +454,14 @@ thread (id at `cf/watcher/thread/<shift>/<date>`) and ends the run at once, with
 **Talk to the watcher** by opening that thread in the T3 UI (title `cf-watcher: <shift> <date>`, id: `t3 workflow store list cf/watcher/thread/`)
 and typing: it answers and acts within the skill's limits. A bad `watcher.json` or a failed thread call ends the run `stopped` with the reason;
 the run never pauses for a person.
+
+**Talk to the watcher from the phone (L68).** `cf-tg@1` ticks every minute and runs one cycle of at most 56 s (a store lease `cf/tg/lease` keeps two cycles from acting at once): it long-polls its own bot and hands each
+message from the operator to the shift's thread as `[telegram] <text>`, one at a time, in order (a busy thread: the message waits; no open shift:
+the day's thread is started). The chat shows `typing` every 4 s until the thread's final reply is sent back as a reply to the message; a failed or
+timed-out turn gets one short error line. Set in `config/alerts.json`: `telegramChatTokenFile` (a bot token file, mode 0600 or a read-only root file such as
+the Docker secret `/run/secrets/telegram_token`; the alert bot is fine, one poller per token, so one bot per instance, L71), `chatId` (shared with cf-watch) and `telegramOperatorId` (your Telegram user id); until all three are set the tick ends `skipped`
+(`chat bridge off: <key> not set`; skipped runs stay out of `t3 workflow list`) and cf-watch alerts once. A broken config, a failed poll or a held lease still end `stopped`. State: `cf/tg/state` (`{offset, queue}`); Telegram traffic of a shift:
+`t3 workflow store list cf/watcher/log/<shift>/<date>/telegram` (ids and a text digest only).
 `cf-watch` alerts (`[WATCHER] tick stopped`) on any `stopped` tick except `no open shift`, once per reason per local day, not per tick.
 
 - **Schedule** `config/watcher.json`: `{ "instanceId", "model", "shifts": [{ "name", "from", "to" }] }` (`HH:MM`, `from`
@@ -461,22 +484,22 @@ t3 workflow store delete cf/shift/watcher
 
 - **Read** the log and the report: `t3 workflow store list cf/watcher/log/` (entries `{at, item, action, outcome}`, one key per
   `<shift>/<date>`; `outcome` starting `open:` carries over to the next pass) and `t3 workflow store list cf/watcher/report/`
-  (`did`, `open`, `forTheHuman`: only what the watcher cannot do). `t3 workflow list` shows the `cf-watcher` runs; a
+  (`did`, `open`, `forTheHuman`: only what the watcher cannot do). An ended shift whose thread never ran has no log; it still gets a report with `open: ["no watcher thread ran"]`. `t3 workflow list` shows the `cf-watcher` runs; a
   failed tick shows as `stopped` with its reason; a busy one (`... is in a turn; no wake sent`, normal while you chat) as `completed`.
-- **Feeding an empty repo (L65).** For `code-factory` and `enji-guard-radar`, when the repo has no live or queued run, the watcher (one task per pass) first turns an idea
+- **Feeding an empty repo (L65).** For each repo in this instance's `config/repos/*.json` with `debt.enabled: true` (L74; no other repo is fed), when the repo has no live or queued run, the watcher (one task per pass) first turns an idea
   on `origin/main` that has the line `Ready: yes` into one task (`cf add <repo> "<idea title>" --brief <idea file>`) and writes
   `cf/watcher/fed/<repo>/<idea file name>` = `{task, run, at}`; with no ready idea it files 3-4 debt items from the repo's `docs/tech_debt/TEMPLATE.md` and merges the docs PR,
   and `cf-debt` queues them. You mark an idea ready by editing its `Ready:` line (the template default is `Ready: no`); the watcher never edits idea files.
   `t3 workflow store list cf/watcher/fed/` shows what was fed; delete a key to let the watcher feed that idea again. `debt.enabled` and `maxQueued` of a repo
-  stay yours (`config/repos/<repo>.json`): with `debt.enabled: false` the debt items are filed but not queued.
-  A repo without `docs/tech_debt/TEMPLATE.md` or `docs/ideas/TEMPLATE.md` on `origin/main` (enji-guard-radar at L65) first gets both, copied from code-factory's, in a watcher docs PR; its debt items follow the next pass. Radar has both since its PR #77.
+  stay yours (`config/repos/<repo>.json`): `debt.enabled: false` takes the repo out of the feeder altogether, ideas included.
+  A repo without `docs/tech_debt/TEMPLATE.md` or `docs/ideas/TEMPLATE.md` on `origin/main` (enji-guard-radar had neither at L65) first gets both, copied from code-factory's, in a watcher docs PR; its debt items follow the next pass. Radar has both since its PR #77.
 - **Guardrails.** `.claude/settings.json` denies force push (`--force`, `-f`, a `+refspec`), `git reset --hard` and edits under `~/.t3/workflows/config/**` for sessions
   started in the repo. Not machine-enforced, only in the skill: never merge a revert PR, never approve a task with an external blocker.
   Read the shift log to catch a breach.
 - **Deploy.** `make t3.deploy` installs `cf-watcher.ts` and seeds `config/watcher.json`; edit that file for your model and shifts.
   A tick in flight is re-run by a reload; the thread step reads the key first, so it does not start a second thread.
   The first live shift is an operator step: deploy when no `cf` run is mid-agent (the reload re-runs in-flight steps), check
-  `t3 workflow list` for `cf-watcher@2` (and no `cf-watcher@1` run still going), then set `cf/shift/watcher` to `cron` and read the next tick. To try the file without touching
+  `t3 workflow list` for `cf-watcher@2`, then set `cf/shift/watcher` to `cron` and read the next tick. To try the file without touching
   the live server, copy `cf-watcher.ts`, a `lib/` symlink and a `config/` into the `workflows/` of a second `t3 serve --base-dir <tmp>`
   (the method of `t3/tests/live/throwaway-t3.ts`) and `t3 workflow start cf-watcher ... --base-dir <tmp>`.
 
@@ -485,7 +508,7 @@ t3 workflow store delete cf/shift/watcher
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@6, cf@7 and cf@8 are one body in `lib/pipeline.ts`; keep the `version` literal in each `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
+  shows none of its runs unfinished (cf@8 and cf@9 are registered, one body in `lib/pipeline.ts` switched on `version`; keep the `version` literal in the `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
@@ -515,6 +538,7 @@ per port against the live system the port wraps (`t3/tests/live/`), after the de
 | `smoke-product` | the smoke repo's own Compose product through the runtime port (L61 task 5): a detached worktree of `origin/<base>` under `CF_LIVE_ROOT` (repo-ops `prepareBase`, as the post-merge check makes it), the setup judged as the pipeline judges it (`runtimeConfig` of the smoke config's enabled `runtime` block, else `compose.yaml` / `web` / `healthcheck` / 5 min start; `runtimeModelProblems`; no isolation conflict), started in the `post` phase, joined, an HTTP request to `http://web:8080/` returns `code-factory-smoke: live` (the bind mount of the worktree resolved on the host, the stack's DNS and the network join), logs, stopped and gone from `listOwned`; the stack, the worktree and its git registration are removed in a `finally`, and a cleanup that fails fails the scene naming what was left. Project name and directory come from the scene's own run id, so two merges do not collide | `docker`, a daemon that answers, `CF_INSTANCE`, `CF_LIVE_ROOT`, the `code-factory-smoke` repo config and its project checkout with a reachable `origin` (skipped without) |
 | `github` | on `code-factory-smoke`: a draft PR (port `createPr`, `findPrForBranch`, `readPr`); `T3.pullRequests.act` marks it ready and merges it (squash) and `T3.pullRequests.wait` (`until: "checks"`) answers for the merged PR, each in a run of a probe workflow (`t3/tests/live/pr-probe.ts`) on a throwaway second T3 server that has the smoke checkout as a project; `gh` comments; the pipeline's `revertByGit` opens the revert PR, which is merged: the base branch is as it was (a file `contract/<stamp>.txt` comes and goes) | `gh` logged in, the smoke repo config, `t3` on `PATH` and a second server that comes up (skipped without) |
 | `engine` | the engine adapter (`createT3Engine`) in a probe workflow (`t3/tests/live/engine-probe.ts`) on a throwaway second T3 server with its own temp `--base-dir` and port, never the live one: a step, a store entry, a failing `stepTry`, a wait that times out, `signalAll`, `runs`, `title` and `tags` through `effectOf`; the run must complete with the expected result; a second probe run is stopped under its `wait` by a restart of that server on the same data directory and, once the channel is signalled, must complete with no step run twice (about 60 s; the server and its directory are removed afterwards) | `t3` on `PATH` and a second server that comes up (skipped without) |
+| `threads` | the thread-ending port (`createThreadEnder`, L76) on a throwaway second T3 server: an agent thread starts a background process and waits on it (`waiting`); the port ends it through `/mcp` `t3_thread_interrupt`; T3 must then show the thread out of its turn and the process must be gone (about 30 s; the server and its directory are removed afterwards) | `t3` on `PATH`, a second server that comes up, `CLAUDE_CODE_OAUTH_TOKEN` for its agent (skipped without) |
 
 A scene is tried up to 3 times with growing pauses; the output has `attempt k/3 failed: <error>` per failure and
 `FAILED after 3/3 attempts, last error: ...` for a lost one, and a failed attempt is cleaned up before the
@@ -573,7 +597,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
 
 ## Testing the pipeline: scenarios on the fake engine
 
-`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@6/cf@7/cf@8 body in memory
+`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@8 and cf@9 body in memory
 (`t3/tests/pipeline.test.ts`, `pipeline-requests.test.ts`, `yolo-bugs.test.ts`):
 
 - `t3/tests/fakes/engine.ts` is the fake engine: it runs the body like T3 does, journals every step
@@ -587,7 +611,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
   (outcome `waiting`, `waitingOn` = its name). Assert only what is observable: the run outcome,
   the PRs in `world`, the store (hold, pause, slots), what was asked, what an agent was told.
   Never which function ran, never the text of a source file.
-- `t3/tests/snapshots/cf@<version>.steps.json` (one per registered version) holds the ordered step names and kinds of three paths. A
+- `t3/tests/snapshots/cf@<version>.steps.json` (one per registered version) holds the ordered step names and kinds of the recorded paths. A
   change to a live version's steps fails `step-names.test.ts`; `UPDATE_SNAPSHOT=1 node --test
   t3/tests/step-names.test.ts` rewrites it and the diff is the review.
 - A bug found live gets a scenario that fails without its fix (`yolo-bugs.test.ts` has the four of

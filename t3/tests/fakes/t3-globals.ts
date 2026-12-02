@@ -7,6 +7,7 @@ import type { T3Globals } from "../../workflows/lib/ports/engine-t3.ts";
 export type FakeCall = { readonly op: string; readonly args: ReadonlyArray<unknown> };
 
 export class StoppedRun extends Error {}
+export class SkippedRun extends Error {}
 
 export const some = <A>(value: A): Option.Option<A> => ({ _tag: "Some", value });
 export const none: Option.Option<never> = { _tag: "None" };
@@ -172,7 +173,10 @@ export const createFakeT3 = (): FakeT3 => {
       record("T3.stop", reason);
       return effect(async () => { throw new StoppedRun(reason); });
     },
-    skip: unused("T3.skip"),
+    skip: (reason) => {
+      record("T3.skip", reason);
+      return effect(async () => { throw new SkippedRun(reason); });
+    },
     store: { entry, entries: unused("T3.store.entries") },
     signalAll: (address, value) => done("T3.signalAll", script.signalled, address, value),
     runs: (filter) => done("T3.runs", script.runs, filter),

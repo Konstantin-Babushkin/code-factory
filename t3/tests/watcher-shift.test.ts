@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import {
-  CRON_HOLDER, isCronShift, isThreadIdle, shiftAt, threadAction, watcherBrief, watcherSettings, watcherStartBrief, watcherThreadKey, watcherThreadTitle,
+  CRON_HOLDER, isCronShift, isThreadIdle, shiftAt, threadAction, watcherSettings, watcherStartBrief, watcherThreadKey, watcherThreadTitle,
   watcherWakeMessage,
   type ActiveShift, type ShiftOverride, type ShiftSchedule, type ShiftWindow, type ThreadAction, type ThreadSighting,
 } from "../workflows/lib/policy.ts";
@@ -99,14 +102,6 @@ test("watcher.json: a valid file is read, every malformed one names its problem"
   }
 });
 
-test("the brief names the shift, its store keys and the skill to play", () => {
-  const brief = watcherBrief(cron("night", "2026-11-28"), "2026-11-28T16:00:00.000Z");
-  for (const part of [
-    "shift `night` of 2026-11-28", "holder `cron`", ".ai_skills/watcher/SKILL.md", "origin/main",
-    "cf/watcher/log/night/2026-11-28", "cf/watcher/report/night/2026-11-28", "15 minutes",
-  ]) assert.ok(brief.includes(part), part);
-});
-
 test("what a tick does with the shift's thread follows what it saw of it", () => {
   const cases: ReadonlyArray<[string, ThreadSighting, ThreadAction]> = [
     ["no thread stored for the shift: start one", "none", "start"],
@@ -151,4 +146,25 @@ test("the start brief gives the whole role: shift, skill, wake rule, human messa
     "A message from a human", "cf/watcher/log/night/2026-11-28", "cf/watcher/report/night/2026-11-28", "watcher.json", "alerts.json",
     "read the shift log first", "tick at 2026-11-28T16:00:00.000Z",
   ]) assert.ok(brief.includes(part), part);
+});
+
+// Stryker runs the tests from a sandbox copy under t3/.stryker-tmp, so the skill is found by walking up, not by a fixed `../..`.
+const readWatcherSkill = (): string => {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (!existsSync(join(dir, ".ai_skills", "watcher", "SKILL.md"))) {
+    const parent = dirname(dir);
+    assert.notEqual(parent, dir, "no .ai_skills/watcher/SKILL.md above the tests");
+    dir = parent;
+  }
+  return readFileSync(join(dir, ".ai_skills", "watcher", "SKILL.md"), "utf8");
+};
+
+test("the watcher skill reports an ended shift that has no log with `no watcher thread ran`", () => {
+  const skill = readWatcherSkill();
+  for (const part of [
+    "has no log key and no report key",
+    '"did":[],"open":["no watcher thread ran"],"forTheHuman":[]}',
+    "history is never backfilled",
+    "Skip the report when you are not the holder.",
+  ]) assert.ok(skill.includes(part), part);
 });

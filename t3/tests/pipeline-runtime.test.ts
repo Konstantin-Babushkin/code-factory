@@ -1,4 +1,4 @@
-// Scenarios of the cf@7 runtime check (L61 task 3) on the fake engine and the fake product runtime. Each one scripts the
+// Scenarios of the runtime check (L61 task 3) on the fake engine and the fake product runtime. Each one scripts the
 // outside world and asserts only what is observable: what the fake daemon saw, the run outcome, what an agent was told,
 // the PR body, the journal. The real Docker lifecycle is not proven here (the operator's live test on `spike` is).
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ const FIXED_PORT = { publishedPorts: [{ hostPort: "8080", containerPort: 8080, p
 
 // What the daemon saw of the acceptance stack (project `pre`); the post-merge check of a merged run has its own file.
 const preEvents = (r: ScenarioResult): string[] => r.world.runtime.events.filter((e) => !e.includes("-post-"));
-const run = (over: ScenarioOptions = {}): Promise<ScenarioResult> => runScenario({ version: 7, config: runtimeConfig, ...over });
+const run = (over: ScenarioOptions = {}): Promise<ScenarioResult> => runScenario({ config: runtimeConfig, ...over });
 const names = (r: ScenarioResult): string[] => r.steps.map((s) => s.split(":")[0]);
 const briefOf = (r: ScenarioResult, agent: string): string => r.engine.agentCalls.find((c) => c.name === agent)?.brief ?? "";
 const agentNames = (r: ScenarioResult): string[] => r.engine.agentCalls.map((c) => c.name);
@@ -42,7 +42,7 @@ test("happy path: the stack starts at the verified commit, the agent is told whe
   assert.match(brief, /listening on 8080/);
   assert.match(brief, /docker compose -p cf-spike-pre-\w+ logs/);
   for (const rule of ["Never open an env file", "/run/secrets", "docker inspect", "docker compose config", "prune", "outside the project"]) assert.ok(brief.includes(rule), rule);
-  assert.ok(r.world.prs[0].body.includes(`Runtime check: commit head0, project ${PROJECT}, services web: acceptance passed against the running product.`), r.world.prs[0].body);
+  assert.ok(r.world.prs[0].body.includes(`local stack ✅ (${PROJECT})`), r.world.prs[0].body);
 });
 
 test("every branch of the check logs one line with the run id and the project name", async () => {
@@ -377,21 +377,12 @@ test("setups without isolation conflicts take no lock, and a run overlaps with a
   assert.ok(!alone.engine.signals.includes("cf-runtime-lock"));
 });
 
-test("with the switch off a cf@7 run has the steps of a cf@6 run and never touches Docker", async () => {
+test("with the switch off a run never touches Docker and its acceptance brief is the plain one", async () => {
   for (const scenario of [{}, { agents: [[/^accept-1-1$/, () => done(failed)]] as ScenarioOptions["agents"] }]) {
     for (const config of [{ ...yoloConfig }, { ...yoloConfig, runtime: { ...block, enabled: false } }, baseConfig]) {
-      const six = await runScenario({ version: 6, config, ...scenario });
-      const seven = await runScenario({ version: 7, config, ...scenario });
-      assert.deepEqual(seven.steps, six.steps);
-      assert.equal(seven.world.runtime.daemonCalls, 0);
-      assert.equal(briefOf(seven, "accept-1-1"), briefOf(six, "accept-1-1"));
+      const r = await runScenario({ config, ...scenario });
+      assert.equal(r.world.runtime.daemonCalls, 0);
+      assert.ok(!r.steps.some((s) => s.startsWith("rt-") || s.startsWith("pm-")), config === baseConfig ? "base" : "yolo");
     }
   }
-});
-
-test("a cf@6 run ignores the runtime block, even an invalid one", async () => {
-  const withBlock = await runScenario({ version: 6, config: { ...runtimeConfig, runtime: { enabled: true } } });
-  const without = await runScenario({ version: 6, config: yoloConfig });
-  assert.deepEqual(withBlock.steps, without.steps);
-  assert.equal(withBlock.world.runtime.daemonCalls, 0);
 });

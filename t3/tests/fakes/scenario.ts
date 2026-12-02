@@ -1,4 +1,4 @@
-// Runs the cf pipeline (cf@6, or cf@7 with `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
+// Runs the cf pipeline (cf@8 by default, cf@9 with `version`) on the fake engine and the fake world. A scenario is the repo config, what the agents,
 // the people and the clock answer, and (optionally) a simulated restart; the result is what an outside observer
 // sees: the run outcome, the pull requests, the journal, the store, what was asked.
 import * as budget from "../../workflows/lib/budget.ts";
@@ -8,6 +8,7 @@ import * as policy from "../../workflows/lib/policy.ts";
 import type { LiveReport } from "../../workflows/lib/policy.ts";
 import { createHost, PROMPTS_DIR } from "../../workflows/lib/ports/host.ts";
 import { BLOCK, FakeClock, FakeEngine, type CrashPoint, type RunOutcome } from "./engine.ts";
+import { FakeRunThreads } from "./threads.ts";
 import { FakeWorld, type RuntimeWorld } from "./world.ts";
 
 export const RUN_ID = "run:test0000000000000001";
@@ -60,6 +61,9 @@ export type WaitRule = readonly [RegExp, (call: number, name: string) => boolean
 
 export type ScenarioOptions = {
   readonly config?: Cfg;
+  readonly version?: number;
+  // The id of the run; RUN_ID when missing. A second run of the same repo needs another one.
+  readonly runId?: string;
   readonly task?: Partial<Task>;
   // First matching rule wins; agents without a rule do the obvious thing (see `defaultAgent`).
   readonly agents?: ReadonlyArray<AgentRule>;
@@ -67,13 +71,13 @@ export type ScenarioOptions = {
   readonly asks?: ReadonlyArray<AskRule>;
   readonly waits?: ReadonlyArray<WaitRule>;
   readonly crash?: CrashPoint;
-  // The cf version whose body runs (default 6; the runtime check is cf@7).
-  readonly version?: number;
   // The product runtime of the fake world (the instance, docker, up outcomes, the model, foreign projects).
   readonly runtime?: Partial<RuntimeWorld>;
   readonly cancelWhenBlocked?: boolean;
+  // The state T3 reports for the thread of the agent step with this name; `completed` when missing.
+  readonly threadStatuses?: Readonly<Record<string, string>>;
   readonly prompts?: Readonly<Record<string, string>>;
-  readonly setup?: (world: FakeWorld, engine: FakeEngine) => void;
+  readonly setup?: (world: FakeWorld, engine: FakeEngine, threads: FakeRunThreads) => void;
 };
 
 export type ScenarioResult = {
@@ -81,6 +85,8 @@ export type ScenarioResult = {
   readonly world: FakeWorld;
   readonly engine: FakeEngine;
   readonly steps: ReadonlyArray<string>;
+  // The agent threads of the run, as the end hook saw and left them.
+  readonly threads: FakeRunThreads;
 };
 
 const dummySchemas = new Proxy({}, { get: () => ({}) }) as StepSchemas;
@@ -140,21 +146,23 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   world.github.attach(engine.engine, engine.pullRequests);
   if (opts.crash) engine.crash = opts.crash;
   engine.cancelWhenBlocked = opts.cancelWhenBlocked ?? false;
-  opts.setup?.(world, engine);
+  const threads = new FakeRunThreads(() => engine.journal, (name) => opts.threadStatuses?.[name] ?? "completed");
+  opts.setup?.(world, engine, threads);
 
   const prompts = opts.prompts ?? loadPrompts();
   const pipeline = createPipeline({
-    version: opts.version ?? 6, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
+    version: opts.version ?? 8, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     pause: async (seconds) => { world.pauses.push(seconds); },
-    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend,
+    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend, threads,
   });
+  const runId = opts.runId ?? RUN_ID;
   try {
     const outcome = await engine.runWorkflow(
-      RUN_ID,
-      () => pipeline.body(task, { id: RUN_ID }),
-      (end) => pipeline.onEnd(task, { id: RUN_ID, outcome: end }),
+      runId,
+      () => pipeline.body(task, { id: runId }),
+      (end) => pipeline.onEnd(task, { id: runId, outcome: end }),
     );
-    return { outcome, world, engine, steps: engine.stepNames() };
+    return { outcome, world, engine, steps: engine.stepNames(), threads };
   } finally {
     world.dispose();
   }

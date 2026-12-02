@@ -54,7 +54,12 @@ const compareKeys = (a: ReadonlyArray<number | string>, b: ReadonlyArray<number 
   return 0;
 };
 
-export type DebtRun = { readonly id: string; readonly key?: string | null };
+export type DebtRun = {
+  readonly id: string;
+  readonly key?: string | null;
+  readonly status?: string;
+  readonly tags?: ReadonlyArray<string>;
+};
 
 export type DebtRunState = { readonly queued: number; readonly startedKeys: ReadonlySet<string> };
 
@@ -65,6 +70,26 @@ export const debtRunState = (
   queued: runs.filter((r) => liveIds.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length,
   startedKeys: new Set(runs.map((r) => r.key ?? "")),
 });
+
+export type StalledDebt = { readonly path: string; readonly status: string; readonly task: string | null };
+
+// Items still listed whose run has ended (stopped, cancelled, failed, or completed with the file left in place): never restarted,
+// reported instead. A run key is unique per item, so the first run with it is the item's run.
+export const debtStalled = (
+  runs: ReadonlyArray<DebtRun>, liveIds: ReadonlySet<string>, files: ReadonlyArray<string>, keyOf: (f: string) => string,
+): ReadonlyArray<StalledDebt> =>
+  files.flatMap((path) => {
+    const run = runs.find((r) => r.key === keyOf(path));
+    if (run === undefined || liveIds.has(run.id)) return [];
+    return [{ path, status: run.status ?? "unknown", task: run.tags?.find((t) => /^T-\d+$/.test(t)) ?? null }];
+  });
+
+export const debtReportLines = (
+  repo: string, started: ReadonlyArray<string>, stalled: ReadonlyArray<StalledDebt>,
+): ReadonlyArray<string> => [
+  ...started.map((f) => `started: ${repo}: ${f}`),
+  ...stalled.map((s) => `stalled: ${repo}: ${s.path} ${s.task ?? "no task id"} ${s.status}`),
+];
 
 export type DebtStartInput = {
   readonly files: ReadonlyArray<string>;
@@ -89,17 +114,51 @@ export const debtToStart = (
   return fresh.slice(0, Math.max(0, maxQueued - queued));
 };
 
+export type DebtFeedPassInput = {
+  readonly repo: string;
+  readonly files: ReadonlyArray<string>;
+  readonly texts: ReadonlyMap<string, string>;
+  readonly runs: ReadonlyArray<DebtRun>;
+  readonly liveIds: ReadonlySet<string>;
+  readonly maxQueued: number;
+  readonly prefer?: DebtPrefer;
+};
+
+export type DebtFeedPass = {
+  readonly toStart: ReadonlyArray<string>;
+  readonly stalled: ReadonlyArray<StalledDebt>;
+  readonly report: ReadonlyArray<string>;
+};
+
+// One repo's feed decision: what to start, what is stalled, and the report lines of the cf-debt result.
+// A report with only stalled lines is not empty, so such a pass is never skipped as "nothing to feed".
+export const debtFeedPass = (
+  { repo, files, texts, runs, liveIds, maxQueued, prefer }: DebtFeedPassInput,
+): DebtFeedPass => {
+  const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
+  const { queued, startedKeys } = debtRunState(runs, liveIds, repo);
+  const toStart = debtToStart({ files, texts, startedKeys, keyOf, queued, maxQueued, prefer });
+  const stalled = debtStalled(runs, liveIds, files, keyOf);
+  return { toStart, stalled, report: debtReportLines(repo, toStart, stalled) };
+};
+
 export const debtTitle = (path: string, body: string): string =>
   (/^#\s+(.+)$/m.exec(body)?.[1] ?? path.split("/").pop()?.replace(/\.md$/, "") ?? path).slice(0, 80);
 
-// A closed item moves to the `resolved` directory next to its `active` one (AGENTS.md, L32); it is never deleted.
+// A closed item moves to the `resolved` directory next to the top `active` one (AGENTS.md, L32), even when it sits in a
+// subdirectory of `active/`; it is never deleted. A path without an `active` segment falls back to its parent's sibling.
+export const debtResolvedDir = (path: string): string => {
+  const dirs = path.split("/").slice(0, -1);
+  const active = dirs.indexOf("active");
+  const base = active >= 0 ? dirs.slice(0, active) : dirs.slice(0, -1);
+  return [...base, "resolved"].join("/") + "/";
+};
+
 export const debtBrief = (path: string, body: string): string => {
-  const slash = path.lastIndexOf("/");
-  const parent = slash < 0 ? "" : path.slice(0, slash).replace(/[^/]*$/, "");
-  const resolved = `${parent}resolved/`;
+  const resolved = debtResolvedDir(path);
   return [
     `Fix this tech-debt item (${path}).`,
-    `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in:\` line with the commit, and \`git mv\` the file into \`${resolved}\`.`,
+    `Close it in the same change: set \`Status: resolved\`, add a \`Resolved in: <task id>\` line with this run's own task id (T-NNNN; a squash merge has no commit sha before it lands, and the task's merge carries the fix), and \`git mv\` the file into \`${resolved}\`.`,
     "If it is not worth fixing or duplicates another item, set `Status: wontfix` and a `Closed: <date>, <reason>` line instead, and move it the same way. Never delete the file.",
     "",
     body,

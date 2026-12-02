@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import * as debt from "../workflows/lib/debt.ts";
 
-const { debtBrief, debtRunState, debtTitle, debtToStart, parseDebtItem, readConfig } = debt;
+const { debtBrief, debtFeedPass, debtReportLines, debtRunState, debtStalled, debtTitle, debtToStart, parseDebtItem, readConfig } = debt;
 
 const keyOf = (f: string) => `cf/r/debt/${f}/`;
 const D = "d/";
@@ -146,16 +146,21 @@ test("debtRunState startedKeys has every run key, a keyless run as the empty str
   assert.deepEqual([...debtRunState([], new Set(), "r").startedKeys], []);
 });
 
-test("debtBrief tells the agent to move the item to the sibling resolved dir, never to delete it", () => {
+test("debtBrief tells the agent to move the item to the resolved dir next to the top active dir, never to delete it", () => {
   const cases: ReadonlyArray<[string, string]> = [
     ["docs/tech_debt/active/a.md", "docs/tech_debt/resolved/"],
     ["debt/active/a.md", "debt/resolved/"],
     ["active/a.md", "resolved/"],
+    ["docs/tech_debt/active/ready/a.md", "docs/tech_debt/resolved/"],
+    ["docs/tech_debt/active/ready/deep/a.md", "docs/tech_debt/resolved/"],
+    ["docs/tech_debt/open/a.md", "docs/tech_debt/resolved/"],
   ];
   for (const [path, resolved] of cases) {
     const brief = debtBrief(path, "# T\nBody");
     assert.ok(brief.includes(`(${path})`), path);
-    assert.ok(brief.includes("`Status: resolved`") && brief.includes("`Resolved in:`"), path);
+    assert.ok(brief.includes("`Status: resolved`") && brief.includes("`Resolved in: <task id>`"), path);
+    assert.ok(brief.includes("T-NNNN") && brief.includes("squash merge has no commit sha"), path);
+    assert.ok(!brief.includes("line with the commit"), path);
     assert.ok(brief.includes(`\`git mv\` the file into \`${resolved}\``), path);
     assert.ok(brief.includes("`Status: wontfix`") && brief.includes("`Closed:"), path);
     assert.ok(!/remove the file/i.test(brief), path);
@@ -180,4 +185,69 @@ test("readConfig keeps a non-Error rejection as text", () => {
     throw "bad";
   };
   assert.deepEqual(readConfig(reject, {}), { ok: false, reason: "bad" });
+});
+
+const FILES = ["d/a.md", "d/b.md", "d/c.md"];
+const run = (id: string, file: string, status: string, tags: ReadonlyArray<string> = []) =>
+  ({ id, key: keyOf(file), status, tags });
+
+test("debtStalled reports listed items whose run ended, whatever the status", () => {
+  const cases: ReadonlyArray<[string, string]> = [
+    ["stopped", "stopped"],
+    ["cancelled", "cancelled"],
+    ["failed", "failed"],
+    ["completed with the file left in place", "completed"],
+  ];
+  for (const [name, status] of cases) {
+    const runs = [run("1", "d/a.md", status, ["cf", "r", "T-1", "debt"])];
+    assert.deepEqual(debtStalled(runs, new Set(), FILES, keyOf), [{ path: "d/a.md", status, task: "T-1" }], name);
+  }
+});
+
+test("debtStalled skips live runs, unstarted items, other repos' keys and files no longer listed", () => {
+  const runs = [
+    run("1", "d/a.md", "waiting"),
+    run("3", "d/gone.md", "stopped"),
+    { id: "4", key: "cf/other/debt/d/c.md/", status: "stopped", tags: [] },
+    { id: "5", key: null, status: "stopped", tags: [] },
+  ];
+  assert.deepEqual(debtStalled(runs, new Set(["1"]), FILES, keyOf), []);
+});
+
+test("debtStalled gives a null task when the run has no T-NNNN tag and unknown when it has no status", () => {
+  assert.deepEqual(debtStalled([{ id: "1", key: keyOf("d/a.md") }], new Set(), FILES, keyOf), [{ path: "d/a.md", status: "unknown", task: null }]);
+});
+
+test("a stalled item is not started again and does not count against maxQueued", () => {
+  const runs = [run("1", "d/a.md", "stopped", ["T-1"]), run("2", "d/b.md", "waiting", ["T-2"])];
+  const state = debtRunState(runs, new Set(["2"]), "r");
+  const texts = new Map(FILES.map((f) => [f, item("must", "low")] as const));
+  assert.equal(state.queued, 1);
+  assert.deepEqual(debtToStart({ files: FILES, texts, ...state, keyOf, maxQueued: 2 }), ["d/c.md"]);
+  assert.deepEqual(debtStalled(runs, new Set(["2"]), FILES, keyOf).map((s) => s.path), ["d/a.md"]);
+});
+
+test("debtFeedPass: a stopped item is reported, not started, and a pass with only stalled items has a report", () => {
+  const texts = new Map([["d/a.md", item("must", "low")]]);
+  const base = { repo: "r", files: ["d/a.md"], texts, liveIds: new Set<string>(), maxQueued: 1 };
+  const pass = debtFeedPass({ ...base, runs: [run("1", "d/a.md", "stopped", ["T-1"])] });
+  assert.deepEqual(pass.toStart, []);
+  assert.deepEqual(pass.report, ["stalled: r: d/a.md T-1 stopped"]);
+  assert.deepEqual(debtFeedPass({ ...base, files: [], texts: new Map(), runs: [] }).report, []);
+});
+
+test("debtFeedPass: stalled items take no slot, an unstarted one is started and reported with the stalled ones", () => {
+  const files = ["d/a.md", "d/b.md"];
+  const texts = new Map(files.map((f) => [f, item("must", "low")] as const));
+  const pass = debtFeedPass({ repo: "r", files, texts, runs: [run("1", "d/a.md", "failed")], liveIds: new Set(), maxQueued: 1 });
+  assert.deepEqual(pass.toStart, ["d/b.md"]);
+  assert.deepEqual(pass.report, ["started: r: d/b.md", "stalled: r: d/a.md no task id failed"]);
+});
+
+test("debtReportLines lists started items and stalled ones as distinct lines", () => {
+  assert.deepEqual(
+    debtReportLines("r", ["d/c.md"], [{ path: "d/a.md", status: "stopped", task: "T-1" }, { path: "d/b.md", status: "completed", task: null }]),
+    ["started: r: d/c.md", "stalled: r: d/a.md T-1 stopped", "stalled: r: d/b.md no task id completed"],
+  );
+  assert.deepEqual(debtReportLines("r", [], []), []);
 });

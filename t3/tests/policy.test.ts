@@ -4,12 +4,14 @@ import { test } from "node:test";
 
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
-  isLiveStatus, isReviewCapReached, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
+  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
-  mergeOutcome, mergeOutcomeOf, mergeVerdictText, journaledMergeOutcome, hasOneStepMerge, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
+  leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
-  type BaseOutcome, type GateMode, type Hold, type RedCheckFile, type SpecKind,
+  agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
+  type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
 test("slugify and branchFor", () => {
@@ -81,6 +83,20 @@ test("nextRunning: joins when there is room, drops ended runs, idempotent", () =
     [["a", "b"], 2, ["a", "b"]],
   ];
   for (const [current, max, want] of cases) assert.deepEqual(nextRunning(current, live, "me", max), want);
+});
+
+test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks", () => {
+  const asks: ReadonlyArray<BlockedAsk> = ["spec", "plan", "failure"];
+  const cases: ReadonlyArray<[number, boolean, boolean]> = [
+    [8, false, false],
+    [8, true, false],
+    [9, false, true],
+    [9, true, false],
+    [10, false, true],
+  ];
+  for (const [version, holdSlotWhenBlocked, want] of cases) {
+    for (const ask of asks) assert.equal(releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask }), want, `cf@${version} hold ${holdSlotWhenBlocked} ${ask}`);
+  }
 });
 
 test("isReviewCapReached counts only other live runs", () => {
@@ -215,34 +231,6 @@ test("pickRevertPr: by the Reverts line in the body, else by title", () => {
   assert.equal(pickRevertPr(list, "71", "nothing"), null);
   assert.equal(pickRevertPr([], "7", "t"), null);
   assert.equal(pickRevertPr(list, "7|.*", "t"), null);
-});
-
-test("mergeOutcome: merged, conflict (or base moved), everything else is a person's call", () => {
-  const pr = (state: string, mergeable: string, mergeStateStatus: string) => JSON.stringify({ state, mergeable, mergeStateStatus });
-  const conflictText = "Pull Request has merge conflicts";
-  const cases: ReadonlyArray<[string, string, string, string]> = [
-    [pr("MERGED", "UNKNOWN", "UNKNOWN"), "", "merged", "merged elsewhere"],
-    [pr("OPEN", "CONFLICTING", "DIRTY"), "", "conflict", "conflicts with the base"],
-    [pr("OPEN", "CONFLICTING", "BLOCKED"), "", "conflict", "mergeable alone decides"],
-    [pr("OPEN", "MERGEABLE", "DIRTY"), "", "conflict", "dirty alone decides"],
-    [pr("OPEN", "MERGEABLE", "BEHIND"), "", "conflict", "base moved"],
-    [pr("open", "conflicting", "dirty"), "", "conflict", "case does not matter"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), conflictText, "conflict", "still unknown, refusal says merge conflicts"],
-    [pr("open", "unknown", "unknown"), "Merge Conflicts!", "conflict", "refusal text case does not matter"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "base branch policy prohibits the merge", "other", "unknown, other refusal"],
-    [pr("OPEN", "UNKNOWN", "UNKNOWN"), "", "other", "unknown, no refusal text"],
-    [pr("OPEN", "MERGEABLE", "BLOCKED"), "", "other", "blocked by a rule"],
-    [pr("OPEN", "MERGEABLE", "BLOCKED"), conflictText, "other", "conflict text only counts while mergeable is unknown"],
-    [pr("OPEN", "MERGEABLE", "UNSTABLE"), "", "other", "unstable"],
-    [pr("OPEN", "MERGEABLE", "CLEAN"), "", "other", "refused though clean"],
-    [pr("CLOSED", "CONFLICTING", "DIRTY"), "", "other", "closed PR"],
-    [pr("CLOSED", "UNKNOWN", "UNKNOWN"), conflictText, "other", "closed PR with conflict text"],
-    [JSON.stringify({}), conflictText, "other", "no fields"],
-    ["null", "", "other", "null"],
-    ["", conflictText, "other", "empty output"],
-    ["not json", conflictText, "other", "gh error text"],
-  ];
-  for (const [json, refusal, want, why] of cases) assert.equal(mergeOutcome(json, refusal), want, why);
 });
 
 test("shellArgs puts the server PATH back in front of a login shell's PATH", () => {
@@ -412,20 +400,11 @@ test("mergeOutcomeOf: the typed decision the GitHub port makes after a refused m
   for (const [v, refusal, want, why] of cases) assert.equal(mergeOutcomeOf(v, refusal), want, why);
 });
 
-test("the merge verdict is journaled as one word; a state JSON journaled before the port is still read", () => {
+test("the merge verdict is journaled as one word", () => {
   assert.equal(mergeVerdictText({ kind: "merged" }), "merged");
   assert.equal(mergeVerdictText({ kind: "conflict" }), "conflict");
   assert.equal(mergeVerdictText({ kind: "failed" }), "other");
   assert.equal(mergeVerdictText({ kind: "not-found" }), "other");
-  assert.equal(journaledMergeOutcome("conflict", ""), "conflict");
-  assert.equal(journaledMergeOutcome("merged", ""), "merged");
-  assert.equal(journaledMergeOutcome("other", "merge conflicts"), "other");
-  assert.equal(journaledMergeOutcome('{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","state":"OPEN"}', ""), "conflict");
-  assert.equal(journaledMergeOutcome('{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","state":"OPEN"}', "merge conflicts"), "conflict");
-});
-
-test("the merge is one step from cf@8; cf@6 and cf@7 journal the verdict step after the attempt", () => {
-  for (const [version, expected] of [[5, false], [6, false], [7, false], [8, true], [9, true]] as const) assert.equal(hasOneStepMerge(version), expected, String(version));
 });
 
 test("prFailureText says why, or that the PR is gone", () => {
@@ -494,4 +473,86 @@ test("runtimeProblemText names what is missing for unavailable and passes the re
     ["refused gives the reason as is", { kind: "refused", reason: "project is not owned by cf" }, "project is not owned by cf"],
   ];
   for (const [name, result, want] of cases) assert.equal(runtimeProblemText(result), want, name);
+});
+
+test("a lease goes to a holder when it is free, expired or its own, and stays with another holder until it runs out", () => {
+  const at = "2026-11-29T10:00:00.000Z";
+  const now = Date.parse(at);
+  const other = (until: number): Lease => ({ holder: "b", until: new Date(until).toISOString() });
+  const mine = { holder: "a", until: new Date(now + 5000).toISOString() };
+  assert.deepEqual(leaseAfter(null, "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now - 1), "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now), "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter({ holder: "a", until: new Date(now + 5).toISOString() }, "a", now, 5000), mine);
+  assert.deepEqual(leaseAfter(other(now + 1), "a", now, 5000), other(now + 1));
+  assert.deepEqual(releasedLease("a", now), { holder: "a", until: at });
+});
+
+test("the thread lease is per shift and date, outside the key prefix that lists thread ids, and outlives the slowest thread start", () => {
+  const key = watcherThreadLeaseKey({ name: "night", holder: "cron", date: "2026-11-29" });
+  assert.equal(key, "cf/watcher/thread-lease/night/2026-11-29");
+  assert.equal(key.startsWith("cf/watcher/thread/"), false);
+  assert.ok(THREAD_LEASE_MS > 2 * 60_000, "the t3 CLI port's default timeout is 2 min");
+});
+
+test("firstSentence keeps the goal's first sentence, flattened and capped", async () => {
+  const { firstSentence } = await import("../workflows/lib/policy.ts");
+  const cases: ReadonlyArray<[string, string]> = [
+    ["A replay no longer resets state. Items in terminal are kept.", "A replay no longer resets state."],
+    ["Uses `a.b()` and\n  wraps lines. Rest.", "Uses `a.b()` and wraps lines."],
+    ["No full stop here", "No full stop here"],
+    ["x".repeat(300), `${"x".repeat(199)}…`],
+  ];
+  for (const [goal, want] of cases) assert.equal(firstSentence(goal), want);
+});
+
+test("prBody is short: goal line, summary, one checks line; lists only failed acceptance", async () => {
+  const { prBody } = await import("../workflows/lib/policy.ts");
+  const base = {
+    id: "T-0900", version: 8, goal: "Fix the replay. Long detail follows.", summary: "Guarded the UPDATE.\n",
+    verifyCommand: "make verify", commit: "0123456789abcdef", e2eCommand: null, reviewerModel: "opus", reviewVerdict: "approve", rounds: 1,
+    accept: { results: [{ criterion: "a", met: true }, { criterion: "b", met: true }] }, runtime: null,
+  };
+  const plain = prBody(base);
+  assert.ok(plain.startsWith("Fix the replay.\n\n## Summary\nGuarded the UPDATE.\n\nChecks: verify ✅ `make verify` at 0123456 · review approve (opus, 1 round) · acceptance 2/2\n"));
+  assert.doesNotMatch(plain, /Long detail|## Spec|Acceptance not met/);
+  assert.match(plain, /Task T-0900 \(`cf@8`\)/);
+  const full = prBody({
+    ...base, e2eCommand: "make e2e", rounds: 2, accept: { results: [{ criterion: "a", met: true }, { criterion: "b", met: false }] },
+    runtime: { commit: "c", project: "cf-t-0900", services: ["web"], verdict: "passed" },
+  });
+  assert.match(full, /· e2e ✅ `make e2e` · review approve \(opus, 2 rounds\) · acceptance 1\/2 · local stack ✅ \(cf-t-0900\)/);
+  assert.match(full, /Acceptance not met:\n- b\n/);
+  assert.equal(prBody({ ...base, accept: null }).includes("acceptance"), false);
+});
+
+test("agentThreadIds lists the threads of the run's own agent steps, each once, in step order", () => {
+  const cases: ReadonlyArray<[string, ReadonlyArray<JournalStep>, ReadonlyArray<string>]> = [
+    ["no steps", [], []],
+    ["an agent step with a thread", [{ kind: "agent", threadId: "t1" }], ["t1"]],
+    ["an agent step that never got a thread", [{ kind: "agent", threadId: null }], []],
+    ["a thread of a step that is not an agent step", [{ kind: "step", threadId: "t9" }, { kind: "ask", threadId: "t8" }], []],
+    ["a thread used by two agent steps (a continued thread)", [{ kind: "agent", threadId: "t1" }, { kind: "agent", threadId: "t2" }, { kind: "agent", threadId: "t1" }], ["t1", "t2"]],
+  ];
+  for (const [name, steps, expected] of cases) assert.deepEqual(agentThreadIds(steps), expected, name);
+});
+
+test("threadsToEnd picks the threads in a turn, including one held open by a background task, and no idle or unknown one", () => {
+  const cases: ReadonlyArray<[string, string | null, boolean]> = [
+    ["running", "running", true],
+    ["waiting on a background task", "waiting", true],
+    ["starting", "starting", true],
+    ["queued", "queued", true],
+    ["preparing", "preparing", true],
+    ["completed", "completed", false],
+    ["failed", "failed", false],
+    ["interrupted", "interrupted", false],
+    ["a state T3 may add later", "archived", false],
+    ["no state (the thread is gone or unreadable)", null, false],
+  ];
+  for (const [name, status, isEnded] of cases) {
+    assert.equal(isThreadWorking(status), isEnded, name);
+    assert.deepEqual(threadsToEnd([{ threadId: "t", status }]), isEnded ? ["t"] : [], name);
+  }
+  assert.deepEqual(threadsToEnd([{ threadId: "a", status: "completed" }, { threadId: "b", status: "waiting" }, { threadId: "c", status: "running" }]), ["b", "c"]);
 });

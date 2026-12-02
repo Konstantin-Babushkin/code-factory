@@ -66,3 +66,14 @@ def test_the_start_key_is_stable_per_repo_title_and_brief() -> None:
 def test_an_override_value_may_contain_an_equals_sign() -> None:
     args = parse_add_args(["radar", "T", "--set", 'url="a=b"'])
     assert args.overrides == (("url", "a=b"),)
+
+
+@pytest.mark.parametrize("value", ["x", "=1", ""])
+def test_an_override_without_a_key_or_equals_sign_needs_key_json(value: str) -> None:
+    with pytest.raises(CliError, match="--set needs key=json"):
+        parse_add_args(["radar", "Title", "--set", value])
+
+
+def test_the_debt_config_cannot_be_overridden() -> None:
+    with pytest.raises(CliError, match="--set cannot override debt"):
+        parse_add_args(["radar", "Title", "--set", "debt={}"])

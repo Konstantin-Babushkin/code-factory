@@ -1,22 +1,16 @@
-// The pure decisions of the cf@7 runtime check (L61 task 3): the repo config block, what the Compose model says about it,
+// The pure decisions of the runtime check (L61 task 3): the repo config block, what the Compose model says about it,
 // what a start means for the run, the lock of conflicting setups. Case names read as rules.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  hasRuntimeCheck, runtimeCheckLine, runtimeConfig, runtimeLockDecision, runtimeLockReleased, runtimeModelProblems, runtimeProblemsReason,
+  runtimeConfig, runtimeLockDecision, runtimeLockReleased, runtimeModelProblems, runtimeProblemsReason,
   runtimeServicesText, runtimeSetup, runtimeVerdict, startFailureResult, RUNTIME_MAX_MINUTES,
   type ComposeModel, type RuntimeOutcome, type RuntimeSettings,
 } from "../workflows/lib/policy.ts";
 
 const block = { enabled: true, composeFiles: ["compose.yaml"], service: "web", readiness: "healthcheck" };
 const on = (runtime: unknown, over: object = {}): unknown => ({ acceptance: true, runtime, ...over });
-
-describe("which versions run the runtime check", () => {
-  test("cf@7 and later do, cf@6 and earlier never", () => {
-    for (const [version, expected] of [[5, false], [6, false], [7, true], [8, true]] as const) assert.equal(hasRuntimeCheck(version), expected, String(version));
-  });
-});
 
 describe("the runtime block of a repo config", () => {
   test("a missing block, a null one and enabled false or missing are off, whatever else the block says", () => {
@@ -169,13 +163,6 @@ describe("how the acceptance agent and the PR see the stack", () => {
     );
   });
 
-  test("the PR line names the commit, the project, the services and the verdict", () => {
-    assert.equal(
-      runtimeCheckLine({ commit: "abc", project: "cf-spike-pre-x", services: ["web", "db"], verdict: "passed" }),
-      "Runtime check: commit abc, project cf-spike-pre-x, services web, db: acceptance passed against the running product.",
-    );
-    assert.match(runtimeCheckLine({ commit: "abc", project: "p", services: [], verdict: "failed" }), /services none: acceptance failed/);
-  });
 });
 
 describe("the runtime lock of setups that cannot run side by side", () => {

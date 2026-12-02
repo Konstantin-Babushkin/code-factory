@@ -23,8 +23,9 @@ def run(
     status: str = "running",
     version: int | None = 4,
     detail: str | None = None,
+    repo: str | None = None,
 ) -> Run:
-    return Run(run_id, workflow, version, title, status, detail)
+    return Run(run_id, workflow, version, title, status, detail, repo)
 
 
 def step(name: str, kind: str = "wait", status: str = "running") -> Step:
@@ -79,12 +80,22 @@ def test_every_ended_status_is_hidden_from_ls(status: str) -> None:
 
 
 def test_a_run_line_pads_status_and_detail_and_cuts_a_long_detail() -> None:
-    line = format_run_line(run("rid", "T-1 title", status="waiting", detail="agent " + "x" * 40))
-    assert line == f"rid  v4  waiting    {'agent ' + 'x' * 22}  T-1 title"
+    line = format_run_line(
+        run("rid", "T-1 title", status="waiting", detail="agent " + "x" * 40, repo="code-factory")
+    )
+    assert line == f"rid  v4  {'code-factory':16}  waiting    {'agent ' + 'x' * 22}  T-1 title"
 
 
 def test_a_run_line_without_version_or_detail() -> None:
-    assert format_run_line(run("rid", "t", version=None)) == f"rid  v?  running    {'':28}  t"
+    assert (
+        format_run_line(run("rid", "t", version=None))
+        == f"rid  v?  {'-':16}  running    {'':28}  t"
+    )
+
+
+def test_a_run_line_shows_a_repo_name_longer_than_the_column_in_full() -> None:
+    line = format_run_line(run("rid", "t", repo="a-very-long-repository-name"))
+    assert line == f"rid  v4  a-very-long-repository-name  running    {'':28}  t"
 
 
 def test_a_step_line_pads_status_and_kind() -> None:

@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-// `Workflows registered` ({directory, workflows: ["cf@6", ...]}), logged on every (re)load of the workflow files.
+// `Workflows registered` ({directory, workflows: ["cf@8", ...]}), logged on every (re)load of the workflow files.
 export type RegisteredEvent = { readonly kind: "registered"; readonly atMs: number; readonly workflows: ReadonlyArray<string> };
 // `A workflow definitions file was not loaded` ({message, file, line?}); `reason` is the first line of the message, whole.
 export type LoadFailureEvent = { readonly kind: "loadFailure"; readonly atMs: number; readonly file: string; readonly reason: string };

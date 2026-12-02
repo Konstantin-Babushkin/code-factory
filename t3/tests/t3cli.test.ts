@@ -87,7 +87,7 @@ const openRealRuns = (): RunsScene => {
     },
     holding: (held) => {
       const showCase = held.map((h) => {
-        writeFileSync(join(dir, `show-${h.run.runId}`), JSON.stringify({ run: vendor(h.run), steps: h.steps.map((st) => ({ ...st, detail: null, threadId: null, result: null })) }));
+        writeFileSync(join(dir, `show-${h.run.runId}`), JSON.stringify({ run: vendor(h.run), steps: h.steps.map((st) => ({ detail: null, result: null, ...st })) }));
         return `  "workflow show ${h.run.runId} --json") cat '${join(dir, `show-${h.run.runId}`)}' ;;`;
       }).join("\n");
       writeFileSync(join(dir, "list"), JSON.stringify(held.map((h) => vendor(h.run))));
@@ -138,8 +138,8 @@ const openRealThreads = (): ThreadsScene => {
     },
     holdingThread: (threadId: string, info: ThreadInfo) => {
       writeFileSync(join(dir, `show-${threadId}`), JSON.stringify({
-        thread: { threadId, status: info.status, activeRunId: info.hasActiveRun ? "run:1" : null, pendingRequestCount: info.pendingRequests, runtimeMode: info.runtimeMode, title: "t" },
-        messages: [], error: null,
+        thread: { threadId, status: info.status, activeRunId: info.hasActiveRun ? "run:1" : null, pendingRequestCount: info.pendingRequests, runtimeMode: info.runtimeMode, latestRunId: info.latestRunId, title: "t" },
+        messages: info.messages, error: null,
       }));
     },
     exiting: (output) => printing(output, 1),
@@ -173,16 +173,48 @@ describe("t3 cli port, threads, real adapter only", () => {
     ]);
   });
 
-  test("it asks `t3 thread show <id> --json --messages 1` and `t3 thread send <id> --json <message>`", async () => {
+  test("it asks `t3 thread show <id> --json --messages <count>`, one message unless asked for more, and `t3 thread send <id> --json <message>`", async () => {
     const t3 = recorder();
     await t3.port.showThread("t-1");
     assert.deepEqual(t3.args(), ["thread", "show", "t-1", "--json", "--messages", "1"]);
+    await t3.port.showThread("t-1", 100);
+    assert.deepEqual(t3.args(), ["thread", "show", "t-1", "--json", "--messages", "100"]);
     await t3.port.sendThread("t-1", "wake: tick at 2026-11-28T10:00:00.000Z");
     assert.deepEqual(t3.args(), ["thread", "send", "t-1", "--json", "wake: tick at 2026-11-28T10:00:00.000Z"]);
   });
 
   test("the real `thread show` of a finished thread is idle and full-access", () => {
-    assert.deepEqual(parseThreadShow(fixture("thread-show.json")), { status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access" });
+    assert.deepEqual(parseThreadShow(fixture("thread-show.json")), {
+      status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "full-access",
+      latestRunId: "run:thread:mcp%3A6f7178f4-79a2-49eb-9eb3-6a104d89ef3e:ordinal:5",
+      messages: [{ role: "assistant", runId: "run:thread:mcp%3A6f7178f4-79a2-49eb-9eb3-6a104d89ef3e:ordinal:5", text: "Task bxhnpvcw1 finished with exit code 0. Nothing else to do." }],
+    });
+  });
+
+  test("the real `thread show` of a thread with two turns gives each user message and its reply the same run id, oldest first", () => {
+    const thread = parseThreadShow(fixture("thread-show-turns.json"));
+    const run = (n: number): string => `run:thread:mcp%3Af188fada-0693-41c7-b21e-00d7a0d27cf9:ordinal:${n}`;
+    assert.equal(thread?.latestRunId, run(4));
+    assert.deepEqual(thread?.messages.map((m) => [m.role, m.runId, m.text.slice(0, 12)]), [
+      ["user", run(1), "Reply with t"], ["assistant", run(1), "ok"], ["user", run(2), "[telegram] r"], ["assistant", run(2), "pong"],
+      ["user", run(3), "Run the shel"], ["assistant", run(3), "Blocked: the"], ["user", run(4), "[telegram] r"], ["assistant", run(4), "queued"],
+    ]);
+  });
+
+  test("the real `thread send --json` prints the thread, the message and the run it started", () => {
+    const sent = JSON.parse(fixture("thread-send.json")) as Record<string, unknown>;
+    assert.equal(sent.runId, "run:thread:mcp%3Af188fada-0693-41c7-b21e-00d7a0d27cf9:ordinal:2");
+    assert.equal(sent.delivery, "started");
+  });
+
+  test("the messages keep their role, run and text, and an empty or missing text or run is kept as empty or null", () => {
+    const shown = (messages: string): unknown => parseThreadShow(`{"thread":{"status":"completed","latestRunId":"r2"},"messages":${messages}}`);
+    const info = (messages: ReadonlyArray<{ role: string; runId: string | null; text: string }>) =>
+      ({ status: "completed", hasActiveRun: false, pendingRequests: 0, runtimeMode: "", latestRunId: "r2", messages });
+    assert.deepEqual(shown("[]"), info([]));
+    assert.deepEqual(shown('[{"role":"user","text":"hi"}]'), info([{ role: "user", runId: null, text: "hi" }]));
+    assert.deepEqual(shown('[{"role":"assistant","runId":"r2"}]'), info([{ role: "assistant", runId: "r2", text: "" }]));
+    assert.deepEqual(shown('[{"role":"user","runId":"r2","text":"a"},{"role":"assistant","runId":"r2","text":"done"}]'), info([{ role: "user", runId: "r2", text: "a" }, { role: "assistant", runId: "r2", text: "done" }]));
   });
 
   test("the real `thread start` prints the thread id", () => {
@@ -204,7 +236,7 @@ describe("t3 cli port, threads, real adapter only", () => {
   test("a thread without a status, a start without a thread id and anything that is not JSON are no data; a missing count is no open request", () => {
     for (const output of ["", "Error: down", "{}", '{"thread":{}}', '{"thread":{"status":""}}', "[]", "null"]) assert.equal(parseThreadShow(output), null, output);
     for (const output of ["", "Error: down", "{}", '{"threadId":""}', '{"threadId":3}', "[]", "null"]) assert.equal(parseThreadStart(output), null, output);
-    assert.deepEqual(parseThreadShow('{"thread":{"status":"running","activeRunId":"r"}}'), { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "" });
+    assert.deepEqual(parseThreadShow('{"thread":{"status":"running","activeRunId":"r"}}'), { status: "running", hasActiveRun: true, pendingRequests: 0, runtimeMode: "", latestRunId: null, messages: [] });
   });
 });
 
@@ -389,7 +421,7 @@ describe("recorded outputs of the pinned T3", () => {
     const shown = parseRunShow(fixture("workflow-show.json"));
     assert.deepEqual(shown?.result, ["sent: [IMG] origin/main 3a3c8f9"]);
     assert.equal(shown?.run.runId, "7a9e6022e0243b02e3e0fae10fa84f90");
-    assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1 }]);
+    assert.deepEqual(shown?.steps, [{ name: "watch", kind: "step", status: "completed", attempts: 1, threadId: null }]);
   });
 
   test("the real `show` of a run that does not exist is not a run: exit 1 and a sentence on stderr", () => {
@@ -424,7 +456,7 @@ describe("parseRuns and parseRunShow", () => {
   test("a shown run has its steps; a step without a name is skipped and attempts default to 1", () => {
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry(), steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { kind: "step" }, { name: "b" }] })), {
       run: { runId: "r1", workflow: "cf", version: 6, title: "t", status: "running", detail: null, startedAt: "s", endedAt: null },
-      steps: [{ name: "a", kind: "step", status: "completed", attempts: 3 }, { name: "b", kind: "", status: "", attempts: 1 }],
+      steps: [{ name: "a", kind: "step", status: "completed", attempts: 3, threadId: null }, { name: "b", kind: "", status: "", attempts: 1, threadId: null }],
       result: null,
     });
     assert.deepEqual(parseRunShow(JSON.stringify({ run: entry() }))?.steps, []);

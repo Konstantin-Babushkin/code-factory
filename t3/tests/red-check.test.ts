@@ -1,4 +1,4 @@
-// Scenarios of the red-first step of cf@6 (cf-ports task 3b) on the fake engine: what the pipeline does when the
+// Scenarios of the red-first step (cf-ports task 3b) on the fake engine: what the pipeline does when the
 // branch's tests do or do not fail on the base. Observable results only: the outcome, what the implementer was
 // told, which steps ran.
 import assert from "node:assert/strict";

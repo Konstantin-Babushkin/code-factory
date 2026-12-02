@@ -37,13 +37,13 @@ export type PrView = {
   readonly mergeability: Mergeability;
   readonly mergeStatus: MergeStatus;
   readonly mergeCommit: string | null;
-  readonly checks: ReadonlyArray<PrCheck>;
   readonly reviews: ReadonlyArray<PrReview>;
   readonly comments: ReadonlyArray<PrComment>;
 };
 
 export type PrFailure = PolicyModule.PrFailure;
 export type ReadPrResult = { readonly kind: "read"; readonly pr: PrView } | PrFailure;
+export type ReadChecksResult = { readonly kind: "read"; readonly checks: ReadonlyArray<PrCheck> } | PrFailure;
 export type CreatePrResult = { readonly kind: "created"; readonly url: string } | { readonly kind: "failed"; readonly reason: string };
 export type FindPrResult = { readonly kind: "found"; readonly url: string } | PrFailure;
 export type ReadyResult = { readonly kind: "ready" } | PrFailure;
@@ -52,13 +52,11 @@ export type MergeResult =
   | { readonly kind: "merged" }
   | { readonly kind: "conflict"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string };
-// What the one-step merge journals (cf@8): GitHub's verdict on the attempt and, unless it merged, its refusal text.
+// What the one-step merge journals: GitHub's verdict on the attempt and, unless it merged, its refusal text.
 export type JournaledMerge = { readonly kind: "merged" | "conflict" | "failed"; readonly reason: string };
 export type MergeWithinStepResult = { readonly kind: "merged" } | PrFailure;
 export type CloseResult = { readonly kind: "closed" } | PrFailure;
 export type RevertResult = { readonly kind: "requested" } | { readonly kind: "failed"; readonly reason: string };
-// The names of the two journaled steps `merge` runs: the attempt, and (only after a refusal) the verdict on it.
-export type MergeSteps = { readonly attempt: string; readonly verdict: string };
 export type MergeRefusal = { readonly kind: "merged" } | { readonly kind: "conflict" } | PrFailure;
 
 export type CreatePrArgs = {
@@ -75,17 +73,16 @@ export interface GitHubPort {
   // The PR of a branch (any state gh finds for it), read from the repository at `cwd`.
   findPrForBranch(cwd: string, branch: string): Promise<FindPrResult>;
   // With `since` (ISO time), only the reviews and comments written after it.
+  // No checks: a token that cannot read them (statusCheckRollup) still reads the state, reviews and comments.
   readPr(pr: PullRequestRef, options?: { readonly since?: string }): Promise<ReadPrResult>;
+  readChecks(pr: PullRequestRef): Promise<ReadChecksResult>;
   // GitHub creates the revert PR asynchronously: looks a few times for the open one that reverts `pr`.
   findRevertPr(pr: PullRequestRef, prTitle: string): Promise<FindPrResult>;
   // After a refused merge: what the refusal means (re-reads until GitHub knows the mergeability).
   explainMergeRefusal(pr: PullRequestRef, refusal: string): Promise<MergeRefusal>;
   // Only a draft is marked; a PR that is not a draft is ready already.
   markReady(pr: PullRequestRef): Flow<ReadyResult>;
-  // Merges in its own step `steps.attempt`; a PR merged already is merged. A refusal is read in `steps.verdict`
-  // (what it meant: conflict, merged meanwhile, or something a person must decide) and returned as a value.
-  merge(pr: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult>;
-  // cf@8: the whole merge in ONE journaled step `step`. The refusal is caught inside the step (`engine.attempt`) and read
+  // The whole merge in ONE journaled step `step`. The refusal is caught inside the step (`engine.attempt`) and read
   // there, so what is journaled is the verdict, and the port knows no other step of the pipeline.
   mergeInOneStep(pr: PullRequestRef, mergeMethod: string, step: string): Flow<MergeResult>;
   // The same merge inside a step the caller owns: GitHub's refusal fails that step.
@@ -119,7 +116,7 @@ export type GitHubConfig = {
   readonly effects: PullRequestEffects;
   // The steps `merge` and `revert` journal, and the promise a step body runs its reads in.
   readonly engine: Pick<Engine, "step" | "stepTry" | "attempt" | "promise">;
-  readonly schemas: { readonly void: Sch<void>; readonly string: Sch<string>; readonly mergeVerdict: Sch<JournaledMerge> };
+  readonly schemas: { readonly void: Sch<void>; readonly mergeVerdict: Sch<JournaledMerge> };
   readonly gh?: GhRunner;
   readonly pause?: (seconds: number) => Promise<void>;
 };
@@ -236,7 +233,7 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return base === null ? { kind: "failed", reason: `gh pr view gave an unreadable answer: ${P.tail(run.stdout, REASON_LIMIT)}` } : { kind: "read", base };
   };
 
-  const readChecks = async (pr: PullRequestRef): Promise<{ readonly kind: "read"; readonly checks: ReadonlyArray<PrCheck> } | PrFailure> => {
+  const readChecks = async (pr: PullRequestRef): Promise<ReadChecksResult> => {
     const run = await gh(["pr", "checks", pr.url, "--json", CHECK_FIELDS], pr.project);
     const checks = parseChecks(run.stdout);
     if (checks !== null) return { kind: "read", checks };
@@ -254,9 +251,8 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
   };
 
   const readPr = async (pr: PullRequestRef, options: { readonly since?: string } = {}): Promise<ReadPrResult> => {
-    const [base, checks, inline] = await Promise.all([readBase(pr), readChecks(pr), readInline(pr)]);
+    const [base, inline] = await Promise.all([readBase(pr), readInline(pr)]);
     if (base.kind !== "read") return base;
-    if (checks.kind !== "read") return checks;
     if (inline.kind !== "read") return inline;
     const since = options.since;
     const isNew = (at: string): boolean => since === undefined || at > since;
@@ -265,7 +261,6 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
       kind: "read",
       pr: {
         ...rest,
-        checks: checks.checks,
         reviews: rest.reviews.filter((r) => isNew(r.submittedAt)),
         comments: [...conversation, ...inline.comments].filter((c) => isNew(c.createdAt)),
       },
@@ -335,21 +330,6 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return { kind: "merged" };
   }
 
-  function* merge(pr: PullRequestRef, mergeMethod: string, steps: MergeSteps): Flow<MergeResult> {
-    const tried = yield* cfg.engine.stepTry(steps.attempt, cfg.schemas.void, function* () {
-      const merged = yield* mergeWithinStep(pr, mergeMethod);
-      if (merged.kind !== "merged") throw new Error(P.prFailureText(merged));
-    });
-    if (tried.outcome === "done") return { kind: "merged" };
-    // Journaled as one word; runs journaled before the port wrote the PR's state JSON here (policy.journaledMergeOutcome).
-    const verdict = yield* cfg.engine.step(steps.verdict, cfg.schemas.string, function* () {
-      return P.mergeVerdictText(yield* cfg.engine.promise(() => explainMergeRefusal(pr, tried.reason)));
-    });
-    const outcome = P.journaledMergeOutcome(verdict, tried.reason);
-    if (outcome === "merged") return { kind: "merged" };
-    return { kind: outcome === "conflict" ? "conflict" : "failed", reason: tried.reason };
-  }
-
   function* mergeInOneStep(pr: PullRequestRef, mergeMethod: string, step: string): Flow<MergeResult> {
     const verdict = yield* cfg.engine.step(step, cfg.schemas.mergeVerdict, function* () {
       const tried = yield* cfg.engine.attempt(() => mergeWithinStep(pr, mergeMethod));
@@ -380,5 +360,5 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return yield* cfg.effects.waitForChecks(name, pr, timeout);
   }
 
-  return { createPr, findPrForBranch, readPr, findRevertPr, explainMergeRefusal, markReady, merge, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks };
+  return { createPr, findPrForBranch, readPr, readChecks, findRevertPr, explainMergeRefusal, markReady, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks };
 };
