@@ -32,7 +32,7 @@ def run_unpause(tmp_path: Path, fail_signal: bool = False) -> tuple[ProcessResul
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (tmp_path / "runs.json").write_text(json.dumps(RUNS), encoding="utf-8")
-    cases = ['  "workflow list --json") cat ' + str(tmp_path / "runs.json") + " ;;"]
+    cases = ['  "workflow list "*) cat ' + str(tmp_path / "runs.json") + " ;;"]
     for run_id, steps in SHOWS.items():
         path = tmp_path / f"show-{run_id}.json"
         path.write_text(

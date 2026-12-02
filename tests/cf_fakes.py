@@ -4,6 +4,7 @@ from pathlib import Path
 from cf.errors import GitError, SpendError, T3Error
 from cf.jsonvalue import Json
 from cf.model import Run, RunDetail, SpendReport, StartedRun, Step, StoreEntry
+from cf.ports.t3 import LIVE_STATUSES
 
 
 @dataclass
@@ -22,9 +23,9 @@ class FakeT3:
         if name in self.failing:
             raise T3Error(f"t3 workflow {name}", 1, f"{name} broke")
 
-    def list_runs(self) -> list[Run]:
+    def list_runs(self, *, include_ended: bool) -> list[Run]:
         self._call("list")
-        return list(self.runs)
+        return [r for r in self.runs if include_ended or r.status in LIVE_STATUSES]
 
     def show_run(self, run_id: str) -> RunDetail:
         self._call("show", run_id)

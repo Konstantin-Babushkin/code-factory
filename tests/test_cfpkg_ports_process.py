@@ -34,7 +34,7 @@ def test_t3_calls_are_the_workflow_subcommands_with_json_payloads(
     t3.wake_wait("r1", "implement/pause-wait-1")
     t3.wake_channel("cf", "cf-hold")
     t3.answer_wait("r1", "human-1", {"choice": "merge"})
-    assert t3.list_runs() == []
+    assert t3.list_runs(include_ended=True) == []
     assert t3.store_entries("cf/hold/") == []
 
     assert record.read_text(encoding="utf-8").splitlines() == [
@@ -43,9 +43,34 @@ def test_t3_calls_are_the_workflow_subcommands_with_json_payloads(
         "workflow signal null --run r1 --wait implement/pause-wait-1",
         "workflow signal null --workflow cf --channel cf-hold",
         'workflow signal {"choice": "merge"} --run r1 --wait human-1',
-        "workflow list --json",
+        "workflow list --status running --json",
+        "workflow list --status waiting --json",
+        "workflow list --status paused --json",
+        "workflow list --tag cf --json",
         "workflow store list cf/hold/ --json",
     ]
+
+
+def test_live_runs_skip_the_tag_query_and_listed_runs_merge_newest_first(
+    bin_dir: Path, tmp_path: Path
+) -> None:
+    rows = {
+        "running": [{"runId": "a", "startedAt": "2026-12-01T10:00:00.000Z"}],
+        "waiting": [{"runId": "b", "startedAt": "2026-12-02T10:00:00.000Z"}],
+        "cf": [
+            {"runId": "b", "startedAt": "2026-12-02T10:00:00.000Z"},
+            {"runId": "c", "startedAt": "2026-11-30T10:00:00.000Z"},
+        ],
+    }
+    cases = "\n".join(
+        f"  *' {key} '*) echo '{json.dumps(listed)}' ;;" for key, listed in rows.items()
+    )
+    record = record_script(bin_dir, "t3", tmp_path, f'case "$*" in\n{cases}\n  *) echo [] ;;\nesac')
+    t3 = T3Cli()
+
+    assert [r.run_id for r in t3.list_runs(include_ended=False)] == ["b", "a"]
+    assert "--tag" not in record.read_text(encoding="utf-8")
+    assert [r.run_id for r in t3.list_runs(include_ended=True)] == ["b", "a", "c"]
 
 
 def test_t3_start_passes_the_payload_key_and_reads_the_run(bin_dir: Path, tmp_path: Path) -> None:
@@ -79,20 +104,20 @@ def test_a_failing_t3_command_with_empty_stderr_reports_stdout(bin_dir: Path) ->
     write_script(bin_dir / "t3", "echo 'only stdout'\nexit 1")
 
     with pytest.raises(T3Error, match="only stdout"):
-        T3Cli().list_runs()
+        T3Cli().list_runs(include_ended=False)
 
 
 def test_t3_output_that_is_not_the_expected_json_is_a_t3_error(bin_dir: Path) -> None:
     write_script(bin_dir / "t3", "echo 'not json'")
 
     with pytest.raises(T3Error, match="unexpected output"):
-        T3Cli().list_runs()
+        T3Cli().list_runs(include_ended=False)
 
 
 @pytest.mark.usefixtures("bin_dir")
 def test_a_missing_t3_binary_is_flagged() -> None:
     with pytest.raises(T3Error) as caught:
-        T3Cli().list_runs()
+        T3Cli().list_runs(include_ended=False)
 
     assert caught.value.is_missing_binary
     assert str(caught.value) == "t3 workflow list failed: t3 not on PATH"
@@ -169,7 +194,7 @@ def test_a_hanging_t3_command_is_a_timed_out_t3_error(bin_dir: Path) -> None:
     t3 = T3Cli(timeout_seconds=TINY_TIMEOUT)
 
     with pytest.raises(T3Error) as caught:
-        t3.list_runs()
+        t3.list_runs(include_ended=False)
     assert str(caught.value) == "t3 workflow list failed: timed out after 0.3s"
     assert not caught.value.is_missing_binary
 

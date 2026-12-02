@@ -34,7 +34,7 @@ def run_cf(tmp_path: Path, *args: str) -> ProcessResult:
     bin_dir.mkdir()
     listing = tmp_path / "runs.json"
     listing.write_text(json.dumps(RUNS), encoding="utf-8")
-    write_script(bin_dir / "t3", f'case "$*" in "workflow list --json") cat {listing} ;; esac')
+    write_script(bin_dir / "t3", f'case "$*" in "workflow list "*) cat {listing} ;; esac')
     projects = tmp_path / "projects"
     for dir_name, lines in {
         "-w-code-factory-cf-T-0108-yolo-aaaa": [
