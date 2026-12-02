@@ -2365,3 +2365,24 @@ Live on 2026-12-01: miracare_monorepo had `maxRunning` 3, `debt.maxQueued` 3 and
 - **Rollback.** Revert the commit; the store key is only read.
 
 Reason: operator decision (2026-12-01), task T-0121.
+
+## L79 — Container scratch lives off the writable layer: `/tmp` on tmpfs, caches and run worktrees on volumes
+
+A `make factory.up` that recreated the container took many minutes: containerd deletes the old writable layer file by file,
+and that layer held about 7000 temp dirs in `/tmp` (`cf-git-contract-*`, `cf-t3cli-*`, `cf-shell-*`, left by test runs that
+were killed before their `after` cleanup) plus the uv and pnpm caches, on a 5400-rpm disk. Every recreate (image, secret or
+config change, L27) paid it.
+
+- **What.** `compose.yaml` mounts `/tmp` as tmpfs (`exec,mode=1777,size=2g`; tests run binaries there), and named volumes
+  `uv-cache` on `~/.cache/uv`, `pnpm-cache` on `~/.cache/pnpm`, `run-tmp` on `/home/factory/cf-tmp`. The pnpm store is already on
+  `/factory` (volume). `~/.cache/node` (corepack's pinned pnpm, image content) stays in the image: a volume would freeze an old copy.
+- **Run worktrees.** The pipeline's live and red worktrees (`cf-live-*`, `cf-red-*`, full checkouts) go to `CF_RUN_TMP`
+  (`/home/factory/cf-tmp`) through `HostPort.tempDir()`, which falls back to the OS temp dir when unset (tests, the host).
+  On tmpfs they would cost RAM and vanish on a restart mid-run; on the volume they survive a recreate as they survived a restart before.
+- **Trade-off.** `/tmp` is now RAM-backed (13 GiB host, swap on the same HDD) and emptied on every restart; nothing in it must survive one.
+  A run that fills 2 GiB of `/tmp` gets ENOSPC instead of filling the disk.
+- **Not chosen.** `/tmp` as a named volume (recreate fast, but leftovers pile up forever and need a cleanup step); `TMPDIR` pointed at a volume
+  (moves the same leftovers into it); moving `/var/lib/docker` to an SSD (host change, not in the repo; still worth doing).
+- **Rollback.** Revert the commit and `make factory.up`; then `docker volume rm` the `run-tmp`, `pnpm-cache` and `uv-cache` volumes of each instance.
+
+Reason: operator decision (2026-11-29) after a slow recreate of `factory-radar`.

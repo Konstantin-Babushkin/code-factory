@@ -31,6 +31,7 @@ export interface HostPort {
   listFiles(dir: string, suffix: string): HostResult<ReadonlyArray<string>>;
   // null when the variable is unset.
   env(name: string): string | null;
+  // Where a run's scratch worktrees go: CF_RUN_TMP when set (a volume in the container, off the tmpfs `/tmp`), else the OS temp dir.
   tempDir(): string;
   pathExists(path: string): boolean;
   // Creates the parent directories. All or nothing: written to a temp file next to `path`, then renamed over it.
@@ -109,7 +110,7 @@ export const createHost = (cfg: HostConfig = {}): HostPort => {
     readText: (path) => logged(attempt(`cannot read ${path}`, () => readFileSync(path, "utf8"))),
     listFiles: (dir, suffix) => logged(namesIn(dir, suffix)),
     env: (name) => process.env[name] ?? null,
-    tempDir: () => tmpdir(),
+    tempDir: () => process.env.CF_RUN_TMP || tmpdir(),
     pathExists: (path) => existsSync(path),
     writeFile: (path, text) => logged(step(`cannot write ${path}`, () => {
       mkdirSync(dirname(path), { recursive: true });

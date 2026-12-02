@@ -29,6 +29,22 @@ const openReal = (): HostScene => {
 };
 hostContract({ name: "real, on a temp dir", open: openReal });
 
+test("the run scratch dir is CF_RUN_TMP when set, else the OS temp dir", () => {
+  const host = createHost({ log: () => {} });
+  const saved = process.env.CF_RUN_TMP;
+  try {
+    process.env.CF_RUN_TMP = "/home/factory/cf-tmp";
+    assert.equal(host.tempDir(), "/home/factory/cf-tmp");
+    process.env.CF_RUN_TMP = "";
+    assert.equal(host.tempDir(), tmpdir());
+    delete process.env.CF_RUN_TMP;
+    assert.equal(host.tempDir(), tmpdir());
+  } finally {
+    if (saved === undefined) delete process.env.CF_RUN_TMP;
+    else process.env.CF_RUN_TMP = saved;
+  }
+});
+
 test("the prompts and the example repo config that ship with the workflow are found", () => {
   const host = createHost({ log: () => {} });
   const prompts = host.prompts(PROMPTS_DIR);

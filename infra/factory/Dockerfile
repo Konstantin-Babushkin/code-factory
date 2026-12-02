@@ -78,6 +78,9 @@ USER factory
 # so a container recreation does not strand every open thread (created now so it is factory-owned).
 RUN mkdir -p /home/factory/.claude/projects
 
+# Volume mount points (L79), created now so a fresh volume is factory-owned.
+RUN mkdir -p /home/factory/cf-tmp /home/factory/.cache/pnpm /home/factory/.cache/uv
+
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state
 

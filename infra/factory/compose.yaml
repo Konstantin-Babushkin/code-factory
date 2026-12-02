@@ -15,6 +15,7 @@ services:
     environment:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost
+      CF_RUN_TMP: /home/factory/cf-tmp
     secrets:
       - gh_token
       - claude_token
@@ -24,6 +25,13 @@ services:
       - t3-home:/home/factory/.t3
       - claude-projects:/home/factory/.claude/projects
       - codex-state:/home/factory/.codex-state
+      # Scratch off the container layer (L79): a recreate deletes that layer file by file.
+      - run-tmp:/home/factory/cf-tmp
+      - pnpm-cache:/home/factory/.cache/pnpm
+      - uv-cache:/home/factory/.cache/uv
+    # Agent and test temp dirs; dropped with the container, not deleted file by file. `exec`: tests run binaries here.
+    tmpfs:
+      - /tmp:exec,mode=1777,size=2g
     shm_size: 1gb
     security_opt:
       - no-new-privileges:true
@@ -43,3 +51,6 @@ volumes:
   t3-home:
   claude-projects:
   codex-state:
+  run-tmp:
+  pnpm-cache:
+  uv-cache:
