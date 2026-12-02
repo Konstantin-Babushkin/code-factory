@@ -61,15 +61,24 @@ export type DebtRun = {
   readonly tags?: ReadonlyArray<string>;
 };
 
-export type DebtRunState = { readonly queued: number; readonly startedKeys: ReadonlySet<string> };
+export type DebtRunState = {
+  readonly queued: number;
+  readonly inReview: number;
+  readonly startedKeys: ReadonlySet<string>;
+};
 
-// What the cf runs say about a repo's debt: how many fed runs are live, and every run key (started items never restart).
+// What the cf runs say about a repo's debt: how many fed runs are in work, how many live ones wait at the PR review gate
+// (they hold no slot, wipReviewCap bounds them: L78, so they do not count as queued), and every run key (started items never restart).
 export const debtRunState = (
-  runs: ReadonlyArray<DebtRun>, liveIds: ReadonlySet<string>, repo: string,
-): DebtRunState => ({
-  queued: runs.filter((r) => liveIds.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`)).length,
-  startedKeys: new Set(runs.map((r) => r.key ?? "")),
-});
+  runs: ReadonlyArray<DebtRun>, liveIds: ReadonlySet<string>, repo: string, reviewingIds: ReadonlySet<string> = new Set(),
+): DebtRunState => {
+  const live = runs.filter((r) => liveIds.has(r.id) && r.key?.startsWith(`cf/${repo}/debt/`));
+  const inReview = live.filter((r) => reviewingIds.has(r.id)).length;
+  return { queued: live.length - inReview, inReview, startedKeys: new Set(runs.map((r) => r.key ?? "")) };
+};
+
+export const debtFeedLine = (repo: string, queued: number, inReview: number, maxQueued: number): string =>
+  `debt feed: ${repo}: queued ${queued} (review ${inReview} not counted), maxQueued ${maxQueued}`;
 
 export type StalledDebt = { readonly path: string; readonly status: string; readonly task: string | null };
 
@@ -120,11 +129,14 @@ export type DebtFeedPassInput = {
   readonly texts: ReadonlyMap<string, string>;
   readonly runs: ReadonlyArray<DebtRun>;
   readonly liveIds: ReadonlySet<string>;
+  readonly reviewingIds?: ReadonlySet<string>;
   readonly maxQueued: number;
   readonly prefer?: DebtPrefer;
 };
 
 export type DebtFeedPass = {
+  readonly queued: number;
+  readonly inReview: number;
   readonly toStart: ReadonlyArray<string>;
   readonly stalled: ReadonlyArray<StalledDebt>;
   readonly report: ReadonlyArray<string>;
@@ -133,13 +145,13 @@ export type DebtFeedPass = {
 // One repo's feed decision: what to start, what is stalled, and the report lines of the cf-debt result.
 // A report with only stalled lines is not empty, so such a pass is never skipped as "nothing to feed".
 export const debtFeedPass = (
-  { repo, files, texts, runs, liveIds, maxQueued, prefer }: DebtFeedPassInput,
+  { repo, files, texts, runs, liveIds, reviewingIds, maxQueued, prefer }: DebtFeedPassInput,
 ): DebtFeedPass => {
   const keyOf = (f: string) => `cf/${repo}/debt/${f}/`;
-  const { queued, startedKeys } = debtRunState(runs, liveIds, repo);
+  const { queued, inReview, startedKeys } = debtRunState(runs, liveIds, repo, reviewingIds);
   const toStart = debtToStart({ files, texts, startedKeys, keyOf, queued, maxQueued, prefer });
   const stalled = debtStalled(runs, liveIds, files, keyOf);
-  return { toStart, stalled, report: debtReportLines(repo, toStart, stalled) };
+  return { queued, inReview, toStart, stalled, report: debtReportLines(repo, toStart, stalled) };
 };
 
 export const debtTitle = (path: string, body: string): string =>
