@@ -6,6 +6,7 @@ DOCKERFILE = REPO_ROOT / "infra" / "factory" / "Dockerfile"
 PINNED_PACKAGES = {
     "docker-ce-cli": "DOCKER_CLI_VERSION",
     "docker-compose-plugin": "DOCKER_COMPOSE_VERSION",
+    "docker-buildx-plugin": "DOCKER_BUILDX_VERSION",
 }
 INSTALL = re.compile(
     r"apt-get install -y --no-install-recommends (?P<packages>[^&]+?)\s*\\", re.MULTILINE
@@ -16,7 +17,7 @@ def dockerfile() -> str:
     return DOCKERFILE.read_text(encoding="utf-8")
 
 
-def test_both_docker_packages_are_installed_at_the_version_of_a_build_arg() -> None:
+def test_the_docker_packages_are_installed_at_the_version_of_a_build_arg() -> None:
     text = dockerfile()
 
     for package, arg in PINNED_PACKAGES.items():

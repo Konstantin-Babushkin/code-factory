@@ -43,6 +43,6 @@ test("the recorded docker fixtures are those of the Docker CLI and Compose plugi
   assert.equal(DOCKER_FIXTURE_VERSION, dockerFixtureVersion(dockerfile), "set DOCKER_FIXTURE_VERSION in t3/tests/fakes/docker.ts");
 });
 
-test("the Dockerfile installs the Docker CLI and the Compose plugin at the pinned versions", () => {
-  assert.match(readFileSync(DOCKERFILE, "utf8"), /docker-ce-cli=\$\{DOCKER_CLI_VERSION\} docker-compose-plugin=\$\{DOCKER_COMPOSE_VERSION\}/);
+test("the Dockerfile installs the Docker CLI, the Compose plugin and the Buildx plugin at the pinned versions", () => {
+  assert.match(readFileSync(DOCKERFILE, "utf8"), /docker-ce-cli=\$\{DOCKER_CLI_VERSION\} docker-compose-plugin=\$\{DOCKER_COMPOSE_VERSION\} docker-buildx-plugin=\$\{DOCKER_BUILDX_VERSION\}/);
 });
