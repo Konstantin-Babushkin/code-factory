@@ -23,9 +23,10 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from string import Template
-from typing import Any
+from typing import TypedDict, cast
 
 HERE = Path(__file__).resolve().parent
 UI_DIR = HERE.parent / "ui"
@@ -51,8 +52,119 @@ LIMITS = {
     "summary": 200,
 }
 
-Data = dict[str, Any]
 E = html.escape
+
+
+class Meta(TypedDict, total=False):
+    number: int
+    title: str
+    url: str
+    base: str
+    head: str
+    stats: str
+    summary: str
+
+
+class Context(TypedDict, total=False):
+    why: list[str]
+    what: list[str]
+    how: list[str]
+
+
+class FlowStep(TypedDict, total=False):
+    text: str
+    tone: str
+
+
+class Side(TypedDict, total=False):
+    bullets: list[str]
+    flow: list[FlowStep]
+
+
+class BeforeAfter(TypedDict, total=False):
+    before: Side
+    after: Side
+
+
+class Proof(TypedDict, total=False):
+    claim: str
+    by: str
+    status: str
+    url: str
+
+
+class FileRef(TypedDict, total=False):
+    path: str
+    line: int
+
+
+class Node(TypedDict, total=False):
+    id: str
+    title: str
+    sub: str
+    col: int
+    row: int
+    files: list[FileRef]
+
+
+Edge = TypedDict("Edge", {"from": str, "to": str, "label": str}, total=False)
+
+
+class TourStep(TypedDict, total=False):
+    node: str
+    text: str
+
+
+class View(TypedDict, total=False):
+    id: str
+    label: str
+    color: str
+    nodes: list[Node]
+    edges: list[Edge]
+    tour: list[TourStep]
+
+
+class Walkthrough(TypedDict, total=False):
+    meta: Meta
+    context: Context
+    before_after: BeforeAfter
+    proofs: list[Proof]
+    notes: dict[str, str]
+    views: list[View]
+
+
+class PageFile(TypedDict):
+    url: str
+    label: str
+
+
+class PageNode(TypedDict):
+    id: str
+    title: str
+    sub: str
+    x: int
+    y: int
+    files: list[PageFile]
+
+
+class PageView(TypedDict):
+    id: str
+    label: str
+    color: str
+    nodes: list[PageNode]
+    edges: list[Edge]
+    tour: list[TourStep]
+
+
+type Tree = dict[str, Tree | str]
+
+
+@dataclass(frozen=True)
+class TreeContext:
+    stats: dict[str, tuple[int, int]]
+    top: int
+    notes: dict[str, str]
+    url: str
 
 
 def out_dir() -> Path:
@@ -93,9 +205,9 @@ def diff_url(pr_url: str, path: str, line: int | None = None) -> str:
     return f"{pr_url}/files#diff-{anchor}" + (f"R{line}" if line else "")
 
 
-def verdict(proofs: list[Data]) -> str:
+def verdict(proofs: list[Proof]) -> str:
     """no proofs or any missing/fail -> no; any claimed -> check; all pass -> ok."""
-    seen = {p["status"] for p in proofs}
+    seen = {p.get("status") for p in proofs}
     if not proofs or seen & {"missing", "fail"}:
         return "no"
     return "check" if "claimed" in seen else "ok"
@@ -144,21 +256,22 @@ def _bullets(where: str, items: list[str]) -> list[str]:
     return errs
 
 
-def _check_meta(data: Data) -> list[str]:
+def _check_meta(data: Walkthrough) -> list[str]:
     meta = data.get("meta", {})
     errs = [f"meta.{k} missing" for k in ("title", "url", "number") if not meta.get(k)]
     if len(meta.get("summary", "")) > LIMITS["summary"]:
         errs.append(f"meta.summary > {LIMITS['summary']} chars")
     ctx = data.get("context", {})
-    for key in ("why", "what", "how"):
-        errs += _bullets(f"context.{key}", ctx.get(key, []))
+    errs += _bullets("context.why", ctx.get("why", []))
+    errs += _bullets("context.what", ctx.get("what", []))
+    errs += _bullets("context.how", ctx.get("how", []))
     return errs
 
 
-def _check_before_after(data: Data) -> list[str]:
+def _check_before_after(data: Walkthrough) -> list[str]:
     errs = []
-    for side in ("before", "after"):
-        part = data.get("before_after", {}).get(side, {})
+    ba = data.get("before_after", {})
+    for side, part in (("before", ba.get("before", {})), ("after", ba.get("after", {}))):
         errs += _bullets(f"before_after.{side}", part.get("bullets", []))
         flow = part.get("flow", [])
         if not MIN_FLOW <= len(flow) <= LIMITS["flow"]:
@@ -176,7 +289,7 @@ def _check_before_after(data: Data) -> list[str]:
     return errs
 
 
-def _check_proofs(data: Data) -> list[str]:
+def _check_proofs(data: Walkthrough) -> list[str]:
     if not isinstance(data.get("proofs"), list):
         return ["proofs missing (use [] if there are none: the page then says not ready)"]
     errs = []
@@ -191,7 +304,7 @@ def _check_proofs(data: Data) -> list[str]:
     return errs
 
 
-def _check_notes(data: Data, paths: set[str]) -> list[str]:
+def _check_notes(data: Walkthrough, paths: set[str]) -> list[str]:
     errs = []
     for path, note in data.get("notes", {}).items():
         if path not in paths:
@@ -201,11 +314,11 @@ def _check_notes(data: Data, paths: set[str]) -> list[str]:
     return errs
 
 
-def _check_view(view: Data) -> list[str]:
+def _check_view(view: View) -> list[str]:
     vid = view.get("id", "?")
     nodes = view.get("nodes", [])
-    ids = [n["id"] for n in nodes]
-    errs = []
+    errs = [f"{vid}: node {i} has no id" for i, n in enumerate(nodes) if not n.get("id")]
+    ids = [n.get("id") for n in nodes]
     if len(ids) != len(set(ids)):
         errs.append(f"{vid}: duplicate node ids")
     if not 1 <= len(ids) <= LIMITS["nodes"]:
@@ -214,7 +327,7 @@ def _check_view(view: Data) -> list[str]:
     if len(cells) != len(set(cells)):
         errs.append(f"{vid}: two nodes share a col/row cell")
     errs += [
-        f"{vid}.{n['id']}: sub > {LIMITS['sub']} chars"
+        f"{vid}.{n.get('id')}: sub > {LIMITS['sub']} chars"
         for n in nodes
         if len(n.get("sub", "")) > LIMITS["sub"]
     ]
@@ -238,7 +351,14 @@ def _check_view(view: Data) -> list[str]:
     return errs
 
 
-def validate(data: Data, paths: set[str]) -> list[str]:
+def validate(data: Walkthrough, paths: set[str]) -> list[str]:
+    try:
+        return _validate(data, paths)
+    except (AttributeError, KeyError, TypeError) as exc:
+        return [f"malformed JSON shape: {type(exc).__name__}: {exc}"]
+
+
+def _validate(data: Walkthrough, paths: set[str]) -> list[str]:
     errs = _check_meta(data) + _check_before_after(data) + _check_proofs(data)
     errs += _check_notes(data, paths)
     views = data.get("views", [])
@@ -260,7 +380,7 @@ def _list(items: list[str]) -> str:
     return "<ul>" + "".join(f"<li>{E(b)}</li>" for b in items) + "</ul>"
 
 
-def context_html(ctx: Data, ui: dict[str, str]) -> str:
+def context_html(ctx: Context, ui: dict[str, str]) -> str:
     cols = "".join(
         f'<div class="ctx ctx-{k}"><h3>{ui[k]}</h3>{_list(ctx[k])}</div>'
         for k in ("why", "what", "how")
@@ -268,7 +388,7 @@ def context_html(ctx: Data, ui: dict[str, str]) -> str:
     return _section(ui["context"], f'<div class="ctxgrid">{cols}</div>')
 
 
-def flow_svg(steps: list[Data]) -> str:
+def flow_svg(steps: list[FlowStep]) -> str:
     mid = FLOW_W / 2
     total = len(steps) * FLOW_H + (len(steps) - 1) * FLOW_GAP
     parts = []
@@ -290,7 +410,7 @@ def flow_svg(steps: list[Data]) -> str:
     return f'<svg class="flow" {size} role="img">{"".join(parts)}</svg>'
 
 
-def before_after_html(ba: Data, ui: dict[str, str]) -> str:
+def before_after_html(ba: BeforeAfter, ui: dict[str, str]) -> str:
     cols = "".join(
         f'<div class="bacard bacard-{k}"><h3>{ui[k]}</h3>'
         f"{_list(ba[k]['bullets'])}{flow_svg(ba[k]['flow'])}</div>"
@@ -303,7 +423,7 @@ def _link(url: str, text: str, cls: str) -> str:
     return f'<a class="{cls}" href="{E(url)}" target="_blank" rel="noreferrer">{text}</a>'
 
 
-def proofs_html(proofs: list[Data], ui: dict[str, str]) -> str:
+def proofs_html(proofs: list[Proof], ui: dict[str, str]) -> str:
     rows = []
     for p in proofs:
         by = _link(p["url"], f"{E(p['by'])} ↗", "pb") if p.get("url") else E(p["by"])
@@ -316,39 +436,41 @@ def proofs_html(proofs: list[Data], ui: dict[str, str]) -> str:
     return _section(ui["proofs"], body)
 
 
-def _tree(paths: list[str]) -> dict[str, Any]:
-    root: dict[str, Any] = {}
+def _tree(paths: list[str]) -> Tree:
+    root: Tree = {}
     for path in paths:
         node = root
         *dirs, name = path.split("/")
         for d in dirs:
-            node = node.setdefault(d + "/", {})
+            child = node.setdefault(d + "/", {})
+            assert isinstance(child, dict), f"{path}: a file and a dir share a name"
+            node = child
         node[name] = path
     return root
 
 
-def _file_row(label: str, path: str, ctx: Data) -> str:
-    add, rem = ctx["stats"][path]
-    w_add, w_rem = (round(BAR_PX * n / ctx["top"]) for n in (add, rem))
-    note = ctx["notes"].get(path, "")
+def _file_row(label: str, path: str, ctx: TreeContext) -> str:
+    add, rem = ctx.stats[path]
+    w_add, w_rem = (round(BAR_PX * n / ctx.top) for n in (add, rem))
+    note = ctx.notes.get(path, "")
     bar = f'<i class="ba" style="width:{w_add}px"></i><i class="bd" style="width:{w_rem}px"></i>'
     return (
-        _link(diff_url(ctx["url"], path), E(label), "fn")
+        _link(diff_url(ctx.url, path), E(label), "fn")
         + f'<span class="ch"><b class="a">+{add}</b><b class="d">&minus;{rem}</b>'
         + f'<i class="bar">{bar}</i></span>'
         + (f'<span class="nt">{E(note)}</span>' if note else "")
     )
 
 
-def _tree_rows(node: dict[str, Any], depth: int, ctx: Data) -> list[str]:
+def _tree_rows(node: Tree, depth: int, ctx: TreeContext) -> list[str]:
     out = []
     for key in sorted(node, key=lambda k: (not isinstance(node[k], dict), k)):
         val, label = node[key], key
-        while (
-            isinstance(val, dict) and len(val) == 1 and isinstance(next(iter(val.values())), dict)
-        ):
-            sub = next(iter(val))
-            label, val = label + sub, val[sub]
+        while isinstance(val, dict) and len(val) == 1:
+            sub, only = next(iter(val.items()))
+            if not isinstance(only, dict):
+                break
+            label, val = label + sub, only
         pad = f' style="--d:{depth}"'
         if isinstance(val, dict):
             out.append(f'<div class="tr dir"{pad}>{E(label)}</div>')
@@ -358,36 +480,50 @@ def _tree_rows(node: dict[str, Any], depth: int, ctx: Data) -> list[str]:
     return out
 
 
-def tree_html(stats: dict[str, tuple[int, int]], data: Data, ui: dict[str, str]) -> str:
+def tree_html(stats: dict[str, tuple[int, int]], data: Walkthrough, ui: dict[str, str]) -> str:
     top = max((a + d for a, d in stats.values()), default=1) or 1
-    ctx = {"stats": stats, "top": top, "notes": data.get("notes", {}), "url": data["meta"]["url"]}
+    ctx = TreeContext(stats, top, data.get("notes", {}), data["meta"]["url"])
     rows = _tree_rows(_tree(sorted(stats)), 0, ctx)
     return _section(ui["changes"], f'<div class="tree">{"".join(rows)}</div>')
 
 
-def prepare_views(data: Data) -> list[Data]:
+def _page_file(url: str, ref: FileRef) -> PageFile:
+    line = ref.get("line")
+    label = ref["path"].rsplit("/", 1)[-1] + (f":{line}" if line else "")
+    return {"url": diff_url(url, ref["path"], line), "label": label}
+
+
+def _page_node(url: str, node: Node) -> PageNode:
+    return {
+        "id": node["id"],
+        "title": node.get("title", ""),
+        "sub": node.get("sub", ""),
+        "x": node.get("col", 0) * COL_W,
+        "y": node.get("row", 0) * ROW_H,
+        "files": [_page_file(url, f) for f in node.get("files", [])],
+    }
+
+
+def prepare_views(data: Walkthrough) -> list[PageView]:
     url = data["meta"]["url"]
-    for view in data["views"]:
-        for node in view["nodes"]:
-            node["x"] = node.get("col", 0) * COL_W
-            node["y"] = node.get("row", 0) * ROW_H
-            node["files"] = [
-                {
-                    "url": diff_url(url, f["path"], f.get("line")),
-                    "label": f["path"].rsplit("/", 1)[-1]
-                    + (f":{f['line']}" if f.get("line") else ""),
-                }
-                for f in node.get("files", [])
-            ]
-    views: list[Data] = data["views"]
-    return views
+    return [
+        {
+            "id": view["id"],
+            "label": view.get("label", view["id"]),
+            "color": view.get("color", "#2f855a"),
+            "nodes": [_page_node(url, n) for n in view["nodes"]],
+            "edges": view.get("edges", []),
+            "tour": view["tour"],
+        }
+        for view in data["views"]
+    ]
 
 
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
 
 
-def render(data: Data, stats: dict[str, tuple[int, int]], lang: str) -> str:
+def render(data: Walkthrough, stats: dict[str, tuple[int, int]], lang: str) -> str:
     meta, ui = data["meta"], load_ui(lang)
     sections = [
         context_html(data["context"], ui),
@@ -424,7 +560,11 @@ def main() -> int:
     ap.add_argument("--diff", type=Path)
     args = ap.parse_args()
     base = out_dir()
-    data = json.loads(args.data.read_text())
+    raw: object = json.loads(args.data.read_text())
+    if not isinstance(raw, dict):
+        print("INVALID:\n  top level must be a JSON object", file=sys.stderr)
+        return 1
+    data = cast("Walkthrough", raw)
     stats = diff_stats(load_diff(args.diff, base, data.get("meta", {}).get("number")))
     errs = validate(data, set(stats))
     if errs:

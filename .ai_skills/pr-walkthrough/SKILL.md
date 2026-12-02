@@ -6,8 +6,8 @@ description: Use when asked for a PR walkthrough, a visual map of a pull request
 # pr-walkthrough
 
 Adapted from warpdotdev/common-skills `pr-walkthrough` (MIT), slimmed: no D3/CDN, no publishing, short text.
-Shipped by cf: `make t3.deploy` installs it at `~/.t3/workflows/skills/pr-walkthrough/` (`$SKILL` below), so it
-works in every repo cf serves. Source: code-factory `.ai_skills/pr-walkthrough/`.
+Shipped by cf: `make t3.deploy` installs it at `~/.t3/workflows/skills/pr-walkthrough/` (`$SKILL` below) and links
+it into `~/.claude/skills/`, so Claude Code agents in every repo cf serves load it. Source: code-factory `.ai_skills/pr-walkthrough/`.
 
 Run on request. Worth it for big PRs (≳800 changed lines or several modules); for a small one say so and give a
 3-line summary instead.

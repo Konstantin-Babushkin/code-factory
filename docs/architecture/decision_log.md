@@ -2338,10 +2338,14 @@ cut the time to understand those PRs; the procedure is not specific to one repo.
   (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
   (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
   cf@9 runs are live; a follow-up decision once the page format settles].
-- **Decision.** (a). Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`.
+- **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
+  loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
+  Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
+  127.0.0.1 by default: the pages show private code and the server has no auth.
   Output goes to the repo's main checkout `.pr-walkthroughs/` (gitignored by the repo), shared by its worktrees; UI
   language per machine in `.pr-walkthroughs/config.json`, default `en`. No workflow, policy or step changes.
 - **Tests.** `tests/test_pr_walkthrough.py` (verdict, diff stats, validation errors by name, render in two languages, CLI exit codes).
-- **Rollback.** Revert the change and `rm -rf ~/.t3/workflows/skills/pr-walkthrough`; nothing else reads it.
+- **Rollback.** Revert the change, `rm -rf ~/.t3/workflows/skills/pr-walkthrough` and
+  `rm ~/.claude/skills/pr-walkthrough`; nothing else reads it.
 
 Reason: operator decision (2026-12-02).

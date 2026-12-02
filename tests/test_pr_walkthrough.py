@@ -33,6 +33,7 @@ def _load() -> ModuleType:
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -136,6 +137,8 @@ TWO_STEPS = [{"node": "n1", "text": "t1"}, {"node": "zz", "text": "t"}]
         (("views", 0, "edges"), TWO_EDGES, "edge to 'zz' not a node"),
         (("views", 0, "nodes", 1, "col"), 0, "two nodes share a col/row cell"),
         (("views", 0, "tour"), TWO_STEPS, "tour node 'zz' not a node"),
+        (("views", 0, "nodes", 1, "id"), DROP, "v: node 1 has no id"),
+        (("context",), "why", "malformed JSON shape"),
     ],
 )
 def test_invalid_data_is_reported_by_name(

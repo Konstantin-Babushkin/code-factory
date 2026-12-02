@@ -168,6 +168,8 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	@# Skills cf ships to every repo it serves (read by agents from here, not from the repo).
 	rm -rf $(T3_WORKFLOWS)/skills/pr-walkthrough && mkdir -p $(T3_WORKFLOWS)/skills
 	cp -r .ai_skills/pr-walkthrough $(T3_WORKFLOWS)/skills/
+	@# Claude Code loads personal skills from ~/.claude/skills, so agents in every repo see it without a path.
+	mkdir -p $(HOME)/.claude/skills && ln -sfn $(T3_WORKFLOWS)/skills/pr-walkthrough $(HOME)/.claude/skills/pr-walkthrough
 	rm -rf $(T3_WORKFLOWS)/bin/cf_pkg.new
 	mkdir -p $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/ports
 	cp t3/bin/cf/*.py $(T3_WORKFLOWS)/bin/cf_pkg.new/cf/

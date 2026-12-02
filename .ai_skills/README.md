@@ -25,4 +25,5 @@ instructions. A CLI with native skill auto-loading can point at this dir, e.g.
 ## Shipped to served repos
 
 `pr-walkthrough/` is not code-factory-only: `make t3.deploy` installs it at
-`~/.t3/workflows/skills/pr-walkthrough/` for agents in every repo cf serves (L77).
+`~/.t3/workflows/skills/pr-walkthrough/` and links it into `~/.claude/skills/`, so
+Claude Code agents in every repo cf serves load it (L77).
