@@ -433,7 +433,7 @@ Rollback: set both limits to `null`.
     (`t3 workflow store delete <key>`) when you like.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
   at `origin/<base>` while fewer than `debt.maxQueued` fed runs are in work: live runs at the PR review gate
-  (`cf/slots/<repo>/reviewing`) are not counted, a run at a spec gate, plan gate or failed-step ask is (L77). Best-ranked item first,
+  (`cf/slots/<repo>/reviewing`) are not counted, a run at a spec gate, plan gate or failed-step ask is (L78). Best-ranked item first,
   like the Python feeder: `Severity:` (blocker, must, nice, missing), then `Effort:` (low, high,
   missing), then `Date:` (older first, missing last), then path. `debt.prefer: "effort"` swaps
   the first two keys (default `"severity"`). Run key `cf/<repo>/debt/<path>/` makes each item

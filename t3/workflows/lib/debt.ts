@@ -68,7 +68,7 @@ export type DebtRunState = {
 };
 
 // What the cf runs say about a repo's debt: how many fed runs are in work, how many live ones wait at the PR review gate
-// (they hold no slot, wipReviewCap bounds them: L77, so they do not count as queued), and every run key (started items never restart).
+// (they hold no slot, wipReviewCap bounds them: L78, so they do not count as queued), and every run key (started items never restart).
 export const debtRunState = (
   runs: ReadonlyArray<DebtRun>, liveIds: ReadonlySet<string>, repo: string, reviewingIds: ReadonlySet<string> = new Set(),
 ): DebtRunState => {

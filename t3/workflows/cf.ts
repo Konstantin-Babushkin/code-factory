@@ -319,7 +319,7 @@ const cf = workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endO
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while
-// fewer than debt.maxQueued fed runs are in work (live, not at the PR review gate: L77), best-ranked first (Severity, Effort, filed date, path;
+// fewer than debt.maxQueued fed runs are in work (live, not at the PR review gate: L78), best-ranked first (Severity, Effort, filed date, path;
 // debt.prefer: "effort" swaps the first two). The run key makes each item start at most once.
 
 const DebtCfg = Schema.Struct({

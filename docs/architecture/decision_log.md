@@ -2327,7 +2327,7 @@ overwrote the gate log. There is no `cf stop`; a run stops through `e.stop` in t
 
 Reason: operator decision (2026-12-01), task T-0251.
 
-## L77 — `debt.maxQueued` does not count fed runs waiting at the PR review gate (amends L65)
+## L78 — `debt.maxQueued` does not count fed runs waiting at the PR review gate (amends L65)
 
 Live on 2026-12-01: miracare_monorepo had `maxRunning` 3, `debt.maxQueued` 3 and three debt runs at the PR review gate. `debtRunState` counted them as queued, every cf-debt pass reported
 "nothing to feed" and 0 of 3 slots were busy for hours. A run at review holds no running slot (`slot-release-0`) and is listed in `cf/slots/<repo>/reviewing`; `wipReviewCap`
