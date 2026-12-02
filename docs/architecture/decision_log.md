@@ -2090,7 +2090,7 @@ code-factory only. Radar's `docs/tech_debt/active/` is nearly empty, it has two 
 
 Reason: operator decision (2026-11-28), task T-0209; builds on the one-thread-per-shift skill of L64.
 
-## L66 — Container scratch lives off the writable layer: `/tmp` on tmpfs, caches and run worktrees on volumes
+## L79 — Container scratch lives off the writable layer: `/tmp` on tmpfs, caches and run worktrees on volumes
 
 A `make factory.up` that recreated the container took many minutes: containerd deletes the old writable layer file by file,
 and that layer held about 7000 temp dirs in `/tmp` (`cf-git-contract-*`, `cf-t3cli-*`, `cf-shell-*`, left by test runs that

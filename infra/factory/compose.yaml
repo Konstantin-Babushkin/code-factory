@@ -25,7 +25,7 @@ services:
       - t3-home:/home/factory/.t3
       - claude-projects:/home/factory/.claude/projects
       - codex-state:/home/factory/.codex-state
-      # Scratch off the container layer (L66): a recreate deletes that layer file by file.
+      # Scratch off the container layer (L79): a recreate deletes that layer file by file.
       - run-tmp:/home/factory/cf-tmp
       - pnpm-cache:/home/factory/.cache/pnpm
       - uv-cache:/home/factory/.cache/uv
