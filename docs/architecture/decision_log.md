@@ -1807,8 +1807,8 @@ at it running. The operator wants agents to build, start, exercise and stop the 
 Compose stack at the task commit, and again on the merged base.
 
 - **What.**
-  - *Image.* The factory image gains a pinned Docker CLI and Compose plugin (Docker's apt
-    repository). Without a socket they do nothing.
+  - *Image.* The factory image gains a pinned Docker CLI, Compose plugin and Buildx plugin (Docker's apt
+    repository; without Buildx, Compose uses the classic builder, which rejects `RUN --mount`). Without a socket they do nothing.
   - *Opt-in per instance.* A separate Compose override, switched on from the instance `.env`,
     mounts the host's Docker socket, adds the socket's group, and backs the worktree roots (task
     worktrees, the post-merge worktree) with host bind mounts at the same absolute path on the host
