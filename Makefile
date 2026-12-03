@@ -190,7 +190,7 @@ t3.deploy: ## inside the factory container: install the cf T3 workflow, prompts 
 	  cmp -s "$$stamped" "$(T3_WORKFLOWS)/$$f" || cp "$$stamped" "$(T3_WORKFLOWS)/$$f" || exit 1; \
 	done
 	$(MAKE) --no-print-directory t3.mark
-	@echo "deployed; the T3 server reloads the workflow files (cf.ts, cf-watch.ts, cf-watcher.ts) and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
+	@echo "deployed; the T3 server reloads the workflow files (cf.ts, cf-watch.ts, cf-pr-sync.ts, cf-watcher.ts) and lib/ on its own, no restart. Any reload interrupts and re-runs every in-flight step/agent: deploy when no long code step (verify/e2e) runs (t3 workflow list, status running). Repos: $(T3_WORKFLOWS)/config/repos/"
 
 # --- Contracts of the ports against the live systems (cf-ports task 10, docs/design/cf-ports.md section 4 level 2) ---
 

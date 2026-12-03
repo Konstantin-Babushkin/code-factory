@@ -22,6 +22,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 | `cf.ts` | wiring only for `cf@8` and `cf@9` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
+| `cf-pr-sync.ts` | `cf-pr-sync@1` (L81): every `prSyncEvery` (5 min) withdraws the `human-<k>` question of a run whose PR is merged or closed on GitHub, so the run polls at once; the decisions (`reviewQuestions`, `readWindow`, `syncWithdrawals`) are in `lib/policy.ts`, `prSyncSettings` in `lib/watch.ts`, the tick body is `lib/pr-sync-tick.ts` on the engine port, tested on the fakes |
 | `cf-tg.ts` | `cf-tg@1` (the operator's Telegram chat with the watcher thread, L68); its pure decisions are `lib/tg.ts` and `chatShift` in `lib/policy.ts`, the cycle `lib/chat-cycle.ts`, the tick body `lib/chat-tick.ts` on the engine port, the bot `lib/ports/telegram.ts`, all tested on the fakes |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
 | `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@8 and cf@9 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
@@ -431,6 +432,13 @@ Rollback: set both limits to `null`.
     origin/main head and the `run/<id>/…` keys whose run left the stopped window or ended, and the `load/…` keys alerted before the log scan start (previous pass minus 30 min; `prunableLedgerKeys`). The old flat `cf/alerts/<run>/<status>/<slug>`
     and `cf/seen/*` rows are no longer read or written; delete them by hand
     (`t3 workflow store delete <key>`) when you like.
+- `cf-pr-sync` every 5 min (L81): a cf run waiting at the PR review gate (`human-<k>`) whose PR is merged or closed on GitHub has its question
+  withdrawn (`t3 workflow withdraw`), so it polls at once and ends `merged on GitHub` / `PR closed on GitHub` and frees `cf/slots/<repo>/reviewing`
+  instead of waiting out the gate's 2 hours. Only `merged` and `closed` act; an open PR, an unreadable one and a repo without `project` are left alone.
+  Paused and held repos are still synced. Config in `config/alerts.json`: `prSyncEvery` (`"5 minutes"`, read when the file loads: applies after the next deploy
+  or restart) and `prSyncMaxReads` (`20` PR reads a tick; the rest are logged `deferred` and read in turns); a malformed value takes its default and shows in the tick's result.
+  Result lines (`withdrawn`, `read failed`, `withdraw failed`, `deferred`); a tick with only open PRs ends `skipped`. Deploy: `make t3.deploy` while no long step runs.
+  Rollback: delete `~/.t3/workflows/cf-pr-sync.ts`.
 - `cf-debt` hourly: for repos with `debt.enabled`, starts one `cf` run per `*.md` under `debt.dir`
   at `origin/<base>` while fewer than `debt.maxQueued` fed runs are in work: live runs at the PR review gate
   (`cf/slots/<repo>/reviewing`) are not counted, a run at a spec gate, plan gate or failed-step ask is (L78). Best-ranked item first,
