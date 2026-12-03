@@ -2383,7 +2383,9 @@ config change, L27) paid it.
   A run that fills 2 GiB of `/tmp` gets ENOSPC instead of filling the disk.
 - **Not chosen.** `/tmp` as a named volume (recreate fast, but leftovers pile up forever and need a cleanup step); `TMPDIR` pointed at a volume
   (moves the same leftovers into it); moving `/var/lib/docker` to an SSD (host change, not in the repo; still worth doing).
-- **Rollback.** Revert the commit and `make factory.up`; then `docker volume rm` the `run-tmp`, `pnpm-cache` and `uv-cache` volumes of each instance.
+- **Stryker cache (2026-12-03).** `stryker-cache` on `~/.cache/code-factory` keeps the shared Stryker incremental file
+  (Makefile `STRYKER_CACHE`): on the layer, every recreate made the next `make verify` a full ~6,700-mutant pass.
+- **Rollback.** Revert the commit and `make factory.up`; then `docker volume rm` the `run-tmp`, `pnpm-cache`, `uv-cache` and `stryker-cache` volumes of each instance.
 
 Reason: operator decision (2026-11-29) after a slow recreate of `factory-radar`.
 

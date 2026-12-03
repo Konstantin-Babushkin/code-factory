@@ -265,3 +265,15 @@ def test_image_build_context_leaves_instances_out() -> None:
     lines = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
     assert "instances" in lines
+
+
+def test_the_stryker_incremental_cache_survives_a_recreate(compose: Compose) -> None:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    match = re.search(r"^STRYKER_CACHE \?= \$\(HOME\)(?P<path>\S+)$", makefile, re.MULTILINE)
+    assert match is not None
+    cache_dir = str(Path("/home/factory" + match["path"]).parent)
+
+    service = Rendered.model_validate_json(compose.render(COMPOSE)).factory
+
+    [mount] = [item for item in service.volumes if item.target == cache_dir]
+    assert mount.type == "volume"

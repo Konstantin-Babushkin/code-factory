@@ -33,6 +33,8 @@ services:
       - run-tmp:/home/factory/cf-tmp
       - pnpm-cache:/home/factory/.cache/pnpm
       - uv-cache:/home/factory/.cache/uv
+      # The shared Stryker incremental file (Makefile STRYKER_CACHE): lost with the layer, verify runs ~6,700 mutants.
+      - stryker-cache:/home/factory/.cache/code-factory
     # Agent and test temp dirs; dropped with the container, not deleted file by file. `exec`: tests run binaries here.
     tmpfs:
       - /tmp:exec,mode=1777,size=2g
@@ -58,3 +60,4 @@ volumes:
   run-tmp:
   pnpm-cache:
   uv-cache:
+  stryker-cache:
