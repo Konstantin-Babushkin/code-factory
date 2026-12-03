@@ -85,7 +85,10 @@ def test_factory_build_archives_the_commit_and_passes_its_full_sha_to_compose(
         "t3/bin/launcher.py",
         "t3/bin/cf/cli.py",
     } <= names
-    assert all(name == "Makefile" or name.startswith("t3") for name in names)
+    assert all(
+        name in {"Makefile", ".ai_skills"} or name.startswith(("t3", ".ai_skills/pr-walkthrough"))
+        for name in names
+    )
     with tarfile.open(archive) as bundle:
         revision = bundle.extractfile("t3/REVISION")
         assert revision is not None
@@ -144,3 +147,12 @@ def test_cf_archive_is_gitignored(path: str) -> None:
     result = run(("git", "check-ignore", path), cwd=REPO_ROOT, env=os.environ, timeout=30)
 
     assert result.returncode == 0
+
+
+def test_factory_build_archive_carries_the_skill_that_t3_deploy_installs(tmp_path: Path) -> None:
+    result, _record, archive = make_factory_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(archive) as tar:
+        names = tar.getnames()
+    assert ".ai_skills/pr-walkthrough/SKILL.md" in names
