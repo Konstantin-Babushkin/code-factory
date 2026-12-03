@@ -2,7 +2,7 @@
 // (`t3 workflow questions --json`) and, read-only, the runs (`t3 workflow list --json`, `t3 workflow show <run> --json`),
 // which `make contract.live` uses to see the live engine without writing a workflow file (task 10), and starting a run
 // (`t3 workflow start`) adding a project (`t3 project add`) and signalling a channel (`t3 workflow signal`), which only the live scenes do, on a throwaway server selected by `baseDir`.
-// Threads (L64): `t3 thread start`, `show` and `send`, the watcher's shift thread. The adapter owns the process, the timeout and the shape of the vendor JSON; the
+// Withdrawing a question (L81, cf-pr-sync): `t3 workflow withdraw`. Threads (L64): `t3 thread start`, `show` and `send`, the watcher's shift thread. The adapter owns the process, the timeout and the shape of the vendor JSON; the
 // pipeline sees a typed list or a failure reason, never an exit code, raw output or a vendor object. The real adapter and
 // the fake (t3/tests/fakes/t3cli.ts) run one contract suite (t3/tests/contract/t3cli.contract.ts); the recorded
 // outputs of the pinned T3 are replayed in t3/tests/t3cli.test.ts.
@@ -53,6 +53,8 @@ export type ProjectResult = { readonly ok: true } | { readonly ok: false; readon
 
 export type SignalResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+export type WithdrawResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
 export type ThreadModel = { readonly instanceId: string; readonly model: string };
 export type ThreadStart = { readonly project: string; readonly title: string; readonly message: string; readonly model: ThreadModel };
 export type ThreadStartResult =
@@ -90,6 +92,8 @@ export interface T3CliPort {
   addProject(path: string): Promise<ProjectResult>;
   // Wakes the waits of `workflow` on `channel` with a null value (a wait of the engine port takes none), as `signalAll` of a run does: ok is the CLI accepting it, not a wait having woken.
   signalChannel(workflow: string, channel: string): Promise<SignalResult>;
+  // Ends the open question `name` of run `runId` unanswered (`t3 workflow withdraw`): the run goes on as if the question timed out. `reason` is kept on the question's step.
+  withdrawQuestion(runId: string, name: string, reason: string): Promise<WithdrawResult>;
   // A new thread in the project folder (no worktree), its first turn is `message`; the thread's runtime mode is the server's (full-access on the factory).
   startThread(request: ThreadStart): Promise<ThreadStartResult>;
   // `recentMessages`: how many of the latest messages come back in `messages`.
@@ -284,6 +288,10 @@ export const createT3Cli = (cfg: T3CliConfig): T3CliPort => {
     },
     signalChannel: async (workflow, channel) => {
       const asked = await ask(`signal ${workflow} ${channel}`, ["workflow", "signal", "null", "--workflow", workflow, "--channel", channel], () => true, "unreachable");
+      return asked.ok ? { ok: true } : asked;
+    },
+    withdrawQuestion: async (runId, name, reason) => {
+      const asked = await ask(`withdraw ${runId} ${name}`, ["workflow", "withdraw", "--run", runId, "--wait", name, "--reason", reason, "--json"], () => true, "unreachable");
       return asked.ok ? { ok: true } : asked;
     },
     startThread: async (request) => {

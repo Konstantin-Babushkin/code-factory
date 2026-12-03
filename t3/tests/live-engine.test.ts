@@ -233,6 +233,7 @@ const fakeCli = (starts: Sequence, shows: Sequence, calls: string[] = [], signal
     startThread: async () => ({ ok: false, reason: "unused" }),
     showThread: async () => ({ ok: false, reason: "unused", isMissing: false }),
     sendThread: async () => ({ ok: false, reason: "unused" }),
+    withdrawQuestion: async () => ({ ok: false, reason: "unused" }),
   };
 };
 

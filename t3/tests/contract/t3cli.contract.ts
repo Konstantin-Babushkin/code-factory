@@ -135,7 +135,7 @@ export const runsContract = (subject: RunsSubject): void => {
     test("a CLI that exits non-zero is a failure that carries what it said", async () => {
       const scene = subject.open();
       scene.exiting("Error: cannot reach the T3 server");
-      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {}), await scene.port.addProject("/repo"), await scene.port.signalChannel("w", "c")]) {
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {}), await scene.port.addProject("/repo"), await scene.port.signalChannel("w", "c"), await scene.port.withdrawQuestion("r1", "human-1", "why")]) {
         assert.equal(result.ok, false);
         assert.match(result.ok ? "" : result.reason, /cannot reach the T3 server/);
       }
@@ -166,6 +166,7 @@ export const runsContract = (subject: RunsSubject): void => {
       assert.equal((await scene.port.startRun("w", "k", {})).ok, false);
       assert.equal((await scene.port.addProject("/repo")).ok, false);
       assert.equal((await scene.port.signalChannel("w", "c")).ok, false);
+      assert.equal((await scene.port.withdrawQuestion("r1", "human-1", "why")).ok, false);
     });
   });
 };

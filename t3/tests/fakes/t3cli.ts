@@ -2,7 +2,7 @@
 // It models what the contracts (tests/contract/t3cli.contract.ts) pin and nothing else; the same contracts run on the
 // real adapter, so a behaviour this fake has wrong fails there.
 import type {
-  ProjectResult, QuestionsResult, RunResult, RunsResult, SignalResult, T3CliPort, T3Question, T3Run, T3Step, ThreadInfo, ThreadSendResult,
+  ProjectResult, QuestionsResult, RunResult, RunsResult, SignalResult, T3CliPort, WithdrawResult, T3Question, T3Run, T3Step, ThreadInfo, ThreadSendResult,
   ThreadShowResult, ThreadStart, ThreadStartResult,
 } from "../../workflows/lib/ports/t3cli.ts";
 import type { QuestionsScene, RunsScene, ThreadsScene } from "../contract/t3cli.contract.ts";
@@ -18,6 +18,7 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
   readonly started: Array<{ readonly workflow: string; readonly key: string; readonly input: object }> = [];
   readonly projects: string[] = [];
   readonly signalled: Array<{ readonly workflow: string; readonly channel: string }> = [];
+  readonly withdrawn: Array<{ readonly runId: string; readonly name: string; readonly reason: string }> = [];
   // Threads of the server, by id; a thread the test never held is one the server does not know.
   private readonly threads = new Map<string, ThreadInfo>();
   readonly startedThreads: ThreadStart[] = [];
@@ -99,6 +100,13 @@ export class FakeT3Cli implements T3CliPort, QuestionsScene, RunsScene, ThreadsS
     this.calls += 1;
     if (this.failure !== null) return this.failure("a signal");
     this.signalled.push({ workflow, channel });
+    return { ok: true };
+  }
+
+  async withdrawQuestion(runId: string, name: string, reason: string): Promise<WithdrawResult> {
+    this.calls += 1;
+    if (this.failure !== null) return this.failure("a withdrawn question");
+    this.withdrawn.push({ runId, name, reason });
     return { ok: true };
   }
 
