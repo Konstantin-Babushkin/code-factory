@@ -13,7 +13,12 @@ DOCKERFILE = REPO_ROOT / "infra" / "factory" / "Dockerfile"
 COMPOSE = REPO_ROOT / "infra" / "factory" / "compose.yaml"
 MAKEFILE = REPO_ROOT / "Makefile"
 ENTRYPOINT = REPO_ROOT / "infra" / "factory" / "entrypoint.sh"
-ALLOWED_COPY_SOURCES = {"infra/factory/entrypoint.sh", "infra/factory/cf/cf.tar"}
+# Container plumbing (entrypoint, walkthrough server L80) and the cf archive; never the tree's t3/
+ALLOWED_COPY_SOURCES = {
+    "infra/factory/entrypoint.sh",
+    "infra/factory/walkthrough_server.py",
+    "infra/factory/cf/cf.tar",
+}
 COPY_LINE = re.compile(r"^COPY\s+(?:--\S+\s+)*(?P<sources>.+)\s+\S+$", re.MULTILINE)
 
 
@@ -103,7 +108,7 @@ def copy_sources() -> set[str]:
     return {source for match in COPY_LINE.finditer(text) for source in match["sources"].split()}
 
 
-def test_dockerfile_copies_only_the_entrypoint_and_the_cf_archive() -> None:
+def test_dockerfile_copies_only_container_plumbing_and_the_cf_archive() -> None:
     assert copy_sources() == ALLOWED_COPY_SOURCES
 
 

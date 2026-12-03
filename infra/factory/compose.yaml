@@ -12,6 +12,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:7331:7331"
+      # PR walkthrough pages (L80), served by factory-walkthroughs from the entrypoint.
+      - "127.0.0.1:7765:8765"
     environment:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost

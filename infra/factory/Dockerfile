@@ -98,7 +98,8 @@ LABEL org.opencontainers.image.revision=$CODE_FACTORY_REF
 ENV PATH=/home/factory/.t3/workflows/bin:$PATH
 
 COPY --chown=factory:factory infra/factory/entrypoint.sh /usr/local/bin/factory-entrypoint
+COPY --chown=factory:factory infra/factory/walkthrough_server.py /usr/local/bin/factory-walkthroughs
 
-EXPOSE 7331
+EXPOSE 7331 8765
 ENTRYPOINT ["tini", "--", "factory-entrypoint"]
 CMD ["t3", "serve", "--host", "0.0.0.0", "--port", "7331", "--no-browser", "/factory/repos"]

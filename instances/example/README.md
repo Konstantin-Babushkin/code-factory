@@ -17,6 +17,9 @@ From the repo root:
      name and the container suffix.
    - `INSTANCE_T3_PORT`: the T3 host port on `127.0.0.1`, one no other instance
      uses (the default setup keeps 7331).
+   - `INSTANCE_WALKTHROUGH_PORT`: the host port on `127.0.0.1` for PR walkthrough
+     pages (L80), one no other instance uses (the default setup keeps 7765). An
+     older `.env` without it fails `make factory.up` until you add the line.
    - `FACTORY_GH_TOKEN`, `FACTORY_CLAUDE_TOKEN`: this project's tokens.
    - `TELEGRAM_BOT_TOKEN`: may stay empty (alerts off).
 4. Fill in `project.env` with the project's own credentials. It is mounted

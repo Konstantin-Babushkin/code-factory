@@ -2386,3 +2386,26 @@ config change, L27) paid it.
 - **Rollback.** Revert the commit and `make factory.up`; then `docker volume rm` the `run-tmp`, `pnpm-cache` and `uv-cache` volumes of each instance.
 
 Reason: operator decision (2026-11-29) after a slow recreate of `factory-radar`.
+
+## L80 — The factory container serves every repo's PR walkthrough pages from its start (amends L77)
+
+Need: the operator wants a walkthrough for every miracare_monorepo PR and could not open one: `serve.sh` ran by hand inside
+the container on `127.0.0.1:8765`, which no host port reached, and it dies with every restart.
+
+- **What.** `infra/factory/walkthrough_server.py`, installed as `factory-walkthroughs`, serves only
+  `/factory/repos/<repo>/.pr-walkthroughs/*.html` (URL `/<repo>/<n>.html`, `/` lists them) on container port 8765, bound to
+  `0.0.0.0` inside the container. Names are matched by pattern and a page that resolves out of its dir is refused, so no other
+  repo file (`.env`, code) is reachable. The entrypoint starts it in the background; a failure never fails the start.
+- **Ports.** `compose.yaml` publishes `127.0.0.1:7765:8765`; an instance publishes `127.0.0.1:${INSTANCE_WALKTHROUGH_PORT}:8765`,
+  a required `.env` value like `INSTANCE_T3_PORT`, so two instances never clash. An older instance `.env` fails `make factory.up`
+  with a message naming the variable until the line is added.
+- **Not chosen.** One fixed host port for all instances (the second instance fails `up`); an optional variable defaulting to 7765
+  (same clash, silently); serving `/factory/repos` with `http.server` (exposes every repo file); starting it by hand as L77 had it
+  (dies on restart, and the operator could not reach it).
+- **Still on request.** Who makes a page does not change: agents run the skill on request (L77); the watcher makes one for each
+  open PR while the operator asks for it in a shift. A pipeline step stays L77 option (c).
+- **Tests.** `tests/test_infra_walkthrough_server.py` (URL mapping, refused paths, index, live server), `tests/test_infra_entrypoint_walkthroughs.py`,
+  `tests/test_infra_instances.py` (published ports per instance).
+- **Rollback.** Revert the commit and recreate the container (`make factory.down` + `make factory.up`); the extra `.env` line is then unused.
+
+Reason: operator decision (2026-12-03), in the day watcher shift.
