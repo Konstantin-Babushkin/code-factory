@@ -153,9 +153,10 @@ export const runsContract = (subject: RunsSubject): void => {
     test("a CLI that does not answer in time is a failure", async () => {
       const scene = subject.open();
       scene.hanging();
-      const result = await scene.port.listRuns();
-      assert.equal(result.ok, false);
-      assert.match(result.ok ? "" : result.reason, /timed out/);
+      for (const result of [await scene.port.listRuns(), await scene.port.withdrawQuestion("r1", "human-1", "why")]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /timed out/);
+      }
     });
 
     test("a missing t3 is a failure, not a thrown error", async () => {
