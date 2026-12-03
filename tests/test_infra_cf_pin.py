@@ -135,6 +135,14 @@ def test_compose_build_arg_defaults_to_empty_so_up_and_exec_need_no_ref() -> Non
     )
 
 
+def test_factory_container_opts_t3_out_of_telemetry() -> None:
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+
+    environment = compose["services"]["factory"]["environment"]
+    assert environment["T3CODE_TELEMETRY_ENABLED"] == "false"
+    assert environment["T3CODE_OTEL_SDK_DISABLED"] == "true"
+
+
 def test_makefile_update_target_runs_the_host_update_script() -> None:
     targets = MAKEFILE.read_text(encoding="utf-8")
 

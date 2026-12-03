@@ -16,6 +16,8 @@ services:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost
       CF_RUN_TMP: /home/factory/cf-tmp
+      T3CODE_TELEMETRY_ENABLED: "false"
+      T3CODE_OTEL_SDK_DISABLED: "true"
     secrets:
       - gh_token
       - claude_token
