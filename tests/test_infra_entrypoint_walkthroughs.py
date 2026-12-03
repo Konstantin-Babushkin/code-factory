@@ -1,3 +1,4 @@
+import os
 import time
 from pathlib import Path
 
@@ -11,8 +12,16 @@ def walkthrough_lines(stdout: str) -> list[str]:
     return [line[len(LINE_PREFIX) :] for line in stdout.splitlines() if LINE_PREFIX in line]
 
 
+def path_without_the_server() -> str:
+    # A host or container that has the server installed must not change what "not installed" means.
+    dirs = os.environ["PATH"].split(os.pathsep)
+    return os.pathsep.join(d for d in dirs if not (Path(d) / "factory-walkthroughs").exists())
+
+
 def test_without_the_server_installed_the_start_logs_off(tmp_path: Path) -> None:
-    result, _ = run_entrypoint(tmp_path, None)
+    result, _ = run_entrypoint(
+        tmp_path, None, {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{path_without_the_server()}"}
+    )
 
     assert result.returncode == 0, result.stderr
     assert walkthrough_lines(result.stdout) == ["off (factory-walkthroughs not installed)"]
