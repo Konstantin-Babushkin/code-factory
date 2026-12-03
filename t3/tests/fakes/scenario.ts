@@ -78,6 +78,9 @@ export type ScenarioOptions = {
   readonly threadStatuses?: Readonly<Record<string, string>>;
   readonly prompts?: Readonly<Record<string, string>>;
   readonly setup?: (world: FakeWorld, engine: FakeEngine, threads: FakeRunThreads) => void;
+  // A run that blocks stays blocked while this runs (another workflow acts on it); then the run is replayed from the top, as T3 does
+  // when the wait it was in ends. The result is the replay's.
+  readonly whileWaiting?: (world: FakeWorld, engine: FakeEngine, outcome: RunOutcome) => Promise<void>;
 };
 
 export type ScenarioResult = {
@@ -157,11 +160,16 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   });
   const runId = opts.runId ?? RUN_ID;
   try {
-    const outcome = await engine.runWorkflow(
+    const runIt = () => engine.runWorkflow(
       runId,
       () => pipeline.body(task, { id: runId }),
       (end) => pipeline.onEnd(task, { id: runId, outcome: end }),
     );
+    let outcome = await runIt();
+    if (opts.whileWaiting !== undefined && outcome.status === "waiting") {
+      await opts.whileWaiting(world, engine, outcome);
+      outcome = await runIt();
+    }
     return { outcome, world, engine, steps: engine.stepNames(), threads };
   } finally {
     world.dispose();

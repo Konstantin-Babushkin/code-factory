@@ -171,6 +171,25 @@ const everyMs = (text: string): number | null => {
   return n * (m[2]!.toLowerCase().startsWith("h") ? 3600000 : 60000);
 };
 
+// cf-pr-sync (L81) from config/alerts.json: how often the sync runs and how many PRs one pass reads. A given but malformed
+// value takes its default and is named in `rejected`. `every` is the text the trigger takes.
+export type PrSyncSettings = { readonly every: string; readonly maxReads: number; readonly rejected: ReadonlyArray<"prSyncEvery" | "prSyncMaxReads"> };
+export const PR_SYNC_DEFAULT_EVERY = "5 minutes";
+export const PR_SYNC_DEFAULT_MAX_READS = 20;
+export const prSyncSettings = (raw: unknown): PrSyncSettings => {
+  const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const every = typeof o.prSyncEvery === "string" ? everyMs(o.prSyncEvery) : null;
+  const reads = o.prSyncMaxReads;
+  const isEveryBad = o.prSyncEvery !== undefined && o.prSyncEvery !== null && every === null;
+  const isReadsGood = typeof reads === "number" && Number.isInteger(reads) && reads > 0;
+  const isReadsBad = reads !== undefined && reads !== null && !isReadsGood;
+  return {
+    every: every === null ? PR_SYNC_DEFAULT_EVERY : every % 3600000 === 0 ? `${every / 3600000} ${every === 3600000 ? "hour" : "hours"}` : `${every / 60000} ${every === 60000 ? "minute" : "minutes"}`,
+    maxReads: isReadsGood ? reads : PR_SYNC_DEFAULT_MAX_READS,
+    rejected: [...(isEveryBad ? ["prSyncEvery" as const] : []), ...(isReadsBad ? ["prSyncMaxReads" as const] : [])],
+  };
+};
+
 export const parseEvery = (text: string, fallbackMs: number = DEFAULT_REMINDER_MS): number => everyMs(text) ?? fallbackMs;
 
 // "HH:MM-HH:MM" as minutes of the day (start === end means all day); null when malformed.
