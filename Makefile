@@ -83,11 +83,11 @@ instance.guard:
 
 CF_ARCHIVE := infra/factory/cf/cf.tar
 
-factory.build: ## make factory.build [REF=<commit>] : bake the cf workflow (Makefile + t3/) at that commit (default HEAD) into the image (L28, L52)
+factory.build: ## make factory.build [REF=<commit>] : bake the cf workflow (Makefile, t3/ and the shipped skill) at that commit (default HEAD) into the image (L28, L52)
 	@sha=$$(git rev-parse --verify --quiet "$(or $(REF),HEAD)^{commit}") || { echo "REF $(or $(REF),HEAD) is not a commit"; exit 1; }; \
 	echo "factory.build: cf at $$sha ($(or $(REF),HEAD))"; \
 	mkdir -p "$$(dirname "$(CF_ARCHIVE)")" && \
-	git archive --format=tar -o "$(CF_ARCHIVE)" "$$sha" Makefile t3 && \
+	git archive --format=tar -o "$(CF_ARCHIVE)" "$$sha" Makefile t3 .ai_skills/pr-walkthrough && \
 	CODE_FACTORY_REF=$$sha $(FACTORY_COMPOSE) build
 
 factory.up: instance.guard
