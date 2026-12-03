@@ -19,8 +19,14 @@ const ISOLATED_ENV = {
   GIT_TERMINAL_PROMPT: "0",
 } as const;
 
+// A git hook runs with GIT_DIR, GIT_INDEX_FILE and the like pointing at the committing repo; the temp repos must not inherit them.
+const inheritedRepoLocation = (): string[] =>
+  Object.keys(process.env).filter((key) => key.startsWith("GIT_") && !(key in ISOLATED_ENV));
+
 export const useIsolatedGitEnv = (): (() => void) => {
-  const saved = Object.entries(ISOLATED_ENV).map(([key]) => [key, process.env[key]] as const);
+  const keys = [...Object.keys(ISOLATED_ENV), ...inheritedRepoLocation()];
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  for (const key of inheritedRepoLocation()) delete process.env[key];
   Object.assign(process.env, ISOLATED_ENV);
   return () => {
     for (const [key, value] of saved) {
