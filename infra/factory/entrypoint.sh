@@ -105,4 +105,13 @@ host_docker_verdict() {
 
 echo "factory-entrypoint host-docker: $(host_docker_verdict)"
 
+# PR walkthrough pages of every repo (L80). Bound to 0.0.0.0 in the container; compose publishes it on the host's
+# 127.0.0.1 only. A failed server never fails the start; tini reaps it.
+if command -v factory-walkthroughs > /dev/null 2>&1; then
+  factory-walkthroughs &
+  echo "factory-entrypoint walkthroughs: started on :8765"
+else
+  echo "factory-entrypoint walkthroughs: off (factory-walkthroughs not installed)"
+fi
+
 exec "$@"

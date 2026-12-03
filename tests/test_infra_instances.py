@@ -14,7 +14,7 @@ COMPOSE = INFRA / "compose.yaml"
 OVERRIDE = INFRA / "instance.override.yml"
 HOST_DOCKER = INFRA / "host-docker.override.yml"
 EXAMPLE = REPO_ROOT / "instances" / "example"
-DEFAULT_HOST_PORTS = {"7331"}
+DEFAULT_HOST_PORTS = {"7331", "7765"}
 HOST_DOCKER_PATHS = ("/home/factory/.t3/worktrees", "/home/factory/cf-live")
 SECRET_VARIABLES = ("FACTORY_GH_TOKEN", "FACTORY_CLAUDE_TOKEN", "TELEGRAM_BOT_TOKEN")
 VARIABLE = re.compile(r"\$\{(?P<name>[A-Z0-9_]+)")
@@ -95,6 +95,7 @@ class Compose:
         values = {
             "INSTANCE_NAME": name,
             "INSTANCE_T3_PORT": str(port),
+            "INSTANCE_WALKTHROUGH_PORT": str(port + 1),
             **secrets,
         }
         lines: list[str] = []
@@ -137,10 +138,10 @@ def test_two_instances_get_distinct_container_names_ports_and_resources(compose:
     assert default.factory.container_name == "factory"
     assert first.factory.container_name == "factory-alpha"
     assert second.factory.container_name == "factory-beta"
-    assert first.published_ports == {"7341"}
-    assert second.published_ports == {"7351"}
+    assert first.published_ports == {"7341", "7342"}
+    assert second.published_ports == {"7351", "7352"}
     assert first.published_ports.isdisjoint(DEFAULT_HOST_PORTS | second.published_ports)
-    assert {port.target for port in first.factory.ports} == {7331}
+    assert {port.target for port in first.factory.ports} == {7331, 8765}
     assert first.name == "alpha"
     assert first.resource_names.isdisjoint(default.resource_names | second.resource_names)
 
@@ -264,3 +265,15 @@ def test_image_build_context_leaves_instances_out() -> None:
     lines = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
     assert "instances" in lines
+
+
+def test_the_stryker_incremental_cache_survives_a_recreate(compose: Compose) -> None:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    match = re.search(r"^STRYKER_CACHE \?= \$\(HOME\)(?P<path>\S+)$", makefile, re.MULTILINE)
+    assert match is not None
+    cache_dir = str(Path("/home/factory" + match["path"]).parent)
+
+    service = Rendered.model_validate_json(compose.render(COMPOSE)).factory
+
+    [mount] = [item for item in service.volumes if item.target == cache_dir]
+    assert mount.type == "volume"

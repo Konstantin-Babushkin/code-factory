@@ -81,7 +81,7 @@ USER factory
 RUN mkdir -p /home/factory/.claude/projects
 
 # Volume mount points (L79), created now so a fresh volume is factory-owned.
-RUN mkdir -p /home/factory/cf-tmp /home/factory/.cache/pnpm /home/factory/.cache/uv
+RUN mkdir -p /home/factory/cf-tmp /home/factory/.cache/pnpm /home/factory/.cache/uv /home/factory/.cache/code-factory
 
 # Codex keeps refreshable ChatGPT auth in CODEX_HOME, so CODEX_HOME is a volume.
 ENV CODEX_HOME=/home/factory/.codex-state
@@ -98,7 +98,8 @@ LABEL org.opencontainers.image.revision=$CODE_FACTORY_REF
 ENV PATH=/home/factory/.t3/workflows/bin:$PATH
 
 COPY --chown=factory:factory infra/factory/entrypoint.sh /usr/local/bin/factory-entrypoint
+COPY --chown=factory:factory infra/factory/walkthrough_server.py /usr/local/bin/factory-walkthroughs
 
-EXPOSE 7331
+EXPOSE 7331 8765
 ENTRYPOINT ["tini", "--", "factory-entrypoint"]
 CMD ["t3", "serve", "--host", "0.0.0.0", "--port", "7331", "--no-browser", "/factory/repos"]

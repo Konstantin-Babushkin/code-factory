@@ -7,9 +7,10 @@ name: ${INSTANCE_NAME:?set INSTANCE_NAME in the instance .env}
 services:
   factory:
     container_name: factory-${INSTANCE_NAME}
-    # `!override`: a plain list would be appended to the 7331 mapping of compose.yaml.
+    # `!override`: a plain list would be appended to the 7331 and 7765 mappings of compose.yaml.
     ports: !override
       - "127.0.0.1:${INSTANCE_T3_PORT:?set INSTANCE_T3_PORT in the instance .env}:7331"
+      - "127.0.0.1:${INSTANCE_WALKTHROUGH_PORT:?set INSTANCE_WALKTHROUGH_PORT in the instance .env}:8765"
     volumes:
       # Relative to this file's folder. A missing file must fail `up`, not become a directory.
       - type: bind

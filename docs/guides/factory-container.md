@@ -228,6 +228,13 @@ make factory.up
 docker compose -f infra/factory/compose.yaml exec -T factory tar -C /home/factory/.claude/projects -xf - < claude-projects.tar
 ```
 
+## PR walkthrough pages (L80)
+
+The entrypoint starts `factory-walkthroughs`, which serves only `/factory/repos/<repo>/.pr-walkthroughs/*.html` on
+container port 8765, published on the host's `127.0.0.1:7765` (an instance: `INSTANCE_WALKTHROUGH_PORT`). From a laptop,
+forward it over SSH (`LocalForward 8765 127.0.0.1:7765`) and open `http://localhost:8765/`, which lists every page;
+a page is `/<repo>/<n>.html`. It has no auth: keep the host mapping on `127.0.0.1`.
+
 ## Watch container threads in the host T3 UI
 
 Settings → Environments → **Add environment**, paste the pairing URL from

@@ -85,6 +85,8 @@ Diff links come from `url` + `path` (+ `line`). Colors: flow `#2f855a`, code `#2
 
 ## Preview
 
-Local machine: open `file://<main>/.pr-walkthroughs/<n>.html`. Remote host or container: `$SKILL/scripts/serve.sh`
-(run in background mode, port 8765) and give the user `http://localhost:8765/<n>.html`; the script header says how to
-publish and tunnel the port. The server dies with the container: if `curl -s localhost:8765` fails, start it again.
+Local machine: open `file://<main>/.pr-walkthroughs/<n>.html`. In the factory container the entrypoint already serves every
+repo's pages (L80) on port 8765 at `/<repo>/<n>.html`, published on the host's `127.0.0.1:<INSTANCE_WALKTHROUGH_PORT>`
+(7765 in the default setup): give the user `http://localhost:<forwarded port>/<repo>/<n>.html` and do not run `serve.sh`
+there (it would clash on 8765). Elsewhere (a remote host): `$SKILL/scripts/serve.sh` (background mode, port 8765); its
+header says how to publish and tunnel the port.
