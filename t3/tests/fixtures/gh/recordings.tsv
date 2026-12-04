@@ -16,3 +16,5 @@ checks-failing	json	pr checks 22 -R Konstantin-Babushkin/code-factory-smoke --js
 view-inline-comment	json	pr view 25 -R Konstantin-Babushkin/code-factory-smoke --json state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url
 inline-comments	json	api repos/Konstantin-Babushkin/code-factory-smoke/pulls/25/comments
 inline-comments-changes-requested	json	api repos/cli/cli/pulls/13094/comments
+change-view	json	pr view 87 -R Konstantin-Babushkin/code-factory --json number,title,body,state,isDraft,baseRefName,headRefName
+change-files	json	api --paginate --slurp "repos/Konstantin-Babushkin/code-factory/pulls/87/files?per_page=100"

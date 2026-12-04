@@ -1,0 +1,1 @@
+{"baseRefName":"main","body":"Reverts Konstantin-Babushkin/code-factory#86","headRefName":"revert-86-cf/T-0126-no-cf-command-creates-the-t3-project-for","isDraft":false,"number":87,"state":"CLOSED","title":"Revert \"T-0126: No cf command creates the T3 project for a new repo (v1 init, L17)\""}

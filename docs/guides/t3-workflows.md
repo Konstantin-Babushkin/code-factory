@@ -36,7 +36,7 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 ## The `cf` CLI package (`t3/bin/cf/`)
 
 Stdlib-only Python, mypy `--strict`. `cli.py` parses arguments and sequences one function per command; the
-decisions are pure modules (`runs`, `holds`, `pause`, `add`, `repos`, `spending`) with table tests;
+decisions are pure modules (`runs`, `holds`, `pause`, `add`, `batch`, `repos`, `spending`) with table tests;
 `ports/t3.py`, `ports/git.py` and `ports/spend.py` are the only modules that import `subprocess`: they
 parse the vendor output into frozen dataclasses (`model.py`) and raise one `T3Error`, `GitError` or
 `SpendError` (command, exit code, first line of stderr), which `cli.py` prints as one line with exit 1.
@@ -93,9 +93,40 @@ cf answer T-0102 approve | revise "answers"                     # spec/plan gate
 cf answer T-0102 retry | stop                                   # failed agent step
 cf pause 60 "reason" | cf unpause | cf status                    # global pause switch, pause and holds (raw store: t3 workflow store list cf/)
 cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new runs of <repo> wait
+cf merge-batch T-0101 T-0102 ... [--size 10] [--dry-run]       # merge many PRs, deploy once per chunk (L82)
 ```
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
+
+## Batch merge: many PRs, one deploy (`cf merge-batch`, L82)
+
+For a repo whose every push to the base branch builds and deploys (miracare_monorepo). `cf merge-batch T-0101 T-0102 ...` merges the tasks' PRs in the order given, **every one** with
+`[skip ci]` on the last line of the squash or merge commit message (`mergeMethod` `squash` or `merge`; `rebase` has no message and is refused), in chunks of `--size` (default `mergeBatch.size` of the repo config, else 10). A chunk is one deploy unit: after its last merge cf
+dispatches (`gh workflow run <file> --ref <base>`) each workflow whose `push` filters match the union of the chunk's changed files, waits for those runs, and only then runs the repo's
+`postMerge.command` once. Then the next chunk.
+
+```sh
+cf merge-batch T-0101 T-0102 T-0103 --dry-run     # prints the plan; merges nothing (it is a run of cf-merge-batch, ends in a few seconds)
+cf merge-batch T-0101 T-0102 T-0103 --size 2      # starts the run: cf prints its id; follow it with `cf show <run>`
+```
+
+The dry run lists each chunk's PRs, the `gh workflow run` lines, the live test and every refusal. A batch is **refused before any merge** when: the repo is held; `mergeMethod` is `rebase`; the repo's
+`runtime.enabled` is on; a task has no open PR on the base; a PR has 3000 or more files; a workflow file cannot be read; or a workflow that the chunk's push starts has no `workflow_dispatch` trigger
+(it would never run, since every PR is `[skip ci]`: add the trigger, or list the file in `mergeBatch.ignoreWorkflows` if it needs no run, e.g. a pure test workflow).
+
+```json
+"mergeBatch": { "size": 10, "ignoreWorkflows": [], "deployTimeoutMinutes": 60 }
+```
+
+**When it stops.** Gates per PR are the YOLO path's: a draft is marked ready, 2 min settle, checks wait 30 min, merge only on passing or no checks.
+- *A PR fails to merge, or its checks are red or pending* (conflict, branch protection; a repo that requires up-to-date branches stops at the second PR of a chunk, there is no rebase round): the batch stops. The reason (`cf show <run>`, and the cf-watch STOP alert) lists the PRs merged and deployed in earlier chunks,
+  the PRs merged in this chunk and **NOT deployed** (nothing is dispatched, no live test), and the PRs not merged, with the `gh workflow run` lines that deploy what is merged by hand. No hold. Fix the cause and run
+  `cf merge-batch` again with the PRs not merged.
+- *A deploy run fails, does not finish in `deployTimeoutMinutes`, or the live test fails:* the repo is held (`cf unhold <repo>` releases it) and the batch stops. **No PR is reverted**: the failure does not say which
+  of the chunk's PRs broke it. The hold names all of them with their merge commits; revert the culprit (or the chunk) by hand.
+
+Before the first batch on a repo whose workflow gates a job on `github.event_name == 'push'` (miracare_monorepo `storefront.yml`): a dispatch runs the workflow but skips that job, so nothing deploys. The plan warns
+(`WARNING ... a dispatch will not run it`); fix the workflow first (a separate PR in that repo). Not verified against live GitHub (no `[skip ci]` merge was run): the first batch is one chunk of two PRs on the smoke repo.
 
 ## Pipeline (cf@8 and cf@9)
 

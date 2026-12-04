@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ def compose() -> Context:
         repos_dir=Path(os.environ.get("CF_REPOS", "/factory/repos")),
         now=lambda: datetime.now(UTC),
         read_stdin=sys.stdin.read,
+        sleep=time.sleep,
     )
 
 

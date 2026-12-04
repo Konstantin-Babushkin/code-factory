@@ -21,6 +21,11 @@
   "maxRunning": 3,
   "wipReviewCap": 5,
   "mergeMethod": "squash",
+  "mergeBatch": {
+    "size": 10,
+    "ignoreWorkflows": [],
+    "deployTimeoutMinutes": 60
+  },
   "yolo": false,
   "holdSlotWhenBlocked": false,
   "postMerge": {
