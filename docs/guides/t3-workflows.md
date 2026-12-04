@@ -157,7 +157,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
   that ended are dropped automatically.
 - **Slot order (L84):** waiters get a slot in strict FIFO order per repo: `cf/slots/<repo>/queue` lists run ids in request order. A run joins
   inside its `slot-<phase>-<i>` step and takes a slot only as the head with room, then leaves the queue; a run that comes back after a gate
-  or ask joins at the tail. A start slot the review cap refuses keeps no place in line. Logs: `queued for a slot`, `slot taken from the queue`.
+  or ask joins at the tail. A start slot the review cap refuses keeps its place but the runs behind it pass (`cf/slots/<repo>/starters` marks start waiters). Logs: `queued for a slot`, `slot taken from the queue`.
 - **Slots at the other asks (cf@9, L75):** while a run waits on a person at the spec gate, the plan gate or the retry/stop ask of a
   failed agent step, it gives its running slot back too (steps `slot-release-spec-<k>`, `slot-release-plan-<k>`,
   `slot-release-failed-<step>`), logged with the run id and the ask. It is not counted as reviewing. When the answer lets the run go on
