@@ -1,4 +1,4 @@
-// The I/O of the walkthrough step (L82) over the git port, the host port and the render port: the facts the decision needs, the
+// The I/O of the walkthrough step (L82) over the git port, the host port and the render port: whether the repo ignores the page, the
 // stale files of a page that is being rebuilt, the render, and the link. Plain promises, no T3 globals; pipeline.ts sees only
 // the type WalkthroughOps it declares. Every method says failure as a value.
 import type { GitPort } from "./ports/git.ts";
@@ -25,10 +25,7 @@ export const createWalkthroughOps = (cfg: WalkthroughOpsConfig): WalkthroughOps 
   return {
     skillPath: cfg.skillPath,
     dataPath,
-    facts: async ({ project, worktree, baseRef, prNumber }) => ({
-      isIgnored: await cfg.git.isIgnored(project, `${PAGES_DIR}/${prNumber}.html`),
-      changedLines: await cfg.git.changedLines(worktree, `origin/${baseRef}`),
-    }),
+    isIgnored: ({ project, prNumber }) => cfg.git.isIgnored(project, `${PAGES_DIR}/${prNumber}.html`),
     // The diff is fetched only when missing, so a rebuild after new commits starts without the old one; the old page goes too,
     // so a failed rebuild leaves no page that describes an older head.
     reset: async ({ project, prNumber }): Promise<void> => {

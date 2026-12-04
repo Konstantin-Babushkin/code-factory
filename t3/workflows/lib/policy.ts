@@ -216,9 +216,8 @@ export const releasesSlotAtAsk = (
 
 // cf@10 (L82): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
 // and again after each change round that pushed a new head. A page is orientation for a person, so a run that never reaches the
-// gate (a YOLO merge) gets none, and a YOLO run that does reach it gets one only for a PR of at least WALKTHROUGH_YOLO_MIN_LINES.
+// gate (a YOLO merge) gets none, and every run that does reach it gets one, YOLO or not.
 export const FIRST_VERSION_WITH_WALKTHROUGH = 10;
-export const WALKTHROUGH_YOLO_MIN_LINES = 100;
 // The agent writes the page data, `render.py` validates it; a failed render goes back to the agent once.
 export const WALKTHROUGH_MAX_ATTEMPTS = 2;
 export const hasWalkthrough = (version: number): boolean => version >= FIRST_VERSION_WITH_WALKTHROUGH;
@@ -227,19 +226,14 @@ export type WalkthroughFacts = {
   readonly prNumber: number | null;
   // null: git could not tell.
   readonly isIgnored: boolean | null;
-  // Added plus deleted lines of the branch against the base; null: git could not tell.
-  readonly changedLines: number | null;
 };
 export type WalkthroughDecision =
   | { readonly kind: "build"; readonly prNumber: number }
   | { readonly kind: "skip"; readonly reason: string };
-export const walkthroughDecision = (isYolo: boolean, facts: WalkthroughFacts): WalkthroughDecision => {
+export const walkthroughDecision = (facts: WalkthroughFacts): WalkthroughDecision => {
   if (facts.prNumber === null) return { kind: "skip", reason: "the PR url has no number" };
   if (facts.isIgnored === null) return { kind: "skip", reason: "git could not tell whether /.pr-walkthroughs/ is gitignored" };
   if (!facts.isIgnored) return { kind: "skip", reason: "the repo does not gitignore /.pr-walkthroughs/" };
-  if (isYolo && facts.changedLines !== null && facts.changedLines < WALKTHROUGH_YOLO_MIN_LINES) {
-    return { kind: "skip", reason: `yolo run, ${facts.changedLines} changed lines (under ${WALKTHROUGH_YOLO_MIN_LINES})` };
-  }
   return { kind: "build", prNumber: facts.prNumber };
 };
 

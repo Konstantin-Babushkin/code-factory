@@ -322,30 +322,6 @@ export class FakeGit implements GitPort, GitScene {
     return patterns.includes(first);
   }
 
-  // Line counts like `git diff --numstat` for text files: a whole file when added or deleted, else what is left after the common head and tail.
-  async changedLines(dir: string, ref: string): Promise<number | null> {
-    const changed = await this.changedFiles(dir, ref);
-    const co = this.at(dir);
-    const head = co === null ? null : this.headSha(co);
-    const from = co === null ? null : this.refSha(co, ref);
-    if (!changed.ok || head === null || from === null) return null;
-    const base = this.mergeBase(from, head);
-    const before = base === null ? EMPTY_TREE : this.commitAt(base).tree;
-    const after = this.commitAt(head).tree;
-    const linesOf = (text: string | undefined): string[] => (text === undefined || text === "" ? [] : text.replace(/\n$/, "").split("\n"));
-    let total = 0;
-    for (const { path } of changed.files) {
-      const a = linesOf(before.get(path));
-      const b = linesOf(after.get(path));
-      let start = 0;
-      while (start < a.length && start < b.length && a[start] === b[start]) start++;
-      let end = 0;
-      while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-      total += a.length - start - end + (b.length - start - end);
-    }
-    return total;
-  }
-
   async showFile(dir: string, ref: string, path: string): Promise<FileText> {
     const sha = await this.resolveRef(dir, ref);
     const text = sha === null ? undefined : this.commitAt(sha).tree.get(path);

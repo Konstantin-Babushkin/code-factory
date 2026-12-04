@@ -172,7 +172,8 @@ export type WalkthroughRender = { readonly ok: boolean; readonly reason: string 
 export type WalkthroughOps = {
   readonly skillPath: string;
   dataPath(project: string, prNumber: number): string;
-  facts(args: { project: string; worktree: string; baseRef: string; prNumber: number }): Promise<{ isIgnored: boolean | null; changedLines: number | null }>;
+  // null: git could not tell.
+  isIgnored(args: { project: string; prNumber: number }): Promise<boolean | null>;
   // Removes the page's old diff and html, so a rebuild starts from the PR's current diff and a failed one leaves no stale page.
   reset(args: { project: string; prNumber: number }): Promise<void>;
   render(args: { worktree: string; project: string; prNumber: number }): Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -1001,7 +1002,6 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // would ask a person, and the budget and pause gates would stop or hold the run for a page. Returns the page's URL, or null.
   function* walkthrough(ctx: Ctx, at: Handoff, pr: PullRequestRef, k: number, summary: string): Flow<string | null> {
     const { cfg, id } = ctx;
-    const isYolo = P.yoloSettings(cfg).isYolo;
     const skipped = function* (reason: string): Flow<null> {
       yield* e.step(`walkthrough-skip-${k}`, S.void, function* () {
         yield* e.logInfo(P.walkthroughSkipLine(id, P.prNumberOf(pr.url), reason));
@@ -1010,10 +1010,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     };
     const checked = yield* e.stepTry(`walkthrough-check-${k}`, S.walkthroughPlan, function* (): Flow<WalkthroughPlan> {
       const prNumber = P.prNumberOf(pr.url);
-      const facts = prNumber === null
-        ? { isIgnored: null, changedLines: null }
-        : yield* e.promise(() => d.walkthrough.facts({ project: cfg.project, worktree: at.worktreePath, baseRef: cfg.baseRef, prNumber }));
-      const decision = P.walkthroughDecision(isYolo, { prNumber, ...facts });
+      const isIgnored = prNumber === null ? null : yield* e.promise(() => d.walkthrough.isIgnored({ project: cfg.project, prNumber }));
+      const decision = P.walkthroughDecision({ prNumber, isIgnored });
       if (decision.kind === "skip") return { build: false, prNumber: prNumber ?? 0, reason: decision.reason };
       yield* e.promise(() => d.walkthrough.reset({ project: cfg.project, prNumber: decision.prNumber }));
       return { build: true, prNumber: decision.prNumber, reason: "" };

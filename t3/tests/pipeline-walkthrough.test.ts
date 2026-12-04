@@ -101,7 +101,7 @@ test("a check that cannot run is a skipped page, not a failed run", async () => 
 
 test("a repo that does not gitignore the pages dir, or git cannot tell: no agent, one log line", async () => {
   for (const [isIgnored, why] of [[false, "does not gitignore"], [null, "could not tell"]] as const) {
-    const r = await onCf10({ setup: (w) => { w.walkthroughFacts = { isIgnored, changedLines: 500 }; } });
+    const r = await onCf10({ setup: (w) => { w.walkthroughIgnored = isIgnored; } });
     assert.equal(r.outcome.status, "completed");
     assert.deepEqual(names(r).filter((s) => s.startsWith("walkthrough")), ["walkthrough-check-1", "walkthrough-skip-1"]);
     assert.equal(walkthroughLines(r).length, 1);
@@ -135,19 +135,12 @@ test("a rebuild that fails drops the old link: the next ask has the PR link only
   assert.equal(walkthroughLines(r).length, 1);
 });
 
-test("a YOLO run that merges has no page; one that falls back to the human gate has one only from 100 changed lines", async () => {
+test("a YOLO run that merges has no page; one that stopped for a person gets one, however small", async () => {
   const merged = await onCf10({ config: yoloConfig });
   assert.ok(!names(merged).some((s) => s.startsWith("walkthrough")));
-  const fallback = (changedLines: number) => onCf10({
-    config: yoloConfig, setup: (w) => { w.github.standings = [null]; w.walkthroughFacts = { isIgnored: true, changedLines }; },
-  });
-  const big = await fallback(100);
-  assert.ok(names(big).includes("walkthrough-render-1-1"));
-  assert.equal((askLinks(big, "human-1") as unknown[]).length, 2);
-  const small = await fallback(99);
-  assert.deepEqual(names(small).filter((s) => s.startsWith("walkthrough")), ["walkthrough-check-1", "walkthrough-skip-1"]);
-  assert.match(walkthroughLines(small)[0] ?? "", /yolo run, 99 changed lines/);
-  assert.deepEqual(askLinks(small, "human-1"), [{ label: "Pull request", url: small.world.prs[0].url }]);
+  const stopped = await onCf10({ config: yoloConfig, setup: (w) => { w.github.standings = [null]; } });
+  assert.deepEqual(names(stopped).filter((s) => s.startsWith("walkthrough")), ["walkthrough-check-1", "walkthrough-1", "walkthrough-render-1-1"]);
+  assert.equal((askLinks(stopped, "human-1") as unknown[]).length, 2);
 });
 
 test("cf@9 and cf@8 run no walkthrough step", async () => {

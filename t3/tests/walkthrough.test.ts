@@ -1,4 +1,4 @@
-// The walkthrough I/O (L82): the render adapter against scripts that act like render.py, and the ops composite (facts, reset,
+// The walkthrough I/O (L82): the render adapter against scripts that act like render.py, and the ops composite (isIgnored, reset,
 // render, link) over the fake git and the fake host.
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -65,18 +65,13 @@ const opsOver = () => {
   return { git, host, ops, rendered };
 };
 
-test("facts: whether the main checkout gitignores the page, and how many lines the branch changed against origin/<base>", async () => {
+test("isIgnored: whether the main checkout gitignores the page, null where git cannot tell", async () => {
   const { git, ops } = opsOver();
-  const remote = await git.createRemote({ ".gitignore": "/.pr-walkthroughs/\n", "a.txt": "1\n" });
-  const main = await git.clone(remote);
-  const worktree = await git.clone(remote);
-  await git.checkout(worktree, "feat", true);
-  await git.commit(worktree, { "b.txt": "1\n2\n3\n" }, "work");
-  assert.deepEqual(await ops.facts({ project: main, worktree, baseRef: "main", prNumber: 7 }), { isIgnored: true, changedLines: 3 });
-  const open = await git.createRemote({ "a.txt": "1\n" });
-  const unprotected = await git.clone(open);
-  assert.deepEqual(await ops.facts({ project: unprotected, worktree, baseRef: "main", prNumber: 7 }), { isIgnored: false, changedLines: 3 });
-  assert.deepEqual(await ops.facts({ project: await git.plainDir(), worktree: await git.plainDir(), baseRef: "main", prNumber: 7 }), { isIgnored: null, changedLines: null });
+  const main = await git.clone(await git.createRemote({ ".gitignore": "/.pr-walkthroughs/\n", "a.txt": "1\n" }));
+  assert.equal(await ops.isIgnored({ project: main, prNumber: 7 }), true);
+  const unprotected = await git.clone(await git.createRemote({ "a.txt": "1\n" }));
+  assert.equal(await ops.isIgnored({ project: unprotected, prNumber: 7 }), false);
+  assert.equal(await ops.isIgnored({ project: await git.plainDir(), prNumber: 7 }), null);
 });
 
 test("reset removes the page's old diff and html and keeps its data; a path that is not there is fine", async () => {

@@ -87,7 +87,7 @@ export class FakeWorld {
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
   // The walkthrough step (L82): what the repo says about its gitignore and the PR's size, what each render says (by default it succeeds),
   // and what the pipeline asked for.
-  walkthroughFacts: { isIgnored: boolean | null; changedLines: number | null } = { isIgnored: true, changedLines: 500 };
+  walkthroughIgnored: boolean | null = true;
   renders: Scripted<{ ok: true } | { ok: false; reason: string }> = [];
   // The next resets fail with this text (the pages dir cannot be written).
   walkthroughResetFailure: string | null = null;
@@ -181,7 +181,7 @@ export class FakeWorld {
   readonly walkthrough: WalkthroughOps = {
     skillPath: "/skills/pr-walkthrough/SKILL.md",
     dataPath: (project, prNumber) => `${project}/.pr-walkthroughs/${prNumber}.json`,
-    facts: async () => this.walkthroughFacts,
+    isIgnored: async () => this.walkthroughIgnored,
     reset: async ({ prNumber }) => {
       if (this.walkthroughResetFailure !== null) throw new Error(this.walkthroughResetFailure);
       this.walkthroughResets.push(prNumber);

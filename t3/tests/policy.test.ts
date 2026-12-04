@@ -12,7 +12,7 @@ import {
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
   hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
-  WALKTHROUGH_MAX_ATTEMPTS, WALKTHROUGH_YOLO_MIN_LINES, type WalkthroughFacts,
+  WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -565,23 +565,17 @@ test("hasWalkthrough: cf@10 and later only", () => {
   assert.equal(WALKTHROUGH_MAX_ATTEMPTS, 2);
 });
 
-test("walkthroughDecision: every PR without YOLO, from 100 changed lines with it, and never into a repo that would commit the pages", () => {
-  const facts = (over: Partial<WalkthroughFacts> = {}): WalkthroughFacts => ({ prNumber: 7, isIgnored: true, changedLines: 500, ...over });
-  const build = { kind: "build", prNumber: 7 };
+test("walkthroughDecision: every PR a person reviews, but never into a repo that would commit the pages", () => {
+  const facts = (over: Partial<WalkthroughFacts> = {}): WalkthroughFacts => ({ prNumber: 7, isIgnored: true, ...over });
   const skip = (reason: string) => ({ kind: "skip", reason });
-  const cases: ReadonlyArray<[string, boolean, WalkthroughFacts, unknown]> = [
-    ["no yolo, big", false, facts(), build],
-    ["no yolo, tiny", false, facts({ changedLines: 1 }), build],
-    ["no yolo, lines unknown", false, facts({ changedLines: null }), build],
-    ["yolo, at the threshold", true, facts({ changedLines: WALKTHROUGH_YOLO_MIN_LINES }), build],
-    ["yolo, one under", true, facts({ changedLines: WALKTHROUGH_YOLO_MIN_LINES - 1 }), skip("yolo run, 99 changed lines (under 100)")],
-    ["yolo, lines unknown", true, facts({ changedLines: null }), build],
-    ["not ignored", false, facts({ isIgnored: false }), skip("the repo does not gitignore /.pr-walkthroughs/")],
-    ["ignore unknown", false, facts({ isIgnored: null }), skip("git could not tell whether /.pr-walkthroughs/ is gitignored")],
-    ["no PR number", false, facts({ prNumber: null }), skip("the PR url has no number")],
-    ["not ignored beats a small yolo PR", true, facts({ isIgnored: false, changedLines: 1 }), skip("the repo does not gitignore /.pr-walkthroughs/")],
+  const cases: ReadonlyArray<[string, WalkthroughFacts, unknown]> = [
+    ["ignored", facts(), { kind: "build", prNumber: 7 }],
+    ["not ignored", facts({ isIgnored: false }), skip("the repo does not gitignore /.pr-walkthroughs/")],
+    ["ignore unknown", facts({ isIgnored: null }), skip("git could not tell whether /.pr-walkthroughs/ is gitignored")],
+    ["no PR number", facts({ prNumber: null }), skip("the PR url has no number")],
+    ["no PR number beats the rest", facts({ prNumber: null, isIgnored: false }), skip("the PR url has no number")],
   ];
-  for (const [name, isYolo, f, want] of cases) assert.deepEqual(walkthroughDecision(isYolo, f), want, name);
+  for (const [name, f, want] of cases) assert.deepEqual(walkthroughDecision(f), want, name);
 });
 
 test("prNumberOf reads the number at the end of a pull request url", () => {

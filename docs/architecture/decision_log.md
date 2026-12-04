@@ -2448,27 +2448,26 @@ is about to look.
   `7765`, the instance override sets `${INSTANCE_WALKTHROUGH_PORT}`, so a link is `http://localhost:<port>/<repo>/<n>.html` and it is right for every
   instance with no config file; unset or not a port (tests, a host run), the link is the path `/<repo>/<n>.html`. (b) A base URL in the repo config [not chosen:
   the port is per instance, so every repo file would repeat it and could drift from `.env`]. (c) The path only [not chosen: not clickable from the ask].
-- **Options (which PRs).** (a) Every PR a person reviews, except a YOLO run's under 100 changed lines [chosen, operator]: `walkthroughDecision`
-  (`lib/policy.ts`) builds when the repo gitignores `/.pr-walkthroughs/` and, for a YOLO run, the branch changes at least `WALKTHROUGH_YOLO_MIN_LINES` (100)
-  lines against `origin/<base>` (unknown counts as big). (b) Every PR, no threshold [not chosen: YOLO runs that fall back to the human gate are mostly small].
-  (c) The skill's ~800 lines [not chosen: operator wants a page for every PR that is reviewed].
+- **Options (which PRs).** (a) Every run that reaches the human review gate, YOLO or not [chosen, operator]: `walkthroughDecision` (`lib/policy.ts`) builds when the repo gitignores
+  `/.pr-walkthroughs/`. A YOLO run that merges never reaches the gate and gets none; one that stopped for a person gets a page whatever its size. (b) A size threshold, the skill's ~800 lines
+  or 100 lines for YOLO runs [not chosen: the operator asked to skip only the runs nobody reviews; an earlier draft had a 100-line rule for YOLO and was dropped the same day].
 - **Options (rebuild).** (a) Rebuild after each change round that pushed a new head [chosen]: the page matches the head of every ask. The ask loop's `k` also counts 2-hour
   polls, so the step runs only when the head commit differs from the commit the page was built for. (b) Build once [not chosen: the ask would link a page of an old diff].
 - **Decision.** cf@10 is registered beside cf@8 and cf@9 (bodies and steps unchanged); `cf add` and `cf-debt` start cf@10. After `slot-release-0` and after each
-  `slot-release-<k>`, when the head has no page yet, steps `walkthrough-check-<k>` (PR number, gitignore, size; removes the old `<n>.diff` and `<n>.html`),
+  `slot-release-<k>`, when the head has no page yet, steps `walkthrough-check-<k>` (PR number, gitignore; removes the old `<n>.diff` and `<n>.html`),
   `walkthrough-<k>` (an agent writes `<repo main>/.pr-walkthroughs/<n>.json` following the skill), `walkthrough-render-<k>-<a>` (runs `render.py --data`). A rejected render goes back to the same
   agent thread once (`WALKTHROUGH_MAX_ATTEMPTS` 2; reason, last 2000 characters, journaled). The ask `human-<k>` gets the page as a second link `Walkthrough`.
   A run that never reaches the human gate (a YOLO merge) builds nothing.
 - **Roles.** The writing agent's model is the repo config's `walkthrough` (`{instanceId, model}`), else the implementer's (`policy.walkthroughModel`); the language is the
   machine's `.pr-walkthroughs/config.json`, as in L77. It works in its own worktree `<branch>--walkthrough-<k>` (removed at the run's end like the reviewers'), under prompt `prompts/walkthrough.md`.
 - **Failure never blocks the run.** The agent does not go through `runAgent` (a failure there asks a person, and the budget and pause gates would stop or hold the run
-  for a page): a failed agent, a rejected render, a failed check, a repo that does not gitignore the pages dir or a YOLO PR under 100 lines end in one step `walkthrough-skip-<k>` that logs
+  for a page): a failed agent, a rejected render, a failed check, or a repo that does not gitignore the pages dir end in one step `walkthrough-skip-<k>` that logs
   `walkthrough: <task> PR #<n>: skipped: <reason>`; the ask goes out without the link, and a page that was rebuilt unsuccessfully is gone, not stale. The agent's spend counts toward the task's budget
   (its transcript carries the task id) but never stops it.
 - **Where.** Pure `policy.hasWalkthrough`, `walkthroughDecision`, `prNumberOf`, `walkthroughPageUrl`, `walkthroughModel`, `walkthroughSkipLine` (table tests in `t3/tests/policy.test.ts`);
-  `pipeline.ts` `walkthrough` flow; `lib/walkthrough-ops.ts` over the git port (`isIgnored`, `changedLines`, contract tests in `git.contract.ts`), the host port and the render port
+  `pipeline.ts` `walkthrough` flow; `lib/walkthrough-ops.ts` over the git port (`isIgnored`, contract test in `git.contract.ts`), the host port and the render port
   `lib/ports/walkthrough.ts`; scenarios in `t3/tests/pipeline-walkthrough.test.ts`; `t3/tests/step-names.test.ts` pins cf@10's steps (cf@8 and cf@9 snapshots unchanged).
 - **Not changed.** The page format, the renderer and the page server (L80). Pages for PRs cf did not open.
 - **Rollback.** Point the registered `cf` (`cf add`, `cf-debt`) back at cf@9 in `t3/workflows/cf.ts` and `make t3.deploy`; cf@10 runs finish as they are (`CF_WALKTHROUGH_PORT` is only read by it). Pages are gitignored files, `rm` them if wanted.
 
-Reason: operator decision (2026-12-04), day watcher shift: a page for every PR a person reviews, a YOLO PR under 100 lines excepted; none for a run nobody reviews.
+Reason: operator decision (2026-12-04), day watcher shift: a page for every run that reaches the human review gate, YOLO or not; none for a run nobody reviews (a YOLO merge).

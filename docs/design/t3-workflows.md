@@ -124,6 +124,11 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@10, which is cf@9 plus the walkthrough steps (L82); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
   ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 and cf@9 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
+- **Walkthrough page (cf@10, L82):** before a `human-<k>` ask whose head commit has no page yet (the first ask, and the first after each change round that pushed), steps
+  `walkthrough-check-<k>` (PR number, gitignore of `/.pr-walkthroughs/`), `walkthrough-<k>` (an agent, the repo config's `walkthrough` model else the implementer's, writes
+  `<repo main>/.pr-walkthroughs/<n>.json` following the `pr-walkthrough` skill) and `walkthrough-render-<k>-<a>` (`render.py --data`; a rejection goes back to the agent once). The ask gets the page
+  as the link `Walkthrough` (`http://localhost:$CF_WALKTHROUGH_PORT/<repo>/<n>.html`, else the path). Any failure is one log line `walkthrough: <task> PR #<n>: skipped: <reason>` (step
+  `walkthrough-skip-<k>`) and the ask goes out without the link. A YOLO run that merges has no page; a YOLO run that stopped for a person has one.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.
 

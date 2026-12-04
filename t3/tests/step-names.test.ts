@@ -166,7 +166,7 @@ test("the step names and kinds of cf@9 equal the committed snapshot; with holdSl
 });
 
 // The paths of cf@10 (L82) that the walkthrough steps show on: a page built, a page rendered twice badly, a repo that does not gitignore the pages,
-// a YOLO run that falls back to the human gate (a small one gets no page).
+// a YOLO run that stopped for a person.
 const recordedWalkthrough = async (run: Run): Promise<Record<string, ReadonlyArray<string>>> => {
   const merge = [[/^human-/, () => answer("merge")]] as const;
   const built = await run({ config: baseConfig, task: { id: undefined }, asks: merge });
@@ -175,15 +175,14 @@ const recordedWalkthrough = async (run: Run): Promise<Record<string, ReadonlyArr
     setup: (w) => { w.renders = [{ ok: false, reason: "a" }, { ok: false, reason: "b" }]; },
   });
   const notIgnored = await run({
-    config: baseConfig, task: { id: undefined }, asks: merge, setup: (w) => { w.walkthroughFacts = { isIgnored: false, changedLines: 500 }; },
+    config: baseConfig, task: { id: undefined }, asks: merge, setup: (w) => { w.walkthroughIgnored = false; },
   });
-  const yoloFallback = (changedLines: number) => run({
-    config: yoloConfig, task: { id: undefined }, asks: merge,
-    setup: (w) => { w.github.standings = [null]; w.walkthroughFacts = { isIgnored: true, changedLines }; },
+  const yoloStopped = await run({
+    config: yoloConfig, task: { id: undefined }, asks: merge, setup: (w) => { w.github.standings = [null]; },
   });
   return {
     "walkthrough-built": built.steps, "walkthrough-bad-renders": badRenders.steps, "walkthrough-repo-not-ignoring": notIgnored.steps,
-    "walkthrough-yolo-fallback-big": (await yoloFallback(100)).steps, "walkthrough-yolo-fallback-small": (await yoloFallback(99)).steps,
+    "walkthrough-yolo-stopped-for-human": yoloStopped.steps,
   };
 };
 
@@ -209,6 +208,5 @@ test("the step names and kinds of cf@10 equal the committed snapshot; without it
   const steps = committed["free-slot"]["walkthrough-built"] ?? [];
   assert.ok(steps.indexOf("walkthrough-render-1-1:step") < steps.indexOf("human-1:ask") && steps.indexOf("slot-release-0:step") < steps.indexOf("walkthrough-check-1:step"), steps.join(" "));
   assert.ok(!(committed["free-slot"]["yolo-happy-path"] ?? []).some((s) => s.startsWith("walkthrough")), "a YOLO run that merges has no page");
-  assert.ok((committed["free-slot"]["walkthrough-yolo-fallback-big"] ?? []).includes("walkthrough-render-1-1:step"));
-  assert.ok(!(committed["free-slot"]["walkthrough-yolo-fallback-small"] ?? []).some((s) => s.startsWith("walkthrough-render")));
+  assert.ok((committed["free-slot"]["walkthrough-yolo-stopped-for-human"] ?? []).includes("walkthrough-render-1-1:step"));
 });
