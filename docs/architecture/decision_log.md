@@ -2603,13 +2603,15 @@ interference between the two). A container restart already kills everything; thi
   (c) Track groups in memory [not chosen: a reload re-evaluates the module and loses them].
 - **Decision.** `runConfigured` reads the pidfile of its `cwd` before it spawns; if it names a live group (`policy.shouldKillGroup`), it sends SIGKILL to `-pgid` and logs one line. It
   writes its own group id after the spawn and removes the file when it settles, only if the file still names its own group (an attempt killed by its re-run settles after the
-  re-run wrote its file). Same for every caller (verify, e2e, post-merge command, red-test base run). The file is `<os tmpdir>/cf-shell-pids/<encodeURIComponent(cwd)>.pid`: outside the work tree, so `git status` never sees it and `verify` still sees a clean tree, and it
-  survives what the post-merge command (`live`) and the red check do before they run, which is to remove their worktree (`git worktree remove`, `prune`) and add it again
-  (a file in the worktree or in its git admin dir would go with it, and the re-run would find nothing to kill). The first draft kept it in the git dir [not chosen, found in review].
+  re-run wrote its file). Same for every caller (verify, e2e, post-merge command, red-test base run). The file is `<git dir>/cf-shell-pids/<encodeURIComponent(cwd)>.pid`, so `git status` never sees it and `verify` still sees a clean tree. For a linked
+  worktree `<git dir>` is the main repository's `.git`, not the worktree's admin directory `.git/worktrees/<name>`: the post-merge command (`live`) and the red check remove their worktree
+  (`git worktree remove`, `prune`, which delete the admin directory) and add it again before they run, and a file in the worktree or in its admin directory would go with it, so the re-run would find
+  nothing to kill. The adapter reads `.git` with `fs` (a directory, or the `gitdir:` line of a linked worktree's file) and spawns no git; a directory that is no work tree gets a hidden `.cf-shell.pid` in itself.
+  A first draft kept the file in the worktree's own admin directory, then in the temp dir [not chosen: the spec asked for the git dir; the main repository's git dir meets both that and the re-add case].
   Pure parts (`pidfilePath`, `parseGroupId`, `groupOfStat`, `shouldKillGroup`) are in `lib/policy.ts` with table tests; the contract suite runs on the fake and the real adapter.
 - **PID reuse.** A stale file may name a pid that now belongs to something else. Nothing is killed unless the group is alive, is not the server's own process, parent or group, and on
   Linux the process with that id (when it still exists) leads that group (`/proc/<pid>/stat`).
 - **Not changed.** cf@8 to cf@11 steps and their types; no new workflow version.
 - **Rollback.** Revert the adapter change: the pidfile is inert without a reader, and a leftover file is overwritten by the next run.
 
-Reason: operator decision (2026-12-04): a pidfile per working directory, minimal moving parts (its place moved out of the worktree in review); no reliance on interruption propagation from the engine.
+Reason: operator decision (2026-12-04): a pidfile in the worktree's git dir, minimal moving parts (for a linked worktree, the main repository's, found in review); no reliance on interruption propagation from the engine.
