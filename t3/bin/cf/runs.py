@@ -20,6 +20,13 @@ def find_run_id(ref: str, list_runs: Callable[[], list[Run]]) -> str:
     raise CliError(f"no cf run for {ref}")
 
 
+def find_cf_run(ref: str, runs: list[Run]) -> Run:
+    for run in runs:
+        if run.workflow == "cf" and run.title.startswith(ref + " "):
+            return run
+    raise CliError(f"no cf run for {ref}")
+
+
 def cf_runs(runs: list[Run], *, include_ended: bool) -> list[Run]:
     cf = [run for run in runs if run.workflow == "cf"]
     return cf if include_ended else [run for run in cf if run.status not in ENDED_STATUSES]

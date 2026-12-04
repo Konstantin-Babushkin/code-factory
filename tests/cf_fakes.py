@@ -17,6 +17,7 @@ class FakeT3:
     started: Json = None
     answered: Json = None
     calls: list[str] = field(default_factory=list)
+    details: dict[str, list[RunDetail]] = field(default_factory=dict)
 
     def _call(self, name: str, *args: str) -> None:
         self.calls.append(" ".join([name, *args]))
@@ -29,6 +30,9 @@ class FakeT3:
 
     def show_run(self, run_id: str) -> RunDetail:
         self._call("show", run_id)
+        scripted = self.details.get(run_id)
+        if scripted:
+            return scripted.pop(0) if len(scripted) > 1 else scripted[0]
         run = next(r for r in self.runs if r.run_id == run_id)
         return RunDetail(run=run, steps=self.steps.get(run_id, ()), result=None)
 

@@ -13,6 +13,11 @@ Reads repo configs from $CF_WORKFLOWS/config/repos (default ~/.t3/workflows).
       Claude transcripts, the numbers the `budgetUsd` limits use (other providers are not priced)
   cf init <repo-url> [<name>]      new repo: clone to /factory/repos/<name> ($CF_REPOS),
       `t3 project add`, write config/repos/<name>.json from config.example; safe to re-run
+  cf merge-batch <T-NNNN ...> [--size N] [--dry-run]   squash-merge those tasks' PRs in that
+      order, each with `[skip ci]`, in chunks of N (default 10, or mergeBatch.size of the repo
+      config); after a chunk's last merge dispatch the workflows its files would have started,
+      wait for the deploy, then run the repo's postMerge command (L82). --dry-run prints the
+      plan (chunks, workflows to dispatch) and merges nothing
   cf hold <repo> "<reason>" | cf unhold <repo>   new runs of <repo> wait while it is held
       (a failed post-merge live test sets the hold itself); status lists holds
 """

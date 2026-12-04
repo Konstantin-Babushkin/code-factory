@@ -106,6 +106,12 @@ const optionalRepoFields = {
     perTask: Schema.optional(Schema.NullOr(Schema.Number)),
     perDay: Schema.optional(Schema.NullOr(Schema.Number)),
   })),
+  // `cf merge-batch` (L82) reads it, the pipeline does not.
+  mergeBatch: Schema.optional(Schema.Struct({
+    size: Schema.optional(Schema.Number),
+    ignoreWorkflows: Schema.optional(Schema.Array(Schema.String)),
+    deployTimeoutMinutes: Schema.optional(Schema.Number),
+  })),
 };
 // The `runtime` block (L61). `readiness` is any text here so an unknown value reaches policy.runtimeConfig, which
 // names it; a payload that fails to decode would only say that something is wrong.
