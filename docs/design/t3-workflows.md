@@ -123,7 +123,7 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
 - **cf@8 to cf@11** are the registered versions (L72, L75, L83, L84), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
   verify (cf-ports task 3b, L60), the one-step merge (L62) and the runtime path (L61). cf@4 to cf@7 were removed once each had no
   unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@11, which is cf@10 with every step that does external I/O run as `stepTry`: a failure ends in a retry/stop ask that gives the run's slot back (L84); cf@10 is cf@9 plus the walkthrough steps (L83); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
-  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8, cf@9 and cf@10 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
+  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8, cf@9 and cf@10 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*` with the FIFO `cf/slots/<repo>/queue` of L85,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Walkthrough page (cf@10, L83):** before a `human-<k>` ask whose head commit has no page yet (the first ask, and the first after each change round that pushed), steps
   `walkthrough-check-<k>` (PR number, gitignore of `/.pr-walkthroughs/`), `walkthrough-<k>` (an agent, the repo config's `walkthrough` model else the implementer's, writes
