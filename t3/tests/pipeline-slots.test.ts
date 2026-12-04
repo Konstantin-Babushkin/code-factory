@@ -186,6 +186,7 @@ test("cf@9: the review gate keeps its rule, the run gives its slot back there an
 
 // L84: strict FIFO. The repo is full (maxRunning 1); three runs ask for the start slot, the slot is freed one at a time.
 const QUEUE = "cf/slots/app/queue";
+const STARTERS = "cf/slots/app/starters";
 const HOLDER = "run:holder";
 const THIRD_RUN = "run:test0000000000000003";
 const fifo: Cfg = { ...baseConfig, maxRunning: 1, yolo: true };
@@ -268,10 +269,9 @@ test("cf@10: a dead run at the head of the queue is skipped, and the run that en
   assert.deepEqual(stopped.engine.store.get(QUEUE), []);
 });
 
-test("cf@10: a run the review cap refuses does not hold the line up for the run behind it", async () => {
-  const capped: Cfg = { ...fifo, wipReviewCap: 1 };
+test("cf@10: a run the review cap refuses keeps its place in line", async () => {
   const r = await runScenario({
-    version: 10, config: capped, agents: [[/^discuss$/, () => BLOCK]],
+    version: 10, config: { ...fifo, wipReviewCap: 1 }, agents: [[/^discuss$/, () => BLOCK]],
     setup: (_w, e) => {
       e.otherRuns.push({ id: "run:rev", status: "waiting", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
       e.store.set(REVIEWING, ["run:rev"]);
@@ -279,6 +279,51 @@ test("cf@10: a run the review cap refuses does not hold the line up for the run 
     },
   });
   assert.equal(r.outcome.waitingOn, "slot-start-1/wait");
-  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN]);
-  assert.ok(r.engine.signals.includes("cf-slot"), "the run behind is woken");
+  assert.deepEqual(r.engine.store.get(QUEUE), [RUN_ID, SECOND_RUN]);
+  assert.deepEqual(r.engine.store.get(RUNNING) ?? [], []);
+  assert.deepEqual(r.engine.store.get(STARTERS), [RUN_ID]);
+});
+
+test("cf@10: a run without the cap check passes a capped start waiter at the head, which keeps its place", async () => {
+  const gate = gates[1];
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: { ...gate.config, wipReviewCap: 1 }, agents: gate.agents,
+    asks: [[gate.ask, (call, name) => {
+      engine?.otherRuns.push({ id: "run:rev", status: "waiting", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      engine?.store.set(REVIEWING, ["run:rev"]);
+      engine?.store.set(QUEUE, [SECOND_RUN]);
+      engine?.store.set(STARTERS, [SECOND_RUN]);
+      return gate.goOn[0][0][1](call, name);
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.deepEqual(r.engine.store.get(RUNNING), [RUN_ID], "the gate re-acquire got the slot");
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN], "the capped run is still queued");
+  assert.match(r.engine.logs.join("\n"), /slot taken again/);
+});
+
+test("cf@10: a write by a run that steps at the same moment is not lost, and the repo never goes over maxRunning", async () => {
+  const r = await runScenario({
+    version: 10, config: fifo, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: SECOND_RUN, status: "waiting", tags: [] });
+      const entry = e.engine.store.entry;
+      // The other run's step lands just before this run's write of each key: it queues itself, then takes the free slot.
+      const racers: Readonly<Record<string, ReadonlyArray<string>>> = { [QUEUE]: [SECOND_RUN], [RUNNING]: [SECOND_RUN] };
+      const raced = new Set<string>();
+      (e.engine.store as { entry: typeof entry }).entry = ((key: string, schema: never) => {
+        const real = entry(key, schema);
+        const other = racers[key];
+        if (other === undefined) return real;
+        return { ...real, update: (f: never) => {
+          if (!raced.has(key)) { raced.add(key); e.store.set(key, other); }
+          return real.update(f);
+        } };
+      }) as typeof entry;
+    },
+  });
+  assert.equal(r.outcome.waitingOn, "slot-start-1/wait", "the other run took the slot first: this run waits");
+  assert.deepEqual(r.engine.store.get(RUNNING), [SECOND_RUN]);
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN, RUN_ID], "the other run's queue entry survived this run's join");
 });

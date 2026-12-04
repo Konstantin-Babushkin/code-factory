@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
-  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextSlots, slugify, tail, taskId, withId, withoutId,
+  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, joinSlotQueue, slotHolders, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
@@ -75,44 +75,60 @@ test("gateDecision", () => {
   }
 });
 
-test("nextSlots: strict FIFO, room, dead runs, re-join at the tail, already holding, the review cap", () => {
-  const live = new Set(["a", "b", "c", "me"]);
-  type Row = {
-    readonly name: string; readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly max: number; readonly capped?: boolean;
-    readonly want: { readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly isGranted: boolean; readonly isJoined: boolean };
-  };
-  const rows: ReadonlyArray<Row> = [
-    { name: "empty queue, room: joins and is granted at once", running: [], queue: [], max: 1, want: { running: ["me"], queue: [], isGranted: true, isJoined: true } },
-    { name: "no room: joins at the tail and waits", running: ["a"], queue: ["b"], max: 1, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: true } },
-    { name: "room but not the head: waits behind the head", running: [], queue: ["a"], max: 2, want: { running: [], queue: ["a", "me"], isGranted: false, isJoined: true } },
-    { name: "the head with room is granted and leaves the queue", running: ["a"], queue: ["me", "b"], max: 2, want: { running: ["a", "me"], queue: ["b"], isGranted: true, isJoined: false } },
-    { name: "the head with no room keeps its place", running: ["a"], queue: ["me", "b"], max: 1, want: { running: ["a"], queue: ["me", "b"], isGranted: false, isJoined: false } },
-    { name: "a dead head is skipped", running: [], queue: ["gone", "me", "b"], max: 1, want: { running: ["me"], queue: ["b"], isGranted: true, isJoined: false } },
-    { name: "a dead id leaves running and queue", running: ["gone", "a"], queue: ["dead", "b"], max: 2, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: true } },
-    { name: "already holding: stays granted, is not queued, drops out of the queue", running: ["me"], queue: ["me", "a"], max: 1, want: { running: ["me"], queue: ["a"], isGranted: true, isJoined: false } },
-    { name: "already queued once: not duplicated", running: ["a"], queue: ["b", "me", "b", "me"], max: 1, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: false } },
-    { name: "capped: not granted even as the head, and leaves the queue", running: [], queue: ["me", "b"], max: 1, capped: true, want: { running: [], queue: ["b"], isGranted: false, isJoined: false } },
-    { name: "capped: does not join", running: [], queue: ["b"], max: 1, capped: true, want: { running: [], queue: ["b"], isGranted: false, isJoined: false } },
+test("joinSlotQueue: joins once at the tail, drops ended runs and duplicates", () => {
+  const live = new Set(["a", "b", "me"]);
+  const cases: ReadonlyArray<[ReadonlyArray<string>, ReadonlyArray<string>]> = [
+    [[], ["me"]],
+    [["a", "b"], ["a", "b", "me"]],
+    [["gone", "a"], ["a", "me"]],
+    [["a", "me", "b"], ["a", "me", "b"]],
+    [["b", "me", "b", "me"], ["b", "me"]],
   ];
-  for (const r of rows) assert.deepEqual(nextSlots({ running: r.running, queue: r.queue }, live, "me", r.max, r.capped ?? false), r.want, r.name);
+  for (const [queue, want] of cases) assert.deepEqual(joinSlotQueue(queue, live, "me"), want, queue.join());
 });
 
-test("nextSlots: three waiters take the slot in request order whichever of them asks first after a release", () => {
-  const live = new Set(["a", "b", "c"]);
-  let state = { running: [] as ReadonlyArray<string>, queue: [] as ReadonlyArray<string> };
-  const ask = (id: string) => {
-    const step = nextSlots(state, live, id, 1, false);
-    state = { running: step.running, queue: step.queue };
-    return step.isGranted;
+test("slotHolders: only the head takes a slot, with room; dead heads are skipped; the review cap holds a start waiter but not the runs behind it", () => {
+  const live = new Set(["a", "b", "c", "me"]);
+  type Row = {
+    readonly name: string; readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly max: number;
+    readonly starters?: ReadonlyArray<string>; readonly isCapFull?: boolean; readonly want: ReadonlyArray<string>;
   };
-  state = { running: ["x"], queue: [] };
-  live.add("x");
-  assert.deepEqual(["a", "b", "c"].map(ask), [false, false, false]);
-  state = { running: [], queue: state.queue };
+  const rows: ReadonlyArray<Row> = [
+    { name: "the head with room is granted", running: [], queue: ["me"], max: 1, want: ["me"] },
+    { name: "the head with no room waits", running: ["a"], queue: ["me", "b"], max: 1, want: ["a"] },
+    { name: "room but not the head: waits", running: [], queue: ["a", "me"], max: 2, want: [] },
+    { name: "the head with room next to a holder", running: ["a"], queue: ["me", "b"], max: 2, want: ["a", "me"] },
+    { name: "a dead head is skipped", running: [], queue: ["gone", "me", "b"], max: 1, want: ["me"] },
+    { name: "a dead holder drops out", running: ["gone", "a"], queue: ["b", "me"], max: 2, want: ["a"] },
+    { name: "already holding: stays granted, once", running: ["me"], queue: ["a"], max: 1, want: ["me"] },
+    { name: "not in the queue at all: nothing", running: [], queue: ["a"], max: 1, want: [] },
+    { name: "capped start waiter at the head is not granted", running: [], queue: ["me", "b"], max: 1, starters: ["me", "b"], isCapFull: true, want: [] },
+    { name: "the run behind a capped head passes it", running: [], queue: ["a", "me"], max: 1, starters: ["a"], isCapFull: true, want: ["me"] },
+    { name: "a start waiter is not held while the cap has room", running: [], queue: ["a", "me"], max: 1, starters: ["a"], isCapFull: false, want: [] },
+    { name: "a full cap holds only start waiters: the head that is no starter keeps its place", running: [], queue: ["a", "me"], max: 1, starters: ["me"], isCapFull: true, want: [] },
+    { name: "the capped head keeps its place once the cap frees", running: [], queue: ["a", "me"], max: 1, starters: ["a", "me"], isCapFull: false, want: [] },
+  ];
+  for (const r of rows) {
+    const got = slotHolders(r.running, { queue: r.queue, starters: r.starters ?? [], live, runId: "me", maxRunning: r.max, isCapFull: r.isCapFull ?? false });
+    assert.deepEqual(got, r.want, r.name);
+  }
+});
+
+test("slotHolders: three waiters take the slot in request order whichever of them asks first after a release", () => {
+  const live = new Set(["a", "b", "c"]);
+  let queue: ReadonlyArray<string> = [];
+  for (const id of ["a", "b", "c"]) queue = joinSlotQueue(queue, live, id);
+  let running: ReadonlyArray<string> = [];
+  const ask = (id: string): boolean => {
+    running = slotHolders(running, { queue, starters: [], live, runId: id, maxRunning: 1, isCapFull: false });
+    return running.includes(id);
+  };
   assert.deepEqual([ask("c"), ask("b"), ask("a")], [false, false, true]);
-  state = { running: [], queue: state.queue };
+  queue = queue.filter((x) => x !== "a");
+  running = [];
   assert.deepEqual([ask("c"), ask("b")], [false, true]);
-  state = { running: [], queue: state.queue };
+  queue = queue.filter((x) => x !== "b");
+  running = [];
   assert.equal(ask("c"), true);
 });
 
