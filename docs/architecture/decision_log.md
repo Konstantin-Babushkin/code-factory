@@ -2151,7 +2151,8 @@ watcher skill (`cf answer` etc.), so task state keeps its one writer.
   is dropped and logged with the update id and the reason, never its text; its update is still confirmed. Keys: `telegramChatTokenFile` (the bridge's own bot: one `getUpdates`
   consumer per token; L71 lets it be cf-watch's `telegramTokenFile`, which only sends), `chatId` (shared with cf-watch), `telegramOperatorId` (no default). With any of
   the three unset the tick ends `skipped` naming the key (T-0229: skipped runs stay out of `t3 workflow list`; a `stopped` tick every minute flooded it) and calls neither Telegram nor T3, and `cf-watch` alerts once per distinct set of missing keys
-  (`chat-bridge` ledger key; there is no `doctor` command, this alert is the report). The token file must be mode 0600: the adapter refuses another mode before
+  (`chat-bridge` ledger key; there is no `doctor` command, this alert is the report). A tick whose cycle ran and accepted, dropped, sent and replied to nothing also ends `skipped`, with the
+  summary as its reason (T-0103: 1440 completed runs a day for nothing); a tick that did any of them ends `completed` with its summary, and a failed poll still ends `stopped`. The token file must be mode 0600: the adapter refuses another mode before
   any request, and reads the file at every call.
 - **State.** One store entry, `cf/tg/state` = `{offset, queue}`, written only by the cycle. A batch of updates is queued and the offset moved past it in one write, so a
   restart neither replays nor loses a message (Telegram re-sends an update it was not confirmed; one below the offset or already queued is ignored). The queue holds the
