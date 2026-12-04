@@ -38,6 +38,20 @@ test("stepTry: a body that returns is done with its value, one that throws is fa
   assert.deepEqual(tries[0]?.args[1], { returns });
 });
 
+test("stepTry with retry: T3 gets the retry count and an exponential schedule from the first wait; without Schedule it throws", async () => {
+  const { fake, engine, run } = setup();
+  const returns = schema<string>();
+  assert.deepEqual(
+    await run(engine.stepTry("net", returns, function* () { yield* engine.logInfo("running"); return "fine"; }, { retry: { times: 3, seconds: 30 } })),
+    { outcome: "done", value: "fine" },
+  );
+  const tries = fake.calls.filter((c) => c.op === "T3.step.try");
+  assert.deepEqual(tries[0]?.args[1], { returns, retry: { times: 3, schedule: { exponential: "30 seconds" } } });
+  assert.deepEqual(fake.calls.filter((c) => c.op === "Schedule.exponential").map((c) => c.args), [["30 seconds"]]);
+  const bare = createT3Engine({ ...fake.globals, Schedule: undefined });
+  assert.throws(() => bare.engine.stepTry("net", returns, function* () { yield* bare.engine.logInfo("x"); return "x"; }, { retry: { times: 1, seconds: 1 } }), /Schedule/);
+});
+
 test("attempt: the body's value is done, a failing effect inside it is failed with its message; the step goes on", async () => {
   const { fake, engine, run } = setup();
   assert.deepEqual(await run(engine.attempt(function* () { yield* engine.logInfo("inside"); return 7; })), { outcome: "done", value: 7 });

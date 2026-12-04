@@ -4,7 +4,9 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@8, cf@9 and cf@10, the registered versions (L59, L60, L61, L62, L72, L75, L83): `d.version` is the only switch inside it.
+// This is the body of cf@8 to cf@11, the registered versions (L59, L60, L61, L62, L72, L75, L83, L84): `d.version` is the only switch inside it.
+// cf@11 runs every step with external I/O that can throw as `stepTry` (`guarded`): an idempotent one retries with backoff, then every one asks a
+// person (retry / stop) like a failed agent step, and the ask frees the run's slot when it holds one; cf@8 to cf@10 keep the plain `step`.
 // cf@10 adds the steps `walkthrough-check-<k>`, `walkthrough-<k>`, `walkthrough-render-<k>-<a>` and `walkthrough-skip-<k>` before a
 // `human-<k>` ask whose head commit has no page yet (`walkthrough`); cf@8 and cf@9 have none of them.
 // cf@9 adds the steps `slot-release-<ask>-<k>` and `slot-<ask>-<k>-<i>` around the spec gate, the plan gate and the failed-step ask
@@ -276,7 +278,11 @@ export type Pipeline = {
 
 // What the log lines of a run name.
 type RunName = { readonly id: string; readonly runId: string };
-type Who = { label: string; id: string; budget: BudgetModule.Budget | null; task: Task; runId: string };
+// `slot.isHeld` follows the run's running slot through the body (the body replays from the top, so it is always rebuilt the same way):
+// a failed step frees a slot at its ask only if the run holds one (policy.releasesSlotAtAsk).
+type Who = {
+  label: string; id: string; budget: BudgetModule.Budget | null; task: Task; runId: string; slot: { isHeld: boolean };
+};
 type Ctx = {
   task: Task; cfg: Cfg; id: string; runId: string; who: Who; branch: string; spec: Spec; prompts: Prompts;
   // null: no runtime check in this run (the repo did not switch it on).
@@ -410,7 +416,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   function* gateAgent(who: Who, n: string): Flow<void> {
     const limits = who.budget;
     if (limits !== null) {
-      const b = yield* e.step(`${n}/budget?`, S.budgetCheck, () => checkBudget(who.id, limits));
+      const b = yield* guarded(who, `${n}/budget?`, S.budgetCheck, () => checkBudget(who.id, limits));
       if (b.verdict === "stop-task") return yield* e.stop(B.budgetStopReason(b.taskUsd, limits.perTask as number));
     }
     yield* awaitPauseEnd(n);
@@ -424,13 +430,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   ): Flow<Answer | null> {
     const { task, runId } = who;
     const holdSlotWhenBlocked = task.config.holdSlotWhenBlocked ?? false;
-    if (!P.releasesSlotAtAsk({ version: d.version, holdSlotWhenBlocked, ask: kind })) return yield* e.ask(name, options);
+    if (!P.releasesSlotAtAsk({ version: d.version, holdSlotWhenBlocked, ask: kind, isSlotHeld: who.slot.isHeld })) return yield* e.ask(name, options);
     yield* e.step(`slot-release-${tag}`, S.void, function* () {
       yield* releaseSlot(task.repo, runId);
       yield* e.logInfo(`${who.id} slot released while waiting at the ${kind} ask ${name} (run ${runId})`);
     });
+    who.slot.isHeld = false;
     const answer = yield* e.ask(name, options);
-    if (answer !== null && isGoingOn(answer)) yield* acquire(task, runId, tag, false, `after the ${kind} ask ${name}`);
+    if (answer !== null && isGoingOn(answer)) yield* acquire(who, tag, false, `after the ${kind} ask ${name}`);
     return answer;
   }
 
@@ -451,6 +458,37 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     if (ans === null || ans.choice === "stop") return yield* e.stop(`agent ${name} failed: ${reason}`);
   }
 
+  // cf@11 (L84): a step with external I/O that failed after its retries (idempotent ones retry first, `once` ones never do) asks a
+  // person (retry / stop), like a failed agent step. The ask frees the run's slot if it holds one (`askPerson`); a retry takes one
+  // again, and the step runs again under the name `<step>#<n>`. Stop, or no answer in 3 days, ends the run.
+  function* settleStepFailure(who: Who, name: string, n: string, reason: string): Flow<void> {
+    yield* e.logInfo(`${who.id} step ${n} failed: ${P.cut(reason, 300)}`);
+    const ans = yield* askPerson(who, "failure", `failed-${n}`, `${n}/failed`, {
+      title: `${who.label}: step ${n} failed`,
+      kind: "failure",
+      choices: [{ value: "retry", description: "Run the step again" }, { value: "stop", description: "Stop the task" }],
+      data: { reason },
+      timeout: "3 days",
+    }, (answer) => answer.choice !== "stop");
+    if (ans === null || ans.choice === "stop") return yield* e.stop(`step ${name} failed: ${reason}`);
+  }
+
+  // Every step with external I/O goes through here. Before cf@11 it is a plain `e.step`, whose failure pauses the run at the
+  // engine (nothing of cf runs, and the run keeps its slot). From cf@11 the step is `stepTry` (policy.stepClassOf says how it
+  // retries); a name the table does not know is treated as `once`.
+  function* guarded<A>(who: Who, name: string, returns: Sch<A>, body: () => Flow<A>): Flow<A> {
+    if (!P.asksAtStepFailure(d.version)) return yield* e.step(name, returns, body);
+    const cls = P.stepClassOf(name) ?? "once";
+    if (cls === "plain") return yield* e.step(name, returns, body);
+    const retry = P.stepRetryOf(cls);
+    for (let a = 1; ; a++) {
+      const n = a === 1 ? name : `${name}#${a}`;
+      const res = yield* e.stepTry(n, returns, body, ...(retry === null ? [] : [{ retry }]));
+      if (res.outcome === "done") return res.value;
+      yield* settleStepFailure(who, name, n, res.reason);
+    }
+  }
+
   // Every agent call goes through here: honours the spend limits and the pause switch, turns a usage-limit
   // failure into a global pause + retry, and asks a person (retry / stop) on any other failure.
   function* runAgent<A>(who: Who, name: string, opts: AgentOptions<A>): Flow<{ value: A; thread: Thread }> {
@@ -467,14 +505,18 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   }
 
   // `taken` names the line said, inside the step that got the slot, when it does.
-  function* acquire(task: Task, runId: string, phase: string, checkReview: boolean, taken: string | null = null): Flow<void> {
+  function* acquire(who: Who, phase: string, checkReview: boolean, taken: string | null = null): Flow<void> {
+    const { task, runId } = who;
     for (let i = 1; ; i++) {
       const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, function* () {
         const isGot = yield* tryAcquire(task.repo, runId, task.config, checkReview);
         if (isGot && taken !== null) yield* e.logInfo(`${task.id ?? task.title} slot taken again (run ${runId}): ${taken}`);
         return isGot;
       });
-      if (got) return;
+      if (got) {
+        who.slot.isHeld = true;
+        return;
+      }
       yield* e.wait(`slot-${phase}-${i}/wait`, { channel: "cf-slot", timeout: "10 minutes" });
     }
   }
@@ -528,7 +570,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // hands it to the implementer like a failed verify (same cap); null = go on to the review.
   function* redCheck(ctx: Ctx, at: Handoff, k: string, head: string): Flow<Check | null> {
     const { cfg, spec } = ctx;
-    const found = yield* e.step(`red-check-${k}`, S.redCheck, io(() => d.git.redCheck({
+    const found = yield* guarded(ctx.who, `red-check-${k}`, S.redCheck, io(() => d.git.redCheck({
       worktree: at.worktreePath, project: cfg.project, baseRef: cfg.baseRef, runId: ctx.runId, testCommand: cfg.testCommand ?? null,
     })));
     const verdict = P.redCheckVerdict(spec.kind, found.files);
@@ -687,7 +729,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   }
 
   function* stopRound(ctx: Ctx, rt: PolicyModule.RuntimeSettings, tag: string, plan: RuntimePlan, verdict: Acceptance | null): Flow<RuntimeStop> {
-    return yield* e.step(`rt-stop-${tag}`, S.runtimeStop, () => stopStack(ctx, rt, plan, verdict));
+    return yield* guarded(ctx.who, `rt-stop-${tag}`, S.runtimeStop, () => stopStack(ctx, rt, plan, verdict));
   }
 
   // One acceptance round on the runtime path: plan → lock → start → agent → stop. A product that does not start is a failed
@@ -706,7 +748,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const tag = `${c}-${r}${a === 1 ? "" : `#${a}`}`;
       yield* gateAgent(who, n);
 
-      const plan = yield* e.step(`rt-plan-${tag}`, S.runtimePlan, ioSaying(
+      const plan = yield* guarded(ctx.who, `rt-plan-${tag}`, S.runtimePlan, ioSaying(
         planStack(ctx.runId, "pre", rt, at.worktreePath), (made) => sayRuntime(ctx, made.project, planLine(made))));
       const planVerdict = P.runtimeVerdict(plan.outcome);
       if (planVerdict === "stop") return yield* e.stop(`runtime check ${plan.outcome}: ${plan.detail}`);
@@ -715,7 +757,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       }
       if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, tag, plan.project);
 
-      const started = yield* e.step(`rt-start-${tag}`, S.runtimeStart, ioSaying(
+      const started = yield* guarded(ctx.who, `rt-start-${tag}`, S.runtimeStart, ioSaying(
         startStack(ctx, rt, "pre", at.worktreePath, commit, plan.project, (project, services, logTail) => runtimeBrief(ctx, rt, commit, project, services, logTail)),
         (began) => sayRuntime(ctx, began.project, startLine(began))));
       const startVerdict = P.runtimeVerdict(started.outcome);
@@ -793,13 +835,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const safe = (text: string): string => d.runtime.redact(text, rt.envFile);
     const command = postMerge.command;
     if (command !== null) {
-      const ran = yield* e.step("pm-command", S.live, ioSaying(async () => {
+      const ran = yield* guarded(ctx.who, "pm-command", S.live, ioSaying(async () => {
         const run = await d.git.commandIn({ dir: base.dir, command, timeoutMinutes: postMerge.timeoutMinutes });
         return { ...run, tail: safe(run.tail) };
       }, (result) => say(`command ${result.ok ? "passed" : "failed"}`)));
       if (!ran.ok) return { stage: "command", command, tail: ran.tail };
     }
-    const plan = yield* e.step("pm-plan", S.runtimePlan, ioSaying(planStack(ctx.runId, "post", rt, base.dir), (made) => {
+    const plan = yield* guarded(ctx.who, "pm-plan", S.runtimePlan, ioSaying(planStack(ctx.runId, "post", rt, base.dir), (made) => {
       at.project = made.project === "" ? "-" : made.project;
       return say(planLine(made));
     }));
@@ -807,7 +849,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     if (plan.outcome !== "ready") return { stage: "plan", outcome: plan.outcome, detail: plan.detail };
     if (plan.conflicts.length > 0) yield* awaitRuntimeLock(ctx, "pm", plan.project);
 
-    const started = yield* e.step("pm-start", S.runtimeStart, ioSaying(
+    const started = yield* guarded(ctx.who, "pm-start", S.runtimeStart, ioSaying(
       startStack(ctx, rt, "post", base.dir, base.tip, plan.project, (project, services, logTail) => liveCheckBrief(ctx, rt, prRef.url, base, project, services, logTail)),
       (began) => {
         at.project = began.project;
@@ -824,7 +866,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         workspace: { type: "worktree", baseRef: base.tip, branch: `${ctx.branch}--live-check` }, brief: started.brief,
       });
     }
-    const stopped = yield* e.step("pm-stop", S.postStop, () => stopPostStack(ctx, rt, plan, res, say));
+    const stopped = yield* guarded(ctx.who, "pm-stop", S.postStop, () => stopPostStack(ctx, rt, plan, res, say));
 
     if (started.outcome !== "started") return { stage: "start", outcome: started.outcome, detail: started.detail };
     if (stopped.report === null) return { stage: "agent", reason: stopped.failure };
@@ -844,7 +886,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const isRequested = viaAct.kind === "requested";
     let revertPr: string | null;
     if (isRequested) {
-      revertPr = yield* e.step(`${step}-revert-find`, S.stringOrNull, io(async () => {
+      revertPr = yield* guarded(ctx.who, `${step}-revert-find`, S.stringOrNull, io(async () => {
         const found = await d.github.findRevertPr(pr, `${ctx.id}: ${ctx.task.title}`);
         return found.kind === "found" ? found.url : null;
       }));
@@ -873,7 +915,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         ? { outcome: "not-on-base", tip: "", mergeCommit: "", dir: "", detail: `could not read the PR: ${P.prFailureText(read)}` }
         : await d.git.prepareBase({ project: ctx.cfg.project, baseRef: ctx.cfg.baseRef, runId: ctx.runId, mergeCommit: read.pr.mergeCommit });
     };
-    const base = yield* e.step("pm-base", S.postBase, function* (): Flow<PostBase> {
+    const base = yield* guarded(ctx.who, "pm-base", S.postBase, function* (): Flow<PostBase> {
       const found = yield* e.promise(async (): Promise<PostBase> => {
         let tried = await tryBase();
         for (let attempt = 1; attempt < POST_BASE_TRIES && P.isPostBaseRetryable(tried.outcome); attempt++) {
@@ -896,7 +938,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       : yield* checkMergedBase(ctx, rt, prRef, postMerge, base, say, at);
 
     const verdict = P.postMergeVerdict(end);
-    yield* e.step("pm-drop", S.string, ioSaying(() => d.git.dropBase({ project: ctx.cfg.project, runId: ctx.runId }), function* (dropped) {
+    yield* guarded(ctx.who, "pm-drop", S.string, ioSaying(() => d.git.dropBase({ project: ctx.cfg.project, runId: ctx.runId }), function* (dropped) {
       yield* say(dropped === "" ? "worktree removed" : `worktree not removed: ${dropped}`);
       yield* say(`verdict ${verdict.kind}${verdict.kind === "pass" ? "" : `: ${verdict.reason}`}`);
     }));
@@ -931,13 +973,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       for (let i = 1; ; i++) {
         const k = `${c}-${r}-${i}`;
         const at = h;
-        const rb = yield* e.step(`rebase-${k}`, S.rebase, io(() => d.git.rebase(at.worktreePath, cfg.baseRef)));
+        const rb = yield* guarded(who, `rebase-${k}`, S.rebase, io(() => d.git.rebase(at.worktreePath, cfg.baseRef)));
         let failed: Check | null = null;
         if (rb.ok) {
-          const v = yield* e.step(`verify-${k}`, S.check, io(() => d.git.verify(at.worktreePath, cfg.baseRef, cfg.verifyCommand)));
+          const v = yield* guarded(who, `verify-${k}`, S.check, io(() => d.git.verify(at.worktreePath, cfg.baseRef, cfg.verifyCommand)));
           failed = v.ok ? null : v;
           if (v.ok && cfg.e2eCommand) {
-            const x = yield* e.step(`e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
+            const x = yield* guarded(who, `e2e-${k}`, S.check, io(() => d.git.e2e(at.worktreePath, cfg.e2eCommand)));
             failed = x.ok ? null : x;
           }
           if (!failed) failed = yield* redCheck(ctx, at, k, v.head);
@@ -1062,7 +1104,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const id = task.id ?? (yield* e.step("id", S.string, allocateId));
     const label = `${id} ${task.title}`;
     const budget = B.budgetSettings(cfg);
-    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null, task, runId };
+    const who: Who = { label, id, budget: B.isBudgetOn(budget) ? budget : null, task, runId, slot: { isHeld: false } };
     yield* e.title(label);
     yield* e.tags(["cf", task.repo, id, ...(task.source ? ["debt"] : [])]);
     if (P.isSameModel(cfg.implementer, cfg.reviewer)) return yield* e.stop("reviewer must use a different model than the implementer");
@@ -1074,12 +1116,12 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
     const runtime = runtimeConfig.kind === "on" ? runtimeConfig.settings : null;
     const branch = P.branchFor(id, task.title);
-    const prompts = yield* e.step("prompts", S.prompts, io(() => d.prompts.load())); // pinned per run
+    const prompts = yield* guarded(who, "prompts", S.prompts, io(() => d.prompts.load())); // pinned per run
     const rules = prompts.rules;
 
     yield* awaitHold(task.repo);
-    yield* acquire(task, runId, "start", true);
-    if (runtime !== null) yield* e.step("rt-orphans", S.runIds, () => stopOrphans({ id, runId }, runtime));
+    yield* acquire(who, "start", true);
+    if (runtime !== null) yield* guarded(who, "rt-orphans", S.runIds, () => stopOrphans({ id, runId }, runtime));
 
     // discuss → spec gate
     const disc = yield* runAgent(who, "discuss", {
@@ -1114,7 +1156,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const ctx: Ctx = { task, cfg, id, runId, who, branch, spec, prompts, runtime };
     let done = yield* cycle(ctx, thread, impl.value, 1);
 
-    const pr = yield* e.step("publish-pr", S.pr, function* () {
+    const pr = yield* guarded(who, "publish-pr", S.pr, function* () {
       const h = done.handoff;
       yield* e.promise(() => d.git.push(h.worktreePath, branch));
       const existing = yield* e.promise(() => d.github.findPrForBranch(h.worktreePath, branch));
@@ -1147,7 +1189,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     }
     let mergeRefusal: string | null = null;
     function* yoloMerge(): Flow<RunResult | null> {
-      yield* e.step("yolo-ready", S.void, () => readyIfDraft(prRef));
+      yield* guarded(who, "yolo-ready", S.void, () => readyIfDraft(prRef));
       yield* e.sleep("yolo-settle-0", "2 minutes"); // let CI register its checks: "none" must not mean "not started"
       let fixes = 0;
       for (let k = 1; ; k++) {
@@ -1168,13 +1210,13 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           if (fixes > cfg.maxReviewRounds) return yield* e.stop(`merge still conflicts after ${cfg.maxReviewRounds} fix rounds: ${P.cut(merged.reason, 300)}`);
           // 20000 + k is clear of the failing-checks rounds (10000 + k) and the human gate (k + 1)
           done = yield* cycle(ctx, thread, done.handoff, 20000 + k);
-          since = (yield* e.step(`yolo-merge-push-${k}`, S.pushed, pushBranch())).at;
+          since = (yield* guarded(who, `yolo-merge-push-${k}`, S.pushed, pushBranch())).at;
           yield* e.sleep(`yolo-merge-settle-${k}`, "2 minutes");
           continue;
         }
         fixes++;
         if (fixes > cfg.maxReviewRounds) return yield* e.stop(`checks still failing after ${cfg.maxReviewRounds} fix rounds`);
-        const failing = yield* e.step(`yolo-checks-read-${k}`, S.string, io(async () => {
+        const failing = yield* guarded(who, `yolo-checks-read-${k}`, S.string, io(async () => {
           const read = await d.github.readChecks(prRef);
           return read.kind === "read" ? P.failingChecksText(read.checks) : `(could not read the checks: ${P.prFailureText(read)})`;
         }));
@@ -1185,7 +1227,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         });
         // 10000 + k stays clear of the human gate's k + 1 (at most ~400 polls), so cycle step names never repeat
         done = yield* cycle(ctx, thread, fixed.value, 10000 + k);
-        since = (yield* e.step(`yolo-push-${k}`, S.pushed, pushBranch())).at;
+        since = (yield* guarded(who, `yolo-push-${k}`, S.pushed, pushBranch())).at;
         yield* e.sleep(`yolo-settle-${k}`, "2 minutes");
       }
       const result: RunResult = { pr: pr.url, outcome: "merged", changes: 0, commit: done.handoff.commit };
@@ -1193,7 +1235,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const liveCommand = postMerge.command;
       if (liveCommand === null) return result;
 
-      const live = yield* e.step("yolo-live", S.live, io(() => d.git.live({
+      const live = yield* guarded(who, "yolo-live", S.live, io(() => d.git.live({
         project: cfg.project, baseRef: cfg.baseRef, runId, command: liveCommand, timeoutMinutes: postMerge.timeoutMinutes,
       })));
       if (live.ok) return { ...result, outcome: "merged, live test passed" };
@@ -1213,6 +1255,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       yield* releaseSlot(task.repo, runId);
       yield* markReviewing(task.repo, runId);
     });
+    who.slot.isHeld = false;
 
     // Human gate: an ask, polled every 2 hours against GitHub (merged / closed / changes requested).
     // cf@10 (L83): a page for the head the person is about to look at, built once per head (k also counts the polls).
@@ -1238,7 +1281,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       });
       let feedback: string;
       if (answer === null) {
-        const p = yield* e.step(`pr-poll-${k}`, S.prPoll, function* (): Flow<PrPoll> {
+        const p = yield* guarded(who, `pr-poll-${k}`, S.prPoll, function* (): Flow<PrPoll> {
           const read = yield* e.promise(() => d.github.readPr(prRef, { since }));
           if (read.kind === "read") return { state: read.pr.state, changesRequested: P.changesRequestedSince(read.pr.reviews, since) };
           yield* e.logInfo(`${label} pr-poll-${k}: could not read ${pr.url}, state unknown until the next poll: ${P.prFailureText(read)}`);
@@ -1249,20 +1292,20 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         if (!p.changesRequested) continue;
         feedback = `GitHub review requested changes — ${p.changesRequested}`;
       } else if (answer.choice === "merge") {
-        yield* e.step(`ready-${k}`, S.void, () => readyIfDraft(prRef));
-        yield* e.step(`merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
+        yield* guarded(who, `ready-${k}`, S.void, () => readyIfDraft(prRef));
+        yield* guarded(who, `merge-${k}`, S.void, () => mergeIfOpen(cfg, prRef));
         const result: RunResult = { pr: pr.url, outcome: "merged", changes, commit: done.handoff.commit };
         return ctx.runtime === null ? result : yield* postMergeCheck(ctx, ctx.runtime, prRef, postMerge, result);
       } else if (answer.choice === "close") {
-        yield* e.step(`close-${k}`, S.void, () => closePr(prRef));
+        yield* guarded(who, `close-${k}`, S.void, () => closePr(prRef));
         return yield* e.stop(`closed by reviewer: ${answer.reason ?? ""}`);
       } else {
         feedback = answer.reason ?? "";
       }
       changes++;
       if (changes > cfg.maxHumanRounds) return yield* e.stop(`more than ${cfg.maxHumanRounds} change rounds`);
-      yield* acquire(task, runId, `h${k}`, false);
-      const comments = yield* e.step(`feedback-${k}`, S.string, io(async () => {
+      yield* acquire(who, `h${k}`, false);
+      const comments = yield* guarded(who, `feedback-${k}`, S.string, io(async () => {
         const read = await d.github.readPr(prRef);
         return read.kind === "read" ? P.feedbackText(read.pr.comments) : `(could not read the PR comments: ${P.prFailureText(read)})`;
       }));
@@ -1273,8 +1316,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           "Address them, commit, re-run verify, and submit the output again."].join("\n"),
       });
       done = yield* cycle(ctx, thread, fixed.value, k + 1);
-      since = (yield* e.step(`push-${k}`, S.pushed, pushBranch())).at;
+      since = (yield* guarded(who, `push-${k}`, S.pushed, pushBranch())).at;
       yield* e.step(`slot-release-${k}`, S.void, () => releaseSlot(task.repo, runId));
+      who.slot.isHeld = false;
     }
     return yield* e.stop("human gate: too many polls");
   }

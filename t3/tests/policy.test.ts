@@ -13,6 +13,7 @@ import {
   agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
   hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
   WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
+  asksAtStepFailure, stepClassOf, stepRetryOf, STEP_RETRY, type StepClass,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -87,18 +88,58 @@ test("nextRunning: joins when there is room, drops ended runs, idempotent", () =
   for (const [current, max, want] of cases) assert.deepEqual(nextRunning(current, live, "me", max), want);
 });
 
-test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks", () => {
+test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks; from cf@11 only if the run holds one", () => {
   const asks: ReadonlyArray<BlockedAsk> = ["spec", "plan", "failure"];
-  const cases: ReadonlyArray<[number, boolean, boolean]> = [
-    [8, false, false],
-    [8, true, false],
-    [9, false, true],
-    [9, true, false],
-    [10, false, true],
+  // version, holdSlotWhenBlocked, isSlotHeld, frees
+  const cases: ReadonlyArray<[number, boolean, boolean, boolean]> = [
+    [8, false, true, false],
+    [8, true, true, false],
+    [9, false, true, true],
+    [9, false, false, true],
+    [9, true, true, false],
+    [10, false, true, true],
+    [10, false, false, true],
+    [11, false, true, true],
+    [11, false, false, false],
+    [11, true, true, false],
+    [11, true, false, false],
+    [12, false, true, true],
   ];
-  for (const [version, holdSlotWhenBlocked, want] of cases) {
-    for (const ask of asks) assert.equal(releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask }), want, `cf@${version} hold ${holdSlotWhenBlocked} ${ask}`);
+  for (const [version, holdSlotWhenBlocked, isSlotHeld, want] of cases) {
+    for (const ask of asks) {
+      assert.equal(releasesSlotAtAsk({ version, holdSlotWhenBlocked, ask, isSlotHeld }), want, `cf@${version} hold ${holdSlotWhenBlocked} held ${isSlotHeld} ${ask}`);
+    }
   }
+});
+
+test("asksAtStepFailure: cf@11 and later only", () => {
+  for (const [version, want] of [[8, false], [9, false], [10, false], [11, true], [12, true]] as const) assert.equal(asksAtStepFailure(version), want, `cf@${version}`);
+});
+
+test("stepClassOf: idempotent, once and plain steps by name, `#<n>` of a later try ignored; an unknown name is null", () => {
+  const cases: ReadonlyArray<[string, StepClass | null]> = [
+    ["id", "plain"], ["pushed-at-0", "plain"], ["discuss/pause-check-1", "plain"], ["discuss/limit", "plain"], ["slot-start-1", "plain"],
+    ["slot-release-0", "plain"], ["slot-failed-rebase-1-1-1-1", "plain"], ["hold-check-1", "plain"], ["rt-lock-1-1-1", "plain"], ["pm-hold", "plain"],
+    ["yolo-hold", "plain"], ["walkthrough-check-1", "plain"], ["walkthrough-render-1-1", "plain"], ["walkthrough-skip-2", "plain"],
+    ["yolo-ready", "once"], ["ready-3", "once"], ["merge-3", "once"], ["close-1", "once"], ["rt-start-1-1", "once"], ["rt-start-1-2#2", "once"],
+    ["pm-start", "once"], ["pm-command", "once"], ["yolo-live", "once"],
+    ["discuss/budget?", "idempotent"], ["accept-1-1#2/budget?", "idempotent"], ["prompts", "idempotent"], ["rt-orphans", "idempotent"],
+    ["publish-pr", "idempotent"], ["pm-base", "idempotent"], ["pm-plan", "idempotent"], ["pm-stop", "idempotent"], ["pm-drop", "idempotent"],
+    ["rebase-1-1-1", "idempotent"], ["rebase-1-1-1#2", "idempotent"], ["verify-1-1-1", "idempotent"], ["e2e-1-1-1", "idempotent"],
+    ["red-check-1-1-1", "idempotent"], ["rt-plan-1-1", "idempotent"], ["rt-stop-1-1", "idempotent"], ["yolo-checks-read-1", "idempotent"],
+    ["yolo-merge-push-1", "idempotent"], ["yolo-push-1", "idempotent"], ["push-2", "idempotent"], ["feedback-2", "idempotent"],
+    ["pr-poll-4", "idempotent"], ["yolo-revert-find", "idempotent"], ["pm-revert-find", "idempotent"],
+    ["yolo-merge-1", "plain"], ["yolo-revert", "plain"], ["pm-revert", "plain"], ["yolo-merge-state-1", null], ["something-new", null],
+  ];
+  for (const [name, want] of cases) assert.equal(stepClassOf(name), want, name);
+});
+
+test("stepRetryOf: only an idempotent step retries, a bounded number of times", () => {
+  assert.deepEqual(stepRetryOf("idempotent"), STEP_RETRY);
+  assert.equal(stepRetryOf("once"), null);
+  assert.equal(stepRetryOf("plain"), null);
+  assert.ok(Number.isInteger(STEP_RETRY.times) && STEP_RETRY.times >= 1 && STEP_RETRY.times <= 5, "bounded");
+  assert.ok(STEP_RETRY.seconds * (2 ** STEP_RETRY.times - 1) <= 15 * 60, "the retries together take at most 15 minutes");
 });
 
 test("isReviewCapReached counts only other live runs", () => {

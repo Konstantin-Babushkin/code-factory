@@ -189,5 +189,12 @@ export const createFakeT3 = (): FakeT3 => {
     Tick: { Type: { scheduledAt: "" } },
   };
 
-  return { globals: { T3: t3Global, Effect: effectGlobal, Option: optionGlobal, Schema: schemaGlobal }, calls, script };
+  const scheduleGlobal: typeof Schedule = {
+    exponential: (base) => {
+      record("Schedule.exponential", base);
+      return { exponential: base };
+    },
+  };
+
+  return { globals: { T3: t3Global, Effect: effectGlobal, Option: optionGlobal, Schema: schemaGlobal, Schedule: scheduleGlobal }, calls, script };
 };

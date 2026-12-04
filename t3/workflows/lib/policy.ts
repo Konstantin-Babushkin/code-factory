@@ -207,12 +207,47 @@ export const isReviewCapReached = (
 
 // cf@9 (L75): an ask that waits on a person frees the run's running slot unless the repo keeps it (`holdSlotWhenBlocked`).
 // cf@8 never frees it here, whatever the flag says. The review gate has its own rule (it also counts as reviewing).
+// cf@11 (L84): a run frees a slot only if it holds one (`isSlotHeld`): a step that fails before the start slot or while the run
+// waits at the review gate asks a person too, and a retry there must not take a slot the run never had. cf@9 and cf@10 ignore `isSlotHeld`.
 export type BlockedAsk = "spec" | "plan" | "failure";
 export const FIRST_VERSION_FREEING_SLOT_AT_ASK = 9;
+export const FIRST_VERSION_ASKING_AT_STEP_FAILURE = 11;
 const SLOT_FREEING_ASKS: ReadonlySet<BlockedAsk> = new Set<BlockedAsk>(["spec", "plan", "failure"]);
 export const releasesSlotAtAsk = (
-  args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
-): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
+  args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk; readonly isSlotHeld: boolean },
+): boolean =>
+  args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask)
+  && (args.version < FIRST_VERSION_ASKING_AT_STEP_FAILURE || args.isSlotHeld);
+
+// cf@11 (L84): a step with external I/O that throws is data, not an engine pause (a paused run keeps its slot, and counts as live
+// for ever). `idempotent` steps retry inside the step first, `once` steps never run twice by themselves, `plain` steps are store
+// or clock work, or handle their own failure, and stay as they were.
+export const asksAtStepFailure = (version: number): boolean => version >= FIRST_VERSION_ASKING_AT_STEP_FAILURE;
+export type StepClass = "idempotent" | "once" | "plain";
+// Bounded: `times` more tries after the first, the wait before try n is `seconds` * 2^(n-1): 30 s, 60 s, 120 s. A longer outage reaches the ask.
+export const STEP_RETRY = { times: 3, seconds: 30 } as const;
+export type StepRetry = { readonly times: number; readonly seconds: number };
+export const stepRetryOf = (cls: StepClass): StepRetry | null => (cls === "idempotent" ? STEP_RETRY : null);
+// Which class a step is, by its journal name (cf@11 body; a name ends in `#<n>` on the n-th try after an ask). First match wins.
+const STEP_CLASSES: ReadonlyArray<readonly [RegExp, StepClass]> = [
+  [/^(id|pushed-at-0)$/, "plain"],
+  [/\/(pause-check-\d+|limit)$/, "plain"],
+  [/^(slot|hold-check|rt-lock)-/, "plain"],
+  [/-hold$/, "plain"],
+  [/^walkthrough-/, "plain"],
+  // These already turn their own failure into a value (`attempt` or `stepTry` inside the GitHub port).
+  [/^yolo-merge-\d+$|-revert$/, "plain"],
+  [/^(yolo-ready|ready-\d+|merge-\d+|close-\d+|rt-start-.+|pm-start|pm-command|yolo-live)$/, "once"],
+  [/\/budget\?$/, "idempotent"],
+  [/^(prompts|rt-orphans|publish-pr|pm-base|pm-plan|pm-stop|pm-drop)$/, "idempotent"],
+  [/^(rebase|verify|e2e|red-check|rt-plan|rt-stop|yolo-checks-read|yolo-merge-push|yolo-push|push|feedback|pr-poll)-/, "idempotent"],
+  [/-revert-find$/, "idempotent"],
+];
+// null: not in the table. The body treats it like `once` (the safe side); step-failure.test.ts fails on it, so none goes unseen.
+export const stepClassOf = (name: string): StepClass | null => {
+  const base = name.replace(/#\d+$/, "");
+  return STEP_CLASSES.find(([re]) => re.test(base))?.[1] ?? null;
+};
 
 // cf@10 (L83): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
 // and again after each change round that pushed a new head. A page is orientation for a person, so a run that never reaches the

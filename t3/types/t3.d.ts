@@ -48,6 +48,11 @@ declare namespace Schema {
   function decodeUnknownSync<A>(schema: Schema<A>): (input: unknown) => A;
 }
 
+// Retry schedules; only `exponential` (the wait of the first retry, doubling) is used. Opaque to cf: it goes to `step`'s `retry`.
+declare namespace Schedule {
+  function exponential(base: string): unknown;
+}
+
 declare namespace Effect {
   interface Effect<A> {
     [Symbol.iterator](): Generator<Effect<unknown>, A, unknown>;

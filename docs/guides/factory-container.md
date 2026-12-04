@@ -233,7 +233,7 @@ docker compose -f infra/factory/compose.yaml exec -T factory tar -C /home/factor
 The entrypoint starts `factory-walkthroughs`, which serves only `/factory/repos/<repo>/.pr-walkthroughs/*.html` on
 container port 8765, published on the host's `127.0.0.1:7765` (an instance: `INSTANCE_WALKTHROUGH_PORT`). From a laptop,
 forward it over SSH (`LocalForward 8765 127.0.0.1:7765`) and open `http://localhost:8765/`, which lists every page;
-a page is `/<repo>/<n>.html`. It has no auth: keep the host mapping on `127.0.0.1`. cf@10 builds the page of every PR a person reviews and links it
+a page is `/<repo>/<n>.html`. It has no auth: keep the host mapping on `127.0.0.1`. cf@10 and later build the page of every PR a person reviews and links it
 in the review ask (L83); the container knows the host port as `CF_WALKTHROUGH_PORT` (set by `compose.yaml` and the instance override).
 
 ## Watch container threads in the host T3 UI

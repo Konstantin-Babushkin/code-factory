@@ -35,7 +35,7 @@ Mapping from the Python runner:
 | daemon + tick + jobguard (2-min poll) | T3 engine, event-driven waits, `every` triggers |
 | lifecycle reducer + `task.yaml`/journal | run journal; run states running/waiting/paused/… |
 | `clients/t3.py`, adopt/nudge | `agent()` (step-keyed thread ids, 2 correction prompts for typed output) |
-| `max_running`, WIP review cap (L37-style) | per-repo slots in the store, released at the human gate; cf@9 also at the spec gate, the plan gate and the failed-step ask unless `holdSlotWhenBlocked` (L75) |
+| `max_running`, WIP review cap (L37-style) | per-repo slots in the store, released at the human gate; cf@9 also at the spec gate, the plan gate and the failed-step ask, and cf@11 also at the ask of a failed code step, unless `holdSlotWhenBlocked` (L75, L84) |
 | human / auto gates (ambiguity ≤ 0.2) | `ask()` / pure check on the spec's `ambiguity` + `questions` |
 | verifier must differ from implementer | same rule, checked at start |
 | rebase with conflict handoff | `rebase-*` step, conflicts → implementer thread |
@@ -120,10 +120,10 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   `T3.pullRequests` actions; `mergeInOneStep` (L62) and `revert` run in journaled steps named by the pipeline, because
   only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
   caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
-- **cf@8, cf@9 and cf@10** are the registered versions (L72, L75, L83), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
+- **cf@8 to cf@11** are the registered versions (L72, L75, L83, L84), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
   verify (cf-ports task 3b, L60), the one-step merge (L62) and the runtime path (L61). cf@4 to cf@7 were removed once each had no
-  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@10, which is cf@9 plus the walkthrough steps (L83); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
-  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 and cf@9 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
+  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@11, which is cf@10 with every step that does external I/O run as `stepTry`: a failure ends in a retry/stop ask that gives the run's slot back (L84); cf@10 is cf@9 plus the walkthrough steps (L83); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
+  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8, cf@9 and cf@10 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Walkthrough page (cf@10, L83):** before a `human-<k>` ask whose head commit has no page yet (the first ask, and the first after each change round that pushed), steps
   `walkthrough-check-<k>` (PR number, gitignore of `/.pr-walkthroughs/`), `walkthrough-<k>` (an agent, the repo config's `walkthrough` model else the implementer's, writes

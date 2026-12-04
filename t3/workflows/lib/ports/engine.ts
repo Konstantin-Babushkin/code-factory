@@ -43,6 +43,8 @@ export type StepTry<A> =
   | { readonly outcome: "done"; readonly value: A }
   | { readonly outcome: "failed"; readonly reason: string };
 
+export type StepRetry = { readonly times: number; readonly seconds: number };
+
 export type Choice = { readonly value: string; readonly description: string; readonly requireReason?: boolean };
 export type AskOptions = {
   readonly title: string;
@@ -79,8 +81,9 @@ export interface PullRequestEffects {
 export interface Engine {
   // Journaled code step: `body` runs once, its result is what a replay returns.
   step<A>(name: string, returns: Sch<A>, body: () => Flow<A>): Eff<A>;
-  // Like `step`, but a failure of the body is a value.
-  stepTry<A>(name: string, returns: Sch<A>, body: () => Flow<A>): Eff<StepTry<A>>;
+  // Like `step`, but a failure of the body is a value. With `retry` the body runs up to `times` more times first, waiting
+  // `seconds`, then twice that, and so on, between tries; only the last failure is the value.
+  stepTry<A>(name: string, returns: Sch<A>, body: () => Flow<A>, options?: { readonly retry?: StepRetry }): Eff<StepTry<A>>;
   // Runs `body` inside the current step and gives its failure back as a value: a T3 effect that fails inside it (a refused
   // `pullRequests.act`) is `failed` with the message, the step goes on. A try/catch in the flow does not catch such a
   // failure on the real runtime. Only inside a step body.
