@@ -2528,3 +2528,36 @@ is about to look.
 - **Rollback.** Point the registered `cf` (`cf add`, `cf-debt`) back at cf@9 in `t3/workflows/cf.ts` and `make t3.deploy`; cf@10 runs finish as they are (`CF_WALKTHROUGH_PORT` is only read by it). Pages are gitignored files, `rm` them if wanted.
 
 Reason: operator decision (2026-12-04), day watcher shift: a page for every run that reaches the human review gate, YOLO or not; none for a run nobody reviews (a YOLO merge).
+
+## L84 — cf@11: a run whose step failed gives its slot back (amends L59, L75)
+
+Need: a plain `e.step` that throws pauses the run at the engine level and no cf code runs. `P.isLiveStatus` counts `paused` as live, so the run
+keeps its running slot, after the engine's last auto-resume (80 minutes) for ever; `holdSlotWhenBlocked` and L75 cover only `askPerson` (the gates and a failed agent step).
+
+- **Options.** (a) Run every step with external I/O as `stepTry`, retry the idempotent ones with backoff, then ask a person like a failed agent step (retry / stop), and let that ask free the slot [chosen: the
+  slot logic of L75 already exists, and the person sees the failure]. (b) Stop counting `paused` as live [not chosen: after a resume the run goes on with no slot, and `maxRunning` is exceeded]. (c) Free the slot
+  from `cf-watch` when it sees a paused run [not chosen: a second writer of the slot sets, and the run still resumes holding none].
+- **Decision.** cf@11 is registered beside cf@8, cf@9 and cf@10 (their bodies and snapshots unchanged); `cf add` and `cf-debt` start cf@11. In cf@11 every step that does external I/O and can throw goes
+  through `guarded` (`lib/pipeline.ts`): `stepTry` with `retry: { times, schedule }` for an idempotent step, `stepTry` without one for a step that must not run twice. After the retries (at once for the
+  second kind) the run asks `<step>/failed` (kind `failure`, choices `retry` / `stop`, 3 days), through `askPerson` as `settleFailure` does for agents: unless `holdSlotWhenBlocked` it first frees the
+  slot (`slot-release-failed-<step>`), and `retry` takes one again (`slot-failed-<step>-<i>`, no review cap check) and runs the step again as `<step>#<n>`; `stop` or no answer ends the run with
+  `step <step> failed: <error>`.
+- **Which steps.** `policy.stepClassOf(name)` (table-tested): `idempotent` = prompts, budget read, rebase, verify, e2e, red check, push, publish-pr (finds an open PR first), PR reads (`pr-poll`, `feedback`, `yolo-checks-read`),
+  the stack's orphan stop, plan and stop, the merged base's plan, stop, base and drop, the revert-PR lookup; `once` = ready, merge and close, the stack start, the post-merge command, the live test (a second run could
+  change the outcome or fail on the first one's effect); `plain` = the store and clock steps (ids, slots, pause, hold, locks) and the steps that already turn their failure into a value (`yolo-merge-<k>`, the
+  revert request, the walkthrough). A name missing from the table is treated as `once`, and `step-names.test.ts` fails on it.
+- **Retries.** `policy.STEP_RETRY`: 3 more tries, waiting 30 s, 60 s, 120 s (`Schedule.exponential("30 seconds")`), about 3.5 minutes in all. This replaces the engine's 5/20/80-minute auto-resume; a longer outage reaches the
+  ask, which is the point (the run stops holding a slot) and costs a person one answer. ASSUMPTION: the numbers were not given; they are named constants, one place to change.
+- **Slot held or not.** The ask frees a slot only when the run holds one: `policy.releasesSlotAtAsk` takes `isSlotHeld` (from cf@11; cf@9 and cf@10 ignore it, so their behaviour is unchanged). The body tracks it in
+  `who.slot.isHeld` (taken at `slot-*` acquire, dropped at `slot-release-*` and at an ask that frees it; the body replays from the top, so it is rebuilt the same way). A step that fails before the start slot
+  (`prompts`) or while the run waits at the review gate (`pr-poll-<k>`) therefore frees nothing, and its retry takes no slot.
+- **Not changed.** cf@8 to cf@10 (a failed plain step still pauses the run in the engine, holding its slot; they end with their runs). The ask of a failed agent step. A store step that throws (it stays a plain step).
+  The runtime lock and an agent thread a run holds while it waits at the ask are kept, as at the other asks.
+- **Engine port.** `stepTry` takes `{ retry: { times, seconds } }`; the adapter maps it to `T3.step.try(name, { returns, retry: { times, schedule: Schedule.exponential("<seconds> seconds") } })`
+  (`Schedule` is a T3 global, passed in by `cf.ts`); the fake engine runs the body up to `times` more times and advances its clock by the backoff. Not checked on a live T3 server (the `engine` live scene does not
+  fail a retried step on purpose): the first cf@11 run that hits a failing step shows it.
+- **Slot FIFO.** Not built on it: that task had not merged when this one was written (no commit in the history), so the re-acquire goes through the same `acquire` as the L75 asks, which the FIFO change will then also cover.
+- **Versions.** cf@8, cf@9 and cf@10 stay registered until `cf ls --all` shows none of their runs unfinished. One body switched on `version`; `t3/tests/step-names.test.ts` pins all four, and cf@11's happy paths equal cf@10's.
+- **Rollback.** Point the registered `cf` (`cf add`, `cf-debt`) back at cf@10 in `t3/workflows/cf.ts` and `make t3.deploy`; cf@11 runs finish as they are. Runs of cf@11 are not resumable once cf@11 is deleted: keep it registered until `cf ls --all` shows none unfinished.
+
+Reason: operator decision (2026-12-04), task T-0106.
