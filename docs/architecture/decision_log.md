@@ -2577,6 +2577,8 @@ so the order was random and an early task could starve behind later ones.
 - **Review cap.** A start slot refused by the review cap (L51 `wipReviewCap`) keeps its place in the queue but does not hold up the runs behind it: the head is the first queued live run the cap does not hold,
   so a re-acquire or a review's fix round (no cap check) passes it, and the capped run is first again once the cap frees (`onEnd` of a reviewing run signals `cf-slot`). Who is a start waiter is
   kept in `cf/slots/<repo>/starters` (run ids; set before the run joins the queue, removed when it takes the slot or ends), so any waiter can tell whether the run in front of it is held.
+  The cap is judged per candidate (`isReviewCapReached(reviewing, live, <candidate>, cap)`), the same for every asker, never with the asker left out: a human-review fix round is itself in `reviewing`, and
+  counting it makes the cap hold the start waiter ahead of it, so the two cannot each wait for the other.
 - **Atomicity.** Waiters run their slot steps at the same moment (a signal wakes them all) and the store has no multi-key read-modify-write we use, so every write is one `entry.update` of one key computed from the value it is handed:
   join the queue (`joinSlotQueue`), take a slot (`slotHolders` on `running`, with the queue and starters the run read), leave the queue and the starters. The queue only grows at its tail, so a run that is first in a queue it read is still the
   head; a stale read can only make a run wait for the next signal, never take a slot it should not. A crash between taking the slot and leaving the queue replays as "already holding" and finishes the removal.
