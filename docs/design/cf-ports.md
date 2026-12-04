@@ -152,7 +152,7 @@ workflows/                                workflows/
                                                 git.ts        ~120  fetch, rebase, push, worktree, revert
                                                 notify.ts      ~50  Telegram; the only reader of the token
                                                 transcripts.ts ~60  Claude transcripts (was spend.ts I/O)
-                                                shell.ts       ~40  configured commands, PATH handling
+                                                shell.ts       ~90  configured commands, PATH handling, pidfile of the running group (L86)
                                                 host.ts        ~60  disk, config, prompts
                                                 runtime.ts    ~500  the product's Compose stack on the host daemon (L61)
   bin/cf.py        322                      (replaced by bin/cf/ in task 11, done)
