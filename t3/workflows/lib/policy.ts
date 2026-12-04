@@ -214,7 +214,7 @@ export const releasesSlotAtAsk = (
   args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
 ): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
 
-// cf@10 (L81): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
+// cf@10 (L82): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
 // and again after each change round that pushed a new head. A page is orientation for a person, so a run that never reaches the
 // gate (a YOLO merge) gets none, and a YOLO run that does reach it gets one only for a PR of at least WALKTHROUGH_YOLO_MIN_LINES.
 export const FIRST_VERSION_WITH_WALKTHROUGH = 10;
@@ -1026,3 +1026,47 @@ export const prBody = (b: PrBodyInput): string => {
     "", `Task ${b.id} (\`cf@${b.version}\`)`, "", "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
   ].join("\n");
 };
+
+// ---------- cf-pr-sync (L81): end a review wait whose PR is already merged or closed on GitHub ----------
+
+// An open review question of a live cf run: the PR gate's `human-<k>` ask with its pull request link.
+export type ReviewQuestion = { readonly runId: string; readonly name: string; readonly url: string; readonly repo: string };
+export type SyncRun = { readonly id: string; readonly status: string; readonly tags: ReadonlyArray<string> };
+export type SyncQuestion = {
+  readonly runId: string;
+  readonly name: string;
+  readonly links: ReadonlyArray<{ readonly label: string; readonly url: string }>;
+};
+
+// The repo of a cf run: its tags are ["cf", <repo>, <task id>, ...] (the pipeline sets them first thing).
+const cfRepoOf = (run: SyncRun): string | null => (run.tags[0] === "cf" && run.tags[1] !== undefined && run.tags[1] !== "" ? run.tags[1] : null);
+
+// Which open questions this pass may look at: `human-<k>` asks that carry a "Pull request" link, of runs that are live and cf's.
+// A question of any other kind, of an ended run or of another workflow is not the sync's business.
+export const reviewQuestions = (questions: ReadonlyArray<SyncQuestion>, runs: ReadonlyArray<SyncRun>): ReadonlyArray<ReviewQuestion> => {
+  const repoOf = new Map(runs.filter((r) => isLiveStatus(r.status)).flatMap((r) => { const repo = cfRepoOf(r); return repo === null ? [] : [[r.id, repo] as const]; }));
+  return questions.flatMap((q) => {
+    const repo = repoOf.get(q.runId);
+    const link = q.links.find((l) => l.label === "Pull request");
+    return repo === undefined || link === undefined || !/^human-\d+$/.test(q.name) ? [] : [{ runId: q.runId, name: q.name, url: link.url, repo }];
+  });
+};
+
+// At most `maxReads` of the questions are read this pass, the rest wait for a later one. The window starts `start` places into
+// the list sorted by run and name (the pass passes its minute count), so a long list is read in turns and no question starves.
+export const readWindow = (
+  questions: ReadonlyArray<ReviewQuestion>, maxReads: number, start: number,
+): { readonly read: ReadonlyArray<ReviewQuestion>; readonly deferred: ReadonlyArray<ReviewQuestion> } => {
+  const sorted = [...questions].sort((a, b) => (a.runId + a.name < b.runId + b.name ? -1 : 1));
+  const from = sorted.length === 0 ? 0 : ((start % sorted.length) + sorted.length) % sorted.length;
+  const turned = [...sorted.slice(from), ...sorted.slice(0, from)];
+  return { read: turned.slice(0, maxReads), deferred: turned.slice(maxReads) };
+};
+
+// What a pass read of one question's PR: GitHub's state, or `unknown` (the read failed, the PR was not found, no checkout to read it from).
+export type SyncState = "open" | "merged" | "closed" | "unknown";
+
+// Only a PR GitHub says is merged or closed ends the wait; open, unknown and anything else never does.
+export const syncWithdrawals = (
+  reads: ReadonlyArray<{ readonly question: ReviewQuestion; readonly state: SyncState }>,
+): ReadonlyArray<ReviewQuestion> => reads.filter((r) => r.state === "merged" || r.state === "closed").map((r) => r.question);

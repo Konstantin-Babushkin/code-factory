@@ -31,7 +31,7 @@ Why this stack and every other locked choice: `docs/architecture/decision_log.md
 
 The pipeline runs as a T3 workflow; the v1 Python runner is removed (L52). Source: `t3/` —
 `workflows/cf.ts` (wires and registers cf@8, cf@9, cf@10 and `cf-debt`), `workflows/lib/pipeline.ts` (the cf@8, cf@9 and cf@10 body on the
-engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), `workflows/cf-tg.ts` (`cf-tg`, the operator's Telegram chat with the watcher thread, L68), pure `workflows/lib/policy.ts` and
+engine port `lib/ports/engine.ts`), `workflows/cf-watch.ts` (`cf-watch`), `workflows/cf-pr-sync.ts` (`cf-pr-sync`, ends a review wait whose PR is merged or closed on GitHub, L81), `workflows/cf-watcher.ts` (`cf-watcher`, the watcher clock: its tick wakes one thread per shift, L64; the role is `.ai_skills/watcher`), `workflows/cf-tg.ts` (`cf-tg`, the operator's Telegram chat with the watcher thread, L68), pure `workflows/lib/policy.ts` and
 `lib/watch.ts` (alert decisions) with table tests and fake-engine scenarios in `t3/tests/` (`make t3.test`), prompts,
 the `cf` CLI, a typed stdlib-only Python package in `t3/bin/cf/` (L59). `make t3.deploy`
 installs it into `~/.t3/workflows` (inside the container; the entrypoint runs it at start).
@@ -44,11 +44,11 @@ is in `.ai_skills/t3-workflows/SKILL.md`.
   dynamically (mtime in the URL) and deploy stamps the deployed `cf.ts` with a lib hash, since the
   loader reloads a file only when its bytes change. A reload re-runs in-flight steps: deploy when no
   long step runs. An image update restarts T3 and redeploys `t3/` from that commit (L52).
-- cf@8, cf@9 and cf@10 are the registered versions (L72, L75, L81); `cf add` and `cf-debt` start cf@10, cf@8 and cf@9 stay until their runs end.
+- cf@8, cf@9 and cf@10 are the registered versions (L72, L75, L82); `cf add` and `cf-debt` start cf@10, cf@8 and cf@9 stay until their runs end.
   Both merge in one step `yolo-merge-<k>` (L62) and add steps only on the runtime path (the repo config's `runtime.enabled`,
   L61); with it off a run has none of them. cf@9 also frees the run slot while a run waits on a person at the spec gate, the plan
   gate or a failed-step ask, unless the repo config sets `holdSlotWhenBlocked` (L75). cf@10 also builds a PR walkthrough page
-  before each human review ask whose head has none (`walkthrough-*` steps; never blocks the run; L81). `t3/tests/step-names.test.ts` pins all three
+  before each human review ask whose head has none (`walkthrough-*` steps; never blocks the run; L82). `t3/tests/step-names.test.ts` pins all three
   versions' steps. Docker is touched only inside those steps and `onEnd`.
 - New decisions in the workflow go into `lib/policy.ts` as pure functions with table tests.
 

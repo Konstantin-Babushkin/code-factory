@@ -7,5 +7,7 @@
   "workHours": "09:00-21:00",
   "timezone": "Asia/Singapore",
   "diskMinFreeGb": 1,
-  "diskPath": "/factory"
+  "diskPath": "/factory",
+  "prSyncEvery": "5 minutes",
+  "prSyncMaxReads": 20
 }

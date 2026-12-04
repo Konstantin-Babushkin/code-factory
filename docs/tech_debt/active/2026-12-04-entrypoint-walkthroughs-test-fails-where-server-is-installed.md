@@ -4,7 +4,7 @@ Severity: must
 Effort: low
 Status: active
 Date: 2026-12-04
-Source: cf@10 walkthrough task (L81): `make verify` run inside the container
+Source: cf@10 walkthrough task (L82): `make verify` run inside the container
 Related files:
 - tests/test_infra_entrypoint_walkthroughs.py:15
 - tests/test_infra_entrypoint_deploy.py

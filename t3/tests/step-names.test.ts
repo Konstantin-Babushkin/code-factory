@@ -1,4 +1,4 @@
-// The ordered step names and kinds of cf@8, cf@9 and cf@10 (the registered versions, L72, L75, L81), on the fake engine: a rename, a reorder or a
+// The ordered step names and kinds of cf@8, cf@9 and cf@10 (the registered versions, L72, L75, L82), on the fake engine: a rename, a reorder or a
 // retyped step of a version that still has runs shows up here as a diff the commit must make on purpose
 // (AGENTS.md "never rename, reorder or re-type a live version's steps"). After an intended change run
 // `UPDATE_SNAPSHOT=1 node --test t3/tests/step-names.test.ts` and commit the new snapshot with it. A snapshot of a
@@ -165,7 +165,7 @@ test("the step names and kinds of cf@9 equal the committed snapshot; with holdSl
   }
 });
 
-// The paths of cf@10 (L81) that the walkthrough steps show on: a page built, a page rendered twice badly, a repo that does not gitignore the pages,
+// The paths of cf@10 (L82) that the walkthrough steps show on: a page built, a page rendered twice badly, a repo that does not gitignore the pages,
 // a YOLO run that falls back to the human gate (a small one gets no page).
 const recordedWalkthrough = async (run: Run): Promise<Record<string, ReadonlyArray<string>>> => {
   const merge = [[/^human-/, () => answer("merge")]] as const;

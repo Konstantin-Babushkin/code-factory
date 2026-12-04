@@ -1,4 +1,4 @@
-// cf@10 (L81): a run that reaches the human review gate has a walkthrough page built before the ask, linked from it, rebuilt
+// cf@10 (L82): a run that reaches the human review gate has a walkthrough page built before the ask, linked from it, rebuilt
 // after a change round that pushed a new head, and never blocks or fails the run. Observed from outside: the step names, the
 // ask's links, the log lines, what the agent and the renderer were given. cf@8 and cf@9 have none of it.
 import assert from "node:assert/strict";

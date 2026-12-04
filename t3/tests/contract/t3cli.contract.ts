@@ -135,7 +135,7 @@ export const runsContract = (subject: RunsSubject): void => {
     test("a CLI that exits non-zero is a failure that carries what it said", async () => {
       const scene = subject.open();
       scene.exiting("Error: cannot reach the T3 server");
-      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {}), await scene.port.addProject("/repo"), await scene.port.signalChannel("w", "c")]) {
+      for (const result of [await scene.port.listRuns(), await scene.port.showRun("r1"), await scene.port.startRun("w", "k", {}), await scene.port.addProject("/repo"), await scene.port.signalChannel("w", "c"), await scene.port.withdrawQuestion("r1", "human-1", "why")]) {
         assert.equal(result.ok, false);
         assert.match(result.ok ? "" : result.reason, /cannot reach the T3 server/);
       }
@@ -153,9 +153,10 @@ export const runsContract = (subject: RunsSubject): void => {
     test("a CLI that does not answer in time is a failure", async () => {
       const scene = subject.open();
       scene.hanging();
-      const result = await scene.port.listRuns();
-      assert.equal(result.ok, false);
-      assert.match(result.ok ? "" : result.reason, /timed out/);
+      for (const result of [await scene.port.listRuns(), await scene.port.withdrawQuestion("r1", "human-1", "why")]) {
+        assert.equal(result.ok, false);
+        assert.match(result.ok ? "" : result.reason, /timed out/);
+      }
     });
 
     test("a missing t3 is a failure, not a thrown error", async () => {
@@ -166,6 +167,7 @@ export const runsContract = (subject: RunsSubject): void => {
       assert.equal((await scene.port.startRun("w", "k", {})).ok, false);
       assert.equal((await scene.port.addProject("/repo")).ok, false);
       assert.equal((await scene.port.signalChannel("w", "c")).ok, false);
+      assert.equal((await scene.port.withdrawQuestion("r1", "human-1", "why")).ok, false);
     });
   });
 };

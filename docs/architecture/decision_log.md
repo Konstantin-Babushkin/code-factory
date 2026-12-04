@@ -2337,7 +2337,7 @@ cut the time to understand those PRs; the procedure is not specific to one repo.
   `~/.t3/workflows/skills/pr-walkthrough/` [chosen: one copy, every served repo, no repo change except one gitignore line].
   (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
   (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
-  cf@9 runs are live; a follow-up decision once the page format settles; promoted by L81].
+  cf@9 runs are live; a follow-up decision once the page format settles; promoted by L82].
 - **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
   loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
   Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
@@ -2404,7 +2404,7 @@ the container on `127.0.0.1:8765`, which no host port reached, and it dies with 
 - **Not chosen.** One fixed host port for all instances (the second instance fails `up`); an optional variable defaulting to 7765
   (same clash, silently); serving `/factory/repos` with `http.server` (exposes every repo file); starting it by hand as L77 had it
   (dies on restart, and the operator could not reach it).
-- **Still on request.** For a PR cf opened, L81 (cf@10) makes the page itself when the run reaches the human review gate. Agents still
+- **Still on request.** For a PR cf opened, L82 (cf@10) makes the page itself when the run reaches the human review gate. Agents still
   run the skill on request (L77) for any other PR, and for a PR of a cf@8 or cf@9 run; the watcher makes a page by hand only for those.
 - **Tests.** `tests/test_infra_walkthrough_server.py` (URL mapping, refused paths, index, live server), `tests/test_infra_entrypoint_walkthroughs.py`,
   `tests/test_infra_instances.py` (published ports per instance).
@@ -2412,7 +2412,33 @@ the container on `127.0.0.1:8765`, which no host port reached, and it dies with 
 
 Reason: operator decision (2026-12-03), in the day watcher shift.
 
-## L81 — cf@10 builds a PR walkthrough page when a run reaches the human review gate (promotes L77 option (c); amends L77, L80)
+## L81 — `cf-pr-sync`: a PR merged or closed on GitHub ends the run's review wait within minutes (amends L51, L75)
+
+Live on 2026-12-03: 7 PRs were merged on GitHub and their runs stayed at `human-<k>` for up to 2 h, because the gate asks with `timeout: "2 hours"` and only then runs
+`pr-poll-<k>`. Each run kept its entry in `cf/slots/<repo>/reviewing`, so `wipReviewCap` blocked new tasks until the watcher withdrew the questions by hand
+(`t3 workflow withdraw`).
+
+- **Options.** (A) A new trigger workflow `cf-pr-sync` that withdraws the question of a PR already merged or closed [chosen]. (B) A shorter gate timeout [not chosen: needs cf@10 (the
+  `human-<k>` ask is a live version's step) and every poll adds journal rows to each of up to 400 rounds]. (C) The watcher pass [not chosen: at most every 20 min and only while a shift
+  runs, so nights and off-shift hours are uncovered]. (D) A GitHub webhook [not chosen: needs a public endpoint; the factory has none].
+- **Decision.** `cf-pr-sync@1` (`t3/workflows/cf-pr-sync.ts`) runs every 5 min. One `sync` step lists the open questions (`t3 workflow questions`), keeps `human-<k>` asks with a
+  "Pull request" link that belong to live runs of workflow `cf` (repo from the run's tags, checkout from `config/repos/<repo>.json` `project`), reads each PR with the same GitHub port the gate
+  uses (`readPr`), and withdraws the question only when GitHub says `merged` or `closed` (`t3 workflow withdraw --run <id> --wait human-<k>`). The run then takes the ask as timed out, polls at
+  once and ends through its existing `merged on GitHub` / `PR closed on GitHub` path. `open`, a read failure, a PR not found and a repo with no `project` leave the question alone; a failed
+  withdraw is reported and retried on the next tick. cf@8 and cf@9 bodies and step names do not change, so no version bump.
+- **Bounds.** At most `prSyncMaxReads` PR reads a tick (alerts.json, default 20); the rest are logged as `deferred`, and the window moves every minute so no question starves.
+  The interval is `prSyncEvery` (default `5 minutes`), read when the file loads: a change applies after the next deploy or T3 restart that reloads `cf-pr-sync.ts`. A malformed value takes its default and is named in the tick's result.
+- **Paused or held repos are still synced.** The tick only ends waits; it starts nothing and the pause and the hold gate only new work.
+- **ASSUMPTION (checked 2026-12-03).** T3 0.1.12's workflow API has no in-workflow withdraw (only `cancel`), so the withdraw is `T3CliPort.withdrawQuestion`, the one place TS spawns `t3`,
+  not an engine-port call. `t3 workflow withdraw --help` lists `--run`, `--wait`, `--reason`, `--json`; an unknown run answers `Workflow run <id> was not found.`.
+- **Logs.** One line per branch: `withdrawn`, `skipped open`, `read failed`, `withdraw failed`, `deferred`. A tick with nothing but open PRs ends `skipped`, so the run list does not fill up.
+- **Tests.** `t3/tests/pr-sync.test.ts` (policy tables, the tick on the fake engine, and a cf@9 run at `human-1` ended by one tick); the CLI call in `t3cli.test.ts` and the t3cli contract.
+- **Rollback.** Delete `~/.t3/workflows/cf-pr-sync.ts` (a later `make t3.deploy` of an older tree removes it too); runs fall back to the 2 h poll. Nothing in the journal or the store
+  needs cleaning: a withdrawn question is an ordinary timed-out ask. Deploy with `make t3.deploy` while no long step runs.
+
+Reason: operator task T-0102 (2026-12-03).
+
+## L82 — cf@10 builds a PR walkthrough page when a run reaches the human review gate (promotes L77 option (c); amends L77, L80)
 
 Need: on 2026-12-04 none of the 10 open miracare_monorepo PRs (#286-#295) had a page: the L77 skill and the L80 page server exist, but a
 page was made only when someone asked, and the night shift was not asked. A page is orientation for a person, so it is built where a person

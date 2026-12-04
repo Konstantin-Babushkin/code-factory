@@ -1,4 +1,4 @@
-// The walkthrough render port (L81): runs the pr-walkthrough skill's `render.py --data <json>` in a worktree. The page's data
+// The walkthrough render port (L82): runs the pr-walkthrough skill's `render.py --data <json>` in a worktree. The page's data
 // is validated there; a failed validation is a value (the problems, for the agent), never a throw. The pure part of the
 // walkthrough decision is policy.walkthroughDecision; the real adapter and the fake (t3/tests/fakes/walkthrough.ts) run one
 // contract suite (t3/tests/contract/walkthrough.contract.ts).

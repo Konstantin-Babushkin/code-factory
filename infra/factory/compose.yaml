@@ -18,7 +18,7 @@ services:
       FACTORY_GIT_NAME: code-factory
       FACTORY_GIT_EMAIL: code-factory@localhost
       CF_RUN_TMP: /home/factory/cf-tmp
-      # The host port of the walkthrough pages above (L81): cf links a page as http://localhost:<port>/<repo>/<n>.html.
+      # The host port of the walkthrough pages above (L82): cf links a page as http://localhost:<port>/<repo>/<n>.html.
       CF_WALKTHROUGH_PORT: "7765"
       T3CODE_TELEMETRY_ENABLED: "false"
       T3CODE_OTEL_SDK_DISABLED: "true"

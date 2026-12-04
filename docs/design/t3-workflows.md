@@ -44,6 +44,7 @@ Mapping from the Python runner:
 | usage-limit pause (L44) | `cf/pause` store switch, checked before every agent step; limit-looking failures set it |
 | debt feeder | `cf-debt` hourly workflow, one run per item, keyed so it starts once; ranked Severity > Effort > date > path (`debt.prefer: effort` swaps the first two); best-ranked first, one run per free slot up to `debt.maxQueued` fed runs in work (a run at the PR review gate is not counted, L78); an item whose run ended but is still listed is reported as `stalled:` in the result, never restarted (L73) |
 | watchdog alerts | `cf-watch` every 5 min: new questions at once, reminders and a morning digest inside `workHours`, stopped / paused runs, a stopped `cf-watcher` tick other than `no open shift` (once per reason per day), usage pause, workflow load failure, low disk, lagging image; Telegram or store log (L51 "Alerts") |
+| PR sync (L81) | `cf-pr-sync@1` every 5 min: one `sync` step withdraws the `human-<k>` question of a live cf run whose PR is merged or closed on GitHub (`t3 workflow withdraw`), so the run takes its existing `merged on GitHub` / `PR closed on GitHub` path at once instead of after the gate's 2 h timeout; open or unreadable PRs are left alone, at most `prSyncMaxReads` PR reads a tick |
 | watcher (L63, L64) | `cf-watcher@2` every 20 min: the tick wakes one T3 thread per shift (`t3 thread start` once, under the start lease shared with cf-tg (L69), then `t3 thread send "wake: tick at <iso>"`; id at `cf/watcher/thread/<shift>/<date>`), sends nothing while that thread is in a turn, and never runs an agent step; the agent in the thread plays `.ai_skills/watcher` and the human chats with it there |
 | watcher chat (L68) | `cf-tg@1` every minute: one `cycle` step of at most 50 s long-polls the operator's Telegram bot (`getUpdates`), queues messages from `telegramOperatorId` in `chatId` (state `cf/tg/state`), sends them one at a time to the shift's watcher thread as `[telegram] <text>`, repeats `typing` every 4 s, and mirrors the turn's final reply (or a short error line) back as a reply to the message; log at `cf/watcher/log/<shift>/<date>/telegram`; off until `telegramChatTokenFile`, `chatId` and `telegramOperatorId` are set |
 | dashboard | T3 app → Workflows |
@@ -118,9 +119,9 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   `T3.pullRequests` actions; `mergeInOneStep` (L62) and `revert` run in journaled steps named by the pipeline, because
   only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
   caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
-- **cf@8, cf@9 and cf@10** are the registered versions (L72, L75, L81), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
+- **cf@8, cf@9 and cf@10** are the registered versions (L72, L75, L82), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
   verify (cf-ports task 3b, L60), the one-step merge (L62) and the runtime path (L61). cf@4 to cf@7 were removed once each had no
-  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@10, which is cf@9 plus the walkthrough steps (L81); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
+  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@10, which is cf@9 plus the walkthrough steps (L82); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
   ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 and cf@9 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per

@@ -4,7 +4,7 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@8, cf@9 and cf@10, the registered versions (L59, L60, L61, L62, L72, L75, L81): `d.version` is the only switch inside it.
+// This is the body of cf@8, cf@9 and cf@10, the registered versions (L59, L60, L61, L62, L72, L75, L82): `d.version` is the only switch inside it.
 // cf@10 adds the steps `walkthrough-check-<k>`, `walkthrough-<k>`, `walkthrough-render-<k>-<a>` and `walkthrough-skip-<k>` before a
 // `human-<k>` ask whose head commit has no page yet (`walkthrough`); cf@8 and cf@9 have none of them.
 // cf@9 adds the steps `slot-release-<ask>-<k>` and `slot-<ask>-<k>-<i>` around the spec gate, the plan gate and the failed-step ask
@@ -65,7 +65,7 @@ export type Cfg = {
   readonly holdSlotWhenBlocked?: boolean;
   readonly mergeMethod: "squash" | "merge" | "rebase";
   readonly yolo?: boolean;
-  // cf@10 (L81): the model that writes the walkthrough page data; missing = the implementer's.
+  // cf@10 (L82): the model that writes the walkthrough page data; missing = the implementer's.
   readonly walkthrough?: ModelRef;
   // Runs one test file of the red check; `{{file}}` is its quoted path. null: the built-in runner of the file's kind.
   readonly testCommand?: string | null;
@@ -168,7 +168,7 @@ export type PostStop = {
 export type WalkthroughPlan = { readonly build: boolean; readonly prNumber: number; readonly reason: string };
 // The step `walkthrough-render-<k>-<a>`: the problems `render.py` found, for the agent.
 export type WalkthroughRender = { readonly ok: boolean; readonly reason: string };
-// The walkthrough's I/O (L81; lib/walkthrough-ops.ts). Failures are values, except `reset`, which throws.
+// The walkthrough's I/O (L82; lib/walkthrough-ops.ts). Failures are values, except `reset`, which throws.
 export type WalkthroughOps = {
   readonly skillPath: string;
   dataPath(project: string, prNumber: number): string;
@@ -995,7 +995,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { handoff: h, review: review as Review, accept, rounds, runtime };
   }
 
-  // ---------- walkthrough page (cf@10, L81) ----------
+  // ---------- walkthrough page (cf@10, L82) ----------
   // Orientation for the person about to review: the page never blocks or fails the run. Whatever goes wrong ends in one log
   // line (`walkthrough-skip-<k>`) and the ask goes out without the link. The agent does not go through `runAgent`: its failure
   // would ask a person, and the budget and pause gates would stop or hold the run for a page. Returns the page's URL, or null.
@@ -1217,7 +1217,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     });
 
     // Human gate: an ask, polled every 2 hours against GitHub (merged / closed / changes requested).
-    // cf@10 (L81): a page for the head the person is about to look at, built once per head (k also counts the polls).
+    // cf@10 (L82): a page for the head the person is about to look at, built once per head (k also counts the polls).
     let pageFor: string | null = null;
     let pageUrl: string | null = null;
     let changes = 0;

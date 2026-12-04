@@ -80,6 +80,7 @@ const probeFor = (answer: (action: PrProbeAction) => RunResult, over: { readonly
     startThread: async () => ({ ok: false, reason: "unused" }),
     showThread: async () => ({ ok: false, reason: "unused", isMissing: false }),
     sendThread: async () => ({ ok: false, reason: "unused" }),
+    withdrawQuestion: async () => ({ ok: false, reason: "unused" }),
   };
   let clock = 0;
   const probe = createPrEffectsProbe({

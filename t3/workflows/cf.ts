@@ -1,5 +1,5 @@
 // code-factory on T3 workflows: cf@8, cf@9 and cf@10, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
-// and registers all three. cf@10 (L81) builds a PR walkthrough page before the human review ask. cf@9 (L75) frees the run slot while the run waits on a person at the spec gate, the plan gate or a
+// and registers all three. cf@10 (L82) builds a PR walkthrough page before the human review ask. cf@9 (L75) frees the run slot while the run waits on a person at the spec gate, the plan gate or a
 // failed-step ask, unless the repo config sets `holdSlotWhenBlocked`; cf@8 keeps its steps while runs of it are unfinished.
 // Both merge in one step (L62), start the product's Compose stack before the acceptance
 // agent for a repo that switches `runtime` on, and check the product running on the merged base after every merge path (L61);
@@ -280,7 +280,7 @@ const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, mergeVerdict: MergeVerdict },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-// One body for every live version; `version` is the only switch inside it (cf@9 frees the slot at the asks, L75; cf@10 builds the walkthrough page, L81).
+// One body for every live version; `version` is the only switch inside it (cf@9 frees the slot at the asks, L75; cf@10 builds the walkthrough page, L82).
 const pipelineFor = (version: number) => createPipeline({
   version,
   engine: t3Engine.engine,
@@ -332,7 +332,7 @@ workflow("cf", { version: 8, payload: Task, asks: cfAsks, onEnd: endOf(cf8) }, b
 // cf@9 keeps its steps while runs of it are unfinished. A refused merge is read inside `yolo-merge-<k>` (L62).
 const cf9 = pipelineFor(9);
 workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endOf(cf9) }, bodyOf(cf9));
-// `cf` is the version-10 definition: new runs, also the fed ones, start on v10 (L81).
+// `cf` is the version-10 definition: new runs, also the fed ones, start on v10 (L82).
 const cf10 = pipelineFor(10);
 const cf = workflow("cf", { version: 10, payload: Task, asks: cfAsks, onEnd: endOf(cf10) }, bodyOf(cf10));
 
