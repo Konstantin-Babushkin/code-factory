@@ -2337,7 +2337,7 @@ cut the time to understand those PRs; the procedure is not specific to one repo.
   `~/.t3/workflows/skills/pr-walkthrough/` [chosen: one copy, every served repo, no repo change except one gitignore line].
   (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
   (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
-  cf@9 runs are live; a follow-up decision once the page format settles].
+  cf@9 runs are live; a follow-up decision once the page format settles; promoted by L83].
 - **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
   loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
   Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
@@ -2404,8 +2404,8 @@ the container on `127.0.0.1:8765`, which no host port reached, and it dies with 
 - **Not chosen.** One fixed host port for all instances (the second instance fails `up`); an optional variable defaulting to 7765
   (same clash, silently); serving `/factory/repos` with `http.server` (exposes every repo file); starting it by hand as L77 had it
   (dies on restart, and the operator could not reach it).
-- **Still on request.** Who makes a page does not change: agents run the skill on request (L77); the watcher makes one for each
-  open PR while the operator asks for it in a shift. A pipeline step stays L77 option (c).
+- **Still on request.** For a PR cf opened, L83 (cf@10) makes the page itself when the run reaches the human review gate. Agents still
+  run the skill on request (L77) for any other PR, and for a PR of a cf@8 or cf@9 run; the watcher makes a page by hand only for those.
 - **Tests.** `tests/test_infra_walkthrough_server.py` (URL mapping, refused paths, index, live server), `tests/test_infra_entrypoint_walkthroughs.py`,
   `tests/test_infra_instances.py` (published ports per instance).
 - **Rollback.** Revert the commit and recreate the container (`make factory.down` + `make factory.up`); the extra `.env` line is then unused.
@@ -2493,3 +2493,37 @@ deploys. The operator wants to merge a batch and deploy once. The single-PR path
   `t3/tests/github-batch.test.ts` (the port over the recordings and the documented arguments), `tests/test_cfpkg_batch.py` and `tests/test_cfpkg_cli.py` (the CLI).
 
 Reason: operator task (2026-12-04): one deploy per batch instead of one per PR, with the paths caveat decided (a).
+
+## L83 — cf@10 builds a PR walkthrough page when a run reaches the human review gate (promotes L77 option (c); amends L77, L80)
+
+Need: on 2026-12-04 none of the 10 open miracare_monorepo PRs (#286-#295) had a page: the L77 skill and the L80 page server exist, but a
+page was made only when someone asked, and the night shift was not asked. A page is orientation for a person, so it is built where a person
+is about to look.
+
+- **Options (link URL).** (a) The container reads `CF_WALKTHROUGH_PORT`, the host port the page server is published on [chosen]: `compose.yaml` sets
+  `7765`, the instance override sets `${INSTANCE_WALKTHROUGH_PORT}`, so a link is `http://localhost:<port>/<repo>/<n>.html` and it is right for every
+  instance with no config file; unset or not a port (tests, a host run), the link is the path `/<repo>/<n>.html`. (b) A base URL in the repo config [not chosen:
+  the port is per instance, so every repo file would repeat it and could drift from `.env`]. (c) The path only [not chosen: not clickable from the ask].
+- **Options (which PRs).** (a) Every run that reaches the human review gate, YOLO or not [chosen, operator]: `walkthroughDecision` (`lib/policy.ts`) builds when the repo gitignores
+  `/.pr-walkthroughs/`. A YOLO run that merges never reaches the gate and gets none; one that stopped for a person gets a page whatever its size. (b) A size threshold, the skill's ~800 lines
+  or 100 lines for YOLO runs [not chosen: the operator asked to skip only the runs nobody reviews; an earlier draft had a 100-line rule for YOLO and was dropped the same day].
+- **Options (rebuild).** (a) Rebuild after each change round that pushed a new head [chosen]: the page matches the head of every ask. The ask loop's `k` also counts 2-hour
+  polls, so the step runs only when the head commit differs from the commit the page was built for. (b) Build once [not chosen: the ask would link a page of an old diff].
+- **Decision.** cf@10 is registered beside cf@8 and cf@9 (bodies and steps unchanged); `cf add` and `cf-debt` start cf@10. After `slot-release-0` and after each
+  `slot-release-<k>`, when the head has no page yet, steps `walkthrough-check-<k>` (PR number, gitignore; removes the old `<n>.diff` and `<n>.html`),
+  `walkthrough-<k>` (an agent writes `<repo main>/.pr-walkthroughs/<n>.json` following the skill), `walkthrough-render-<k>-<a>` (runs `render.py --data`). A rejected render goes back to the same
+  agent thread once (`WALKTHROUGH_MAX_ATTEMPTS` 2; reason, last 2000 characters, journaled). The ask `human-<k>` gets the page as a second link `Walkthrough`.
+  A run that never reaches the human gate (a YOLO merge) builds nothing.
+- **Roles.** The writing agent's model is the repo config's `walkthrough` (`{instanceId, model}`), else the implementer's (`policy.walkthroughModel`); the language is the
+  machine's `.pr-walkthroughs/config.json`, as in L77. It works in its own worktree `<branch>--walkthrough-<k>` (removed at the run's end like the reviewers'), under prompt `prompts/walkthrough.md`.
+- **Failure never blocks the run.** The agent does not go through `runAgent` (a failure there asks a person, and the budget and pause gates would stop or hold the run
+  for a page): a failed agent, a rejected render, a failed check, or a repo that does not gitignore the pages dir end in one step `walkthrough-skip-<k>` that logs
+  `walkthrough: <task> PR #<n>: skipped: <reason>`; the ask goes out without the link, and a page that was rebuilt unsuccessfully is gone, not stale. The agent's spend counts toward the task's budget
+  (its transcript carries the task id) but never stops it.
+- **Where.** Pure `policy.hasWalkthrough`, `walkthroughDecision`, `prNumberOf`, `walkthroughPageUrl`, `walkthroughModel`, `walkthroughSkipLine` (table tests in `t3/tests/policy.test.ts`);
+  `pipeline.ts` `walkthrough` flow; `lib/walkthrough-ops.ts` over the git port (`isIgnored`, contract test in `git.contract.ts`), the host port and the render port
+  `lib/ports/walkthrough.ts`; scenarios in `t3/tests/pipeline-walkthrough.test.ts`; `t3/tests/step-names.test.ts` pins cf@10's steps (cf@8 and cf@9 snapshots unchanged).
+- **Not changed.** The page format, the renderer and the page server (L80). Pages for PRs cf did not open.
+- **Rollback.** Point the registered `cf` (`cf add`, `cf-debt`) back at cf@9 in `t3/workflows/cf.ts` and `make t3.deploy`; cf@10 runs finish as they are (`CF_WALKTHROUGH_PORT` is only read by it). Pages are gitignored files, `rm` them if wanted.
+
+Reason: operator decision (2026-12-04), day watcher shift: a page for every run that reaches the human review gate, YOLO or not; none for a run nobody reviews (a YOLO merge).

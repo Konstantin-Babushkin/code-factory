@@ -11,6 +11,8 @@ import {
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
+  hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
+  WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -555,4 +557,64 @@ test("threadsToEnd picks the threads in a turn, including one held open by a bac
     assert.deepEqual(threadsToEnd([{ threadId: "t", status }]), isEnded ? ["t"] : [], name);
   }
   assert.deepEqual(threadsToEnd([{ threadId: "a", status: "completed" }, { threadId: "b", status: "waiting" }, { threadId: "c", status: "running" }]), ["b", "c"]);
+});
+
+test("hasWalkthrough: cf@10 and later only", () => {
+  const cases: ReadonlyArray<[number, boolean]> = [[8, false], [9, false], [10, true], [11, true]];
+  for (const [version, want] of cases) assert.equal(hasWalkthrough(version), want, `cf@${version}`);
+  assert.equal(WALKTHROUGH_MAX_ATTEMPTS, 2);
+});
+
+test("walkthroughDecision: every PR a person reviews, but never into a repo that would commit the pages", () => {
+  const facts = (over: Partial<WalkthroughFacts> = {}): WalkthroughFacts => ({ prNumber: 7, isIgnored: true, ...over });
+  const skip = (reason: string) => ({ kind: "skip", reason });
+  const cases: ReadonlyArray<[string, WalkthroughFacts, unknown]> = [
+    ["ignored", facts(), { kind: "build", prNumber: 7 }],
+    ["not ignored", facts({ isIgnored: false }), skip("the repo does not gitignore /.pr-walkthroughs/")],
+    ["ignore unknown", facts({ isIgnored: null }), skip("git could not tell whether /.pr-walkthroughs/ is gitignored")],
+    ["no PR number", facts({ prNumber: null }), skip("the PR url has no number")],
+    ["no PR number beats the rest", facts({ prNumber: null, isIgnored: false }), skip("the PR url has no number")],
+  ];
+  for (const [name, f, want] of cases) assert.deepEqual(walkthroughDecision(f), want, name);
+});
+
+test("prNumberOf reads the number at the end of a pull request url", () => {
+  const cases: ReadonlyArray<[string, number | null]> = [
+    ["https://github.com/acme/app/pull/286", 286],
+    ["https://github.com/acme/app/pull/286/files", 286],
+    ["https://github.com/acme/app/pull/286?x=1", 286],
+    ["https://github.com/acme/app/pull/", null],
+    ["https://github.com/acme/app/issues/286", null],
+    ["", null],
+  ];
+  for (const [url, want] of cases) assert.equal(prNumberOf(url), want, url);
+});
+
+test("walkthroughPageUrl: the host port when the container knows it, else the served path", () => {
+  const cases: ReadonlyArray<[string, string | null, string]> = [
+    ["/factory/repos/app", "7765", "http://localhost:7765/app/9.html"],
+    ["/factory/repos/app/", "7777", "http://localhost:7777/app/9.html"],
+    ["/factory/repos/app", null, "/app/9.html"],
+    ["/factory/repos/app", "", "/app/9.html"],
+    ["/factory/repos/app", "abc", "/app/9.html"],
+    ["/factory/repos/app", "0", "/app/9.html"],
+    ["/factory/repos/app", "70000", "/app/9.html"],
+    ["/factory/repos/app", "77.5", "/app/9.html"],
+    ["/factory/repos/app", "65535", "http://localhost:65535/app/9.html"],
+    ["/factory/repos/app", "1", "http://localhost:1/app/9.html"],
+  ];
+  for (const [project, port, want] of cases) assert.equal(walkthroughPageUrl(project, 9, port), want, `${project} ${port}`);
+});
+
+test("walkthroughModel: the repo's walkthrough role, else the implementer", () => {
+  const implementer = { instanceId: "a", model: "m1" };
+  const own = { instanceId: "b", model: "m2" };
+  assert.deepEqual(walkthroughModel({ implementer }), implementer);
+  assert.deepEqual(walkthroughModel({ implementer, walkthrough: own }), own);
+});
+
+test("walkthroughSkipLine names the task, the PR and the reason on one line", () => {
+  assert.equal(walkthroughSkipLine("T-0900", 12, "bad\n  data"), "walkthrough: T-0900 PR #12: skipped: bad data");
+  assert.equal(walkthroughSkipLine("T-0900", null, "x"), "walkthrough: T-0900 PR #?: skipped: x");
+  assert.equal(walkthroughSkipLine("T-0900", 1, "y".repeat(400)).length, "walkthrough: T-0900 PR #1: skipped: ".length + 300);
 });

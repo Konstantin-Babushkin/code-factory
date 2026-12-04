@@ -214,6 +214,49 @@ export const releasesSlotAtAsk = (
   args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
 ): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
 
+// cf@10 (L83): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
+// and again after each change round that pushed a new head. A page is orientation for a person, so a run that never reaches the
+// gate (a YOLO merge) gets none, and every run that does reach it gets one, YOLO or not.
+export const FIRST_VERSION_WITH_WALKTHROUGH = 10;
+// The agent writes the page data, `render.py` validates it; a failed render goes back to the agent once.
+export const WALKTHROUGH_MAX_ATTEMPTS = 2;
+export const hasWalkthrough = (version: number): boolean => version >= FIRST_VERSION_WITH_WALKTHROUGH;
+
+export type WalkthroughFacts = {
+  readonly prNumber: number | null;
+  // null: git could not tell.
+  readonly isIgnored: boolean | null;
+};
+export type WalkthroughDecision =
+  | { readonly kind: "build"; readonly prNumber: number }
+  | { readonly kind: "skip"; readonly reason: string };
+export const walkthroughDecision = (facts: WalkthroughFacts): WalkthroughDecision => {
+  if (facts.prNumber === null) return { kind: "skip", reason: "the PR url has no number" };
+  if (facts.isIgnored === null) return { kind: "skip", reason: "git could not tell whether /.pr-walkthroughs/ is gitignored" };
+  if (!facts.isIgnored) return { kind: "skip", reason: "the repo does not gitignore /.pr-walkthroughs/" };
+  return { kind: "build", prNumber: facts.prNumber };
+};
+
+// The role that writes the page data: the repo config's `walkthrough` model, else the implementer's.
+export const walkthroughModel = (cfg: { readonly implementer: ModelRef; readonly walkthrough?: ModelRef }): ModelRef => cfg.walkthrough ?? cfg.implementer;
+
+const PR_NUMBER = /\/pull\/(\d+)(?:[/?#].*)?$/;
+export const prNumberOf = (url: string): number | null => {
+  const m = PR_NUMBER.exec(url);
+  return m === null ? null : Number(m[1]);
+};
+
+// The page is served at /<repo dir>/<n>.html (L80) on a host port the container learns from CF_WALKTHROUGH_PORT; without a usable
+// port the link is the path alone.
+export const walkthroughPageUrl = (project: string, prNumber: number, port: string | null): string => {
+  const repoDir = project.replace(/\/+$/, "").split("/").pop() ?? "";
+  const path = `/${repoDir}/${prNumber}.html`;
+  const n = port === null ? NaN : Number(port);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? `http://localhost:${n}${path}` : path;
+};
+export const walkthroughSkipLine = (task: string, prNumber: number | null, reason: string): string =>
+  `walkthrough: ${task} PR #${prNumber ?? "?"}: skipped: ${cut(reason.replace(/\s+/g, " ").trim(), 300)}`;
+
 export const withoutId = (xs: ReadonlyArray<string>, id: string): ReadonlyArray<string> =>
   xs.filter((x) => x !== id);
 

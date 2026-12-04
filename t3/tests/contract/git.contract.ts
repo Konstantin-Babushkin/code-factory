@@ -340,4 +340,14 @@ export const defineGitContract = (open: OpenScene): void => {
     assert.deepEqual(await s.port.showFile(mine, "origin/main", "docs/debt/a.md"), { ok: true, text: "A" });
     assert.equal((await s.port.showFile(mine, "origin/main", "docs/debt/missing.md")).ok, false);
   });
+
+  scenario("isIgnored follows the .gitignore of the checkout and says null where git cannot tell", async (s) => {
+    const remote = await s.createRemote({ ".gitignore": "/.pr-walkthroughs/\n", "a.txt": "1" });
+    const mine = await s.clone(remote);
+    assert.equal(await s.port.isIgnored(mine, ".pr-walkthroughs/7.html"), true);
+    assert.equal(await s.port.isIgnored(mine, "docs/7.html"), false);
+    assert.equal(await s.port.isIgnored(await s.plainDir(), ".pr-walkthroughs/7.html"), null);
+    const bare = await s.createRemote({ "a.txt": "1" });
+    assert.equal(await s.port.isIgnored(await s.clone(bare), ".pr-walkthroughs/7.html"), false);
+  });
 };

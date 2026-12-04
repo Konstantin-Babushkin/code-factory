@@ -313,6 +313,15 @@ export class FakeGit implements GitPort, GitScene {
     return { ok: true, files: [...this.commitAt(sha).tree.keys()].filter((f) => underPath(f, path)).sort() };
   }
 
+  async isIgnored(dir: string, path: string): Promise<boolean | null> {
+    const co = this.at(dir);
+    const head = co === null ? null : this.headSha(co);
+    if (head === null) return null;
+    const first = path.split("/")[0] ?? "";
+    const patterns = (this.commitAt(head).tree.get(".gitignore") ?? "").split("\n").map((l) => l.trim().replace(/^\//, "").replace(/\/$/, ""));
+    return patterns.includes(first);
+  }
+
   async showFile(dir: string, ref: string, path: string): Promise<FileText> {
     const sha = await this.resolveRef(dir, ref);
     const text = sha === null ? undefined : this.commitAt(sha).tree.get(path);

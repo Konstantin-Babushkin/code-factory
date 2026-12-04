@@ -4,7 +4,9 @@
 // fake engine and a fake world. policy.ts and budget.ts come in as arguments so a hot reload of either reaches
 // this file (a static import would be served from the T3 module cache).
 //
-// This is the body of cf@8 and cf@9, the registered versions (L59, L60, L61, L62, L72, L75): `d.version` is the only switch inside it.
+// This is the body of cf@8, cf@9 and cf@10, the registered versions (L59, L60, L61, L62, L72, L75, L83): `d.version` is the only switch inside it.
+// cf@10 adds the steps `walkthrough-check-<k>`, `walkthrough-<k>`, `walkthrough-render-<k>-<a>` and `walkthrough-skip-<k>` before a
+// `human-<k>` ask whose head commit has no page yet (`walkthrough`); cf@8 and cf@9 have none of them.
 // cf@9 adds the steps `slot-release-<ask>-<k>` and `slot-<ask>-<k>-<i>` around the spec gate, the plan gate and the failed-step ask
 // (`askPerson`), unless the repo config sets `holdSlotWhenBlocked`; cf@8 has none of them. Do not rename, reorder or re-type a
 // step of a version that still has runs (`cf ls`); change the body only under a new version. Its step `red-check-<c>-<r>-<i>`
@@ -21,7 +23,7 @@
 //   slot → discuss ⟲ spec gate → plan ⟲ plan gate → implement
 //     → cycle [rebase → verify(+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix]
 //     → draft PR → YOLO: ready → checks wait → merge | fix round | human gate → live test → revert + hold
-//                  or human gate: merge | changes (ask or GitHub "changes requested") | close
+//                  or human gate: [walkthrough page, cf@10] merge | changes (ask or GitHub "changes requested") | close
 import type { AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, ModelRef, PullRequestRef, Sch, Thread } from "./ports/engine.ts";
 import type { GitHubPort } from "./ports/github.ts";
 import type { ProductRuntimePort } from "./ports/runtime.ts";
@@ -63,6 +65,8 @@ export type Cfg = {
   readonly holdSlotWhenBlocked?: boolean;
   readonly mergeMethod: "squash" | "merge" | "rebase";
   readonly yolo?: boolean;
+  // cf@10 (L83): the model that writes the walkthrough page data; missing = the implementer's.
+  readonly walkthrough?: ModelRef;
   // Runs one test file of the red check; `{{file}}` is its quoted path. null: the built-in runner of the file's kind.
   readonly testCommand?: string | null;
   readonly postMerge?: { readonly command?: string | null; readonly timeoutMinutes?: number };
@@ -160,6 +164,21 @@ export type PostStop = {
   readonly report: PolicyModule.LiveReport | null;
   readonly failure: string;
 };
+// The step `walkthrough-check-<k>`: whether to build a page for this head, the PR's number, and why not.
+export type WalkthroughPlan = { readonly build: boolean; readonly prNumber: number; readonly reason: string };
+// The step `walkthrough-render-<k>-<a>`: the problems `render.py` found, for the agent.
+export type WalkthroughRender = { readonly ok: boolean; readonly reason: string };
+// The walkthrough's I/O (L83; lib/walkthrough-ops.ts). Failures are values, except `reset`, which throws.
+export type WalkthroughOps = {
+  readonly skillPath: string;
+  dataPath(project: string, prNumber: number): string;
+  // null: git could not tell.
+  isIgnored(args: { project: string; prNumber: number }): Promise<boolean | null>;
+  // Removes the page's old diff and html, so a rebuild starts from the PR's current diff and a failed one leaves no stale page.
+  reset(args: { project: string; prNumber: number }): Promise<void>;
+  render(args: { worktree: string; project: string; prNumber: number }): Promise<{ ok: true } | { ok: false; reason: string }>;
+  pageUrl(project: string, prNumber: number): string;
+};
 export type RunResult = { readonly pr: string; readonly outcome: string; readonly changes: number; readonly commit?: string };
 
 // The result schema of every step, built where the T3 globals are (cf.ts) and passed through untouched.
@@ -188,6 +207,8 @@ export type StepSchemas = {
   readonly postBase: Sch<PostBase>;
   readonly postStop: Sch<PostStop>;
   readonly liveReport: Sch<PolicyModule.LiveReport>;
+  readonly walkthroughPlan: Sch<WalkthroughPlan>;
+  readonly walkthroughRender: Sch<WalkthroughRender>;
   readonly budgetCheck: Sch<BudgetCheck>;
   readonly runIds: Sch<ReadonlyArray<string>>;
   readonly pause: Sch<PauseRecord>;
@@ -243,6 +264,7 @@ export type PipelineDeps = {
   readonly github: GitHubPort;
   readonly runtime: ProductRuntimePort;
   readonly spend: SpendReader;
+  readonly walkthrough: WalkthroughOps;
   // Ends the agent threads the run opened (L76). Never rejects: a failure is a line of the report.
   readonly threads: RunThreads;
 };
@@ -264,6 +286,8 @@ type Ctx = {
 // `pm-base` tries the merged base this many times, waiting this long between tries (the revert-PR lookup waits the same way).
 const POST_BASE_TRIES = 6;
 const POST_BASE_PAUSE_SECONDS = 10;
+// A render failure goes back to the agent, and into the journal, as its last this many characters (a traceback ends in the cause).
+const WALKTHROUGH_REASON_CHARS = 2000;
 
 // Step bodies made of one promise. Exported because the `engine` live scene (tests/live/engine-probe.ts) runs these very
 // bodies on the real runtime. An Effect's own iterator is single-shot and not itself iterable there (T-0238): a body never
@@ -972,6 +996,63 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return { handoff: h, review: review as Review, accept, rounds, runtime };
   }
 
+  // ---------- walkthrough page (cf@10, L83) ----------
+  // Orientation for the person about to review: the page never blocks or fails the run. Whatever goes wrong ends in one log
+  // line (`walkthrough-skip-<k>`) and the ask goes out without the link. The agent does not go through `runAgent`: its failure
+  // would ask a person, and the budget and pause gates would stop or hold the run for a page. Returns the page's URL, or null.
+  function* walkthrough(ctx: Ctx, at: Handoff, pr: PullRequestRef, k: number, summary: string): Flow<string | null> {
+    const { cfg, id } = ctx;
+    const skipped = function* (reason: string): Flow<null> {
+      yield* e.step(`walkthrough-skip-${k}`, S.void, function* () {
+        yield* e.logInfo(P.walkthroughSkipLine(id, P.prNumberOf(pr.url), reason));
+      });
+      return null;
+    };
+    const checked = yield* e.stepTry(`walkthrough-check-${k}`, S.walkthroughPlan, function* (): Flow<WalkthroughPlan> {
+      const prNumber = P.prNumberOf(pr.url);
+      const isIgnored = prNumber === null ? null : yield* e.promise(() => d.walkthrough.isIgnored({ project: cfg.project, prNumber }));
+      const decision = P.walkthroughDecision({ prNumber, isIgnored });
+      if (decision.kind === "skip") return { build: false, prNumber: prNumber ?? 0, reason: decision.reason };
+      yield* e.promise(() => d.walkthrough.reset({ project: cfg.project, prNumber: decision.prNumber }));
+      return { build: true, prNumber: decision.prNumber, reason: "" };
+    });
+    if (checked.outcome === "failed") return yield* skipped(`the check failed: ${checked.reason}`);
+    const plan = checked.value;
+    if (!plan.build) return yield* skipped(plan.reason);
+
+    const name = `walkthrough-${k}`;
+    const brief = P.fill(ctx.prompts.walkthrough ?? "", {
+      id, title: ctx.task.title, prNumber: String(plan.prNumber), prUrl: pr.url, branch: ctx.branch, baseRef: cfg.baseRef,
+      skill: d.walkthrough.skillPath, dataPath: d.walkthrough.dataPath(cfg.project, plan.prNumber), summary,
+    });
+    let current: AgentOptions<string> = {
+      project: cfg.project, title: `${id} walkthrough ${k} ${ctx.task.title}`, model: P.walkthroughModel(cfg),
+      runtimeMode: "full-access", timeout: "30 minutes", returns: S.string,
+      workspace: { type: "worktree", baseRef: ctx.branch, branch: `${ctx.branch}--walkthrough-${k}` }, brief,
+    };
+    const retry = (thread: Thread, problems: string): AgentOptions<string> => ({
+      thread, returns: S.string, timeout: "30 minutes",
+      brief: ["The pipeline could not use your page data:", "```", problems, "```", "Fix the JSON file, and submit its path again."].join("\n"),
+    });
+    let reason = "";
+    for (let a = 1; a <= P.WALKTHROUGH_MAX_ATTEMPTS; a++) {
+      const res = yield* e.agentTry(a === 1 ? name : `${name}#${a}`, current);
+      if (res.outcome === "failed") {
+        reason = `the agent failed: ${res.reason}`;
+        if (res.thread) current = retry(res.thread, reason);
+        continue;
+      }
+      const rendered = yield* e.stepTry(`walkthrough-render-${k}-${a}`, S.walkthroughRender, io(async (): Promise<WalkthroughRender> => {
+        const made = await d.walkthrough.render({ worktree: at.worktreePath, project: cfg.project, prNumber: plan.prNumber });
+        return made.ok ? { ok: true, reason: "" } : { ok: false, reason: P.tail(made.reason, WALKTHROUGH_REASON_CHARS) };
+      }));
+      if (rendered.outcome === "done" && rendered.value.ok) return d.walkthrough.pageUrl(cfg.project, plan.prNumber);
+      reason = rendered.outcome === "done" ? `render.py rejected the page data: ${rendered.value.reason}` : `the render step failed: ${rendered.reason}`;
+      current = retry(res.thread, reason);
+    }
+    return yield* skipped(`${P.WALKTHROUGH_MAX_ATTEMPTS} attempts failed, last: ${reason}`);
+  }
+
   // ---------- the body ----------
 
   function* body(task: Task, runCtx: { readonly id: string }): Flow<RunResult> {
@@ -1134,8 +1215,15 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     });
 
     // Human gate: an ask, polled every 2 hours against GitHub (merged / closed / changes requested).
+    // cf@10 (L83): a page for the head the person is about to look at, built once per head (k also counts the polls).
+    let pageFor: string | null = null;
+    let pageUrl: string | null = null;
     let changes = 0;
     for (let k = 1; k <= 400; k++) {
+      if (P.hasWalkthrough(d.version) && done.handoff.commit !== pageFor) {
+        pageFor = done.handoff.commit;
+        pageUrl = yield* walkthrough(ctx, done.handoff, prRef, k, done.handoff.summary);
+      }
       const answer: Answer | null = yield* e.ask(`human-${k}`, {
         title: `${label}: review the ${isYolo ? "PR" : "draft PR"}`, kind: "review",
         choices: [
@@ -1143,7 +1231,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
           { value: "changes", description: "Send feedback back to the implementer", requireReason: true },
           { value: "close", description: "Close the PR and drop the task" },
         ],
-        links: [{ label: "Pull request", url: pr.url }],
+        links: [{ label: "Pull request", url: pr.url }, ...(pageUrl === null ? [] : [{ label: "Walkthrough", url: pageUrl }])],
         data: { summary: done.handoff.summary, commit: done.handoff.commit, review: done.review, acceptance: done.accept,
           ...(mergeRefusal !== null ? { mergeRefused: mergeRefusal } : {}) },
         timeout: "2 hours",

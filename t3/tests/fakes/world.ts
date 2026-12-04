@@ -12,7 +12,7 @@ import { createRepoOps } from "../../workflows/lib/repo-ops.ts";
 import type { DockerState, ServiceLine, UpOutcome } from "./docker.ts";
 import { FakeHost } from "./host.ts";
 import { FakeRuntime } from "./runtime.ts";
-import type { Check, GitOps, Live, Pushed, RedCheck, Rebase, SpendReader } from "../../workflows/lib/pipeline.ts";
+import type { Check, GitOps, Live, Pushed, RedCheck, Rebase, SpendReader, WalkthroughOps } from "../../workflows/lib/pipeline.ts";
 import type { FakeClock } from "./engine.ts";
 import { FakeGit } from "./git.ts";
 import { FakeGitHub, nth, type FakePr, type Scripted } from "./github.ts";
@@ -85,6 +85,16 @@ export class FakeWorld {
   readonly baseRequests: { readonly mergeCommit: string | null }[] = [];
   readonly redCheckRuns: { readonly worktree: string; readonly testCommand: string | null }[] = [];
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
+  // The walkthrough step (L83): what the repo says about its gitignore and the PR's size, what each render says (by default it succeeds),
+  // and what the pipeline asked for.
+  walkthroughIgnored: boolean | null = true;
+  renders: Scripted<{ ok: true } | { ok: false; reason: string }> = [];
+  // The next resets fail with this text (the pages dir cannot be written).
+  walkthroughResetFailure: string | null = null;
+  readonly walkthroughResets: number[] = [];
+  readonly walkthroughRenders: { readonly worktree: string; readonly prNumber: number }[] = [];
+  // CF_WALKTHROUGH_PORT of the server; null: not set.
+  walkthroughPort: string | null = "7765";
   rebases: Scripted<Rebase> = [];
   verifies: Scripted<Check> = [];
   e2es: Scripted<Check> = [];
@@ -93,7 +103,7 @@ export class FakeWorld {
   lives: Scripted<Live> = [];
   postCommands: Scripted<Live> = [];
   spent: { taskUsd: number; dayUsd: number } = { taskUsd: 0, dayUsd: 0 };
-  private calls = { rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, postCommand: 0, commit: 0 };
+  private calls = { render: 0, rebase: 0, verify: 0, e2e: 0, redCheck: 0, live: 0, postCommand: 0, commit: 0 };
 
   readonly clock: FakeClock;
   // The product's Compose stack on the daemon: what a scenario asserts on is what this saw (`events`, `projects()`).
@@ -166,6 +176,21 @@ export class FakeWorld {
       this.cleaned.push({ runId: args.runId, branchPrefix: args.branchPrefix });
       await this.ops.git.cleanup(args);
     },
+  };
+
+  readonly walkthrough: WalkthroughOps = {
+    skillPath: "/skills/pr-walkthrough/SKILL.md",
+    dataPath: (project, prNumber) => `${project}/.pr-walkthroughs/${prNumber}.json`,
+    isIgnored: async () => this.walkthroughIgnored,
+    reset: async ({ prNumber }) => {
+      if (this.walkthroughResetFailure !== null) throw new Error(this.walkthroughResetFailure);
+      this.walkthroughResets.push(prNumber);
+    },
+    render: async ({ worktree, prNumber }) => {
+      this.walkthroughRenders.push({ worktree, prNumber });
+      return nth(this.renders, this.calls.render++, { ok: true });
+    },
+    pageUrl: (project, prNumber) => policy.walkthroughPageUrl(project, prNumber, this.walkthroughPort),
   };
 
   readonly spend: SpendReader = {
