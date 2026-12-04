@@ -2561,3 +2561,33 @@ keeps its running slot, after the engine's last auto-resume (80 minutes) for eve
 - **Rollback.** Point the registered `cf` (`cf add`, `cf-debt`) back at cf@10 in `t3/workflows/cf.ts` and `make t3.deploy`; cf@11 runs finish as they are. Runs of cf@11 are not resumable once cf@11 is deleted: keep it registered until `cf ls --all` shows none unfinished.
 
 Reason: operator decision (2026-12-04), task T-0106.
+
+## L85 — Run slots are handed out in strict FIFO order per repo (amends L51, L75)
+
+Need: waiters for a running slot were woken together by `signalAll("cf-slot")` (and a ten-minute timeout) and the first `slot-<phase>-<i>` step to run took the slot,
+so the order was random and an early task could starve behind later ones.
+
+- **Options.** (a) A per-repo queue of run ids in the store, checked inside the existing slot step [chosen]: no step name, step type or cf version changes, so cf@8, cf@9, cf@10 and
+  cf@11 runs get it with a `make t3.deploy`. (b) A new cf version with a ticket step [not chosen: a live run would need the old body kept for no gain]. (c) Wake one waiter
+  at a time with a targeted signal [not chosen: `signalAll` is the only signal the engine port has, and a lost wake-up would strand the run].
+- **Decision.** Store entry `cf/slots/<repo>/queue` (run ids, request order). Inside `slot-<phase>-<i>` a run joins at the tail if it is not queued, and takes a slot only as the
+  head of the queue with room under `maxRunning`; on taking it, it leaves the queue. A run that asks again after a spec/plan gate or a failed-step ask (cf@9 re-acquire, L75) or
+  after a human change round holds no slot and is not queued, so it joins at the tail. Ended runs drop out of the queue like out of `running`, and `onEnd` removes the ending run.
+  A run holding a slot is never queued.
+- **Review cap.** A start slot refused by the review cap (L51 `wipReviewCap`) keeps its place in the queue but does not hold up the runs behind it: the head is the first queued live run the cap does not hold,
+  so a re-acquire or a review's fix round (no cap check) passes it, and the capped run is first again once the cap frees (`onEnd` of a reviewing run signals `cf-slot`). Who is a start waiter is
+  kept in `cf/slots/<repo>/starters` (run ids; set before the run joins the queue, removed when it takes the slot or ends), so any waiter can tell whether the run in front of it is held.
+  The cap is judged per candidate (`isReviewCapReached(reviewing, live, <candidate>, cap)`), the same for every asker, never with the asker left out: a human-review fix round is itself in `reviewing`, and
+  counting it makes the cap hold the start waiter ahead of it, so the two cannot each wait for the other.
+- **Atomicity.** Waiters run their slot steps at the same moment (a signal wakes them all) and the store has no multi-key read-modify-write we use, so every write is one `entry.update` of one key computed from the value it is handed:
+  join the queue (`joinSlotQueue`), take a slot (`slotHolders` on `running`, with the queue and starters the run read), leave the queue and the starters. The queue only grows at its tail, so a run that is first in a queue it read is still the
+  head; a stale read can only make a run wait for the next signal, never take a slot it should not. A crash between taking the slot and leaving the queue replays as "already holding" and finishes the removal.
+- **Wake-up.** A run that leaves the queue (it took the slot, or the cap refused it) with others behind it signals `cf-slot`, so the next head checks at once instead of at its ten-minute timeout
+  (a waiter woken by the release that ran its step before the head's would otherwise have missed it).
+- **Logs.** `<task> queued for a slot (run <id>), place <n> of <m>` when a run joins and is not granted at once; `<task> slot taken from the queue (run <id>), <n> still waiting` when it takes the slot after waiting.
+- **Where.** Pure `policy.joinSlotQueue` and `policy.slotHolders` (replace `nextRunning`; table tests in `t3/tests/policy.test.ts`); `pipeline.ts` `tryAcquire` and `onEnd`; scenarios in `t3/tests/pipeline-slots.test.ts` (three waiters
+  in request order, re-join at the tail, dead head, the cap, a concurrent write between a run's join and its grant).
+- **Not changed.** The `running` and `reviewing` sets, the ten-minute wait, the hold and the runtime lock.
+- **Rollback.** Revert the change and `make t3.deploy`: `nextRunning` comes back and nothing reads the queue. A leftover `cf/slots/<repo>/queue` or `starters` key is harmless: nothing reads it.
+
+Reason: operator decision (2026-12-04): strict FIFO per repo, an early task must not starve behind later ones.

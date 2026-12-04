@@ -183,3 +183,168 @@ test("cf@9: the review gate keeps its rule, the run gives its slot back there an
   assert.deepEqual(r.engine.store.get(REVIEWING), [RUN_ID]);
   assert.ok(names(r).includes("slot-release-0"));
 });
+
+// L85: strict FIFO. The repo is full (maxRunning 1); three runs ask for the start slot, the slot is freed one at a time.
+const QUEUE = "cf/slots/app/queue";
+const STARTERS = "cf/slots/app/starters";
+const HOLDER = "run:holder";
+const THIRD_RUN = "run:test0000000000000003";
+const fifo: Cfg = { ...baseConfig, maxRunning: 1, yolo: true };
+
+// One run of the repo looks for its start slot against the shared store; the other runs in `live` are alive, the run itself is not blocked
+// after it has the slot (its first agent blocks).
+const lookFor = (runId: string, store: ReadonlyMap<string, unknown>, live: ReadonlyArray<string>): Promise<ScenarioResult> =>
+  runScenario({
+    version: 10, config: fifo, runId, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      for (const [key, value] of store) e.store.set(key, value);
+      for (const id of live.filter((x) => x !== runId)) e.otherRuns.push({ id, status: "waiting", tags: ["cf", "app"] });
+    },
+  });
+
+test("cf@10: three waiters get the slot in request order, whichever of them looks first after a release", async () => {
+  const ids = [RUN_ID, SECOND_RUN, THIRD_RUN];
+  const store = new Map<string, unknown>([[RUNNING, [HOLDER]]]);
+  const logs: string[] = [];
+  for (const id of ids) {
+    const r = await lookFor(id, store, [HOLDER, ...ids]);
+    assert.equal(r.outcome.waitingOn, "slot-start-1/wait");
+    for (const [key, value] of r.engine.store) store.set(key, value);
+    logs.push(...r.engine.logs);
+  }
+  assert.deepEqual(store.get(QUEUE), ids);
+  assert.match(logs.join("\n"), new RegExp(`queued for a slot \\(run ${THIRD_RUN}\\), place 3 of 3`));
+
+  // The slot is freed; the waiters wake in the worst order: last first. Only the head takes it, then the next head the next free slot.
+  const waiting = [...ids];
+  const took: string[] = [];
+  while (waiting.length > 0) {
+    store.set(RUNNING, []);
+    for (const id of [...waiting].reverse()) {
+      const r = await lookFor(id, store, [...waiting]);
+      for (const [key, value] of r.engine.store) store.set(key, value);
+      if ((store.get(RUNNING) as string[]).includes(id)) {
+        took.push(id);
+        waiting.splice(waiting.indexOf(id), 1);
+        assert.match(r.engine.logs.join("\n"), new RegExp(`slot taken from the queue \\(run ${id}\\), ${waiting.length} still waiting`));
+        assert.equal(r.engine.signals.includes("cf-slot"), waiting.length > 0, "the next head is woken when one is waiting");
+        break;
+      }
+    }
+  }
+  assert.deepEqual(took, ids);
+  assert.deepEqual(store.get(QUEUE), []);
+});
+
+test("cf@10: a run coming back after a gate joins behind the waiters already queued", async () => {
+  const gate = gates[1];
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: gate.config, agents: gate.agents,
+    asks: [[gate.ask, (call, name) => {
+      engine?.otherRuns.push({ id: HOLDER, status: "running", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      engine?.store.set(RUNNING, [HOLDER]);
+      engine?.store.set(QUEUE, [SECOND_RUN]);
+      return gate.goOn[0][0][1](call, name);
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.equal(r.outcome.waitingOn, `${gate.retakeStep}/wait`);
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN, RUN_ID]);
+});
+
+test("cf@10: a dead run at the head of the queue is skipped, and the run that ends leaves the queue", async () => {
+  const skipped = await lookFor(SECOND_RUN, new Map([[RUNNING, []], [QUEUE, ["run:dead", SECOND_RUN, THIRD_RUN]]]), [SECOND_RUN, THIRD_RUN]);
+  assert.deepEqual(skipped.engine.store.get(RUNNING), [SECOND_RUN]);
+  assert.deepEqual(skipped.engine.store.get(QUEUE), [THIRD_RUN]);
+
+  const stopped = await runScenario({
+    version: 10, config: fifo, cancelWhenBlocked: true,
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: HOLDER, status: "running", tags: [] });
+      e.store.set(RUNNING, [HOLDER]);
+    },
+  });
+  assert.equal(stopped.outcome.status, "cancelled");
+  assert.deepEqual(stopped.engine.store.get(QUEUE), []);
+});
+
+test("cf@10: a run the review cap refuses keeps its place in line", async () => {
+  const r = await runScenario({
+    version: 10, config: { ...fifo, wipReviewCap: 1 }, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: "run:rev", status: "waiting", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      e.store.set(REVIEWING, ["run:rev"]);
+      e.store.set(QUEUE, [RUN_ID, SECOND_RUN]);
+    },
+  });
+  assert.equal(r.outcome.waitingOn, "slot-start-1/wait");
+  assert.deepEqual(r.engine.store.get(QUEUE), [RUN_ID, SECOND_RUN]);
+  assert.deepEqual(r.engine.store.get(RUNNING) ?? [], []);
+  assert.deepEqual(r.engine.store.get(STARTERS), [RUN_ID]);
+});
+
+test("cf@10: a run without the cap check passes a capped start waiter at the head, which keeps its place", async () => {
+  const gate = gates[1];
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: { ...gate.config, wipReviewCap: 1 }, agents: gate.agents,
+    asks: [[gate.ask, (call, name) => {
+      engine?.otherRuns.push({ id: "run:rev", status: "waiting", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      engine?.store.set(REVIEWING, ["run:rev"]);
+      engine?.store.set(QUEUE, [SECOND_RUN]);
+      engine?.store.set(STARTERS, [SECOND_RUN]);
+      return gate.goOn[0][0][1](call, name);
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.deepEqual(r.engine.store.get(RUNNING), [RUN_ID], "the gate re-acquire got the slot");
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN], "the capped run is still queued");
+  assert.match(r.engine.logs.join("\n"), /slot taken again/);
+});
+
+test("cf@10: a write by a run that steps at the same moment is not lost, and the repo never goes over maxRunning", async () => {
+  const r = await runScenario({
+    version: 10, config: fifo, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: SECOND_RUN, status: "waiting", tags: [] });
+      const entry = e.engine.store.entry;
+      // The other run's step lands just before this run's write of each key: it queues itself, then takes the free slot.
+      const racers: Readonly<Record<string, ReadonlyArray<string>>> = { [QUEUE]: [SECOND_RUN], [RUNNING]: [SECOND_RUN] };
+      const raced = new Set<string>();
+      (e.engine.store as { entry: typeof entry }).entry = ((key: string, schema: never) => {
+        const real = entry(key, schema);
+        const other = racers[key];
+        if (other === undefined) return real;
+        return { ...real, update: (f: never) => {
+          if (!raced.has(key)) { raced.add(key); e.store.set(key, other); }
+          return real.update(f);
+        } };
+      }) as typeof entry;
+    },
+  });
+  assert.equal(r.outcome.waitingOn, "slot-start-1/wait", "the other run took the slot first: this run waits");
+  assert.deepEqual(r.engine.store.get(RUNNING), [SECOND_RUN]);
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN, RUN_ID], "the other run's queue entry survived this run's join");
+});
+
+test("cf@10: a human-review fix round that is itself reviewing passes a start waiter the review cap holds (no deadlock)", async () => {
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: { ...baseConfig, wipReviewCap: 1 },
+    asks: [[/^human-/, (call) => {
+      if (call === 0) {
+        // The start waiter queued while this run waited in review: it is counted in `reviewing`, so the cap holds the waiter, not the fix round.
+        engine?.otherRuns.push({ id: SECOND_RUN, status: "waiting", tags: [] });
+        engine?.store.set(QUEUE, [SECOND_RUN]);
+        engine?.store.set(STARTERS, [SECOND_RUN]);
+        return answer("changes", "again");
+      }
+      return answer("merge");
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.equal(r.outcome.status, "completed");
+  assert.deepEqual(r.steps.filter((s) => s.startsWith("slot-h1")), ["slot-h1-1:step"], "the fix round got the slot at once");
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN], "the start waiter keeps its place");
+});

@@ -327,6 +327,10 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const idCounter = e.store.entry("cf/next-id", S.number);
   const pauseEntry = e.store.entry("cf/pause", S.pause);
   const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
+  // Run ids waiting for a running slot, in request order (L85).
+  const queueEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/queue`, S.runIds);
+  // Queued runs that wait at their start slot, which the review cap holds (L85).
+  const startersEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/starters`, S.runIds);
   const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
   const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
   // The run id that holds the repo's runtime, "" when free (policy.runtimeLockDecision).
@@ -345,12 +349,33 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return new Set(all.filter((r) => P.isLiveStatus(r.status)).map((r) => r.id));
   }
 
-  function* tryAcquire(repo: string, runId: string, cfg: Cfg, checkReview: boolean): Flow<boolean> {
+  // A run is queued the first time it asks and gets a slot only as the head of the queue with room (L85), then it leaves the
+  // queue. Every write is one atomic `update` of one key, computed from the value it is handed: waiters run these steps at the
+  // same moment (a signal wakes them all), so a read followed by a write of another key would lose a concurrent writer's change.
+  // The queue only grows at its tail, so a run that is first in the queue it read is still the head. Whoever leaves the queue
+  // with others behind signals, so the next head checks at once rather than at its timeout.
+  function* tryAcquire(who: string, repo: string, runId: string, cfg: Cfg, checkReview: boolean): Flow<boolean> {
     const live = yield* liveCfRuns();
     const reviewing = orEmpty(yield* reviewingEntry(repo).get);
-    if (checkReview && P.isReviewCapReached(reviewing, live, runId, cfg.wipReviewCap)) return false;
-    const next = yield* runningEntry(repo).update((cur) => P.nextRunning(orEmpty(cur), live, runId, cfg.maxRunning));
-    return orEmpty(next).includes(runId);
+    const isHolding = orEmpty(yield* runningEntry(repo).get).includes(runId);
+    // Only this run adds or removes its own place, so this read cannot go stale for the logs below.
+    const wasQueued = orEmpty(yield* queueEntry(repo).get).includes(runId);
+    if (checkReview && !isHolding) yield* startersEntry(repo).update((cur) => P.withId(orEmpty(cur), runId));
+    const queue = orEmpty(yield* queueEntry(repo).update((cur) => isHolding ? orEmpty(cur) : P.joinSlotQueue(orEmpty(cur), live, runId)));
+    const starters = orEmpty(yield* startersEntry(repo).get);
+    const running = orEmpty(yield* runningEntry(repo).update((cur) =>
+      P.slotHolders(orEmpty(cur), { queue, starters, live, runId, maxRunning: cfg.maxRunning, reviewing, wipReviewCap: cfg.wipReviewCap })));
+    const isGranted = running.includes(runId);
+    if (isGranted) {
+      yield* queueEntry(repo).update(without(runId));
+      yield* startersEntry(repo).update(without(runId));
+      const left = P.withoutId(queue, runId).filter((x) => live.has(x));
+      if (wasQueued) yield* e.logInfo(`${who} slot taken from the queue (run ${runId}), ${left.length} still waiting`);
+      if (left.length > 0) yield* e.signalAll("cf-slot");
+    } else if (!wasQueued) {
+      yield* e.logInfo(`${who} queued for a slot (run ${runId}), place ${queue.indexOf(runId) + 1} of ${queue.length}`);
+    }
+    return isGranted;
   }
 
   function* releaseSlot(repo: string, runId: string): Flow<void> {
@@ -509,7 +534,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const { task, runId } = who;
     for (let i = 1; ; i++) {
       const got = yield* e.step(`slot-${phase}-${i}`, S.boolean, function* () {
-        const isGot = yield* tryAcquire(task.repo, runId, task.config, checkReview);
+        const isGot = yield* tryAcquire(task.id ?? task.title, task.repo, runId, task.config, checkReview);
         if (isGot && taken !== null) yield* e.logInfo(`${task.id ?? task.title} slot taken again (run ${runId}): ${taken}`);
         return isGot;
       });
@@ -1348,6 +1373,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // when the run completed (merged), so a stopped or cancelled run keeps its tree for inspection.
   function* onEnd(task: Task, end: { readonly id: string; readonly outcome: string }): Flow<void> {
     yield* runningEntry(task.repo).update(without(end.id));
+    yield* queueEntry(task.repo).update(without(end.id));
+    yield* startersEntry(task.repo).update(without(end.id));
     yield* reviewingEntry(task.repo).update(without(end.id));
     yield* e.signalAll("cf-slot");
     // Before the worktree and the stack go: an agent still running would work in them.

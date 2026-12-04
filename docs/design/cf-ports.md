@@ -51,7 +51,7 @@ logic.
 
 | Group | Lines | Exports (examples) |
 |---|---|---|
-| core pipeline | 1-31, 187-229 (~75) | `tail`, `slugify`, `branchFor`, `fill`, `bullets`, `isUsageLimit`, `gateDecision`, `nextRunning`, `isReviewCapReached`, `withId`, `withoutId`, `taskId`, `FIRST_ID_COUNTER`, `PrReview`, `changesRequestedSince` |
+| core pipeline | 1-31, 187-229 (~75) | `tail`, `slugify`, `branchFor`, `fill`, `bullets`, `isUsageLimit`, `gateDecision`, `joinSlotQueue`, `slotHolders`, `isReviewCapReached`, `withId`, `withoutId`, `taskId`, `FIRST_ID_COUNTER`, `PrReview`, `changesRequestedSince` |
 | YOLO (L54) | 32-139 (~108) | `effectiveGateMode`, `yoloSettings`, `checksVerdict`, `mergeOutcome`, `shellArgs`, `Hold`/`holdRecord`/`holdTransition`, `liveDirName`, `liveTail`, `pickRevertPr`, `revertArgs` |
 | live-check | 140-186 (~47) | `workflowVersions`, `parseRegistered`, `latestRegistered`, `registerSince`, `missingWorkflows` |
 | debt | 230-298 (~69) | `parseDebtItem`, `debtToStart`, `debtTitle`, `DebtLabels` |

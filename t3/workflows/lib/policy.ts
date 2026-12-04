@@ -193,17 +193,33 @@ export const gateDecision = (
   return ambiguity <= maxAmbiguity && questions.length === 0 ? "pass" : "ask";
 };
 
-// Slots: ids of runs holding one. Ended runs (not in `live`) drop out; `runId` joins if room.
-export const nextRunning = (
-  current: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, maxRunning: number,
-): ReadonlyArray<string> => {
-  const kept = current.filter((x) => live.has(x) || x === runId);
-  return kept.includes(runId) || kept.length >= maxRunning ? kept : [...kept, runId];
-};
-
 export const isReviewCapReached = (
   reviewing: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, cap: number,
 ): boolean => reviewing.filter((x) => live.has(x) && x !== runId).length >= cap;
+
+// Slots (L85): `running` holds the runs with a slot, `queue` the runs waiting for one in request order, `starters` the queued runs
+// that wait at their start slot (the review cap holds those, no other). Each step below is one atomic store update in the pipeline,
+// computed from the value it is handed; ended runs (not in `live`) drop out. A run joins the queue once, at the tail.
+const isKept = (live: ReadonlySet<string>, runId: string) => (x: string): boolean => live.has(x) || x === runId;
+export const joinSlotQueue = (queue: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string): ReadonlyArray<string> => {
+  const kept = queue.filter((x, i, all) => isKept(live, runId)(x) && all.indexOf(x) === i);
+  return kept.includes(runId) ? kept : [...kept, runId];
+};
+
+// The run takes a slot only as the head, with room. The head is the first queued live run the review cap does not hold: a start
+// waiter that the cap refuses keeps its place but lets the runs behind it pass (a review's own fix round needs a slot to finish).
+// The cap is judged per candidate, the same for every asker: a fix round that is itself in `reviewing` counts toward the cap
+// that holds a start waiter, so the two never each wait for the other.
+export type SlotRequest = {
+  readonly queue: ReadonlyArray<string>; readonly starters: ReadonlyArray<string>; readonly live: ReadonlySet<string>;
+  readonly runId: string; readonly maxRunning: number; readonly reviewing: ReadonlyArray<string>; readonly wipReviewCap: number;
+};
+export const slotHolders = (running: ReadonlyArray<string>, req: SlotRequest): ReadonlyArray<string> => {
+  const kept = running.filter(isKept(req.live, req.runId));
+  if (kept.includes(req.runId)) return kept;
+  const head = req.queue.filter(isKept(req.live, req.runId)).find((x) => !(req.starters.includes(x) && isReviewCapReached(req.reviewing, req.live, x, req.wipReviewCap)));
+  return head === req.runId && kept.length < req.maxRunning ? [...kept, req.runId] : kept;
+};
 
 // cf@9 (L75): an ask that waits on a person frees the run's running slot unless the repo keeps it (`holdSlotWhenBlocked`).
 // cf@8 never frees it here, whatever the flag says. The review gate has its own rule (it also counts as reviewing).

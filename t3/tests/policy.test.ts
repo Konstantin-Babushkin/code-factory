@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
-  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
+  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, joinSlotQueue, slotHolders, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
@@ -75,17 +75,64 @@ test("gateDecision", () => {
   }
 });
 
-test("nextRunning: joins when there is room, drops ended runs, idempotent", () => {
+test("joinSlotQueue: joins once at the tail, drops ended runs and duplicates", () => {
   const live = new Set(["a", "b", "me"]);
-  const cases: ReadonlyArray<[ReadonlyArray<string>, number, ReadonlyArray<string>]> = [
-    [[], 1, ["me"]],
-    [["a"], 1, ["a"]],
-    [["a"], 2, ["a", "me"]],
-    [["gone", "a"], 2, ["a", "me"]],
-    [["me"], 1, ["me"]],
-    [["a", "b"], 2, ["a", "b"]],
+  const cases: ReadonlyArray<[ReadonlyArray<string>, ReadonlyArray<string>]> = [
+    [[], ["me"]],
+    [["a", "b"], ["a", "b", "me"]],
+    [["gone", "a"], ["a", "me"]],
+    [["a", "me", "b"], ["a", "me", "b"]],
+    [["b", "me", "b", "me"], ["b", "me"]],
   ];
-  for (const [current, max, want] of cases) assert.deepEqual(nextRunning(current, live, "me", max), want);
+  for (const [queue, want] of cases) assert.deepEqual(joinSlotQueue(queue, live, "me"), want, queue.join());
+});
+
+test("slotHolders: only the head takes a slot, with room; dead heads are skipped; the review cap holds a start waiter but not the runs behind it", () => {
+  const live = new Set(["a", "b", "c", "me"]);
+  type Row = {
+    readonly name: string; readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly max: number;
+    readonly starters?: ReadonlyArray<string>; readonly reviewing?: ReadonlyArray<string>; readonly cap?: number; readonly want: ReadonlyArray<string>;
+  };
+  const rows: ReadonlyArray<Row> = [
+    { name: "the head with room is granted", running: [], queue: ["me"], max: 1, want: ["me"] },
+    { name: "the head with no room waits", running: ["a"], queue: ["me", "b"], max: 1, want: ["a"] },
+    { name: "room but not the head: waits", running: [], queue: ["a", "me"], max: 2, want: [] },
+    { name: "the head with room next to a holder", running: ["a"], queue: ["me", "b"], max: 2, want: ["a", "me"] },
+    { name: "a dead head is skipped", running: [], queue: ["gone", "me", "b"], max: 1, want: ["me"] },
+    { name: "a dead holder drops out", running: ["gone", "a"], queue: ["b", "me"], max: 2, want: ["a"] },
+    { name: "already holding: stays granted, once", running: ["me"], queue: ["a"], max: 1, want: ["me"] },
+    { name: "not in the queue at all: nothing", running: [], queue: ["a"], max: 1, want: [] },
+    { name: "capped start waiter at the head is not granted", running: [], queue: ["me", "b"], max: 1, starters: ["me", "b"], reviewing: ["a"], cap: 1, want: [] },
+    { name: "the run behind a capped head passes it", running: [], queue: ["a", "me"], max: 1, starters: ["a"], reviewing: ["b"], cap: 1, want: ["me"] },
+    { name: "a start waiter is not held while the cap has room", running: [], queue: ["a", "me"], max: 1, starters: ["a"], reviewing: ["b"], cap: 2, want: [] },
+    { name: "a full cap holds only start waiters: the head that is no starter keeps its place", running: [], queue: ["a", "me"], max: 1, starters: ["me"], reviewing: ["b"], cap: 1, want: [] },
+    { name: "the capped head keeps its place once the cap frees", running: [], queue: ["a", "me"], max: 1, starters: ["a", "me"], reviewing: [], cap: 1, want: [] },
+    { name: "the asker is itself reviewing (a fix round) and counts toward the cap that holds the start waiter before it: it passes", running: [], queue: ["a", "me"], max: 1, starters: ["a"], reviewing: ["me"], cap: 1, want: ["me"] },
+    { name: "the same state seen by the start waiter: it is held, not granted", running: [], queue: ["me", "a"], max: 1, starters: ["me"], reviewing: ["a"], cap: 1, want: [] },
+    { name: "cap 2, the fix round tips the count: the start waiter ahead is held, the fix round passes", running: [], queue: ["a", "me"], max: 1, starters: ["a"], reviewing: ["b", "me"], cap: 2, want: ["me"] },
+  ];
+  for (const r of rows) {
+    const got = slotHolders(r.running, { queue: r.queue, starters: r.starters ?? [], live, runId: "me", maxRunning: r.max, reviewing: r.reviewing ?? [], wipReviewCap: r.cap ?? 99 });
+    assert.deepEqual(got, r.want, r.name);
+  }
+});
+
+test("slotHolders: three waiters take the slot in request order whichever of them asks first after a release", () => {
+  const live = new Set(["a", "b", "c"]);
+  let queue: ReadonlyArray<string> = [];
+  for (const id of ["a", "b", "c"]) queue = joinSlotQueue(queue, live, id);
+  let running: ReadonlyArray<string> = [];
+  const ask = (id: string): boolean => {
+    running = slotHolders(running, { queue, starters: [], live, runId: id, maxRunning: 1, reviewing: [], wipReviewCap: 99 });
+    return running.includes(id);
+  };
+  assert.deepEqual([ask("c"), ask("b"), ask("a")], [false, false, true]);
+  queue = queue.filter((x) => x !== "a");
+  running = [];
+  assert.deepEqual([ask("c"), ask("b")], [false, true]);
+  queue = queue.filter((x) => x !== "b");
+  running = [];
+  assert.equal(ask("c"), true);
 });
 
 test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks; from cf@11 only if the run holds one", () => {
