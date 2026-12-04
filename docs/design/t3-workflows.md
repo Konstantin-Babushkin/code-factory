@@ -118,10 +118,10 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   `T3.pullRequests` actions; `mergeInOneStep` (L62) and `revert` run in journaled steps named by the pipeline, because
   only a step can catch a refused `act`, and return `conflict` / `failed` as values; ready and close run inside the
   caller's step and a refusal fails it). Later cf-ports tasks replace the remaining groups with ports.
-- **cf@8 and cf@9** are the registered versions (L72, L75), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
+- **cf@8, cf@9 and cf@10** are the registered versions (L72, L75, L81), one body switched on `version`: the body has the `red-check-<c>-<r>-<i>` step after
   verify (cf-ports task 3b, L60), the one-step merge (L62) and the runtime path (L61). cf@4 to cf@7 were removed once each had no
-  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@9, which adds the slot steps at the spec gate, the plan gate and the failed-step
-  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 keeps its steps until its runs end. A future version shares the store layout (`cf/slots/*`,
+  unfinished run (`cf ls`); `cf add` and `cf-debt` start cf@10, which is cf@9 plus the walkthrough steps (L81); cf@9 adds the slot steps at the spec gate, the plan gate and the failed-step
+  ask unless the repo config sets `holdSlotWhenBlocked` (L75); cf@8 and cf@9 keep their steps until their runs end. A future version shares the store layout (`cf/slots/*`,
   `cf/hold/*`, `cf/pause`), so slots, hold and pause work across versions.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.

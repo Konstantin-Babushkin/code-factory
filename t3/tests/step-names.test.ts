@@ -1,4 +1,4 @@
-// The ordered step names and kinds of cf@8 and cf@9 (the registered versions, L72, L75), on the fake engine: a rename, a reorder or a
+// The ordered step names and kinds of cf@8, cf@9 and cf@10 (the registered versions, L72, L75, L81), on the fake engine: a rename, a reorder or a
 // retyped step of a version that still has runs shows up here as a diff the commit must make on purpose
 // (AGENTS.md "never rename, reorder or re-type a live version's steps"). After an intended change run
 // `UPDATE_SNAPSHOT=1 node --test t3/tests/step-names.test.ts` and commit the new snapshot with it. A snapshot of a
@@ -163,4 +163,52 @@ test("the step names and kinds of cf@9 equal the committed snapshot; with holdSl
   for (const [path, steps] of Object.entries(committed["free-slot"])) {
     if (!(path in cf8)) assert.ok(steps.some((s) => s.startsWith("slot-release-")), `${path} frees the slot at its ask`);
   }
+});
+
+// The paths of cf@10 (L81) that the walkthrough steps show on: a page built, a page rendered twice badly, a repo that does not gitignore the pages,
+// a YOLO run that falls back to the human gate (a small one gets no page).
+const recordedWalkthrough = async (run: Run): Promise<Record<string, ReadonlyArray<string>>> => {
+  const merge = [[/^human-/, () => answer("merge")]] as const;
+  const built = await run({ config: baseConfig, task: { id: undefined }, asks: merge });
+  const badRenders = await run({
+    config: baseConfig, task: { id: undefined }, asks: merge,
+    setup: (w) => { w.renders = [{ ok: false, reason: "a" }, { ok: false, reason: "b" }]; },
+  });
+  const notIgnored = await run({
+    config: baseConfig, task: { id: undefined }, asks: merge, setup: (w) => { w.walkthroughFacts = { isIgnored: false, changedLines: 500 }; },
+  });
+  const yoloFallback = (changedLines: number) => run({
+    config: yoloConfig, task: { id: undefined }, asks: merge,
+    setup: (w) => { w.github.standings = [null]; w.walkthroughFacts = { isIgnored: true, changedLines }; },
+  });
+  return {
+    "walkthrough-built": built.steps, "walkthrough-bad-renders": badRenders.steps, "walkthrough-repo-not-ignoring": notIgnored.steps,
+    "walkthrough-yolo-fallback-big": (await yoloFallback(100)).steps, "walkthrough-yolo-fallback-small": (await yoloFallback(99)).steps,
+  };
+};
+
+const withoutWalkthrough = (paths: Record<string, ReadonlyArray<string>>): Record<string, ReadonlyArray<string>> =>
+  Object.fromEntries(Object.entries(paths).map(([path, steps]) => [path, steps.filter((s) => !s.startsWith("walkthrough"))]));
+
+test("the step names and kinds of cf@10 equal the committed snapshot; without its walkthrough steps they are cf@9's", async () => {
+  const held = runOn(10, true);
+  const released = runOn(10, false);
+  const actual = {
+    "hold-slot": { ...(await allPaths(held)), ...(await recordedAsks(held)), ...(await recordedWalkthrough(held)) },
+    "free-slot": { ...(await allPaths(released)), ...(await recordedAsks(released)), ...(await recordedWalkthrough(released)) },
+  };
+  if (process.env.UPDATE_SNAPSHOT === "1") writeFileSync(snapshotOf(10), `${JSON.stringify(actual, null, 2)}\n`);
+  const committed = JSON.parse(readFileSync(snapshotOf(10), "utf8")) as typeof actual;
+  assert.deepEqual(actual, committed, "cf@10 steps changed: a live version must keep its steps; change the body only under a new version, then update the snapshot");
+
+  const cf9 = JSON.parse(readFileSync(snapshotOf(9), "utf8")) as Record<"hold-slot" | "free-slot", Record<string, ReadonlyArray<string>>>;
+  for (const slot of ["hold-slot", "free-slot"] as const) {
+    const shared = Object.fromEntries(Object.entries(committed[slot]).filter(([path]) => path in cf9[slot]));
+    assert.deepEqual(withoutWalkthrough(shared), cf9[slot], `${slot}: cf@10 minus the walkthrough steps is cf@9`);
+  }
+  const steps = committed["free-slot"]["walkthrough-built"] ?? [];
+  assert.ok(steps.indexOf("walkthrough-render-1-1:step") < steps.indexOf("human-1:ask") && steps.indexOf("slot-release-0:step") < steps.indexOf("walkthrough-check-1:step"), steps.join(" "));
+  assert.ok(!(committed["free-slot"]["yolo-happy-path"] ?? []).some((s) => s.startsWith("walkthrough")), "a YOLO run that merges has no page");
+  assert.ok((committed["free-slot"]["walkthrough-yolo-fallback-big"] ?? []).includes("walkthrough-render-1-1:step"));
+  assert.ok(!(committed["free-slot"]["walkthrough-yolo-fallback-small"] ?? []).some((s) => s.startsWith("walkthrough-render")));
 });

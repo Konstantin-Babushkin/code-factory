@@ -340,4 +340,29 @@ export const defineGitContract = (open: OpenScene): void => {
     assert.deepEqual(await s.port.showFile(mine, "origin/main", "docs/debt/a.md"), { ok: true, text: "A" });
     assert.equal((await s.port.showFile(mine, "origin/main", "docs/debt/missing.md")).ok, false);
   });
+
+  scenario("isIgnored follows the .gitignore of the checkout and says null where git cannot tell", async (s) => {
+    const remote = await s.createRemote({ ".gitignore": "/.pr-walkthroughs/\n", "a.txt": "1" });
+    const mine = await s.clone(remote);
+    assert.equal(await s.port.isIgnored(mine, ".pr-walkthroughs/7.html"), true);
+    assert.equal(await s.port.isIgnored(mine, "docs/7.html"), false);
+    assert.equal(await s.port.isIgnored(await s.plainDir(), ".pr-walkthroughs/7.html"), null);
+    const bare = await s.createRemote({ "a.txt": "1" });
+    assert.equal(await s.port.isIgnored(await s.clone(bare), ".pr-walkthroughs/7.html"), false);
+  });
+
+  scenario("changedLines counts added and deleted lines since the branch left the base, not what the base did meanwhile", async (s) => {
+    const remote = await s.createRemote({ "edit.txt": "a\nb\nc\n", "gone.txt": "x\ny\n" });
+    const mine = await s.clone(remote);
+    const other = await s.clone(remote);
+    await s.checkout(mine, "feat", true);
+    assert.equal(await s.port.changedLines(mine, "origin/main"), 0);
+    await s.commit(mine, { "new.txt": "1\n2\n3\n", "edit.txt": "a\nB\nc\n", "gone.txt": null }, "branch work");
+    await s.commit(other, { "base-only.txt": "p\nq\nr\ns\n" }, "base moved");
+    await s.pushBranch(other, "main");
+    assert.deepEqual(await s.port.fetchBase(mine, "main"), { ok: true });
+    assert.equal(await s.port.changedLines(mine, "origin/main"), 3 + 2 + 2);
+    assert.equal(await s.port.changedLines(mine, "origin/no-such-branch"), null);
+    assert.equal(await s.port.changedLines(await s.plainDir(), "origin/main"), null);
+  });
 };

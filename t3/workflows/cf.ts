@@ -1,5 +1,5 @@
-// code-factory on T3 workflows: cf@8 and cf@9, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
-// and registers both. cf@9 (L75) frees the run slot while the run waits on a person at the spec gate, the plan gate or a
+// code-factory on T3 workflows: cf@8, cf@9 and cf@10, one body in lib/pipeline.ts; this file only wires it (real engine, real I/O)
+// and registers all three. cf@10 (L81) builds a PR walkthrough page before the human review ask. cf@9 (L75) frees the run slot while the run waits on a person at the spec gate, the plan gate or a
 // failed-step ask, unless the repo config sets `holdSlotWhenBlocked`; cf@8 keeps its steps while runs of it are unfinished.
 // Both merge in one step (L62), start the product's Compose stack before the acceptance
 // agent for a repo that switches `runtime` on, and check the product running on the merged base after every merge path (L61);
@@ -61,6 +61,12 @@ const T3CLI = fileURLToPath(new URL("./lib/ports/t3cli.ts", import.meta.url));
 const { createT3Cli } = (await import(`./lib/ports/t3cli.ts?v=${statSync(T3CLI).mtimeMs}`)) as typeof import("./lib/ports/t3cli.ts");
 const T3MCP = fileURLToPath(new URL("./lib/ports/t3mcp.ts", import.meta.url));
 const { createThreadEnder } = (await import(`./lib/ports/t3mcp.ts?v=${statSync(T3MCP).mtimeMs}`)) as typeof import("./lib/ports/t3mcp.ts");
+const WALKTHROUGH_PORT = fileURLToPath(new URL("./lib/ports/walkthrough.ts", import.meta.url));
+const { createWalkthroughRender } =
+  (await import(`./lib/ports/walkthrough.ts?v=${statSync(WALKTHROUGH_PORT).mtimeMs}`)) as typeof import("./lib/ports/walkthrough.ts");
+const WALKTHROUGH_OPS = fileURLToPath(new URL("./lib/walkthrough-ops.ts", import.meta.url));
+const { createWalkthroughOps } =
+  (await import(`./lib/walkthrough-ops.ts?v=${statSync(WALKTHROUGH_OPS).mtimeMs}`)) as typeof import("./lib/walkthrough-ops.ts");
 const RUN_THREADS = fileURLToPath(new URL("./lib/run-threads.ts", import.meta.url));
 const { endRunThreads } = (await import(`./lib/run-threads.ts?v=${statSync(RUN_THREADS).mtimeMs}`)) as typeof import("./lib/run-threads.ts");
 const ENGINE_T3 = fileURLToPath(new URL("./lib/ports/engine-t3.ts", import.meta.url));
@@ -93,9 +99,10 @@ const repoFields = {
   wipReviewCap: Schema.Number,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
 };
-// The optional fields of the repo config (yolo, holdSlotWhenBlocked, postMerge, budgetUsd, testCommand).
+// The optional fields of the repo config (yolo, walkthrough, holdSlotWhenBlocked, postMerge, budgetUsd, testCommand).
 const optionalRepoFields = {
   yolo: Schema.optional(Schema.Boolean),
+  walkthrough: Schema.optional(ModelRef),
   holdSlotWhenBlocked: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   postMerge: Schema.optional(Schema.Struct({
@@ -221,6 +228,8 @@ const PostStop = Schema.Struct({
   report: Schema.NullOr(LiveReport),
   failure: Schema.String,
 });
+const WalkthroughPlan = Schema.Struct({ build: Schema.Boolean, prNumber: Schema.Number, reason: Schema.String });
+const WalkthroughRender = Schema.Struct({ ok: Schema.Boolean, reason: Schema.String });
 const BudgetCheck = Schema.Struct({
   taskUsd: Schema.Number,
   dayUsd: Schema.Number,
@@ -238,6 +247,11 @@ const Hold = Schema.Struct({
 const host = createHost({ log: (line) => console.error(line) });
 const shell = createShell({ policy: policyModule, serverPath: host.env("PATH") ?? undefined });
 const git = createGitPort({ log: (line) => console.error(line) });
+const walkthroughOps = createWalkthroughOps({
+  policy: policyModule, git, host,
+  render: createWalkthroughRender({ python: "python3", script: `${DIR}skills/pr-walkthrough/scripts/render.py`, timeoutMinutes: 5 }),
+  skillPath: `${DIR}skills/pr-walkthrough/SKILL.md`,
+});
 const runtime = createRuntime({ policy: policyModule, host, runner: execDocker, log: (line) => console.error(line) });
 const runThreads = {
   policy: policyModule,
@@ -257,7 +271,7 @@ const liveCfRuns = Effect.map(runs({ workflow: "cf" }), (rs) =>
 
 const cfAsks = { spec: "Spec needs a decision", plan: "Plan needs a decision", review: "Draft PR ready for review", failure: "An agent step failed" };
 
-// ---------- cf@8 and cf@9: lib/pipeline.ts on the real engine ----------
+// ---------- cf@8, cf@9 and cf@10: lib/pipeline.ts on the real engine ----------
 
 const MergeVerdict = Schema.Struct({ kind: Schema.Literals(["merged", "conflict", "failed"]), reason: Schema.String });
 const PauseRecord = Schema.Struct({ until: Schema.String, reason: Schema.String });
@@ -266,7 +280,7 @@ const github = createGitHub({
   policy: policyModule, effects: t3Engine.pullRequests, engine: t3Engine.engine, schemas: { void: Schema.Void, mergeVerdict: MergeVerdict },
 });
 const repoOps = createRepoOps({ policy: policyModule, git, shell, github, host });
-// One body for every live version; `version` is the only switch inside it (cf@9 frees the slot at the asks, L75).
+// One body for every live version; `version` is the only switch inside it (cf@9 frees the slot at the asks, L75; cf@10 builds the walkthrough page, L81).
 const pipelineFor = (version: number) => createPipeline({
   version,
   engine: t3Engine.engine,
@@ -277,6 +291,7 @@ const pipelineFor = (version: number) => createPipeline({
     runIds: RunIds, pause: PauseRecord, hold: Hold, redCheck: RedCheck,
     runtimePlan: RuntimePlan, runtimeStart: RuntimeStart, runtimeStop: RuntimeStop,
     postBase: PostBase, postStop: PostStop, liveReport: LiveReport,
+    walkthroughPlan: WalkthroughPlan, walkthroughRender: WalkthroughRender,
   },
   policy: policyModule,
   budget: budgetModule,
@@ -293,6 +308,7 @@ const pipelineFor = (version: number) => createPipeline({
   git: repoOps.git,
   github,
   runtime,
+  walkthrough: walkthroughOps,
   spend: {
     read: async (id, limits, now) => {
       const { timeZone, prices } = spendSettings(budgetModule, watchModule, host, `${DIR}config`);
@@ -313,9 +329,12 @@ const endOf = (pipeline: CfPipeline) => (task: TaskT, end: { readonly id: string
 // cf@8 keeps its steps while runs of it are unfinished (`cf ls`); delete it with its snapshot once none is (as L72 did for cf@6/cf@7).
 const cf8 = pipelineFor(8);
 workflow("cf", { version: 8, payload: Task, asks: cfAsks, onEnd: endOf(cf8) }, bodyOf(cf8));
-// `cf` is the version-9 definition: new runs, also the fed ones, start on v9. A refused merge is read inside `yolo-merge-<k>` (L62).
+// cf@9 keeps its steps while runs of it are unfinished. A refused merge is read inside `yolo-merge-<k>` (L62).
 const cf9 = pipelineFor(9);
-const cf = workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endOf(cf9) }, bodyOf(cf9));
+workflow("cf", { version: 9, payload: Task, asks: cfAsks, onEnd: endOf(cf9) }, bodyOf(cf9));
+// `cf` is the version-10 definition: new runs, also the fed ones, start on v10 (L81).
+const cf10 = pipelineFor(10);
+const cf = workflow("cf", { version: 10, payload: Task, asks: cfAsks, onEnd: endOf(cf10) }, bodyOf(cf10));
 
 // ---------- cf-debt: debt feeder ----------
 // For each repo with debt.enabled: one cf run per item file under debt.dir at origin/<base>, while

@@ -19,12 +19,12 @@ on 2026-11-27 (one temp file defining a throwaway name twice, deleted after) got
 
 | Path | What |
 |---|---|
-| `cf.ts` | wiring only for `cf@8` and `cf@9` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
+| `cf.ts` | wiring only for `cf@8`, `cf@9` and `cf@10` (real engine, I/O helpers, the product runtime port, registration), `cf-debt` (debt feeder) |
 | `cf-watch.ts` | `cf-watch@1` (alerts); its pure decisions are `lib/watch.ts` |
 | `cf-watcher.ts` | `cf-watcher@2` (the clock of the watcher role: wakes the shift's one thread, L64); its pure decisions (`shiftAt`, `watcherSettings`, `threadAction`, `isThreadIdle`, the start and wake messages) are in `lib/policy.ts`, the tick body (the `shift` and `thread` steps) is `lib/watcher-tick.ts` on the engine port and the thread I/O is `lib/watcher-thread.ts` on the t3 CLI port, both tested on the fake engine |
 | `cf-tg.ts` | `cf-tg@1` (the operator's Telegram chat with the watcher thread, L68); its pure decisions are `lib/tg.ts` and `chatShift` in `lib/policy.ts`, the cycle `lib/chat-cycle.ts`, the tick body `lib/chat-tick.ts` on the engine port, the bot `lib/ports/telegram.ts`, all tested on the fakes |
 | `bin/live-check.sh` | `postMerge.command` of code-factory itself: deploy check after a YOLO merge; its decisions are `lib/livecheck.ts`, fed by the file-reading entry `lib/livecheck-cli.ts` |
-| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@8 and cf@9 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
+| `lib/` | pure decisions: `policy.ts` (core pipeline, YOLO, shared helpers), `watch.ts`, `budget.ts` (L55 spend limits), `debt.ts`, `livecheck.ts`; the cf@8, cf@9 and cf@10 body: `pipeline.ts` (no `node:*`, no T3 global; engine and I/O come in as typed arguments); I/O: `repo-ops.ts` (git composites over the ports; its scratch files go through `ports/host.ts`), `ports/transcripts.ts` (Claude transcripts, with its fake and contract), `ports/host.ts` (free disk, `config/repos/*.json`, `alerts.json`/`prices.json`, the prompts, `process.env`, a worktree's scratch files; the only lib file that reads files, the OS or `process`, with fake and contract; ESLint and dependency-cruiser keep it so), `spend.ts` (port + budget), `spend-cli.ts`, `livecheck-cli.ts` |
 | `lib/ports/` | `engine.ts`: the engine port (types only); `engine-t3.ts`: the real adapter, built in `cf.ts` from the injected globals; `notify.ts`: Telegram, the only reader of the token file and the only `fetch` (cf-watch builds it per pass); `github.ts`: every pull-request call, `gh` (create, reads; the only place that spawns it) and `T3.pullRequests` (ready, merge, close, revert, checks wait; handed in by the engine adapter), fake in `t3/tests/fakes/github.ts`, contract in `t3/tests/contract/github.contract.ts` over `gh` output recorded in `t3/tests/fixtures/gh/<gh version>/` |
 | `config/repos/<repo>.json` | per-repo settings; copied into each run's payload at `cf add` |
 | `config/alerts.json` | Telegram token **file** path + chat id (null = alerts only logged to the store) |
@@ -96,7 +96,7 @@ cf hold <repo> "reason" | cf unhold <repo>                      # repo hold: new
 
 Questions also show in the T3 app → Workflows → Needs you. Every agent step is an ordinary thread.
 
-## Pipeline (cf@8 and cf@9)
+## Pipeline (cf@8, cf@9 and cf@10)
 
 slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec gate → plan (if
 `planGate` ≠ none) → plan gate → implement → cycle → draft PR → human gate.
@@ -130,6 +130,10 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
   on `cf-slot` like a start slot, but without the review cap check); on `close`, `stop` or no answer it ends holding none (`onEnd`
   frees whatever it holds, also when it holds none). `"holdSlotWhenBlocked": true` in `config/repos/<repo>.json` (default `false`, a config
   without the field is `false`) keeps the slot through those asks, as cf@8 does. cf@8 ignores the field.
+- **Walkthrough page (cf@10, L81):** a run that reaches the human review gate builds the PR's walkthrough page first (steps `walkthrough-*`), so the review ask carries a `Walkthrough` link next to the PR.
+  Set the writing agent in `config/repos/<repo>.json` as `"walkthrough": {"instanceId": "...", "model": "..."}` (default: the implementer's model). The repo must gitignore `/.pr-walkthroughs/`, else the run logs
+  `walkthrough: <task> PR #<n>: skipped: ...` and goes on. The link needs `CF_WALKTHROUGH_PORT` in the container (`compose.yaml` and the instance override set it from the published port); without it the link is `/<repo>/<n>.html`.
+  Skips are log lines that start with `walkthrough:`. To turn it off, point `cf` at cf@9 in `cf.ts` and `make t3.deploy`.
 - **Pause:** every agent step checks `cf/pause` and sleeps until it expires. A failed agent step
   whose reason looks like a usage/rate limit sets a 60 min pause and retries (ASSUMPTION: the
   reason text contains "usage limit", "rate limit", 429, "overloaded" or "quota"). Any other
@@ -289,7 +293,7 @@ here. Keep `runtime.enabled` off for every real repo until steps 1 to 5 pass; re
 
 `yolo: true` in `config/repos/<repo>.json` (default `false`; a config without the field is `false`)
 lets a task go from brief to merged and live-tested with no human, unless the agent has open
-questions. New runs start on cf@9 (`cf add` and `cf-debt`); cf@8 stays registered until its runs end (L75); cf@2 to cf@7 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
+questions. New runs start on cf@10 (`cf add` and `cf-debt`, L81); cf@8 and cf@9 stay registered until their runs end (L75); cf@2 to cf@7 were removed when no run of them was unfinished (`cf ls` shows the version of each run).
 `yolo: false` is cf@2's pipeline step for step (plus the hold check below).
 
 - **Gates:** `specGate`/`planGate` `human` act as `auto`; `none` stays none. An auto gate still asks
@@ -509,7 +513,7 @@ t3 workflow store delete cf/shift/watcher
 - `t3 workflow show <run> --json` — failing step and error. Fix the cause, `t3 workflow resume <run>`.
 - File did not load: Workflows page shows the error; or grep the server log for `not loaded`.
 - Changing `cf.ts` while runs are live: bump `version` and keep the old body until `cf ls --all`
-  shows none of its runs unfinished (cf@8 and cf@9 are registered, one body in `lib/pipeline.ts` switched on `version`; keep the `version` literal in the `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
+  shows none of its runs unfinished (cf@8, cf@9 and cf@10 are registered, one body in `lib/pipeline.ts` switched on `version`; keep the `version` literal in the `workflow(` call in `cf.ts`, live-check reads it from there). Never rename, reorder or
   re-type steps of a live version. Prompts are pinned per run, so editing them is always safe.
 - Every `WorkflowRuntime.reload` (any change in `~/.t3/workflows`, so every deploy) interrupts all
   in-flight `step`/agent activity and re-runs it from the start. Replay keeps this safe but wastes
@@ -598,7 +602,7 @@ binary, a daemon that answers), `refused`, `failed`, `timedOut`.
 
 ## Testing the pipeline: scenarios on the fake engine
 
-`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@8 and cf@9 body in memory
+`lib/pipeline.ts` runs on the engine port, so `make t3.test` runs the whole cf@8, cf@9 and cf@10 body in memory
 (`t3/tests/pipeline.test.ts`, `pipeline-requests.test.ts`, `yolo-bugs.test.ts`):
 
 - `t3/tests/fakes/engine.ts` is the fake engine: it runs the body like T3 does, journals every step

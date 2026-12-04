@@ -82,6 +82,10 @@ export interface GitPort {
   changedFiles(dir: string, ref: string): Promise<ChangedFiles>;
   listFiles(dir: string, ref: string, path: string): Promise<FileList>;
   showFile(dir: string, ref: string, path: string): Promise<FileText>;
+  // Whether git ignores `path` (relative to `dir`, need not exist) under `dir`'s .gitignore files; null when git cannot tell.
+  isIgnored(dir: string, path: string): Promise<boolean | null>;
+  // Added plus deleted lines of what HEAD changed since it left `ref` (the merge base); binary files count 0; null when git cannot tell.
+  changedLines(dir: string, ref: string): Promise<number | null>;
 }
 
 type Ran = { readonly code: number; readonly stdout: string; readonly stderr: string };
@@ -202,6 +206,19 @@ export const createGitPort = ({ log }: GitAdapterConfig): GitPort => {
     showFile: async (dir, ref, path) => {
       const r = await run(["show", `${ref}:${path}`], dir);
       return r.code === 0 ? { ok: true, text: r.stdout } : { ok: false, reason: reasonOf(r) };
+    },
+    isIgnored: async (dir, path) => {
+      const r = await run(["check-ignore", "-q", "--", path], dir);
+      return r.code === 0 ? true : r.code === 1 ? false : null;
+    },
+    changedLines: async (dir, ref) => {
+      const r = await run(["diff", "--numstat", "--no-renames", `${ref}...HEAD`], dir);
+      if (r.code !== 0) return null;
+      // A binary file shows "-" for both counts.
+      return lines(r.stdout).reduce((sum, line) => {
+        const [added, deleted] = line.split("\t");
+        return sum + (Number(added) || 0) + (Number(deleted) || 0);
+      }, 0);
     },
   };
 };

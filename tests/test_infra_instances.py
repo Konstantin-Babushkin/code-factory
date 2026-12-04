@@ -146,6 +146,16 @@ def test_two_instances_get_distinct_container_names_ports_and_resources(compose:
     assert first.resource_names.isdisjoint(default.resource_names | second.resource_names)
 
 
+def test_cf_links_walkthrough_pages_to_the_host_port_each_setup_publishes(compose: Compose) -> None:
+    secrets = dict.fromkeys(SECRET_VARIABLES, "unused")
+
+    default = Rendered.model_validate_json(compose.render(COMPOSE)).factory
+    instance = Rendered.model_validate_json(compose.instance("alpha", 7341, secrets)).factory
+
+    assert default.environment["CF_WALKTHROUGH_PORT"] == "7765"
+    assert instance.environment["CF_WALKTHROUGH_PORT"] == "7342"
+
+
 def test_rendered_instance_holds_no_secret_value(compose: Compose) -> None:
     secrets = {name: f"sentinel-{name}-value" for name in SECRET_VARIABLES}
 
