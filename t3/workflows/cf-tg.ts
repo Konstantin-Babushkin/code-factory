@@ -5,7 +5,7 @@
 // (lib/tg.ts, policy.ts `chatShift`); the cycle is lib/chat-cycle.ts and the tick body lib/chat-tick.ts (both run on fakes in
 // t3/tests); this file only wires them to T3. Its own file so a deploy and reload are independent of the others (see cf-watch.ts for why
 // each top-level file loads lib/ dynamically). The bridge is off until alerts.json has `telegramChatTokenFile`, `chatId` and
-// `telegramOperatorId`; cf-watch alerts once on that, and until then a tick ends `skipped` (out of `t3 workflow list`), while a broken config, a failed poll or a held lease end it `stopped`.
+// `telegramOperatorId`; cf-watch alerts once on that, and until then a tick ends `skipped` (out of `t3 workflow list`), as does a tick whose cycle ran and did nothing (nothing accepted, dropped, sent or replied), while a tick that did something ends completed with its summary, and a broken config, a failed poll or a held lease end it `stopped`.
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -42,7 +42,7 @@ const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const tick = createChatTick({
   engine: t3Engine.engine,
   schemas: {
-    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "off", "broken", "poll-failed", "busy"]), text: Schema.String }),
+    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "idle", "off", "broken", "poll-failed", "busy"]), text: Schema.String }),
     state: Schema.Struct({ offset: Schema.NullOr(Schema.Number), queue: Schema.Array(Item) }),
     log: Schema.Array(Schema.Struct({
       at: Schema.String, item: Schema.String, action: Schema.String, outcome: Schema.String, source: Schema.Literals(["telegram"]),

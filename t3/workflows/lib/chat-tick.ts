@@ -2,7 +2,9 @@
 // runs lib/chat-cycle.ts for about 50 s. cf-tg.ts wires it to T3 (`every("1 minute")`: a cycle is shorter than the interval, so two
 // cycles never overlap; measured on T3 0.1.12, a step longer than the interval does overlap the next tick). A tick that
 // does nothing ends with the reason, never `paused`. A tick that finds the bridge off (a key is unset, a state that does not change
-// and that cf-watch alerts on once) ends `skipped`, so the 1440 runs a day stay out of `t3 workflow list`; the failure of one cycle
+// and that cf-watch alerts on once) ends `skipped`, and so does one whose cycle ran and did nothing (nothing accepted, dropped, sent to the
+// thread or replied; the summary is its reason), so the 1440 runs a day stay out of `t3 workflow list`; a tick that did something ends completed with
+// its summary; the failure of one cycle
 // (Telegram down, a bad config file, another cycle's lease) ends `stopped`, so it stays visible and is data for the next tick. Policy, tg and the thread module come in as arguments (a static
 // runtime import of a lib file would be served from the T3 module cache, see watch.ts).
 import type { Engine, Flow, Sch } from "./ports/engine.ts";
@@ -15,9 +17,9 @@ import type * as ThreadModule from "./watcher-thread.ts";
 import type * as WatchModule from "./watch.ts";
 import { runCycle, type ChatConfig, type ChatCycleSchemas, type CycleReport } from "./chat-cycle.ts";
 
-// What the `cycle` step ended as: `ran` (the cycle ran to its end), `off` (a key is unset: the bridge is off), `broken` (a config file
+// What the `cycle` step ended as: `ran` (the cycle ran to its end and did something), `idle` (it ran to its end and did nothing), `off` (a key is unset: the bridge is off), `broken` (a config file
 // is wrong), `poll-failed` (Telegram refused or did not answer the last poll), `busy` (another cycle holds the lease).
-export type CycledChat = { readonly kind: "ran" | "off" | "broken" | "poll-failed" | "busy"; readonly text: string };
+export type CycledChat = { readonly kind: "ran" | "idle" | "off" | "broken" | "poll-failed" | "busy"; readonly text: string };
 
 export type ChatTickSchemas = ChatCycleSchemas & { readonly cycled: Sch<CycledChat> };
 
@@ -49,6 +51,8 @@ type ConfigRead = { readonly ok: true; readonly config: ChatConfig } | { readonl
 
 export const summaryOf = (r: CycleReport): string =>
   `${r.polls} polls, ${r.accepted} accepted, ${r.dropped} dropped, ${r.delivered} sent to the thread, ${r.replied} replied`;
+
+export const isIdle = (r: CycleReport): boolean => r.accepted === 0 && r.dropped === 0 && r.delivered === 0 && r.replied === 0;
 
 export const createChatTick = (deps: ChatTickDeps): ChatTick => {
   const { engine, policy, watch, tg, host } = deps;
@@ -84,14 +88,15 @@ export const createChatTick = (deps: ChatTickDeps): ChatTick => {
     }, read.config);
     if (report.busyUntil !== null) return { kind: "busy", text: `another cf-tg cycle is running (lease until ${report.busyUntil})` };
     const summary = summaryOf(report);
-    return report.pollFailure === null ? { kind: "ran", text: summary } : { kind: "poll-failed", text: `${policy.tail(report.pollFailure, 200)}; ${summary}` };
+    if (report.pollFailure === null) return { kind: isIdle(report) ? "idle" : "ran", text: summary };
+    return { kind: "poll-failed", text: `${policy.tail(report.pollFailure, 200)}; ${summary}` };
   };
 
   const body = function* (): Flow<string> {
     // stepTry: a state entry that does not fit its schema, or a store that fails, ends the tick instead of pausing it.
     const cycled = yield* engine.stepTry("cycle", deps.schemas.cycled, cycle);
     if (cycled.outcome === "failed") return yield* engine.stop(`cf-tg cycle failed: ${policy.tail(cycled.reason, 300)}`);
-    if (cycled.value.kind === "off") return yield* engine.skip(cycled.value.text);
+    if (cycled.value.kind === "off" || cycled.value.kind === "idle") return yield* engine.skip(cycled.value.text);
     if (cycled.value.kind !== "ran") return yield* engine.stop(cycled.value.text);
     return cycled.value.text;
   };

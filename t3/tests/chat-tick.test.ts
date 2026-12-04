@@ -9,7 +9,8 @@ import * as watch from "../workflows/lib/watch.ts";
 import * as thread from "../workflows/lib/watcher-thread.ts";
 import { textDigest } from "../workflows/lib/chat-digest.ts";
 import { TELEGRAM_CALL_TIMEOUT_MS } from "../workflows/lib/ports/telegram.ts";
-import { createChatTick, type ChatTickSchemas } from "../workflows/lib/chat-tick.ts";
+import { createChatTick, isIdle, type ChatTickSchemas } from "../workflows/lib/chat-tick.ts";
+import type { CycleReport } from "../workflows/lib/chat-cycle.ts";
 import { createWatcherTick, type WatcherTickSchemas } from "../workflows/lib/watcher-tick.ts";
 import type { ThreadInfo, ThreadMessage } from "../workflows/lib/ports/t3cli.ts";
 import type { Flow, Sch } from "../workflows/lib/ports/engine.ts";
@@ -428,7 +429,7 @@ test("a replay of the cycle after it was done neither redelivers nor loses a mes
   w.operatorWrites(2 * SECS, operator(1, "once only"));
   w.engine.crash = { at: "cycle", when: "after-effect" } satisfies CrashPoint;
   const [outcome] = await w.ticks(1);
-  assert.equal(outcome!.status, "completed");
+  assert.equal(outcome!.status, "skipped", "the replayed cycle finds the message already handled: it did nothing");
   assert.equal(outcome!.restarts, 1);
   assert.equal(w.t3.sentToThreads.length, 1);
   assert.equal(w.telegram.sentMessages.length, 1);
@@ -544,11 +545,24 @@ test("a broken config ends the tick stopped with the reason and calls neither Te
   }
 });
 
-test("a tick with nothing to do polls, sends nothing and ends completed with its counts", async () => {
+test("isIdle: only a report with no accepted, dropped, delivered and replied is idle", () => {
+  const base = { polls: 1, accepted: 0, dropped: 0, delivered: 0, replied: 0, pollFailure: null, busyUntil: null };
+  const table: ReadonlyArray<[string, Partial<CycleReport>, boolean]> = [
+    ["nothing", {}, true],
+    ["several polls", { polls: 5 }, true],
+    ["accepted", { accepted: 1 }, false],
+    ["dropped", { dropped: 1 }, false],
+    ["delivered", { delivered: 1 }, false],
+    ["replied", { replied: 1 }, false],
+  ];
+  for (const [name, patch, expected] of table) assert.equal(isIdle({ ...base, ...patch }), expected, name);
+});
+
+test("a tick with nothing to do polls, sends nothing and ends skipped with its counts", async () => {
   const w = new World();
   w.holdIdleThread();
   const [outcome] = await w.ticks(1);
-  assert.deepEqual(outcome, { status: "completed", result: "1 polls, 0 accepted, 0 dropped, 0 sent to the thread, 0 replied", restarts: 0 });
+  assert.deepEqual(outcome, { status: "skipped", reason: "1 polls, 0 accepted, 0 dropped, 0 sent to the thread, 0 replied", restarts: 0 });
   assert.equal(w.t3.calls, 0);
   assert.deepEqual(w.engine.stepNames(), ["cycle:step"]);
 });
@@ -622,12 +636,12 @@ test("an expired lease, even a crashed cycle's, is taken over, and the lease is 
   w.holdIdleThread();
   w.engine.store.set("cf/tg/lease", { holder: "crashed", until: new Date(NOON - 1).toISOString() });
   const [outcome] = await w.ticks(1);
-  assert.equal(outcome!.status, "completed");
+  assert.equal(outcome!.status, "skipped");
   const lease = w.engine.store.get("cf/tg/lease") as policy.Lease;
   assert.equal(lease.holder, "cycle-1");
   assert.ok(Date.parse(lease.until) <= w.ms, "released: it runs out at the end of the cycle");
   const [next] = await w.ticks(1);
-  assert.equal(next!.status, "completed", "the next tick takes it at once");
+  assert.equal(next!.status, "skipped", "the next tick takes it at once");
 });
 
 test("a second tick that T3 starts while the first still runs stands down: one consumer of the token, one send to the thread, one reply", async () => {
