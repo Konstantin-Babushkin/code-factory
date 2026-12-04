@@ -10,7 +10,7 @@
 // journaled step again (tests/live/engine-probe.ts, cf-engine-restart-probe).
 import type {
   AgentOptions, AgentTry, AskOptions, Answer, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
-  RunInfo, Sch, StepTry, StoreEntry,
+  RunInfo, Sch, StepRetry, StepTry, StoreEntry,
 } from "./engine.ts";
 
 export type T3Globals = {
@@ -18,6 +18,8 @@ export type T3Globals = {
   readonly Effect: typeof Effect;
   readonly Option: typeof Option;
   readonly Schema: typeof Schema;
+  // Only a `stepTry` with `retry` needs it; cf.ts passes it.
+  readonly Schedule?: typeof Schedule;
 };
 export type T3Engine = {
   readonly engine: Engine;
@@ -27,7 +29,7 @@ export type T3Engine = {
   effectOf<A>(flow: () => Flow<A>): Effect.Effect<A>;
 };
 
-export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Engine => {
+export const createT3Engine = ({ T3, Effect, Option, Schema, Schedule }: T3Globals): T3Engine => {
   const wrap = <A>(x: Effect.Effect<A>): Eff<A> => x as unknown as Eff<A>;
   const effectOf = <A>(flow: () => Flow<A>): Effect.Effect<A> =>
     Effect.gen(flow as unknown as () => Generator<Effect.Effect<unknown>, A, unknown>);
@@ -43,8 +45,13 @@ export const createT3Engine = ({ T3, Effect, Option, Schema }: T3Globals): T3Eng
 
   const engine: Engine = {
     step: (name, returns, body) => wrap(T3.step(name, { returns }, effectOf(body))),
-    stepTry: <A>(name: string, returns: Sch<A>, body: () => Flow<A>) =>
-      wrap(T3.step.try(name, { returns }, effectOf(body))) as Eff<StepTry<A>>,
+    stepTry: <A>(name: string, returns: Sch<A>, body: () => Flow<A>, options?: { readonly retry?: StepRetry }) => {
+      const retry = options?.retry;
+      if (retry === undefined) return wrap(T3.step.try(name, { returns }, effectOf(body))) as Eff<StepTry<A>>;
+      if (Schedule === undefined) throw new Error(`step ${name} asks for a retry, but the Schedule global was not given to the engine`);
+      const schedule = Schedule.exponential(`${retry.seconds} seconds`);
+      return wrap(T3.step.try(name, { returns, retry: { times: retry.times, schedule } }, effectOf(body))) as Eff<StepTry<A>>;
+    },
     attempt: <A>(body: () => Flow<A>) =>
       wrap(Effect.match(effectOf(body), {
         onFailure: (error): StepTry<A> => ({ outcome: "failed", reason: error instanceof Error ? error.message : String(error) }),

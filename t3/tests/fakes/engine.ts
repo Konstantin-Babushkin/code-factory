@@ -5,7 +5,7 @@
 import type { JournaledMerge } from "../../workflows/lib/ports/github.ts";
 import type {
   AgentOptions, AgentTry, Answer, AskOptions, Eff, Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding,
-  RunInfo, Sch, StepTry, StoreEntry, Thread,
+  RunInfo, Sch, StepRetry, StepTry, StoreEntry, Thread,
 } from "../../workflows/lib/ports/engine.ts";
 
 export type JournalKind = "step" | "agent" | "ask" | "wait" | "sleep";
@@ -111,6 +111,8 @@ export class FakeEngine {
   readonly waitCalls: { readonly name: string; readonly channel: string; readonly timeout: string }[] = [];
   readonly sleeps: { readonly name: string; readonly duration: string }[] = [];
   readonly otherRuns: RunInfo[] = [];
+  // The name of every try of a `stepTry` body, in order: a retry shows as the same name again.
+  readonly bodyRuns: string[] = [];
   runTags: ReadonlyArray<string> = [];
   runTitle = "";
   restarts = 0;
@@ -155,12 +157,16 @@ export class FakeEngine {
     return value;
   }
 
-  private tried = async <A>(body: () => Flow<A>): Promise<StepTry<A>> => {
-    try {
-      return { outcome: "done", value: await this.drive(body()) };
-    } catch (err) {
-      if (isSentinel(err)) throw err;
-      return { outcome: "failed", reason: err instanceof Error ? err.message : String(err) };
+  private tried = async <A>(body: () => Flow<A>, retry?: StepRetry, name = ""): Promise<StepTry<A>> => {
+    for (let attempt = 1; ; attempt++) {
+      this.bodyRuns.push(name);
+      try {
+        return { outcome: "done", value: await this.drive(body()) };
+      } catch (err) {
+        if (isSentinel(err)) throw err;
+        if (retry === undefined || attempt > retry.times) return { outcome: "failed", reason: err instanceof Error ? err.message : String(err) };
+        this.clock.advanceMinutes(retry.seconds * 2 ** (attempt - 1) / 60);
+      }
     }
   };
 
@@ -169,8 +175,8 @@ export class FakeEngine {
   readonly engine: Engine = {
     step: <A>(name: string, _returns: Sch<A>, body: () => Flow<A>) =>
       new Fx(() => this.journaled(name, "step", () => this.drive(body())) as Promise<A>),
-    stepTry: <A>(name: string, _returns: Sch<A>, body: () => Flow<A>) =>
-      new Fx(() => this.journaled(name, "step", () => this.tried(body)) as Promise<StepTry<A>>),
+    stepTry: <A>(name: string, _returns: Sch<A>, body: () => Flow<A>, options?: { readonly retry?: StepRetry }) =>
+      new Fx(() => this.journaled(name, "step", () => this.tried(body, options?.retry, name)) as Promise<StepTry<A>>),
     attempt: <A>(body: () => Flow<A>) => new Fx(() => this.tried(body)),
     agentTry: <A>(name: string, options: AgentOptions<A>) =>
       new Fx(() => this.journaled(name, "agent", async () => {
