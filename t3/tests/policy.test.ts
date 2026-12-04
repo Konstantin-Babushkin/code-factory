@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   branchFor, bullets, changesRequestedSince, cut, fill, gateDecision,
-  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextRunning, slugify, tail, taskId, withId, withoutId,
+  isLiveStatus, isReviewCapReached, releasesSlotAtAsk, isSameModel, isSha, isUsageLimit, nextSlots, slugify, tail, taskId, withId, withoutId,
   checksVerdict, effectiveGateMode, holdRecord, holdTransition, isHeld, liveDirName, liveTail, runDirRemoval, LIVE_TAIL_LIMIT,
   mergeOutcomeOf, mergeVerdictText, prFailureText, failingChecksText, feedbackText, pickRevertPr, shellArgs, settleRun, describeRun, yoloSettings,
   leaseAfter, releasedLease, THREAD_LEASE_MS, watcherThreadLeaseKey, type Lease,
@@ -75,17 +75,45 @@ test("gateDecision", () => {
   }
 });
 
-test("nextRunning: joins when there is room, drops ended runs, idempotent", () => {
-  const live = new Set(["a", "b", "me"]);
-  const cases: ReadonlyArray<[ReadonlyArray<string>, number, ReadonlyArray<string>]> = [
-    [[], 1, ["me"]],
-    [["a"], 1, ["a"]],
-    [["a"], 2, ["a", "me"]],
-    [["gone", "a"], 2, ["a", "me"]],
-    [["me"], 1, ["me"]],
-    [["a", "b"], 2, ["a", "b"]],
+test("nextSlots: strict FIFO, room, dead runs, re-join at the tail, already holding, the review cap", () => {
+  const live = new Set(["a", "b", "c", "me"]);
+  type Row = {
+    readonly name: string; readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly max: number; readonly capped?: boolean;
+    readonly want: { readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string>; readonly isGranted: boolean; readonly isJoined: boolean };
+  };
+  const rows: ReadonlyArray<Row> = [
+    { name: "empty queue, room: joins and is granted at once", running: [], queue: [], max: 1, want: { running: ["me"], queue: [], isGranted: true, isJoined: true } },
+    { name: "no room: joins at the tail and waits", running: ["a"], queue: ["b"], max: 1, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: true } },
+    { name: "room but not the head: waits behind the head", running: [], queue: ["a"], max: 2, want: { running: [], queue: ["a", "me"], isGranted: false, isJoined: true } },
+    { name: "the head with room is granted and leaves the queue", running: ["a"], queue: ["me", "b"], max: 2, want: { running: ["a", "me"], queue: ["b"], isGranted: true, isJoined: false } },
+    { name: "the head with no room keeps its place", running: ["a"], queue: ["me", "b"], max: 1, want: { running: ["a"], queue: ["me", "b"], isGranted: false, isJoined: false } },
+    { name: "a dead head is skipped", running: [], queue: ["gone", "me", "b"], max: 1, want: { running: ["me"], queue: ["b"], isGranted: true, isJoined: false } },
+    { name: "a dead id leaves running and queue", running: ["gone", "a"], queue: ["dead", "b"], max: 2, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: true } },
+    { name: "already holding: stays granted, is not queued, drops out of the queue", running: ["me"], queue: ["me", "a"], max: 1, want: { running: ["me"], queue: ["a"], isGranted: true, isJoined: false } },
+    { name: "already queued once: not duplicated", running: ["a"], queue: ["b", "me", "b", "me"], max: 1, want: { running: ["a"], queue: ["b", "me"], isGranted: false, isJoined: false } },
+    { name: "capped: not granted even as the head, and leaves the queue", running: [], queue: ["me", "b"], max: 1, capped: true, want: { running: [], queue: ["b"], isGranted: false, isJoined: false } },
+    { name: "capped: does not join", running: [], queue: ["b"], max: 1, capped: true, want: { running: [], queue: ["b"], isGranted: false, isJoined: false } },
   ];
-  for (const [current, max, want] of cases) assert.deepEqual(nextRunning(current, live, "me", max), want);
+  for (const r of rows) assert.deepEqual(nextSlots({ running: r.running, queue: r.queue }, live, "me", r.max, r.capped ?? false), r.want, r.name);
+});
+
+test("nextSlots: three waiters take the slot in request order whichever of them asks first after a release", () => {
+  const live = new Set(["a", "b", "c"]);
+  let state = { running: [] as ReadonlyArray<string>, queue: [] as ReadonlyArray<string> };
+  const ask = (id: string) => {
+    const step = nextSlots(state, live, id, 1, false);
+    state = { running: step.running, queue: step.queue };
+    return step.isGranted;
+  };
+  state = { running: ["x"], queue: [] };
+  live.add("x");
+  assert.deepEqual(["a", "b", "c"].map(ask), [false, false, false]);
+  state = { running: [], queue: state.queue };
+  assert.deepEqual([ask("c"), ask("b"), ask("a")], [false, false, true]);
+  state = { running: [], queue: state.queue };
+  assert.deepEqual([ask("c"), ask("b")], [false, true]);
+  state = { running: [], queue: state.queue };
+  assert.equal(ask("c"), true);
 });
 
 test("releasesSlotAtAsk: only cf@9 and later, only when the repo does not hold the slot, for each of the three asks; from cf@11 only if the run holds one", () => {

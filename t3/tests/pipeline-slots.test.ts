@@ -183,3 +183,102 @@ test("cf@9: the review gate keeps its rule, the run gives its slot back there an
   assert.deepEqual(r.engine.store.get(REVIEWING), [RUN_ID]);
   assert.ok(names(r).includes("slot-release-0"));
 });
+
+// L84: strict FIFO. The repo is full (maxRunning 1); three runs ask for the start slot, the slot is freed one at a time.
+const QUEUE = "cf/slots/app/queue";
+const HOLDER = "run:holder";
+const THIRD_RUN = "run:test0000000000000003";
+const fifo: Cfg = { ...baseConfig, maxRunning: 1, yolo: true };
+
+// One run of the repo looks for its start slot against the shared store; the other runs in `live` are alive, the run itself is not blocked
+// after it has the slot (its first agent blocks).
+const lookFor = (runId: string, store: ReadonlyMap<string, unknown>, live: ReadonlyArray<string>): Promise<ScenarioResult> =>
+  runScenario({
+    version: 10, config: fifo, runId, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      for (const [key, value] of store) e.store.set(key, value);
+      for (const id of live.filter((x) => x !== runId)) e.otherRuns.push({ id, status: "waiting", tags: ["cf", "app"] });
+    },
+  });
+
+test("cf@10: three waiters get the slot in request order, whichever of them looks first after a release", async () => {
+  const ids = [RUN_ID, SECOND_RUN, THIRD_RUN];
+  const store = new Map<string, unknown>([[RUNNING, [HOLDER]]]);
+  const logs: string[] = [];
+  for (const id of ids) {
+    const r = await lookFor(id, store, [HOLDER, ...ids]);
+    assert.equal(r.outcome.waitingOn, "slot-start-1/wait");
+    for (const [key, value] of r.engine.store) store.set(key, value);
+    logs.push(...r.engine.logs);
+  }
+  assert.deepEqual(store.get(QUEUE), ids);
+  assert.match(logs.join("\n"), new RegExp(`queued for a slot \\(run ${THIRD_RUN}\\), place 3 of 3`));
+
+  // The slot is freed; the waiters wake in the worst order: last first. Only the head takes it, then the next head the next free slot.
+  const waiting = [...ids];
+  const took: string[] = [];
+  while (waiting.length > 0) {
+    store.set(RUNNING, []);
+    for (const id of [...waiting].reverse()) {
+      const r = await lookFor(id, store, [...waiting]);
+      for (const [key, value] of r.engine.store) store.set(key, value);
+      if ((store.get(RUNNING) as string[]).includes(id)) {
+        took.push(id);
+        waiting.splice(waiting.indexOf(id), 1);
+        assert.match(r.engine.logs.join("\n"), new RegExp(`slot taken from the queue \\(run ${id}\\), ${waiting.length} still waiting`));
+        assert.equal(r.engine.signals.includes("cf-slot"), waiting.length > 0, "the next head is woken when one is waiting");
+        break;
+      }
+    }
+  }
+  assert.deepEqual(took, ids);
+  assert.deepEqual(store.get(QUEUE), []);
+});
+
+test("cf@10: a run coming back after a gate joins behind the waiters already queued", async () => {
+  const gate = gates[1];
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: gate.config, agents: gate.agents,
+    asks: [[gate.ask, (call, name) => {
+      engine?.otherRuns.push({ id: HOLDER, status: "running", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      engine?.store.set(RUNNING, [HOLDER]);
+      engine?.store.set(QUEUE, [SECOND_RUN]);
+      return gate.goOn[0][0][1](call, name);
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.equal(r.outcome.waitingOn, `${gate.retakeStep}/wait`);
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN, RUN_ID]);
+});
+
+test("cf@10: a dead run at the head of the queue is skipped, and the run that ends leaves the queue", async () => {
+  const skipped = await lookFor(SECOND_RUN, new Map([[RUNNING, []], [QUEUE, ["run:dead", SECOND_RUN, THIRD_RUN]]]), [SECOND_RUN, THIRD_RUN]);
+  assert.deepEqual(skipped.engine.store.get(RUNNING), [SECOND_RUN]);
+  assert.deepEqual(skipped.engine.store.get(QUEUE), [THIRD_RUN]);
+
+  const stopped = await runScenario({
+    version: 10, config: fifo, cancelWhenBlocked: true,
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: HOLDER, status: "running", tags: [] });
+      e.store.set(RUNNING, [HOLDER]);
+    },
+  });
+  assert.equal(stopped.outcome.status, "cancelled");
+  assert.deepEqual(stopped.engine.store.get(QUEUE), []);
+});
+
+test("cf@10: a run the review cap refuses does not hold the line up for the run behind it", async () => {
+  const capped: Cfg = { ...fifo, wipReviewCap: 1 };
+  const r = await runScenario({
+    version: 10, config: capped, agents: [[/^discuss$/, () => BLOCK]],
+    setup: (_w, e) => {
+      e.otherRuns.push({ id: "run:rev", status: "waiting", tags: [] }, { id: SECOND_RUN, status: "waiting", tags: [] });
+      e.store.set(REVIEWING, ["run:rev"]);
+      e.store.set(QUEUE, [RUN_ID, SECOND_RUN]);
+    },
+  });
+  assert.equal(r.outcome.waitingOn, "slot-start-1/wait");
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN]);
+  assert.ok(r.engine.signals.includes("cf-slot"), "the run behind is woken");
+});

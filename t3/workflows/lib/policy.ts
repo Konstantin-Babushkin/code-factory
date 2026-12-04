@@ -193,12 +193,22 @@ export const gateDecision = (
   return ambiguity <= maxAmbiguity && questions.length === 0 ? "pass" : "ask";
 };
 
-// Slots: ids of runs holding one. Ended runs (not in `live`) drop out; `runId` joins if room.
-export const nextRunning = (
-  current: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, maxRunning: number,
-): ReadonlyArray<string> => {
-  const kept = current.filter((x) => live.has(x) || x === runId);
-  return kept.includes(runId) || kept.length >= maxRunning ? kept : [...kept, runId];
+// Slots (L84): `running` holds the runs with a slot, `queue` the runs waiting for one in request order. Ended runs (not in
+// `live`) drop out of both. A run that holds a slot leaves the queue. Any other run joins at the tail, unless the review cap
+// refuses it (`isCapped`): then it leaves the queue too, so a run that must wait for a review to finish never blocks the ones
+// behind it (the review's own fix round needs a slot to get done). It gets a slot only as the head, with room.
+export type SlotState = { readonly running: ReadonlyArray<string>; readonly queue: ReadonlyArray<string> };
+export type SlotStep = SlotState & { readonly isGranted: boolean; readonly isJoined: boolean };
+export const nextSlots = (state: SlotState, live: ReadonlySet<string>, runId: string, maxRunning: number, isCapped: boolean): SlotStep => {
+  const isKept = (x: string): boolean => live.has(x) || x === runId;
+  const running = state.running.filter(isKept);
+  const queue = state.queue.filter((x, i, all) => isKept(x) && all.indexOf(x) === i);
+  if (running.includes(runId)) return { running, queue: withoutId(queue, runId), isGranted: true, isJoined: false };
+  if (isCapped) return { running, queue: withoutId(queue, runId), isGranted: false, isJoined: false };
+  const isJoined = !queue.includes(runId);
+  const waiting = isJoined ? [...queue, runId] : queue;
+  if (waiting[0] === runId && running.length < maxRunning) return { running: [...running, runId], queue: waiting.slice(1), isGranted: true, isJoined };
+  return { running, queue: waiting, isGranted: false, isJoined };
 };
 
 export const isReviewCapReached = (
