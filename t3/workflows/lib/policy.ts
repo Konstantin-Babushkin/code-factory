@@ -115,21 +115,10 @@ export const shellArgs = (command: string, serverPath: string | undefined): Read
 };
 
 // The pidfile of a configured command (ports/shell.ts): the process-group id of the command that runs in a directory,
-// so a re-run of the step (hot reload, engine interrupt) can end the group the interrupted attempt left behind.
-export const SHELL_PIDFILE = "cf-shell.pid";
-export type DotGit = { readonly kind: "none" } | { readonly kind: "dir" } | { readonly kind: "file"; readonly text: string };
-
-// Inside the git directory when the directory is a git work tree (a plain `.git` directory, or the `gitdir:` a linked
-// worktree's `.git` file names), so `git status` never sees it; a hidden file in the directory otherwise.
-export const pidfilePath = (cwd: string, dotGit: DotGit): string => {
-  const root = cwd.replace(/\/+$/, "");
-  const inCwd = `${root}/.${SHELL_PIDFILE}`;
-  if (dotGit.kind === "none") return inCwd;
-  if (dotGit.kind === "dir") return `${root}/.git/${SHELL_PIDFILE}`;
-  const named = /^gitdir:[ \t]*(\S.*?)\s*$/m.exec(dotGit.text)?.[1]?.replace(/\/+$/, "");
-  if (!named) return inCwd;
-  return `${named.startsWith("/") ? "" : `${root}/`}${named}/${SHELL_PIDFILE}`;
-};
+// so a re-run of the step (hot reload, engine interrupt) can end the group the interrupted attempt left behind. It sits
+// in one shared directory and is named by the working directory, not inside it: the post-merge and red-check callers
+// remove and make their worktree again before they run, which would take a file in it (or in its git dir) along.
+export const pidfilePath = (pidDir: string, cwd: string): string => `${pidDir.replace(/\/+$/, "")}/${encodeURIComponent(cwd)}.pid`;
 
 export const parseGroupId = (text: string): number | null => {
   const trimmed = text.trim();

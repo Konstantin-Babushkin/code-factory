@@ -2,8 +2,8 @@
 // (t3/tests/shell-contract.test.ts). What the pipeline may rely on, in cases a person would name.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import * as policy from "../../workflows/lib/policy.ts";
@@ -28,7 +28,7 @@ const TINY_TIMEOUT_MINUTES = 0.002;
 const noLog = (): void => {};
 // A shell with a background child: one group of two processes, `sleep` outlives the shell if only the shell is killed.
 const GROUP_PROGRAM = "sleep 30 & sleep 30";
-const SHOWS_GIT_STATE = 'git status --porcelain && test -s "$(git rev-parse --git-dir)/cf-shell.pid" && echo claimed';
+const showsGitState = (pidfile: string): string => `test -s '${pidfile}' && git status --porcelain --untracked-files=all && echo claimed`;
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" });
@@ -121,6 +121,7 @@ export const shellContract = (subject: ShellSubject): void => {
       };
       const leave = (cwd: string, text: string): string => {
         const file = pidfileOf(policy, cwd);
+        mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, text);
         return file;
       };
@@ -139,6 +140,18 @@ export const shellContract = (subject: ShellSubject): void => {
         assert.ok(await until(() => isGroupGone(pgid)), "the leftover group is still alive");
         assert.equal(logs.length, 1, logs.join("\n"));
         assert.match(logs[0] ?? "", new RegExp(`\\b${pgid}\\b`));
+      });
+
+      test("the file outlives the directory: a leftover is still killed after the directory is removed and made again", async () => {
+        const cwd = makeTempDir("cf-shell-redone-");
+        const pgid = await startGroup();
+        leave(cwd, `${pgid}\n`);
+        rmSync(cwd, { recursive: true, force: true });
+        mkdirSync(cwd);
+        const { result, logs } = await runLogged(cwd);
+        assert.deepEqual(result, { ok: true, tail: "" });
+        assert.ok(await until(() => isGroupGone(pgid)), "the leftover group is still alive");
+        assert.equal(logs.length, 1, logs.join("\n"));
       });
 
       test("a file naming a dead process is ignored", async () => {
@@ -228,16 +241,16 @@ export const shellContract = (subject: ShellSubject): void => {
           assert.equal(git(cwd, "status", "--porcelain"), "");
           const port = subject.make(undefined, noLog);
           // the fake runs no shell: this program does what the command does
-          subject.teach?.(port, SHOWS_GIT_STATE, (context) => ({ exitCode: 0, output: execFileSync("sh", ["-c", SHOWS_GIT_STATE], { cwd: context.cwd, encoding: "utf8" }) }));
-          assert.deepEqual(await port.runConfigured(SHOWS_GIT_STATE, { cwd, timeoutMinutes: 1 }), { ok: true, tail: "claimed\n" });
+          const command = showsGitState(pidfileOf(policy, cwd));
+          subject.teach?.(port, command, (context) => ({ exitCode: 0, output: execFileSync("sh", ["-c", command], { cwd: context.cwd, encoding: "utf8" }) }));
+          assert.deepEqual(await port.runConfigured(command, { cwd, timeoutMinutes: 1 }), { ok: true, tail: "claimed\n" });
           assert.equal(git(cwd, "status", "--porcelain"), "");
         });
       }
 
-      test("is a hidden file in a directory that is not a git work tree", async () => {
+      test("is not inside the directory it tracks", () => {
         const cwd = makeTempDir("cf-shell-plain-");
-        mkdirSync(join(cwd, "sub"));
-        assert.equal(pidfileOf(policy, cwd), join(cwd, ".cf-shell.pid"));
+        assert.equal(pidfileOf(policy, cwd).startsWith(`${cwd}/`), false);
       });
     });
   });

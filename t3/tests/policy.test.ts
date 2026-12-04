@@ -14,7 +14,7 @@ import {
   hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
   WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   asksAtStepFailure, stepClassOf, stepRetryOf, STEP_RETRY, type StepClass,
-  groupOfStat, parseGroupId, pidfilePath, shouldKillGroup, SHELL_PIDFILE, type LeftoverFacts,
+  groupOfStat, parseGroupId, pidfilePath, shouldKillGroup, type LeftoverFacts,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -708,20 +708,15 @@ test("walkthroughSkipLine names the task, the PR and the reason on one line", ()
   assert.equal(walkthroughSkipLine("T-0900", 1, "y".repeat(400)).length, "walkthrough: T-0900 PR #1: skipped: ".length + 300);
 });
 
-test("pidfilePath keeps the file out of git status", () => {
-  const cases: ReadonlyArray<[string, string, Parameters<typeof pidfilePath>[1], string]> = [
-    ["plain repo", "/w/repo", { kind: "dir" }, "/w/repo/.git/cf-shell.pid"],
-    ["trailing slash", "/w/repo/", { kind: "dir" }, "/w/repo/.git/cf-shell.pid"],
-    ["linked worktree", "/w/wt", { kind: "file", text: "gitdir: /r/.git/worktrees/wt\n" }, "/r/.git/worktrees/wt/cf-shell.pid"],
-    ["relative gitdir", "/w/wt", { kind: "file", text: "gitdir: ../r/.git/worktrees/wt" }, "/w/wt/../r/.git/worktrees/wt/cf-shell.pid"],
-    ["gitdir with trailing slash", "/w/wt", { kind: "file", text: "gitdir: /r/gd/\n" }, "/r/gd/cf-shell.pid"],
-    ["gitdir after another line", "/w/wt", { kind: "file", text: "x\ngitdir: /r/gd\n" }, "/r/gd/cf-shell.pid"],
-    ["a .git file naming nothing", "/w/wt", { kind: "file", text: "garbage" }, "/w/wt/.cf-shell.pid"],
-    ["an empty gitdir", "/w/wt", { kind: "file", text: "gitdir:   \n" }, "/w/wt/.cf-shell.pid"],
-    ["not a git work tree", "/w/plain", { kind: "none" }, "/w/plain/.cf-shell.pid"],
+test("pidfilePath names the file by the working directory, in the one directory, outside the working directory", () => {
+  const cases: ReadonlyArray<[string, string, string, string]> = [
+    ["a worktree", "/tmp/pids", "/w/repo", "/tmp/pids/%2Fw%2Frepo.pid"],
+    ["a trailing slash on the directory", "/tmp/pids/", "/w/repo", "/tmp/pids/%2Fw%2Frepo.pid"],
+    ["characters that are not path-safe", "/p", "/w/a b/c%d", "/p/%2Fw%2Fa%20b%2Fc%25d.pid"],
   ];
-  for (const [name, cwd, dotGit, want] of cases) assert.equal(pidfilePath(cwd, dotGit), want, name);
-  assert.equal(SHELL_PIDFILE, "cf-shell.pid");
+  for (const [name, dir, cwd, want] of cases) assert.equal(pidfilePath(dir, cwd), want, name);
+  assert.notEqual(pidfilePath("/p", "/a/b"), pidfilePath("/p", "/a_b"));
+  assert.notEqual(pidfilePath("/p", "/a/b"), pidfilePath("/p", "/a%2Fb"));
 });
 
 test("parseGroupId reads a positive integer and nothing else", () => {
