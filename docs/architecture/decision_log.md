@@ -2337,7 +2337,7 @@ cut the time to understand those PRs; the procedure is not specific to one repo.
   `~/.t3/workflows/skills/pr-walkthrough/` [chosen: one copy, every served repo, no repo change except one gitignore line].
   (b) Each repo carries its own copy [not chosen: copies drift; it began this way in miracare_monorepo #270].
   (c) A pipeline step that builds the page for every big PR [deferred: changes the run body, so it needs cf@10 while 9
-  cf@9 runs are live; a follow-up decision once the page format settles; promoted by L82].
+  cf@9 runs are live; a follow-up decision once the page format settles; promoted by L83].
 - **Decision.** (a). `make t3.deploy` also links it into `~/.claude/skills/`, the personal skill dir Claude Code
   loads in every repo, so an agent finds it without being told the path; other agent CLIs get the path by hand.
   Agents run it on request: `python3 ~/.t3/workflows/skills/pr-walkthrough/scripts/render.py`. `serve.sh` binds
@@ -2404,7 +2404,7 @@ the container on `127.0.0.1:8765`, which no host port reached, and it dies with 
 - **Not chosen.** One fixed host port for all instances (the second instance fails `up`); an optional variable defaulting to 7765
   (same clash, silently); serving `/factory/repos` with `http.server` (exposes every repo file); starting it by hand as L77 had it
   (dies on restart, and the operator could not reach it).
-- **Still on request.** For a PR cf opened, L82 (cf@10) makes the page itself when the run reaches the human review gate. Agents still
+- **Still on request.** For a PR cf opened, L83 (cf@10) makes the page itself when the run reaches the human review gate. Agents still
   run the skill on request (L77) for any other PR, and for a PR of a cf@8 or cf@9 run; the watcher makes a page by hand only for those.
 - **Tests.** `tests/test_infra_walkthrough_server.py` (URL mapping, refused paths, index, live server), `tests/test_infra_entrypoint_walkthroughs.py`,
   `tests/test_infra_instances.py` (published ports per instance).
@@ -2438,7 +2438,63 @@ Live on 2026-12-03: 7 PRs were merged on GitHub and their runs stayed at `human-
 
 Reason: operator task T-0102 (2026-12-03).
 
-## L82 — cf@10 builds a PR walkthrough page when a run reaches the human review gate (promotes L77 option (c); amends L77, L80)
+## L82 — `cf merge-batch`: merge many PRs with `[skip ci]`, dispatch the deploy once per chunk (amends L54, L59, L81)
+
+Need (operator, 2026-12-04): in miracare_monorepo every push to `main` builds and deploys (side-backend, storefront, saleor workflows), so N cf PRs merged one by one are N
+deploys. The operator wants to merge a batch and deploy once. The single-PR path (`yolo-merge-<k>`, L54, L62; a person's `merge` answer) is not changed.
+
+- **The caveat.** GitHub evaluates a workflow's `paths:` filter against the diff of the one push that triggers it. With a batch of squash merges, "all PRs but the last carry
+  `[skip ci]`" deploys only what the *last* PR touched: PR 3 changes `side_backend/`, PR 10 only `storefront/`, and the side-backend deploy never runs; the same if the last PR is docs-only.
+- **Options.** (a) Mark **every** PR of a chunk `[skip ci]`; after the last merge run `gh workflow run <file> --ref <base>` for each workflow whose `push` filters match the **union**
+  of the chunk's changed files [chosen, operator's recommendation]. (b) Keep "the last PR deploys" and warn when the union of paths is not covered by the last PR's [not chosen: it
+  knows the hole and leaves it open; the skipped PR is never deployed, and a docs-only last PR deploys nothing].
+- **Where it runs.** A new workflow `cf-merge-batch@1` (`t3/workflows/cf-merge-batch.ts`, body `lib/merge-batch.ts` on the engine port, pure decisions `lib/merge-batch-plan.ts`);
+  `cf merge-batch` only resolves the tasks and starts it (`t3 workflow start`, one run per batch, the key holds the minute). Why a workflow: the gates (checks wait, merge refusal), the
+  deploy wait (up to an hour) and the live test need a journal that survives a restart, and the post-merge command, the hold and the git worktree are workflow steps already (L54). Not
+  chosen: Python doing it with `gh` (no journal, would copy L54's live test and hold into the CLI); answering `merge` to each task's run (the run merges through `T3.pullRequests.act`, which
+  carries no commit message; a batch needs one merge sequence, not N runs). Which PR a task has: the branch `policy.branchFor(id, title)`, the run's title gives the title.
+- **Command.** `cf merge-batch <T-ids...> [--size N] [--dry-run]`. The tasks must belong to one repo; the order given is the merge order. The size is `--size`, else the repo config's
+  `mergeBatch.size`, else 10 (an integer from 1); a longer list is cut into chunks of that size, each chunk one deploy unit that is merged, deployed and tested before the next starts.
+  `--dry-run` starts the same run with `isDryRun`: it reads PRs, files and workflows and ends with the plan (chunks, the PRs, `[skip ci]` on every one, the `gh workflow run` lines, the live test);
+  merges, dispatches and tests nothing; a refused plan ends `stopped` with the plan and the refusal, and the CLI exits 1.
+- **Per PR (same gates as L54's YOLO path).** A draft is marked ready and settles 2 minutes; `waitForChecks` 30 minutes; `policy.checksVerdict` must say `merge` (passing or no checks):
+  failing, pending, timed out, closed, or merged by someone else stop the batch. The merge is `gh pr merge <url> --squash --subject "<title> (#<n>)" --body "<PR description>\n\n[skip ci]"` for `mergeMethod: squash`, or `--merge --subject "Merge pull request #<n> from <owner>/<branch>" --body "<PR title>\n\n[skip ci]"` for `mergeMethod: merge` (GitHub's
+  own subjects; the marker on a line of its own, the last line of the message, every PR of the chunk, the last one too). `rebase` writes no commit message of its own, so it is refused. A refusal is read as in L62 (`conflict` or `failed`, GitHub's text). The merge step first
+  reads the PR, so a replay after a lost journal write finds it merged and goes on.
+- **Plan, before any merge (it refuses, nothing is merged).** The repo is not held; `mergeMethod` is `squash` or `merge` (the marker lives in the squash or merge commit message); `runtime.enabled` is off (see Interaction);
+  every task has an open PR on the base branch whose file list is known (GitHub lists at most 3000); the repo's `.github/workflows/*.yml` at `origin/<base>` are all readable; and every workflow
+  that the chunk's push would start has a `workflow_dispatch` trigger. A workflow that starts on the push but cannot be dispatched would never run, so the plan refuses and names it; the operator
+  adds the trigger or lists the file in `mergeBatch.ignoreWorkflows` (a pure CI file that needs no run; it is then not dispatched either).
+- **Matching** (`merge-batch-plan.ts`): a hand-written reader of the `on:` block (block and flow lists, quoted values, comments; a file it cannot read is refused by name, never read as "no trigger"),
+  GitHub's filter patterns (`*` stops at `/`, `**` does not, `?`/`+`/`[]`, `!` negation in order), `branches`, `branches-ignore`, `paths`, `paths-ignore`, tag-only pushes. It errs toward dispatching
+  (`**/` may match nothing). The set is read again from `origin/<base>` after the chunk's last merge, from the files the merged PRs changed then (a PR may have got new commits since the plan).
+- **Deploy.** Per workflow to dispatch: the existing runs are listed, `gh workflow run <file> --ref <base>`, then one poll a minute (`gh run list --event workflow_dispatch`) judges only the runs that were not there
+  before (`deployState`); every one must complete with `success` within `mergeBatch.deployTimeoutMinutes` (default 60). No workflow to dispatch (a docs-only chunk) is not an error.
+- **Live test.** After the chunk's deploy has finished, not after each skipped merge, the repo's `postMerge.command` runs once on a fresh worktree of `origin/<base>` (`postMerge.timeoutMinutes`), the L54 live test. No command: none.
+- **A PR fails to merge mid-chunk (conflict, branch protection, red checks).** The batch stops, does not continue by itself, dispatches nothing and tests nothing. The stop reason (what `cf show` and cf-watch's STOP alert print) lists
+  *merged and deployed in earlier chunks*, *merged in this chunk and NOT deployed*, and *not merged*, says plainly that the merged ones are not deployed, and gives the `gh workflow run` lines that would deploy them by hand. No hold:
+  nothing is known to be broken. After the cause is fixed, `cf merge-batch` again with the PRs listed as not merged.
+- **A deploy or the live test fails.** The chunk is merged; one failure after N merged PRs does not say which one broke it. So: **no PR is reverted** (L54 reverts the one PR it knows; reverting N would undo working PRs and deploy N times
+  more), the repo is held (`cf/hold/<repo>` with the failure, the chunk's PRs and merge commits, `pr` = the chunk's last PR, `revertPr` null, the run id: new cf runs wait, `cf unhold` releases it, cf-watch alerts as for any hold),
+  the batch stops (later chunks stay unmerged), and the stop reason says so. The operator finds the culprit and reverts it, or the whole chunk, by hand.
+- **Interaction.** (1) The tasks' own runs sit at their review ask; after the merge `cf-pr-sync` (L81) ends the wait within 5 minutes and each run ends "merged on GitHub", with no post-merge check of its own unless `runtime.enabled` (L61), which would
+  run one live check per run after each skipped merge, the thing this must not do: so a runtime repo is refused (debt item). (2) A YOLO repo works the same: its live test is `postMerge.command` and it runs once per chunk. (3) A repo on hold refuses the
+  batch at the CLI and in the run. (4) No new cf version: `cf@8/9/10` bodies and steps are unchanged.
+- **Prerequisite for (a), not in this change.** miracare_monorepo `storefront.yml` gates its `build` on `github.event_name == 'push'`, so a `workflow_dispatch` runs it and deploys nothing. Until that small monorepo PR lands, a batch with
+  storefront changes would look deployed and not be. The plan cannot see a job-level condition in general; it flags the literal `github.event_name == 'push'` in a workflow it dispatches (`WARNING` in the plan and the run's log) and does not refuse.
+  Side-backend and saleor deploy on dispatch already.
+- **Not verified live.** No `gh pr merge --subject/--body`, `gh workflow run` or `[skip ci]` was run against GitHub (the operator forbade a live merge to prod main). Verified: the reads over gh 2.106.0 recordings
+  (`change-view`, `change-files`, the latter shows a rename carries both paths), the write arguments against `gh <cmd> --help`, the whole run on the fake engine, GitHub and git. ASSUMPTIONS: GitHub honours `[skip ci]` in the body of a squash message and
+  the push's `paths:` are tested against the squash commit alone; `gh run list --event workflow_dispatch --branch <ref>` lists the dispatched run within the deploy wait. First live use: one chunk of two PRs on `code-factory-smoke`.
+- **Residuals.** The PR head is not pinned at the merge (`--match-head-commit` would need the head from the read; L54 has the same gap). A replay after a crash between a dispatch and its journal write dispatches that workflow twice (an extra deploy,
+  not a missed one). A repo that requires PR branches to be up to date refuses the second merge of a chunk as `BEHIND` (a conflict): the batch stops there, it has no rebase round like L54's. `cf ls` lists only `cf` runs: follow a batch with `cf show <run>` or `t3 workflow list` (debt item `2026-12-04-cf-ls-does-not-list-merge-batch-runs.md`). The `on:` reader is a subset of YAML. Debt: `2026-12-04-merge-batch-refuses-runtime-repos.md`, `2026-12-04-merge-batch-not-verified-live.md`.
+- **Rollback.** Delete `~/.t3/workflows/cf-merge-batch.ts` (and `make t3.deploy` of an older tree removes it): no batch can start. Nothing in the store needs cleaning except a hold the batch set (`cf unhold <repo>`). Merged PRs stay merged; revert them as PRs.
+- **Tests.** `t3/tests/merge-batch-plan.test.ts` (tables), `t3/tests/merge-batch.test.ts` (scenarios on the fake engine: two chunks, order of merge/dispatch/deploy wait/live test, every stop, every refusal, the dry run, replays),
+  `t3/tests/github-batch.test.ts` (the port over the recordings and the documented arguments), `tests/test_cfpkg_batch.py` and `tests/test_cfpkg_cli.py` (the CLI).
+
+Reason: operator task (2026-12-04): one deploy per batch instead of one per PR, with the paths caveat decided (a).
+
+## L83 — cf@10 builds a PR walkthrough page when a run reaches the human review gate (promotes L77 option (c); amends L77, L80)
 
 Need: on 2026-12-04 none of the 10 open miracare_monorepo PRs (#286-#295) had a page: the L77 skill and the L80 page server exist, but a
 page was made only when someone asked, and the night shift was not asked. A page is orientation for a person, so it is built where a person

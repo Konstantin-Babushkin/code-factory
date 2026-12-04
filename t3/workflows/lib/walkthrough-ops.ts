@@ -1,4 +1,4 @@
-// The I/O of the walkthrough step (L82) over the git port, the host port and the render port: whether the repo ignores the page, the
+// The I/O of the walkthrough step (L83) over the git port, the host port and the render port: whether the repo ignores the page, the
 // stale files of a page that is being rebuilt, the render, and the link. Plain promises, no T3 globals; pipeline.ts sees only
 // the type WalkthroughOps it declares. Every method says failure as a value.
 import type { GitPort } from "./ports/git.ts";

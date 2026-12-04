@@ -214,7 +214,7 @@ export const releasesSlotAtAsk = (
   args: { readonly version: number; readonly holdSlotWhenBlocked: boolean; readonly ask: BlockedAsk },
 ): boolean => args.version >= FIRST_VERSION_FREEING_SLOT_AT_ASK && !args.holdSlotWhenBlocked && SLOT_FREEING_ASKS.has(args.ask);
 
-// cf@10 (L82): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
+// cf@10 (L83): a run that reaches the human review gate gets a walkthrough page (the pr-walkthrough skill, L77) before the ask
 // and again after each change round that pushed a new head. A page is orientation for a person, so a run that never reaches the
 // gate (a YOLO merge) gets none, and every run that does reach it gets one, YOLO or not.
 export const FIRST_VERSION_WITH_WALKTHROUGH = 10;

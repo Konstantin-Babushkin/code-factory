@@ -109,6 +109,7 @@ layers = [
     "__main__",
     "cli",
     "ports",
+    "batch",
     "add | holds | pause | repos | runs | spending | usage",
     "interfaces",
     "model",

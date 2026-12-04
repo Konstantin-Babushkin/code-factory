@@ -59,6 +59,24 @@ export type CloseResult = { readonly kind: "closed" } | PrFailure;
 export type RevertResult = { readonly kind: "requested" } | { readonly kind: "failed"; readonly reason: string };
 export type MergeRefusal = { readonly kind: "merged" } | { readonly kind: "conflict" } | PrFailure;
 
+// What `cf merge-batch` (L82) reads and does besides the pipeline's own calls. `files` holds every path the PR touches, a renamed
+// file under both its names.
+export type PrChange = {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: PrState;
+  readonly isDraft: boolean;
+  readonly baseRef: string;
+  readonly headRef: string;
+  readonly files: ReadonlyArray<string>;
+};
+export type ReadChangeResult = { readonly kind: "read"; readonly change: PrChange } | PrFailure;
+export type MergeMessageResult = { readonly kind: "merged" } | { readonly kind: "refused"; readonly reason: string };
+export type DispatchResult = { readonly kind: "dispatched" } | { readonly kind: "failed"; readonly reason: string };
+export type WorkflowRunInfo = { readonly id: number; readonly status: string; readonly conclusion: string; readonly url: string };
+export type WorkflowRunsResult = { readonly kind: "read"; readonly runs: ReadonlyArray<WorkflowRunInfo> } | PrFailure;
+
 export type CreatePrArgs = {
   readonly cwd: string;
   readonly base: string;
@@ -80,6 +98,15 @@ export interface GitHubPort {
   findRevertPr(pr: PullRequestRef, prTitle: string): Promise<FindPrResult>;
   // After a refused merge: what the refusal means (re-reads until GitHub knows the mergeability).
   explainMergeRefusal(pr: PullRequestRef, refusal: string): Promise<MergeRefusal>;
+  // The PR's title, body and every file it changes: what a squash message and the paths of a workflow filter need.
+  readChange(pr: PullRequestRef): Promise<ReadChangeResult>;
+  // Merges (squash or merge commit) with this commit message (`gh pr merge --squash|--merge --subject --body`), which T3.pullRequests.act cannot carry. A refusal
+  // is data, not a failure: the caller reads why with `explainMergeRefusal`. Plain I/O: not journaled, so a caller runs it inside its own step.
+  mergeWithMessage(pr: PullRequestRef, method: "squash" | "merge", message: { readonly subject: string; readonly body: string }): Promise<MergeMessageResult>;
+  // `gh workflow run <file> --ref <ref>`, in the repository at `project`.
+  dispatchWorkflow(project: string, file: string, ref: string): Promise<DispatchResult>;
+  // The dispatched runs of a workflow file on `ref`, newest first.
+  listWorkflowRuns(project: string, file: string, ref: string): Promise<WorkflowRunsResult>;
   // Only a draft is marked; a PR that is not a draft is ready already.
   markReady(pr: PullRequestRef): Flow<ReadyResult>;
   // The whole merge in ONE journaled step `step`. The refusal is caught inside the step (`engine.attempt`) and read
@@ -124,6 +151,9 @@ export type GitHubConfig = {
 const VIEW_FIELDS = "state,isDraft,mergeable,mergeStateStatus,mergeCommit,reviews,comments,url";
 const CHECK_FIELDS = "name,state,link,bucket";
 const REVERT_SEARCH_FIELDS = "url,title,body";
+const CHANGE_FIELDS = "number,title,body,state,isDraft,baseRefName,headRefName";
+const RUN_FIELDS = "databaseId,status,conclusion,url";
+const RUN_LIMIT = "20";
 const READS_UNTIL_MERGEABILITY_KNOWN = 6;
 const REVERT_LOOKUPS = 6;
 const PAUSE_BETWEEN_READS_SECONDS = 10;
@@ -205,6 +235,19 @@ const parseInline = (raw: string): ReadonlyArray<PrComment> | null => {
       line: typeof line === "number" ? line : null,
     };
   });
+};
+
+// `gh api --paginate --slurp .../pulls/<n>/files` answers one array holding each page's array of files.
+const parseFiles = (raw: string): ReadonlyArray<string> | null => {
+  const pages = parseJson(raw);
+  if (!Array.isArray(pages) || !pages.every(Array.isArray)) return null;
+  return [...new Set(pages.flat().map(asRecord).flatMap((f) => [text(f.filename), text(f.previous_filename)]).filter((p) => p !== ""))];
+};
+
+const parseRuns = (raw: string): ReadonlyArray<WorkflowRunInfo> | null => {
+  const list = parseJson(raw);
+  if (!Array.isArray(list)) return null;
+  return list.map(asRecord).map((r): WorkflowRunInfo => ({ id: typeof r.databaseId === "number" ? r.databaseId : 0, status: text(r.status), conclusion: text(r.conclusion), url: text(r.url) }));
 };
 
 const parseRevertCandidates = (raw: string): ReadonlyArray<PolicyModule.PrListItem> | null => {
@@ -314,6 +357,40 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return { kind: outcome };
   };
 
+  const readChange = async (pr: PullRequestRef): Promise<ReadChangeResult> => {
+    const match = PR_URL.exec(pr.url);
+    if (match === null) return { kind: "failed", reason: `not a pull request URL: ${pr.url}` };
+    const [view, files] = await Promise.all([
+      gh(["pr", "view", pr.url, "--json", CHANGE_FIELDS], pr.project),
+      gh(["api", "--paginate", "--slurp", `repos/${match[1]}/${match[2]}/pulls/${match[3]}/files?per_page=${INLINE_PER_PAGE}`], pr.project),
+    ]);
+    if (view.code !== 0) return isNotFound(view) ? { kind: "not-found" } : failed("gh pr view", view);
+    if (files.code !== 0) return isNotFound(files) ? { kind: "not-found" } : failed("gh api files", files);
+    const d = asRecord(parseJson(view.stdout));
+    const state = STATES[text(d.state)];
+    const paths = parseFiles(files.stdout);
+    if (state === undefined || typeof d.number !== "number") return { kind: "failed", reason: `gh pr view gave an unreadable answer: ${P.tail(view.stdout, REASON_LIMIT)}` };
+    if (paths === null) return { kind: "failed", reason: `gh api gave an unreadable answer: ${P.tail(files.stdout, REASON_LIMIT)}` };
+    return { kind: "read", change: { number: d.number, title: text(d.title), body: text(d.body), state, isDraft: d.isDraft === true, baseRef: text(d.baseRefName), headRef: text(d.headRefName), files: paths } };
+  };
+
+  const mergeWithMessage = async (pr: PullRequestRef, method: "squash" | "merge", message: { readonly subject: string; readonly body: string }): Promise<MergeMessageResult> => {
+    const run = await gh(["pr", "merge", pr.url, `--${method}`, "--subject", message.subject, "--body", message.body], pr.project);
+    return run.code === 0 ? { kind: "merged" } : { kind: "refused", reason: failed("gh pr merge", run).reason };
+  };
+
+  const dispatchWorkflow = async (project: string, file: string, ref: string): Promise<DispatchResult> => {
+    const run = await gh(["workflow", "run", file, "--ref", ref], project);
+    return run.code === 0 ? { kind: "dispatched" } : failed("gh workflow run", run);
+  };
+
+  const listWorkflowRuns = async (project: string, file: string, ref: string): Promise<WorkflowRunsResult> => {
+    const run = await gh(["run", "list", "--workflow", file, "--branch", ref, "--event", "workflow_dispatch", "--limit", RUN_LIMIT, "--json", RUN_FIELDS], project);
+    if (run.code !== 0) return isNotFound(run) ? { kind: "not-found" } : failed("gh run list", run);
+    const runs = parseRuns(run.stdout);
+    return runs === null ? { kind: "failed", reason: `gh run list gave an unreadable answer: ${P.tail(run.stdout, REASON_LIMIT)}` } : { kind: "read", runs };
+  };
+
   function* markReady(pr: PullRequestRef): Flow<ReadyResult> {
     const read = yield* cfg.engine.promise(() => readBase(pr));
     if (read.kind !== "read") return read;
@@ -360,5 +437,7 @@ export const createGitHub = (cfg: GitHubConfig): GitHubPort => {
     return yield* cfg.effects.waitForChecks(name, pr, timeout);
   }
 
-  return { createPr, findPrForBranch, readPr, readChecks, findRevertPr, explainMergeRefusal, markReady, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks };
+  return {
+    createPr, findPrForBranch, readPr, readChecks, findRevertPr, explainMergeRefusal, readChange, mergeWithMessage, dispatchWorkflow, listWorkflowRuns, markReady, mergeInOneStep, mergeWithinStep, close, revert, waitForChecks,
+  };
 };

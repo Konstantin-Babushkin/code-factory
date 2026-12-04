@@ -25,6 +25,11 @@
     "instanceId": "claudeAgent",
     "model": "claude-sonnet-5-5"
   },
+  "mergeBatch": {
+    "size": 10,
+    "ignoreWorkflows": [],
+    "deployTimeoutMinutes": 60
+  },
   "yolo": false,
   "holdSlotWhenBlocked": false,
   "postMerge": {

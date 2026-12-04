@@ -5,11 +5,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from cf import add, holds, pause, repos, runs, spending
+from cf import add, batch, holds, pause, repos, runs, spending
 from cf.errors import CliError, ToolError, UsageError
 from cf.interfaces import GitPort, SpendPort, T3Port
-from cf.jsonvalue import ShapeError, as_object, parse_json
+from cf.jsonvalue import Json, ShapeError, as_object, parse_json
+from cf.model import RunDetail
 from cf.usage import USAGE
+
+DRY_RUN_POLLS = 90
+DRY_RUN_POLL_SECONDS = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +25,7 @@ class Context:
     repos_dir: Path
     now: Callable[[], datetime]
     read_stdin: Callable[[], str]
+    sleep: Callable[[float], None]
 
 
 def need_args(argv: list[str], count: int) -> None:
@@ -55,10 +60,7 @@ def write_config_file(path: Path, text: str) -> None:
 
 def cmd_add(ctx: Context, argv: list[str]) -> None:
     repo = repo_arg(argv, 2)
-    cfg_path = ctx.workflows_root / "config" / "repos" / f"{repo}.json"
-    if not cfg_path.exists():
-        raise CliError(f"no repo config {cfg_path}")
-    config = as_object(parse_json(read_text_file(cfg_path, "repo config")), f"config {cfg_path}")
+    config = load_repo_config(ctx, repo)
     args = add.parse_add_args(argv)
     if args.brief_source is None:
         raise CliError("--brief is required")
@@ -69,6 +71,48 @@ def cmd_add(ctx: Context, argv: list[str]) -> None:
         "cf", add.start_payload(args, brief, config), add.start_key(args.repo, args.title, brief)
     )
     print(f"{started.run_id}  {started.status}  {args.title}")
+
+
+def load_repo_config(ctx: Context, repo: str) -> dict[str, Json]:
+    cfg_path = ctx.workflows_root / "config" / "repos" / f"{repo}.json"
+    if not cfg_path.exists():
+        raise CliError(f"no repo config {cfg_path}")
+    return as_object(parse_json(read_text_file(cfg_path, "repo config")), f"config {cfg_path}")
+
+
+def wait_for_dry_run(ctx: Context, run_id: str) -> RunDetail:
+    for _ in range(DRY_RUN_POLLS):
+        detail = ctx.t3.show_run(run_id)
+        if batch.is_ended(detail):
+            return detail
+        ctx.sleep(DRY_RUN_POLL_SECONDS)
+    raise CliError(f"the dry run {run_id} did not end in time: cf show {run_id}")
+
+
+def cmd_merge_batch(ctx: Context, argv: list[str]) -> None:
+    args = batch.parse_batch_args(argv)
+    all_runs = ctx.t3.list_runs(include_ended=True)
+    found = [runs.find_cf_run(task_id, all_runs) for task_id in args.task_ids]
+    repo = batch.single_repo(found)
+    config = load_repo_config(ctx, repo)
+    if any(h.repo == repo for h in holds.parse_holds(ctx.t3.store_entries(holds.HOLD_PREFIX))):
+        raise CliError(f"{repo} is on hold: cf unhold {repo} first (cf status lists the holds)")
+    size = batch.resolve_size(args.size, config)
+    started = ctx.t3.start_run(
+        batch.WORKFLOW,
+        batch.batch_payload(repo, found, size, config, is_dry_run=args.is_dry_run),
+        batch.batch_key(repo, args, size, ctx.now()),
+    )
+    if not args.is_dry_run:
+        print(
+            f"{started.run_id}  merge-batch {repo}: {len(found)} PRs, size {size}\n"
+            f"follow it with: cf show {started.run_id}   (run `--dry-run` first to see the plan)"
+        )
+        return
+    text, is_planned = batch.dry_run_text(wait_for_dry_run(ctx, started.run_id))
+    print(text)
+    if not is_planned:
+        raise CliError("dry run: refused, nothing would be merged")
 
 
 def cmd_ls(ctx: Context, argv: list[str]) -> None:
@@ -225,6 +269,7 @@ COMMANDS: dict[str, Callable[[Context, list[str]], None]] = {
     "unpause": cmd_unpause,
     "status": cmd_status,
     "spend": cmd_spend,
+    "merge-batch": cmd_merge_batch,
     "hold": cmd_hold,
     "unhold": cmd_unhold,
 }

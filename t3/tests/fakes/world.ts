@@ -85,7 +85,7 @@ export class FakeWorld {
   readonly baseRequests: { readonly mergeCommit: string | null }[] = [];
   readonly redCheckRuns: { readonly worktree: string; readonly testCommand: string | null }[] = [];
   readonly verifyRuns: { readonly worktree: string; readonly command: string }[] = [];
-  // The walkthrough step (L82): what the repo says about its gitignore and the PR's size, what each render says (by default it succeeds),
+  // The walkthrough step (L83): what the repo says about its gitignore and the PR's size, what each render says (by default it succeeds),
   // and what the pipeline asked for.
   walkthroughIgnored: boolean | null = true;
   renders: Scripted<{ ok: true } | { ok: false; reason: string }> = [];

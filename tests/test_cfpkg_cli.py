@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from cf.cli import Context, main
 from cf.errors import SpendError
-from cf.model import Run, SpendReport, Step
+from cf.model import Run, RunDetail, SpendReport, Step
 from cf_fakes import FakeGit, FakeSpend, FakeT3
 
 NOW = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
@@ -29,6 +29,7 @@ class World:
         self.root = tmp_path / "workflows"
         self.repos = tmp_path / "repos"
         self.stdin = stdin
+        self.sleeps: list[float] = []
 
     def cf(self, *argv: str) -> int:
         ctx = Context(
@@ -39,6 +40,7 @@ class World:
             repos_dir=self.repos,
             now=lambda: NOW,
             read_stdin=lambda: self.stdin,
+            sleep=self.sleeps.append,
         )
         return main(ctx, list(argv))
 
@@ -550,3 +552,138 @@ def test_init_rejects_bad_arguments(world: World, argv: tuple[str, ...]) -> None
 
     assert world.cf(*argv) == 1
     assert world.git.cloned == []
+
+
+MIRACARE = (
+    '{"project": "/factory/repos/miracare", "baseRef": "main", "mergeMethod": "squash",'
+    ' "mergeBatch": {"size": 4}}'
+)
+
+
+def batch_world(world: World) -> None:
+    world.write_config("miracare", MIRACARE)
+    world.t3.runs = [
+        run("r1", "T-1 first", "waiting", repo="miracare"),
+        run("r2", "T-2 second", "waiting", repo="miracare"),
+        run("r9", "T-9 elsewhere", "waiting", repo="other"),
+    ]
+
+
+def test_merge_batch_starts_one_run_with_the_tasks_in_order_and_says_how_to_follow_it(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+
+    assert world.cf("merge-batch", "T-2", "T-1") == 0
+
+    assert isinstance(world.t3.started, dict)
+    assert world.t3.started["tasks"] == [
+        {"id": "T-2", "title": "second"},
+        {"id": "T-1", "title": "first"},
+    ]
+    assert world.t3.started["size"] == 4
+    assert world.t3.started["isDryRun"] is False
+    assert world.t3.started["repo"] == "miracare"
+    assert world.t3.calls[-1].startswith("start cf-merge-batch cf-merge-batch/miracare/")
+    out = capsys.readouterr().out
+    assert "new-run  merge-batch miracare: 2 PRs, size 4" in out
+    assert "cf show new-run" in out
+    assert world.sleeps == []
+
+
+def test_merge_batch_size_flag_beats_the_config(world: World) -> None:
+    batch_world(world)
+
+    assert world.cf("merge-batch", "T-1", "--size", "1") == 0
+    assert isinstance(world.t3.started, dict)
+    assert world.t3.started["size"] == 1
+
+
+def test_merge_batch_refuses_a_held_repo_before_starting_anything(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+    world.t3.store["cf/hold/miracare"] = {"since": "s", "reason": "live test failed"}
+
+    assert world.cf("merge-batch", "T-1") == 1
+
+    assert capsys.readouterr().err == (
+        "miracare is on hold: cf unhold miracare first (cf status lists the holds)\n"
+    )
+    assert world.t3.started is None
+
+
+def test_a_hold_on_another_repo_does_not_stop_a_batch(world: World) -> None:
+    batch_world(world)
+    world.t3.store["cf/hold/other"] = {"since": "s", "reason": "x"}
+
+    assert world.cf("merge-batch", "T-1") == 0
+
+
+def test_merge_batch_refuses_tasks_of_two_repos_an_unknown_task_and_a_missing_config(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+
+    assert world.cf("merge-batch", "T-1", "T-9") == 1
+    assert "tasks of different repos (miracare, other)" in capsys.readouterr().err
+    assert world.cf("merge-batch", "T-5") == 1
+    assert capsys.readouterr().err == "no cf run for T-5\n"
+    world.t3.runs.append(run("r3", "T-3 third", "waiting", repo="norepo"))
+    assert world.cf("merge-batch", "T-3") == 1
+    assert "no repo config" in capsys.readouterr().err
+    assert world.t3.started is None
+
+
+def test_merge_batch_with_no_task_prints_usage(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert world.cf("merge-batch") == 1
+    assert "cf merge-batch <T-NNNN ...>" in capsys.readouterr().err
+
+
+def planned(text: str) -> RunDetail:
+    return RunDetail(run("new-run", "merge-batch", "completed"), (), text)
+
+
+def test_a_dry_run_waits_for_the_plan_and_prints_it(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+    working = RunDetail(run("new-run", "merge-batch", "running"), (), None)
+    world.t3.details["new-run"] = [working, working, planned("chunk 1/1: ...")]
+
+    assert world.cf("merge-batch", "T-1", "--dry-run") == 0
+
+    assert isinstance(world.t3.started, dict)
+    assert world.t3.started["isDryRun"] is True
+    assert capsys.readouterr().out == "chunk 1/1: ...\n"
+    assert world.sleeps == [2.0, 2.0]
+
+
+def test_a_dry_run_that_the_plan_refuses_prints_why_and_fails(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+    stopped = Run(
+        "new-run", "cf-merge-batch", 1, "merge-batch", "stopped", "refused: T-1: no PR", "miracare"
+    )
+    world.t3.details["new-run"] = [RunDetail(stopped, (), None)]
+
+    assert world.cf("merge-batch", "T-1", "--dry-run") == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == "refused: T-1: no PR\n"
+    assert captured.err == "dry run: refused, nothing would be merged\n"
+
+
+def test_a_dry_run_that_never_ends_says_where_to_look(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch_world(world)
+    world.t3.details["new-run"] = [RunDetail(run("new-run", "merge-batch", "running"), (), None)]
+
+    assert world.cf("merge-batch", "T-1", "--dry-run") == 1
+
+    assert capsys.readouterr().err == "the dry run new-run did not end in time: cf show new-run\n"
+    assert len(world.sleeps) == 90

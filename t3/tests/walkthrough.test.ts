@@ -1,4 +1,4 @@
-// The walkthrough I/O (L82): the render adapter against scripts that act like render.py, and the ops composite (isIgnored, reset,
+// The walkthrough I/O (L83): the render adapter against scripts that act like render.py, and the ops composite (isIgnored, reset,
 // render, link) over the fake git and the fake host.
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";

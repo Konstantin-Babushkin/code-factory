@@ -6,6 +6,7 @@ import * as policy from "../../workflows/lib/policy.ts";
 import type {
   CloseResult, CreatePrArgs, CreatePrResult, FindPrResult, GitHubPort, JournaledMerge, MergeRefusal, MergeResult, Mergeability, MergeStatus,
   MergeWithinStepResult, PrCheck, PrComment, PrReview, PrState, PrView, ReadChecksResult, ReadPrResult, ReadyResult, RevertResult,
+  DispatchResult, MergeMessageResult, ReadChangeResult, WorkflowRunInfo, WorkflowRunsResult,
 } from "../../workflows/lib/ports/github.ts";
 import type { Engine, Flow, PullRequestEffects, PullRequestRef, PullRequestStanding, Sch } from "../../workflows/lib/ports/engine.ts";
 import { BLOCK, type ChecksScript, type FakeClock } from "./engine.ts";
@@ -77,7 +78,18 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
   createFailure: string | null = null;
   nextCreatedUrl: string | null = null;
 
+  // `cf merge-batch` (L82): the files each PR changes (by URL), every merge with a message, the next such merges GitHub refuses, the
+  // workflows dispatched (`<file>@<ref>`), the next dispatches that fail, and the run lists `gh run list` answers per workflow file.
+  readonly changedFiles = new Map<string, ReadonlyArray<string>>();
+  readonly messageMerges: { readonly url: string; readonly method: string; readonly subject: string; readonly body: string }[] = [];
+  messageRefusals: string[] = [];
+  readonly dispatches: string[] = [];
+  dispatchFailures: string[] = [];
+  readonly workflowRuns = new Map<string, Scripted<ReadonlyArray<WorkflowRunInfo>>>();
+  baseRef = "main";
+
   private calls = { mergeState: 0, standing: 0, poll: 0 };
+  private readonly runListCalls = new Map<string, number>();
   private checksWait: Pick<PullRequestEffects, "waitForChecks"> | null = null;
   private steps: Pick<Engine, "step" | "stepTry" | "attempt" | "promise"> | null = null;
   private readonly clock: FakeClock;
@@ -218,6 +230,43 @@ export class FakeGitHub implements GitHubPort, ChecksScript {
     if (!pr) return { kind: "not-found" };
     const outcome = policy.mergeOutcomeOf({ state: viewState(pr.state), mergeability: pr.mergeability, mergeStatus: pr.mergeStatus }, refusal);
     return outcome === "other" ? { kind: "failed", reason: `merge refused: ${refusal}` } : { kind: outcome };
+  }
+
+  async readChange(ref: PullRequestRef): Promise<ReadChangeResult> {
+    const pr = this.byUrl(ref.url);
+    if (!pr) return { kind: "not-found" };
+    return {
+      kind: "read",
+      change: {
+        number: Number(pr.url.split("/").pop()), title: pr.title, body: pr.body, state: viewState(pr.state), isDraft: pr.state === "draft",
+        baseRef: this.baseRef, headRef: pr.head, files: this.changedFiles.get(pr.url) ?? [],
+      },
+    };
+  }
+
+  async mergeWithMessage(ref: PullRequestRef, method: "squash" | "merge", message: { readonly subject: string; readonly body: string }): Promise<MergeMessageResult> {
+    const pr = this.byUrl(ref.url);
+    if (!pr) return { kind: "refused", reason: "no such pull request" };
+    this.messageMerges.push({ url: pr.url, method, ...message });
+    const refusal = this.messageRefusals.shift();
+    if (refusal !== undefined) return { kind: "refused", reason: refusal };
+    this.afterMerge?.();
+    pr.state = "merged";
+    pr.mergeCommit = `${MERGE_SHA.slice(0, -2)}${String(this.messageMerges.length).padStart(2, "0")}`;
+    return { kind: "merged" };
+  }
+
+  async dispatchWorkflow(_project: string, file: string, ref: string): Promise<DispatchResult> {
+    const failure = this.dispatchFailures.shift();
+    if (failure !== undefined) return { kind: "failed", reason: failure };
+    this.dispatches.push(`${file}@${ref}`);
+    return { kind: "dispatched" };
+  }
+
+  async listWorkflowRuns(_project: string, file: string): Promise<WorkflowRunsResult> {
+    const call = this.runListCalls.get(file) ?? 0;
+    this.runListCalls.set(file, call + 1);
+    return { kind: "read", runs: nth(this.workflowRuns.get(file), call, []) };
   }
 
   *markReady(ref: PullRequestRef): Flow<ReadyResult> {
