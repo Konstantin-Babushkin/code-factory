@@ -327,3 +327,24 @@ test("cf@10: a write by a run that steps at the same moment is not lost, and the
   assert.deepEqual(r.engine.store.get(RUNNING), [SECOND_RUN]);
   assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN, RUN_ID], "the other run's queue entry survived this run's join");
 });
+
+test("cf@10: a human-review fix round that is itself reviewing passes a start waiter the review cap holds (no deadlock)", async () => {
+  let engine: FakeEngine | null = null;
+  const r = await runScenario({
+    version: 10, config: { ...baseConfig, wipReviewCap: 1 },
+    asks: [[/^human-/, (call) => {
+      if (call === 0) {
+        // The start waiter queued while this run waited in review: it is counted in `reviewing`, so the cap holds the waiter, not the fix round.
+        engine?.otherRuns.push({ id: SECOND_RUN, status: "waiting", tags: [] });
+        engine?.store.set(QUEUE, [SECOND_RUN]);
+        engine?.store.set(STARTERS, [SECOND_RUN]);
+        return answer("changes", "again");
+      }
+      return answer("merge");
+    }]],
+    setup: (_w, e) => { engine = e; },
+  });
+  assert.equal(r.outcome.status, "completed");
+  assert.deepEqual(r.steps.filter((s) => s.startsWith("slot-h1")), ["slot-h1-1:step"], "the fix round got the slot at once");
+  assert.deepEqual(r.engine.store.get(QUEUE), [SECOND_RUN], "the start waiter keeps its place");
+});

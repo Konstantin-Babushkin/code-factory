@@ -363,9 +363,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     if (checkReview && !isHolding) yield* startersEntry(repo).update((cur) => P.withId(orEmpty(cur), runId));
     const queue = orEmpty(yield* queueEntry(repo).update((cur) => isHolding ? orEmpty(cur) : P.joinSlotQueue(orEmpty(cur), live, runId)));
     const starters = orEmpty(yield* startersEntry(repo).get);
-    const isCapFull = P.isReviewCapReached(reviewing, live, runId, cfg.wipReviewCap);
     const running = orEmpty(yield* runningEntry(repo).update((cur) =>
-      P.slotHolders(orEmpty(cur), { queue, starters, live, runId, maxRunning: cfg.maxRunning, isCapFull })));
+      P.slotHolders(orEmpty(cur), { queue, starters, live, runId, maxRunning: cfg.maxRunning, reviewing, wipReviewCap: cfg.wipReviewCap })));
     const isGranted = running.includes(runId);
     if (isGranted) {
       yield* queueEntry(repo).update(without(runId));
