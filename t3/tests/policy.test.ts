@@ -14,6 +14,7 @@ import {
   hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
   WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   asksAtStepFailure, stepClassOf, stepRetryOf, STEP_RETRY, type StepClass,
+  groupOfStat, parseGroupId, pidfilePath, shouldKillGroup, type LeftoverFacts,
   type BaseOutcome, type BlockedAsk, type GateMode, type Hold, type RedCheckFile, type SpecKind,
 } from "../workflows/lib/policy.ts";
 
@@ -705,4 +706,57 @@ test("walkthroughSkipLine names the task, the PR and the reason on one line", ()
   assert.equal(walkthroughSkipLine("T-0900", 12, "bad\n  data"), "walkthrough: T-0900 PR #12: skipped: bad data");
   assert.equal(walkthroughSkipLine("T-0900", null, "x"), "walkthrough: T-0900 PR #?: skipped: x");
   assert.equal(walkthroughSkipLine("T-0900", 1, "y".repeat(400)).length, "walkthrough: T-0900 PR #1: skipped: ".length + 300);
+});
+
+test("pidfilePath keeps the file out of git status and out of a worktree's own admin directory", () => {
+  const cases: ReadonlyArray<[string, string, Parameters<typeof pidfilePath>[1], string]> = [
+    ["plain repo", "/w/repo", { kind: "dir" }, "/w/repo/.git/cf-shell-pids/%2Fw%2Frepo.pid"],
+    ["trailing slash", "/w/repo/", { kind: "dir" }, "/w/repo/.git/cf-shell-pids/%2Fw%2Frepo%2F.pid"],
+    ["linked worktree: the main repo's git dir", "/w/wt", { kind: "file", text: "gitdir: /r/.git/worktrees/wt\n" }, "/r/.git/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["relative gitdir", "/w/wt", { kind: "file", text: "gitdir: ../r/.git/worktrees/wt" }, "/w/wt/../r/.git/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["gitdir with trailing slash", "/w/wt", { kind: "file", text: "gitdir: /r/gd/\n" }, "/r/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["gitdir after another line", "/w/wt", { kind: "file", text: "x\ngitdir: /r/gd\n" }, "/r/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["a worktree directory of a gitdir is not stripped elsewhere", "/w/wt", { kind: "file", text: "gitdir: /r/worktrees/x/gd" }, "/r/worktrees/x/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["a .git file naming nothing", "/w/wt", { kind: "file", text: "garbage" }, "/w/wt/.cf-shell.pid"],
+    ["an empty gitdir", "/w/wt", { kind: "file", text: "gitdir:   \n" }, "/w/wt/.cf-shell.pid"],
+    ["not a git work tree", "/w/plain", { kind: "none" }, "/w/plain/.cf-shell.pid"],
+  ];
+  for (const [name, cwd, dotGit, want] of cases) assert.equal(pidfilePath(cwd, dotGit), want, name);
+  assert.notEqual(pidfilePath("/a/b", { kind: "dir" }), pidfilePath("/a_b", { kind: "dir" }));
+  assert.notEqual(pidfilePath("/a/b", { kind: "dir" }), pidfilePath("/a%2Fb", { kind: "dir" }));
+});
+
+test("parseGroupId reads a positive integer and nothing else", () => {
+  const cases: ReadonlyArray<[string, number | null]> = [
+    ["1234", 1234], ["1234\n", 1234], ["  7  \n", 7], ["", null], ["\n", null], ["abc", null], ["12 34", null], ["1.5", null],
+    ["0", null], ["-5", null], ["+5", null], ["007", null], ["1e3", null], ["99999999999999999999", null],
+  ];
+  for (const [text, want] of cases) assert.equal(parseGroupId(text), want, JSON.stringify(text));
+});
+
+test("groupOfStat reads the process group of a /proc stat line", () => {
+  const cases: ReadonlyArray<[string, number | null]> = [
+    ["42 (sleep) S 41 40 40 0 -1 4194304", 40],
+    ["42 (a b) c) S 41 77 40 0", 77],
+    ["42 (sleep) S", null],
+    ["", null],
+    ["42 (sleep) S 41 0 40", null],
+  ];
+  for (const [stat, want] of cases) assert.equal(groupOfStat(stat), want, stat);
+});
+
+test("shouldKillGroup kills a live group that is not the server's and whose leader is gone or leads it", () => {
+  const facts = (over: Partial<LeftoverFacts>): LeftoverFacts => ({ isAlive: true, leaderGroup: 500, ownGroups: [1, 2, 3], ...over });
+  const cases: ReadonlyArray<[string, number | null, LeftoverFacts, boolean]> = [
+    ["leader leads the group", 500, facts({}), true],
+    ["leader is gone, members live", 500, facts({ leaderGroup: null }), true],
+    ["no group id", null, facts({}), false],
+    ["group is dead", 500, facts({ isAlive: false }), false],
+    ["pid reused by a member of another group", 500, facts({ leaderGroup: 9 }), false],
+    ["the server's own process", 1, facts({ leaderGroup: null }), false],
+    ["the server's parent", 2, facts({ leaderGroup: null }), false],
+    ["the server's group", 3, facts({ leaderGroup: null }), false],
+    ["own group unknown", 500, facts({ ownGroups: [1, 2, null] }), true],
+  ];
+  for (const [name, pgid, f, want] of cases) assert.equal(shouldKillGroup(pgid, f), want, name);
 });

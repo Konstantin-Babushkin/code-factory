@@ -114,6 +114,52 @@ export const shellArgs = (command: string, serverPath: string | undefined): Read
   return ["-lc", `PATH=${quoted}:"$PATH"; export PATH; ${command}`];
 };
 
+// The pidfile of a configured command (ports/shell.ts): the process-group id of the command that runs in a directory,
+// so a re-run of the step (hot reload, engine interrupt) can end the group the interrupted attempt left behind.
+// In a git work tree it sits in the repository's own git directory (never in `git status`), in `cf-shell-pids/` named by the
+// working directory. For a linked worktree that is the main repository's git directory, not the worktree's admin
+// directory: the post-merge and red-check callers remove their worktree and add it again before they run, and
+// `git worktree remove` / `prune` delete the admin directory but not its parent. A directory that is no work tree gets
+// a hidden file in itself.
+export const SHELL_PIDFILE_DIR = "cf-shell-pids";
+export type DotGit = { readonly kind: "none" } | { readonly kind: "dir" } | { readonly kind: "file"; readonly text: string };
+
+export const pidfilePath = (cwd: string, dotGit: DotGit): string => {
+  const root = cwd.replace(/\/+$/, "");
+  const inCwd = `${root}/.cf-shell.pid`;
+  const inGitDir = (gitDir: string): string => `${gitDir}/${SHELL_PIDFILE_DIR}/${encodeURIComponent(cwd)}.pid`;
+  if (dotGit.kind === "none") return inCwd;
+  if (dotGit.kind === "dir") return inGitDir(`${root}/.git`);
+  const named = /^gitdir:[ \t]*(\S.*?)\s*$/m.exec(dotGit.text)?.[1]?.replace(/\/+$/, "");
+  if (!named) return inCwd;
+  const gitDir = named.startsWith("/") ? named : `${root}/${named}`;
+  return inGitDir(gitDir.replace(/\/worktrees\/[^/]+$/, ""));
+};
+
+export const parseGroupId = (text: string): number | null => {
+  const trimmed = text.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) ? id : null;
+};
+
+// The process group in a /proc/<pid>/stat line: the field after the state and the parent, past the `(name)` that may hold spaces.
+export const groupOfStat = (stat: string): number | null => {
+  const fields = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/);
+  return parseGroupId(fields[2] ?? "");
+};
+
+export type LeftoverFacts = {
+  readonly isAlive: boolean;
+  // The group of the process whose id is the pgid; null when it is gone or /proc is unreadable.
+  readonly leaderGroup: number | null;
+  // Groups never killed: the server's own process, its parent and its group.
+  readonly ownGroups: ReadonlyArray<number | null>;
+};
+// A recycled pid that now leads nothing (or another group) must not be killed.
+export const shouldKillGroup = (pgid: number | null, facts: LeftoverFacts): pgid is number =>
+  pgid !== null && facts.isAlive && !facts.ownGroups.includes(pgid) && (facts.leaderGroup === null || facts.leaderGroup === pgid);
+
 // What a configured command left (ports/shell.ts): one of three results, never an exit code next to raw output.
 export type CommandRun =
   | { readonly ok: true; readonly tail: string }
