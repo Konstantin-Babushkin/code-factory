@@ -3,11 +3,10 @@
 // group, the timeout and the cut of the output; the pipeline sees one of three typed results, never an exit code
 // plus raw output. The pure parts (policy.shellArgs, settleRun, describeRun, liveTail) have table tests; the real
 // adapter and the fake (t3/tests/fakes/shell.ts) run one contract suite (t3/tests/contract/shell.contract.ts).
-// A pidfile (in the temp dir, named by the directory) holds the process group of the command running there: a re-run of the step (hot reload, engine
+// A pidfile (in the git dir, named by the directory) holds the process group of the command running there: a re-run of the step (hot reload, engine
 // interrupt) ends the group an interrupted attempt left behind before it spawns its own, and removes the file when it settles.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type * as PolicyModule from "../policy.ts";
 
 export type ShellRun = {
@@ -35,8 +34,16 @@ export type ShellConfig = {
   readonly log?: (line: string) => void;
 };
 
-// One directory for every run's pidfile, named by the working directory (policy.pidfilePath).
-export const pidfileOf = (policy: typeof PolicyModule, cwd: string): string => policy.pidfilePath(`${tmpdir()}/cf-shell-pids`, cwd);
+// Where policy.pidfilePath puts the file of `cwd`: read from its `.git` (a directory, or the file of a linked worktree), no git spawned.
+export const pidfileOf = (policy: typeof PolicyModule, cwd: string): string => {
+  const dotGit = `${cwd}/.git`;
+  try {
+    const dot: PolicyModule.DotGit = statSync(dotGit).isDirectory() ? { kind: "dir" } : { kind: "file", text: readFileSync(dotGit, "utf8") };
+    return policy.pidfilePath(cwd, dot);
+  } catch {
+    return policy.pidfilePath(cwd, { kind: "none" });
+  }
+};
 
 const readGroup = (policy: typeof PolicyModule, pid: number | "self"): number | null => {
   try { return policy.groupOfStat(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return null; }

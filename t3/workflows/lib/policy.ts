@@ -115,10 +115,26 @@ export const shellArgs = (command: string, serverPath: string | undefined): Read
 };
 
 // The pidfile of a configured command (ports/shell.ts): the process-group id of the command that runs in a directory,
-// so a re-run of the step (hot reload, engine interrupt) can end the group the interrupted attempt left behind. It sits
-// in one shared directory and is named by the working directory, not inside it: the post-merge and red-check callers
-// remove and make their worktree again before they run, which would take a file in it (or in its git dir) along.
-export const pidfilePath = (pidDir: string, cwd: string): string => `${pidDir.replace(/\/+$/, "")}/${encodeURIComponent(cwd)}.pid`;
+// so a re-run of the step (hot reload, engine interrupt) can end the group the interrupted attempt left behind.
+// In a git work tree it sits in the repository's own git directory (never in `git status`), in `cf-shell-pids/` named by the
+// working directory. For a linked worktree that is the main repository's git directory, not the worktree's admin
+// directory: the post-merge and red-check callers remove their worktree and add it again before they run, and
+// `git worktree remove` / `prune` delete the admin directory but not its parent. A directory that is no work tree gets
+// a hidden file in itself.
+export const SHELL_PIDFILE_DIR = "cf-shell-pids";
+export type DotGit = { readonly kind: "none" } | { readonly kind: "dir" } | { readonly kind: "file"; readonly text: string };
+
+export const pidfilePath = (cwd: string, dotGit: DotGit): string => {
+  const root = cwd.replace(/\/+$/, "");
+  const inCwd = `${root}/.cf-shell.pid`;
+  const inGitDir = (gitDir: string): string => `${gitDir}/${SHELL_PIDFILE_DIR}/${encodeURIComponent(cwd)}.pid`;
+  if (dotGit.kind === "none") return inCwd;
+  if (dotGit.kind === "dir") return inGitDir(`${root}/.git`);
+  const named = /^gitdir:[ \t]*(\S.*?)\s*$/m.exec(dotGit.text)?.[1]?.replace(/\/+$/, "");
+  if (!named) return inCwd;
+  const gitDir = named.startsWith("/") ? named : `${root}/${named}`;
+  return inGitDir(gitDir.replace(/\/worktrees\/[^/]+$/, ""));
+};
 
 export const parseGroupId = (text: string): number | null => {
   const trimmed = text.trim();

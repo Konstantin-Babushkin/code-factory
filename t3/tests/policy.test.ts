@@ -708,15 +708,22 @@ test("walkthroughSkipLine names the task, the PR and the reason on one line", ()
   assert.equal(walkthroughSkipLine("T-0900", 1, "y".repeat(400)).length, "walkthrough: T-0900 PR #1: skipped: ".length + 300);
 });
 
-test("pidfilePath names the file by the working directory, in the one directory, outside the working directory", () => {
-  const cases: ReadonlyArray<[string, string, string, string]> = [
-    ["a worktree", "/tmp/pids", "/w/repo", "/tmp/pids/%2Fw%2Frepo.pid"],
-    ["a trailing slash on the directory", "/tmp/pids/", "/w/repo", "/tmp/pids/%2Fw%2Frepo.pid"],
-    ["characters that are not path-safe", "/p", "/w/a b/c%d", "/p/%2Fw%2Fa%20b%2Fc%25d.pid"],
+test("pidfilePath keeps the file out of git status and out of a worktree's own admin directory", () => {
+  const cases: ReadonlyArray<[string, string, Parameters<typeof pidfilePath>[1], string]> = [
+    ["plain repo", "/w/repo", { kind: "dir" }, "/w/repo/.git/cf-shell-pids/%2Fw%2Frepo.pid"],
+    ["trailing slash", "/w/repo/", { kind: "dir" }, "/w/repo/.git/cf-shell-pids/%2Fw%2Frepo%2F.pid"],
+    ["linked worktree: the main repo's git dir", "/w/wt", { kind: "file", text: "gitdir: /r/.git/worktrees/wt\n" }, "/r/.git/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["relative gitdir", "/w/wt", { kind: "file", text: "gitdir: ../r/.git/worktrees/wt" }, "/w/wt/../r/.git/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["gitdir with trailing slash", "/w/wt", { kind: "file", text: "gitdir: /r/gd/\n" }, "/r/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["gitdir after another line", "/w/wt", { kind: "file", text: "x\ngitdir: /r/gd\n" }, "/r/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["a worktree directory of a gitdir is not stripped elsewhere", "/w/wt", { kind: "file", text: "gitdir: /r/worktrees/x/gd" }, "/r/worktrees/x/gd/cf-shell-pids/%2Fw%2Fwt.pid"],
+    ["a .git file naming nothing", "/w/wt", { kind: "file", text: "garbage" }, "/w/wt/.cf-shell.pid"],
+    ["an empty gitdir", "/w/wt", { kind: "file", text: "gitdir:   \n" }, "/w/wt/.cf-shell.pid"],
+    ["not a git work tree", "/w/plain", { kind: "none" }, "/w/plain/.cf-shell.pid"],
   ];
-  for (const [name, dir, cwd, want] of cases) assert.equal(pidfilePath(dir, cwd), want, name);
-  assert.notEqual(pidfilePath("/p", "/a/b"), pidfilePath("/p", "/a_b"));
-  assert.notEqual(pidfilePath("/p", "/a/b"), pidfilePath("/p", "/a%2Fb"));
+  for (const [name, cwd, dotGit, want] of cases) assert.equal(pidfilePath(cwd, dotGit), want, name);
+  assert.notEqual(pidfilePath("/a/b", { kind: "dir" }), pidfilePath("/a_b", { kind: "dir" }));
+  assert.notEqual(pidfilePath("/a/b", { kind: "dir" }), pidfilePath("/a%2Fb", { kind: "dir" }));
 });
 
 test("parseGroupId reads a positive integer and nothing else", () => {

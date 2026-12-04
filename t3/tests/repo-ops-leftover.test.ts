@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 
 import * as policy from "../workflows/lib/policy.ts";
@@ -19,15 +19,16 @@ after(removeTempDirs);
 const started: ChildProcess[] = [];
 after(() => { for (const child of started) try { process.kill(-(child.pid ?? 0), "SIGKILL"); } catch { /* gone */ } });
 
-const PID_DIR = `${tmpdir()}/cf-shell-pids`;
-// An earlier attempt's command: a group that the pidfile of `dir` names.
-const leaveGroupFor = async (dir: string): Promise<number> => {
+// An earlier attempt's command: a group that the pidfile of `dir` names. The pidfile of a linked worktree is in the main
+// repository's git dir, which `git worktree remove` leaves alone.
+const leaveGroupFor = async (gitCommon: string, dir: string): Promise<number> => {
   const child = spawn("sh", ["-c", "sleep 30 & sleep 30"], { detached: true, stdio: "ignore" });
   started.push(child);
   await new Promise((resolve) => child.once("spawn", resolve));
   assert.ok(child.pid !== undefined);
-  mkdirSync(PID_DIR, { recursive: true });
-  writeFileSync(`${PID_DIR}/${encodeURIComponent(dir)}.pid`, `${child.pid}\n`);
+  const file = `${gitCommon}/cf-shell-pids/${encodeURIComponent(dir)}.pid`;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${child.pid}\n`);
   return child.pid;
 };
 const isGone = (pgid: number): boolean => {
@@ -38,17 +39,24 @@ const waitGone = async (pgid: number): Promise<boolean> => {
   return isGone(pgid);
 };
 
-// The fake's worktrees are not on disk; a command needs its directory to run in.
+// The fake's worktrees are not on disk; a command needs its directory, and a linked worktree's `.git` file, to run in.
 class DiskGit extends FakeGit {
+  readonly gitCommon = makeTempDir("cf-ops-leftover-git-");
+
+  private materialize(dir: string): void {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".git"), `gitdir: ${this.gitCommon}/worktrees/${basename(dir)}\n`);
+  }
+
   override async addWorktree(args: Parameters<FakeGit["addWorktree"]>[0]): ReturnType<FakeGit["addWorktree"]> {
     const added = await super.addWorktree(args);
-    if (added.ok) mkdirSync(args.dir, { recursive: true });
+    if (added.ok) this.materialize(args.dir);
     return added;
   }
 
   override async addWorktreeAt(args: Parameters<FakeGit["addWorktreeAt"]>[0]): ReturnType<FakeGit["addWorktreeAt"]> {
     const added = await super.addWorktreeAt(args);
-    if (added.ok) mkdirSync(args.dir, { recursive: true });
+    if (added.ok) this.materialize(args.dir);
     return added;
   }
 }
@@ -65,9 +73,9 @@ const setup = async () => {
 };
 
 test("live: the post-merge command of an interrupted attempt is ended before the re-run's command starts", async () => {
-  const { project, tempDir, logs, ops } = await setup();
+  const { git, project, tempDir, logs, ops } = await setup();
   const runId = "run:live1";
-  const pgid = await leaveGroupFor(`${tempDir}/${policy.liveDirName(runId)}`);
+  const pgid = await leaveGroupFor(git.gitCommon, `${tempDir}/${policy.liveDirName(runId)}`);
   const result = await ops.git.live({ project, baseRef: "main", runId, command: "true", timeoutMinutes: 1 });
   assert.equal(result.ok, true, result.tail);
   assert.ok(await waitGone(pgid), "the leftover group is still alive");
@@ -79,7 +87,7 @@ test("redCheck: the red-test run of an interrupted attempt is ended before the r
   const runId = "run:red1";
   await git.checkout(project, "feat", true);
   await git.commit(project, { "t3/tests/new.test.ts": "new test" }, "a test");
-  const pgid = await leaveGroupFor(`${tempDir}/${policy.redDirName(runId)}`);
+  const pgid = await leaveGroupFor(git.gitCommon, `${tempDir}/${policy.redDirName(runId)}`);
   const result = await ops.git.redCheck({ worktree: project, project, baseRef: "main", runId, testCommand: "true {{file}}" });
   assert.deepEqual(result.files, [{ path: "t3/tests/new.test.ts", isNew: true, outcome: "passes" }]);
   assert.ok(await waitGone(pgid), "the leftover group is still alive");

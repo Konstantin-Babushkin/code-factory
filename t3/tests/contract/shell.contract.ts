@@ -142,12 +142,17 @@ export const shellContract = (subject: ShellSubject): void => {
         assert.match(logs[0] ?? "", new RegExp(`\\b${pgid}\\b`));
       });
 
-      test("the file outlives the directory: a leftover is still killed after the directory is removed and made again", async () => {
-        const cwd = makeTempDir("cf-shell-redone-");
+      test("the file outlives the linked worktree: a leftover is still killed after the worktree is removed and added again", async () => {
+        const repo = realpathSync(makeTempDir("cf-shell-redone-main-"));
+        git(repo, "init", "-q", "-b", "main");
+        git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+        const cwd = join(realpathSync(makeTempDir("cf-shell-redone-")), "wt");
+        git(repo, "worktree", "add", "-q", "--detach", cwd);
         const pgid = await startGroup();
         leave(cwd, `${pgid}\n`);
-        rmSync(cwd, { recursive: true, force: true });
-        mkdirSync(cwd);
+        git(repo, "worktree", "remove", "--force", cwd);
+        git(repo, "worktree", "prune");
+        git(repo, "worktree", "add", "-q", "--detach", cwd);
         const { result, logs } = await runLogged(cwd);
         assert.deepEqual(result, { ok: true, tail: "" });
         assert.ok(await until(() => isGroupGone(pgid)), "the leftover group is still alive");
@@ -248,9 +253,9 @@ export const shellContract = (subject: ShellSubject): void => {
         });
       }
 
-      test("is not inside the directory it tracks", () => {
+      test("is a hidden file in a directory that is not a git work tree", () => {
         const cwd = makeTempDir("cf-shell-plain-");
-        assert.equal(pidfileOf(policy, cwd).startsWith(`${cwd}/`), false);
+        assert.equal(pidfileOf(policy, cwd), join(cwd, ".cf-shell.pid"));
       });
     });
   });
