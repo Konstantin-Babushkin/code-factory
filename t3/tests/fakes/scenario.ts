@@ -77,6 +77,8 @@ export type ScenarioOptions = {
   // The state T3 reports for the thread of the agent step with this name; `completed` when missing.
   readonly threadStatuses?: Readonly<Record<string, string>>;
   readonly prompts?: Readonly<Record<string, string>>;
+  // The first this many loads of the prompts throw.
+  readonly promptLoadFailures?: number;
   readonly setup?: (world: FakeWorld, engine: FakeEngine, threads: FakeRunThreads) => void;
   // A run that blocks stays blocked while this runs (another workflow acts on it); then the run is replayed from the top, as T3 does
   // when the wait it was in ends. The result is the replay's.
@@ -153,10 +155,14 @@ export const runScenario = async (opts: ScenarioOptions = {}): Promise<ScenarioR
   opts.setup?.(world, engine, threads);
 
   const prompts = opts.prompts ?? loadPrompts();
+  let promptLoadsLeft = opts.promptLoadFailures ?? 0;
   const pipeline = createPipeline({
     version: opts.version ?? 8, engine: engine.engine, schemas: dummySchemas, policy, budget, clock,
     pause: async (seconds) => { world.pauses.push(seconds); },
-    prompts: { load: async () => prompts }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend, walkthrough: world.walkthrough, threads,
+    prompts: { load: async () => {
+      if (promptLoadsLeft-- > 0) throw new Error("prompts: disk read failed");
+      return prompts;
+    } }, git: world.git, github: world.github, runtime: world.runtime, spend: world.spend, walkthrough: world.walkthrough, threads,
   });
   const runId = opts.runId ?? RUN_ID;
   try {

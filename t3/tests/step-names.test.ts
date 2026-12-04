@@ -1,4 +1,4 @@
-// The ordered step names and kinds of cf@8, cf@9 and cf@10 (the registered versions, L72, L75, L83), on the fake engine: a rename, a reorder or a
+// The ordered step names and kinds of cf@8 to cf@11 (the registered versions, L72, L75, L83, L84), on the fake engine: a rename, a reorder or a
 // retyped step of a version that still has runs shows up here as a diff the commit must make on purpose
 // (AGENTS.md "never rename, reorder or re-type a live version's steps"). After an intended change run
 // `UPDATE_SNAPSHOT=1 node --test t3/tests/step-names.test.ts` and commit the new snapshot with it. A snapshot of a
@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { webModel } from "./fakes/world.ts";
 import { answer, baseConfig, done, failed, failedAgent, livePassed, runScenario, yoloConfig, type ScenarioOptions } from "./fakes/scenario.ts";
+import { stepClassOf } from "../workflows/lib/policy.ts";
 import type { Cfg } from "../workflows/lib/pipeline.ts";
 
 const snapshotOf = (version: number): URL => new URL(`./snapshots/cf@${version}.steps.json`, import.meta.url);
@@ -209,4 +210,58 @@ test("the step names and kinds of cf@10 equal the committed snapshot; without it
   assert.ok(steps.indexOf("walkthrough-render-1-1:step") < steps.indexOf("human-1:ask") && steps.indexOf("slot-release-0:step") < steps.indexOf("walkthrough-check-1:step"), steps.join(" "));
   assert.ok(!(committed["free-slot"]["yolo-happy-path"] ?? []).some((s) => s.startsWith("walkthrough")), "a YOLO run that merges has no page");
   assert.ok((committed["free-slot"]["walkthrough-yolo-stopped-for-human"] ?? []).includes("walkthrough-render-1-1:step"));
+});
+
+// The paths of cf@11 (L84) that show the failed-step ask: an idempotent step that fails once (retried inside the step, no new step), one that
+// fails on every try (ask, retry), a step that must not run twice (ask at once, retry), and a stop.
+const recordedStepFailures = async (run: Run): Promise<Record<string, ReadonlyArray<string>>> => {
+  const boom = (): never => { throw new Error("connection reset"); };
+  const okCheck = { ok: true, reason: "verify passed", head: "head0", tail: "" };
+  const retry = [[/\/failed$/, () => answer("retry")]] as const;
+  const retriedInside = await run({ config: withLive, task: { id: undefined }, setup: (w) => { w.verifies = [boom, okCheck]; } });
+  const askRetry = await run({
+    config: withLive, task: { id: undefined }, asks: retry, setup: (w) => { w.verifies = [boom, boom, boom, boom, okCheck]; },
+  });
+  const onceRetry = await run({
+    config: withLive, task: { id: undefined }, asks: retry, setup: (w) => { w.lives = [boom, { ok: true, head: "livehead", tail: "live ok" }]; },
+  });
+  const stopped = await run({
+    config: withLive, task: { id: undefined }, asks: [[/\/failed$/, () => answer("stop")]], setup: (w) => { w.verifies = [boom]; },
+  });
+  const humanGate = await run({
+    config: baseConfig, task: { id: undefined }, asks: [[/^human-1$/, () => null], [/^pr-poll-1\/failed$/, () => answer("retry")], [/^human-2$/, () => answer("merge")]],
+    setup: (w) => { w.github.polls = [boom, boom, boom, boom, { state: "open", changesRequested: null }]; },
+  });
+  return {
+    "step-failed-once-retried-inside": retriedInside.steps, "step-failed-ask-retry": askRetry.steps, "step-once-failed-ask-retry": onceRetry.steps,
+    "step-failed-ask-stop": stopped.steps, "step-failed-at-review-gate": humanGate.steps,
+  };
+};
+
+test("the step names and kinds of cf@11 equal the committed snapshot; without a failure they are cf@10's, and every step is in the policy's table", async () => {
+  const held = runOn(11, true);
+  const released = runOn(11, false);
+  const happy = async (run: Run) => ({ ...(await allPaths(run)), ...(await recordedAsks(run)), ...(await recordedWalkthrough(run)) });
+  const actual = {
+    "hold-slot": await happy(held),
+    "free-slot": await happy(released),
+    "step-failures": await recordedStepFailures(released),
+  };
+  if (process.env.UPDATE_SNAPSHOT === "1") writeFileSync(snapshotOf(11), `${JSON.stringify(actual, null, 2)}\n`);
+  const committed = JSON.parse(readFileSync(snapshotOf(11), "utf8")) as typeof actual;
+  assert.deepEqual(actual, committed, "cf@11 steps changed: a live version must keep its steps; change the body only under a new version, then update the snapshot");
+
+  const cf10 = JSON.parse(readFileSync(snapshotOf(10), "utf8")) as Record<"hold-slot" | "free-slot", Record<string, ReadonlyArray<string>>>;
+  assert.deepEqual(committed["hold-slot"], cf10["hold-slot"], "with holdSlotWhenBlocked on and no failing step, cf@11 runs the steps of cf@10");
+  assert.deepEqual(committed["free-slot"], cf10["free-slot"], "with no failing step, cf@11 runs the steps of cf@10");
+
+  const unknown = Object.values(committed).flatMap((paths) => Object.values(paths).flat())
+    .filter((entry) => entry.endsWith(":step")).map((entry) => entry.slice(0, -":step".length)).filter((name) => stepClassOf(name) === null);
+  assert.deepEqual([...new Set(unknown)], [], "every step of cf@11 has a class in policy.stepClassOf");
+
+  const failures = committed["step-failures"];
+  assert.ok(!(failures["step-failed-once-retried-inside"] ?? []).some((s) => s.includes("failed")), "a retry inside the step adds no step");
+  const retried = failures["step-failed-ask-retry"] ?? [];
+  assert.ok(retried.indexOf("slot-release-failed-verify-1-1-1:step") < retried.indexOf("verify-1-1-1/failed:ask") && retried.indexOf("verify-1-1-1/failed:ask") < retried.indexOf("slot-failed-verify-1-1-1-1:step"), retried.join(" "));
+  assert.ok(!(failures["step-failed-at-review-gate"] ?? []).some((s) => s.startsWith("slot-failed-") || s.startsWith("slot-release-failed-")), "the review gate holds no slot");
 });
