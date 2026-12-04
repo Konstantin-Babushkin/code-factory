@@ -184,7 +184,7 @@ test("cf@9: the review gate keeps its rule, the run gives its slot back there an
   assert.ok(names(r).includes("slot-release-0"));
 });
 
-// L84: strict FIFO. The repo is full (maxRunning 1); three runs ask for the start slot, the slot is freed one at a time.
+// L85: strict FIFO. The repo is full (maxRunning 1); three runs ask for the start slot, the slot is freed one at a time.
 const QUEUE = "cf/slots/app/queue";
 const STARTERS = "cf/slots/app/starters";
 const HOLDER = "run:holder";

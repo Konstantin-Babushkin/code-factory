@@ -2567,8 +2567,8 @@ Reason: operator decision (2026-12-04), task T-0106.
 Need: waiters for a running slot were woken together by `signalAll("cf-slot")` (and a ten-minute timeout) and the first `slot-<phase>-<i>` step to run took the slot,
 so the order was random and an early task could starve behind later ones.
 
-- **Options.** (a) A per-repo queue of run ids in the store, checked inside the existing slot step [chosen]: no step name, step type or cf version changes, so cf@8, cf@9 and
-  cf@10 runs get it with a `make t3.deploy`. (b) A new cf version with a ticket step [not chosen: a live run would need the old body kept for no gain]. (c) Wake one waiter
+- **Options.** (a) A per-repo queue of run ids in the store, checked inside the existing slot step [chosen]: no step name, step type or cf version changes, so cf@8, cf@9, cf@10 and
+  cf@11 runs get it with a `make t3.deploy`. (b) A new cf version with a ticket step [not chosen: a live run would need the old body kept for no gain]. (c) Wake one waiter
   at a time with a targeted signal [not chosen: `signalAll` is the only signal the engine port has, and a lost wake-up would strand the run].
 - **Decision.** Store entry `cf/slots/<repo>/queue` (run ids, request order). Inside `slot-<phase>-<i>` a run joins at the tail if it is not queued, and takes a slot only as the
   head of the queue with room under `maxRunning`; on taking it, it leaves the queue. A run that asks again after a spec/plan gate or a failed-step ask (cf@9 re-acquire, L75) or

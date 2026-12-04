@@ -327,9 +327,9 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   const idCounter = e.store.entry("cf/next-id", S.number);
   const pauseEntry = e.store.entry("cf/pause", S.pause);
   const runningEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/running`, S.runIds);
-  // Run ids waiting for a running slot, in request order (L84).
+  // Run ids waiting for a running slot, in request order (L85).
   const queueEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/queue`, S.runIds);
-  // Queued runs that wait at their start slot, which the review cap holds (L84).
+  // Queued runs that wait at their start slot, which the review cap holds (L85).
   const startersEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/starters`, S.runIds);
   const reviewingEntry = (repo: string) => e.store.entry(`cf/slots/${repo}/reviewing`, S.runIds);
   const holdEntry = (repo: string) => e.store.entry(`cf/hold/${repo}`, S.hold);
@@ -349,7 +349,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     return new Set(all.filter((r) => P.isLiveStatus(r.status)).map((r) => r.id));
   }
 
-  // A run is queued the first time it asks and gets a slot only as the head of the queue with room (L84), then it leaves the
+  // A run is queued the first time it asks and gets a slot only as the head of the queue with room (L85), then it leaves the
   // queue. Every write is one atomic `update` of one key, computed from the value it is handed: waiters run these steps at the
   // same moment (a signal wakes them all), so a read followed by a write of another key would lose a concurrent writer's change.
   // The queue only grows at its tail, so a run that is first in the queue it read is still the head. Whoever leaves the queue

@@ -197,7 +197,7 @@ export const isReviewCapReached = (
   reviewing: ReadonlyArray<string>, live: ReadonlySet<string>, runId: string, cap: number,
 ): boolean => reviewing.filter((x) => live.has(x) && x !== runId).length >= cap;
 
-// Slots (L84): `running` holds the runs with a slot, `queue` the runs waiting for one in request order, `starters` the queued runs
+// Slots (L85): `running` holds the runs with a slot, `queue` the runs waiting for one in request order, `starters` the queued runs
 // that wait at their start slot (the review cap holds those, no other). Each step below is one atomic store update in the pipeline,
 // computed from the value it is handed; ended runs (not in `live`) drop out. A run joins the queue once, at the tail.
 const isKept = (live: ReadonlySet<string>, runId: string) => (x: string): boolean => live.has(x) || x === runId;
