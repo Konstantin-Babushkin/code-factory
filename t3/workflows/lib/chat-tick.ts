@@ -17,9 +17,9 @@ import type * as ThreadModule from "./watcher-thread.ts";
 import type * as WatchModule from "./watch.ts";
 import { runCycle, type ChatConfig, type ChatCycleSchemas, type CycleReport } from "./chat-cycle.ts";
 
-// What the `cycle` step ended as: `ran` (the cycle ran to its end and did something), `idle` (it ran to its end and did nothing), `off` (a key is unset: the bridge is off), `broken` (a config file
+// What the `cycle` step ended as: `ran` (the cycle ran to its end and did something), `off` (a key is unset: the bridge is off; also a cycle that ran to its end and did nothing, so the tick ends `skipped` and the stored shape of the step stays as it was), `broken` (a config file
 // is wrong), `poll-failed` (Telegram refused or did not answer the last poll), `busy` (another cycle holds the lease).
-export type CycledChat = { readonly kind: "ran" | "idle" | "off" | "broken" | "poll-failed" | "busy"; readonly text: string };
+export type CycledChat = { readonly kind: "ran" | "off" | "broken" | "poll-failed" | "busy"; readonly text: string };
 
 export type ChatTickSchemas = ChatCycleSchemas & { readonly cycled: Sch<CycledChat> };
 
@@ -88,7 +88,7 @@ export const createChatTick = (deps: ChatTickDeps): ChatTick => {
     }, read.config);
     if (report.busyUntil !== null) return { kind: "busy", text: `another cf-tg cycle is running (lease until ${report.busyUntil})` };
     const summary = summaryOf(report);
-    if (report.pollFailure === null) return { kind: isIdle(report) ? "idle" : "ran", text: summary };
+    if (report.pollFailure === null) return { kind: isIdle(report) ? "off" : "ran", text: summary };
     return { kind: "poll-failed", text: `${policy.tail(report.pollFailure, 200)}; ${summary}` };
   };
 
@@ -96,7 +96,7 @@ export const createChatTick = (deps: ChatTickDeps): ChatTick => {
     // stepTry: a state entry that does not fit its schema, or a store that fails, ends the tick instead of pausing it.
     const cycled = yield* engine.stepTry("cycle", deps.schemas.cycled, cycle);
     if (cycled.outcome === "failed") return yield* engine.stop(`cf-tg cycle failed: ${policy.tail(cycled.reason, 300)}`);
-    if (cycled.value.kind === "off" || cycled.value.kind === "idle") return yield* engine.skip(cycled.value.text);
+    if (cycled.value.kind === "off") return yield* engine.skip(cycled.value.text);
     if (cycled.value.kind !== "ran") return yield* engine.stop(cycled.value.text);
     return cycled.value.text;
   };

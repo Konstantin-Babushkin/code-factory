@@ -42,7 +42,7 @@ const t3Engine = createT3Engine({ T3, Effect, Option, Schema });
 const tick = createChatTick({
   engine: t3Engine.engine,
   schemas: {
-    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "idle", "off", "broken", "poll-failed", "busy"]), text: Schema.String }),
+    cycled: Schema.Struct({ kind: Schema.Literals(["ran", "off", "broken", "poll-failed", "busy"]), text: Schema.String }),
     state: Schema.Struct({ offset: Schema.NullOr(Schema.Number), queue: Schema.Array(Item) }),
     log: Schema.Array(Schema.Struct({
       at: Schema.String, item: Schema.String, action: Schema.String, outcome: Schema.String, source: Schema.Literals(["telegram"]),
