@@ -11,7 +11,7 @@ import {
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
-  hasWalkthrough, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
+  hasWalkthrough, isVerifyProofFor, verifyProofVars, VERIFY_PROOF_TAIL_CHARS, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
   WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   asksAtStepFailure, stepClassOf, stepRetryOf, STEP_RETRY, type StepClass,
   groupOfStat, parseGroupId, pidfilePath, shouldKillGroup, type LeftoverFacts,
@@ -759,4 +759,34 @@ test("shouldKillGroup kills a live group that is not the server's and whose lead
     ["own group unknown", 500, facts({ ownGroups: [1, 2, null] }), true],
   ];
   for (const [name, pgid, f, want] of cases) assert.equal(shouldKillGroup(pgid, f), want, name);
+});
+
+test("isVerifyProofFor / verifyProofVars: a verify record is proof only when it passed at the PR head", () => {
+  const rec = (over: Partial<{ ok: boolean; head: string; reason: string; tail: string }> = {}) =>
+    ({ ok: true, reason: "verify passed", head: "888bcbb1234567890", tail: "4300 passed", ...over });
+  const full = "888bcbb1234567890";
+  const cases: ReadonlyArray<[string, string | null, ReturnType<typeof rec> | null, boolean]> = [
+    ["same head", full, rec(), true],
+    ["short sha of the same commit", "888bcbb", rec(), true],
+    ["upper case", "888BCBB1234567890", rec(), true],
+    ["another head", "aaaaaaa1234567890", rec(), false],
+    ["too short to tell", "888bcb", rec({ head: "888bcb" }), false],
+    ["failed record", full, rec({ ok: false, reason: "verify exit 2" }), false],
+    ["no record", full, null, false],
+    ["no PR head", null, rec(), false],
+  ];
+  for (const [name, head, record, want] of cases) assert.equal(isVerifyProofFor(head, record), want, name);
+
+  const proof = verifyProofVars(full, rec());
+  assert.deepEqual([proof.verifyHead, proof.verifyTail], [full, "4300 passed"]);
+  assert.match(proof.verifyResult, /^passed at the PR head/);
+  for (const [head, record, why] of [
+    ["aaaaaaa1234567890", rec(), "not at the PR head"], [full, rec({ ok: false, reason: "verify exit 2" }), "failed: verify exit 2"],
+  ] as const) {
+    const v = verifyProofVars(head, record);
+    assert.ok(v.verifyResult.includes(why) && v.verifyResult.endsWith("not proof") && v.verifyTail === "", v.verifyResult);
+  }
+  assert.match(verifyProofVars(full, null).verifyResult, /not proof$/);
+  const long = verifyProofVars(full, rec({ tail: `${"x".repeat(5000)}END` }));
+  assert.ok(long.verifyTail.endsWith("END") && long.verifyTail.length <= VERIFY_PROOF_TAIL_CHARS + 1);
 });

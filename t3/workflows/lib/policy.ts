@@ -351,6 +351,25 @@ export const walkthroughPageUrl = (project: string, prNumber: number, port: stri
   const n = port === null ? NaN : Number(port);
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? `http://localhost:${n}${path}` : path;
 };
+// A cf verify record is proof for a PR head only when it passed at that very commit (short and full shas of one commit match).
+// The brief of the page's agent gets it as `verifyHead`, `verifyResult`, `verifyTail`; no proof says so, so the agent cannot take it for one.
+export type VerifyRecord = { readonly ok: boolean; readonly reason: string; readonly head: string; readonly tail: string };
+export const VERIFY_PROOF_TAIL_CHARS = 1500;
+const MIN_SHA_CHARS = 7;
+const isSameCommit = (a: string, b: string): boolean => {
+  const [x, y] = [a.trim().toLowerCase(), b.trim().toLowerCase()];
+  return Math.min(x.length, y.length) >= MIN_SHA_CHARS && (x.startsWith(y) || y.startsWith(x));
+};
+export const isVerifyProofFor = (prHead: string | null, record: VerifyRecord | null): boolean =>
+  prHead !== null && record !== null && record.ok && isSameCommit(prHead, record.head);
+export const verifyProofVars = (prHead: string | null, record: VerifyRecord | null): Readonly<Record<"verifyHead" | "verifyResult" | "verifyTail", string>> => {
+  if (record === null) return { verifyHead: "-", verifyResult: "none: this run has no verify record; not proof", verifyTail: "" };
+  if (!isVerifyProofFor(prHead, record)) {
+    const why = record.ok ? `passed at ${record.head}, not at the PR head` : `failed: ${cut(record.reason, 200)}`;
+    return { verifyHead: record.head, verifyResult: `${why}; not proof`, verifyTail: "" };
+  }
+  return { verifyHead: record.head, verifyResult: `passed at the PR head: ${cut(record.reason, 200)}`, verifyTail: tail(record.tail.trim(), VERIFY_PROOF_TAIL_CHARS) };
+};
 export const walkthroughSkipLine = (task: string, prNumber: number | null, reason: string): string =>
   `walkthrough: ${task} PR #${prNumber ?? "?"}: skipped: ${cut(reason.replace(/\s+/g, " ").trim(), 300)}`;
 

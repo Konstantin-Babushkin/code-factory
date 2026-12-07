@@ -981,6 +981,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
   // One cycle: rebase → verify (+e2e) → red check ⟲ fix → review ⟲ fix → acceptance ⟲ fix. `c` keeps names unique.
   function* cycle(ctx: Ctx, thread: Thread, start: Handoff, c: number): Flow<{
     handoff: Handoff; review: Review; accept: Acceptance | null; rounds: number; runtime: PolicyModule.RuntimeCheck | null;
+    verify: Check | null;
   }> {
     const { cfg, who, branch, prompts } = ctx;
     let h = start;
@@ -989,6 +990,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     let runtime: PolicyModule.RuntimeCheck | null = null;
     let rounds = 0;
     let verifiedSha: string | undefined;
+    let verified: Check | null = null;
     const fix = function* (name: string, brief: string): Flow<Handoff> {
       return (yield* runAgent(who, name, { thread, returns: S.handoff, timeout: "1 hour", brief })).value;
     };
@@ -1008,7 +1010,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
             failed = x.ok ? null : x;
           }
           if (!failed) failed = yield* redCheck(ctx, at, k, v.head);
-          if (!failed) { verifiedSha = v.head; break; }
+          if (!failed) { verifiedSha = v.head; verified = v; break; }
         }
         if (i > cfg.maxVerifyFixes) {
           return yield* e.stop(`still failing after ${cfg.maxVerifyFixes} fixes: ${rb.ok ? failed?.reason : `rebase conflicts ${rb.detail}`}`);
@@ -1060,14 +1062,14 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
         P.bullets(accept.results.filter((x) => !x.met).map((x) => `${x.criterion} — ${x.evidence}`)),
         "Fix them, commit, re-run verify, and submit the output again."].join("\n"));
     }
-    return { handoff: h, review: review as Review, accept, rounds, runtime };
+    return { handoff: h, review: review as Review, accept, rounds, runtime, verify: verified };
   }
 
   // ---------- walkthrough page (cf@10, L83) ----------
   // Orientation for the person about to review: the page never blocks or fails the run. Whatever goes wrong ends in one log
   // line (`walkthrough-skip-<k>`) and the ask goes out without the link. The agent does not go through `runAgent`: its failure
   // would ask a person, and the budget and pause gates would stop or hold the run for a page. Returns the page's URL, or null.
-  function* walkthrough(ctx: Ctx, at: Handoff, pr: PullRequestRef, k: number, summary: string): Flow<string | null> {
+  function* walkthrough(ctx: Ctx, at: Handoff, pr: PullRequestRef, k: number, summary: string, verify: Check | null): Flow<string | null> {
     const { cfg, id } = ctx;
     const skipped = function* (reason: string): Flow<null> {
       yield* e.step(`walkthrough-skip-${k}`, S.void, function* () {
@@ -1091,6 +1093,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const brief = P.fill(ctx.prompts.walkthrough ?? "", {
       id, title: ctx.task.title, prNumber: String(plan.prNumber), prUrl: pr.url, branch: ctx.branch, baseRef: cfg.baseRef,
       skill: d.walkthrough.skillPath, dataPath: d.walkthrough.dataPath(cfg.project, plan.prNumber), summary,
+      verifyCommand: cfg.verifyCommand, ...P.verifyProofVars(verify?.head ?? null, verify),
     });
     let current: AgentOptions<string> = {
       project: cfg.project, title: `${id} walkthrough ${k} ${ctx.task.title}`, model: P.walkthroughModel(cfg),
@@ -1290,7 +1293,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     for (let k = 1; k <= 400; k++) {
       if (P.hasWalkthrough(d.version) && done.handoff.commit !== pageFor) {
         pageFor = done.handoff.commit;
-        pageUrl = yield* walkthrough(ctx, done.handoff, prRef, k, done.handoff.summary);
+        pageUrl = yield* walkthrough(ctx, done.handoff, prRef, k, done.handoff.summary, done.verify);
       }
       const answer: Answer | null = yield* e.ask(`human-${k}`, {
         title: `${label}: review the ${isYolo ? "PR" : "draft PR"}`, kind: "review",
