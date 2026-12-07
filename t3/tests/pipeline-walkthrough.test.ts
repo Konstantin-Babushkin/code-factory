@@ -165,3 +165,47 @@ test("a restart after the render step is journaled replays to the same ask witho
   assert.equal(afterEffect.engine.agentCalls.filter((c) => c.name === "walkthrough-1").length, 1);
   assert.equal((askLinks(afterEffect, "human-1") as unknown[]).length, 2);
 });
+
+test("the brief carries cf's own verify result of the head the PR was pushed at, as proof", async () => {
+  const r = await onCf10({ setup: (w) => { w.verifies = [{ ok: true, reason: "verify passed", head: "888bcbb1234567890", tail: "4300 tests passed" }]; } });
+  const brief = r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "";
+  assert.ok(!brief.includes("{{"), "every placeholder is filled");
+  assert.ok(brief.includes("at commit `888bcbb1234567890`: passed at the PR head"), brief);
+  assert.ok(brief.includes("4300 tests passed"), brief);
+  assert.ok(brief.includes(baseConfig.verifyCommand), brief);
+});
+
+test("a verify result at another commit than the PR's head is marked not proof in the brief", async () => {
+  const r = await onCf10({ setup: (w) => {
+    w.verifies = [{ ok: true, reason: "verify passed", head: "888bcbb1234567890", tail: "stale tail" }];
+    w.headOverride = "fffffff1234567890";
+  } });
+  const brief = r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "";
+  assert.ok(brief.includes("passed at 888bcbb1234567890, not at the PR head; not proof"), brief);
+  assert.ok(!brief.includes("passed at the PR head") && !brief.includes("stale tail"), brief);
+});
+
+test("a PR head git cannot tell is no proof either", async () => {
+  const r = await onCf10({ setup: (w) => { w.headOverride = ""; } });
+  const brief = r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "";
+  assert.ok(brief.includes("not proof") && !brief.includes("passed at the PR head"), brief);
+});
+
+test("a rebuilt page after a change round gets the verify result of the new head, not the old one", async () => {
+  const r = await onCf10({
+    asks: [[/^human-/, (call) => (call === 0 ? answer("changes", "again") : answer("merge"))]],
+    setup: (w) => { w.verifies = [
+      { ok: true, reason: "verify passed", head: "1111111aaaa", tail: "first tail" },
+      { ok: true, reason: "verify passed", head: "2222222bbbb", tail: "second tail" },
+    ]; },
+  });
+  const briefs = r.engine.agentCalls.filter((c) => /^walkthrough-\d+$/.test(c.name)).map((c) => c.brief);
+  assert.equal(briefs.length, 2);
+  assert.ok(briefs[0]?.includes("1111111aaaa") && briefs[0].includes("first tail") && !briefs[0].includes("2222222bbbb"), briefs[0]);
+  assert.ok(briefs[1]?.includes("2222222bbbb") && briefs[1].includes("second tail") && !briefs[1].includes("1111111aaaa"), briefs[1]);
+});
+
+test("cf@11 gives the same brief", async () => {
+  const r = await runScenario({ version: 11, asks: merges, setup: (w) => { w.verifies = [{ ok: true, reason: "verify passed", head: "888bcbb1234567890", tail: "ok tail" }]; } });
+  assert.ok((r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "").includes("passed at the PR head"));
+});
