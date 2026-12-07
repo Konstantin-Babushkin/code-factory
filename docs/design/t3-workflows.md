@@ -130,6 +130,7 @@ from `cf.ts` into `lib/pipeline.ts`. The file reads no T3 global and imports not
   `<repo main>/.pr-walkthroughs/<n>.json` following the `pr-walkthrough` skill) and `walkthrough-render-<k>-<a>` (`render.py --data`; a rejection goes back to the agent once). The ask gets the page
   as the link `Walkthrough` (`http://localhost:$CF_WALKTHROUGH_PORT/<repo>/<n>.html`, else the path). Any failure is one log line `walkthrough: <task> PR #<n>: skipped: <reason>` (step
   `walkthrough-skip-<k>`) and the ask goes out without the link. A YOLO run that merges has no page; a YOLO run that stopped for a person has one.
+  The agent's brief carries the run's last verify result (head, result, output tail; L87): the skill counts it as a `pass` proof when it passed at the PR head, so a repo whose CI does not run on PRs still gets a proof.
 - **Tests**: scenarios on a fake engine (`t3/tests/fakes/`), a step-name snapshot, one scenario per
   YOLO bug of 2026-11-26. How to write one: `docs/guides/t3-workflows.md`.
 

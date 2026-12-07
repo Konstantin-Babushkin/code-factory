@@ -174,7 +174,7 @@ slot → discuss (spec: goal, acceptance, ambiguity, questions, e2e) → spec ga
 - **Walkthrough page (cf@10, L83):** a run that reaches the human review gate builds the PR's walkthrough page first (steps `walkthrough-*`), so the review ask carries a `Walkthrough` link next to the PR.
   Set the writing agent in `config/repos/<repo>.json` as `"walkthrough": {"instanceId": "...", "model": "..."}` (default: the implementer's model). The repo must gitignore `/.pr-walkthroughs/`, else the run logs
   `walkthrough: <task> PR #<n>: skipped: ...` and goes on. The link needs `CF_WALKTHROUGH_PORT` in the container (`compose.yaml` and the instance override set it from the published port); without it the link is `/<repo>/<n>.html`.
-  Skips are log lines that start with `walkthrough:`. To turn it off, point `cf` at cf@9 in `cf.ts` (cf@11 includes the page too: it has to go in a new version) and `make t3.deploy`.
+  Skips are log lines that start with `walkthrough:`. The page's proofs list the run's own verify result as `cf verify · <sha>` when it passed at the PR head (L87), whatever the repo's CI does on PRs. To turn it off, point `cf` at cf@9 in `cf.ts` (cf@11 includes the page too: it has to go in a new version) and `make t3.deploy`.
 - **Pause:** every agent step checks `cf/pause` and sleeps until it expires. A failed agent step
   whose reason looks like a usage/rate limit sets a 60 min pause and retries (ASSUMPTION: the
   reason text contains "usage limit", "rate limit", 429, "overloaded" or "quota"). Any other

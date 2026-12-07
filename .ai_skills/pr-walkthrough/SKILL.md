@@ -20,6 +20,10 @@ Run on request. Worth it for big PRs (≳800 changed lines or several modules); 
 3. **Proofs**: each claim the PR makes + what proves it. Status `pass` (artifact you opened: CI run, log,
    `file:line`), `claimed` (only stated), `missing`, `fail`. Verdict is computed: no proofs or any missing/fail →
    **not ready**; any claimed → **check**; all pass → ready. Say which gates do not run on PRs in this repo.
+   GitHub CI at the PR head is the first source. cf verify: when the brief gives a cf verify result (`passed at the
+   PR head`) and its commit equals the PR's `headRefOid` (a short sha matches its full one), it is a `pass` proof
+   (`by` = "cf verify · <short sha>", no `url`) for the claims that verify command covers, when CI shows nothing
+   at that head. A cf verify result at another commit, a failed one, or none is not proof: the claim stays `claimed`.
 4. **Changes**: tree of every changed file with +/− and a size bar, built from the diff. No code. A note only where
    the reason a file was touched is not obvious.
 5. **How it works**: 1-2 animated step views (graph + tour, Play) of the runtime or developer path after the change.
