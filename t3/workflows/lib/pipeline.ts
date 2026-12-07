@@ -1083,7 +1083,8 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
       const decision = P.walkthroughDecision({ prNumber, isIgnored });
       if (decision.kind === "skip") return { build: false, prNumber: prNumber ?? 0, reason: decision.reason };
       yield* e.promise(() => d.walkthrough.reset({ project: cfg.project, prNumber: decision.prNumber }));
-      return { build: true, prNumber: decision.prNumber, reason: "" };
+      const head = yield* e.promise(() => d.git.head(at.worktreePath));
+      return { build: true, prNumber: decision.prNumber, reason: P.walkthroughHeadNote(head) };
     });
     if (checked.outcome === "failed") return yield* skipped(`the check failed: ${checked.reason}`);
     const plan = checked.value;
@@ -1093,7 +1094,7 @@ export const createPipeline = (d: PipelineDeps): Pipeline => {
     const brief = P.fill(ctx.prompts.walkthrough ?? "", {
       id, title: ctx.task.title, prNumber: String(plan.prNumber), prUrl: pr.url, branch: ctx.branch, baseRef: cfg.baseRef,
       skill: d.walkthrough.skillPath, dataPath: d.walkthrough.dataPath(cfg.project, plan.prNumber), summary,
-      verifyCommand: cfg.verifyCommand, ...P.verifyProofVars(verify?.head ?? null, verify),
+      verifyCommand: cfg.verifyCommand, ...P.verifyProofVars(P.walkthroughHeadOf(plan.reason), verify),
     });
     let current: AgentOptions<string> = {
       project: cfg.project, title: `${id} walkthrough ${k} ${ctx.task.title}`, model: P.walkthroughModel(cfg),

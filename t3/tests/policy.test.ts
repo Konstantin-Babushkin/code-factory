@@ -11,7 +11,7 @@ import {
   runtimeProblemText, pauseRemainingMinutes, pauseWaitMinutes, PAUSE_RECHECK_MINUTES,
   classifyBaseRun, isTestFile, redCheckNote, redCheckVerdict, redDirName, testRunCommand,
   agentThreadIds, isThreadWorking, threadsToEnd, type JournalStep,
-  hasWalkthrough, isVerifyProofFor, verifyProofVars, VERIFY_PROOF_TAIL_CHARS, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
+  hasWalkthrough, isVerifyProofFor, verifyProofVars, walkthroughHeadNote, walkthroughHeadOf, VERIFY_PROOF_TAIL_CHARS, prNumberOf, walkthroughDecision, walkthroughModel, walkthroughPageUrl, walkthroughSkipLine,
   WALKTHROUGH_MAX_ATTEMPTS, type WalkthroughFacts,
   asksAtStepFailure, stepClassOf, stepRetryOf, STEP_RETRY, type StepClass,
   groupOfStat, parseGroupId, pidfilePath, shouldKillGroup, type LeftoverFacts,
@@ -789,4 +789,12 @@ test("isVerifyProofFor / verifyProofVars: a verify record is proof only when it 
   assert.match(verifyProofVars(full, null).verifyResult, /not proof$/);
   const long = verifyProofVars(full, rec({ tail: `${"x".repeat(5000)}END` }));
   assert.ok(long.verifyTail.endsWith("END") && long.verifyTail.length <= VERIFY_PROOF_TAIL_CHARS + 1);
+});
+
+test("walkthroughHeadNote / walkthroughHeadOf: the PR head rides in a build plan's reason; none, or an old journal, is no head", () => {
+  assert.equal(walkthroughHeadNote("abc1234"), "head abc1234");
+  assert.equal(walkthroughHeadNote(null), "");
+  assert.equal(walkthroughHeadNote(""), "");
+  assert.equal(walkthroughHeadOf("head abc1234"), "abc1234");
+  for (const note of ["", "head ", "the PR url has no number"]) assert.equal(walkthroughHeadOf(note), null, note);
 });

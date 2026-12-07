@@ -175,6 +175,22 @@ test("the brief carries cf's own verify result of the head the PR was pushed at,
   assert.ok(brief.includes(baseConfig.verifyCommand), brief);
 });
 
+test("a verify result at another commit than the PR's head is marked not proof in the brief", async () => {
+  const r = await onCf10({ setup: (w) => {
+    w.verifies = [{ ok: true, reason: "verify passed", head: "888bcbb1234567890", tail: "stale tail" }];
+    w.headOverride = "fffffff1234567890";
+  } });
+  const brief = r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "";
+  assert.ok(brief.includes("passed at 888bcbb1234567890, not at the PR head; not proof"), brief);
+  assert.ok(!brief.includes("passed at the PR head") && !brief.includes("stale tail"), brief);
+});
+
+test("a PR head git cannot tell is no proof either", async () => {
+  const r = await onCf10({ setup: (w) => { w.headOverride = ""; } });
+  const brief = r.engine.agentCalls.find((c) => c.name === "walkthrough-1")?.brief ?? "";
+  assert.ok(brief.includes("not proof") && !brief.includes("passed at the PR head"), brief);
+});
+
 test("a rebuilt page after a change round gets the verify result of the new head, not the old one", async () => {
   const r = await onCf10({
     asks: [[/^human-/, (call) => (call === 0 ? answer("changes", "again") : answer("merge"))]],

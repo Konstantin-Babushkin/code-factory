@@ -370,6 +370,12 @@ export const verifyProofVars = (prHead: string | null, record: VerifyRecord | nu
   }
   return { verifyHead: record.head, verifyResult: `passed at the PR head: ${cut(record.reason, 200)}`, verifyTail: tail(record.tail.trim(), VERIFY_PROOF_TAIL_CHARS) };
 };
+// The PR's head, read in the step `walkthrough-check-<k>` (the worktree's HEAD, which is what the branch was pushed at). The step's journaled
+// value has no field for it (cf@10 and cf@11 steps keep their types), so a plan that builds carries it in `reason`, which is otherwise empty
+// then. A journal from before this has an empty reason: no head, so no proof.
+const HEAD_NOTE = "head ";
+export const walkthroughHeadNote = (head: string | null): string => (head === null || head === "" ? "" : `${HEAD_NOTE}${head}`);
+export const walkthroughHeadOf = (note: string): string | null => (note.startsWith(HEAD_NOTE) && note.length > HEAD_NOTE.length ? note.slice(HEAD_NOTE.length) : null);
 export const walkthroughSkipLine = (task: string, prNumber: number | null, reason: string): string =>
   `walkthrough: ${task} PR #${prNumber ?? "?"}: skipped: ${cut(reason.replace(/\s+/g, " ").trim(), 300)}`;
 
